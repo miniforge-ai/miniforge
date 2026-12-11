@@ -19,7 +19,8 @@
   "The provider account's confinement, on a kind target only: the fixture
    installs the access for this run's settings, makes two RuntimeClasses
    and provisions as the provider's account by impersonation. Each refused
-   pod shape, RoleBinding and pod read must be refused by its own rule."
+   pod shape, RoleBinding and pod read must be refused by its own rule, and
+   only the provider may label a pod as a readiness check."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as cluster-target]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -49,6 +50,12 @@
    :account "mount no service account token" :container "probe only by exec"})
 
 (def ^{:stratum 0} binding-policy "miniforge-agent-environment-provider-rolebindings")
+
+(def ^{:stratum 0} check-policy "miniforge-agent-environment-check-pods")
+
+(def ^{:stratum 0} controller-account
+  "The account the ReplicaSet controller creates its pods as."
+  "system:serviceaccount:kube-system:replicaset-controller")
 
 (def ^{:stratum 0} sandbox-class "miniforge-confinement-sandbox")
 
@@ -126,6 +133,14 @@
   (let [{:keys [settings env]} *confined*]
     (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation))
         (assoc-in [:metadata :name] "confinement-probe"))))
+
+(defn- ^{:stratum 1} check-pod
+  "The provider's own pod for one check, named `pod`, in the dedicated-kernel environment."
+  [pod]
+  (let [{:keys [settings env]} *confined*]
+    (manifests/check-pod-manifest settings (get-in settings [:kubernetes/runtimes :isolation/dedicated-kernel])
+                                  (assoc env :target/isolation "dedicated-kernel") pod
+                                  {:pod/image (:kubernetes/check-image settings) :pod/argv ["true"]} 30)))
 
 (defn- ^{:stratum 1} probe-binding [namespace]
   (-> (manifests/pod-access-manifest {:target/namespace namespace :target/generation 1} (request :isolation/shared-kernel))
@@ -244,5 +259,25 @@
       (testing "given it installed again → admitted"
         (is (installed? (kubernetes/install-access! (:settings *confined*) admin)))
         (is (admitted? (polled admitted? #(dry-run own))))))))
+
+(deftest ^{:stratum 2} test-only-the-provider-may-label-a-pod-as-a-readiness-check
+  (when kind-cluster
+    (let [as-admin #(admin (:cluster/settings kind-cluster) %1 %2)
+          namespace (get-in *confined* [:env :target/namespace])
+          labelled (check-pod "confinement-check")
+          unlabelled (update-in (check-pod "confinement-unlabelled") [:metadata :labels] dissoc manifests/check-label)
+          created-by #(as-admin (into %1 ["create" "-f" "-" "--dry-run=server" "-o" "name"]) (json/generate-string %2))]
+      (testing "given the provider's own check pod → admitted by every policy"
+        (is (admitted? (dry-run labelled))))
+      (testing "given that pod from an administrator, or from a controller's template → refused"
+        (is (refused-by? check-policy (created-by [] labelled)))
+        (is (refused-by? check-policy (created-by [(str "--as=" controller-account)] labelled))))
+      (testing "given the label added to a pod the provider did not label → refused"
+        (is (admitted? (as-admin ["create" "-f" "-" "-o" "name"] (json/generate-string unlabelled))))
+        (is (refused-by? check-policy (as-admin ["label" "pod" "confinement-unlabelled" "-n" namespace
+                                                 (str manifests/check-label "=true")] nil))))
+      (testing "given a pod the provider labelled → another account may still update it"
+        (is (admitted? ((:as-provider *confined*) ["create" "-f" "-" "-o" "name"] (json/generate-string labelled))))
+        (is (admitted? (as-admin ["annotate" "pod" "confinement-check" "-n" namespace "miniforge.ai/note=kept"] nil)))))))
 
 (use-fixtures :once with-confined-provider)
