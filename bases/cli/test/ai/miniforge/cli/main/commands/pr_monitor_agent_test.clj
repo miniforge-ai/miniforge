@@ -20,6 +20,7 @@
    and --trusted-authors parses to a set of logins."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
+   [ai.miniforge.agent.implementer.session :as impl-session]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.cli.main.commands.pr-monitor-agent :as sut]
    [ai.miniforge.cli.workflow-runner.context :as context]
@@ -29,6 +30,9 @@
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
+   [babashka.fs :as fs]
+   [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -44,6 +48,24 @@
    the implementer was called with."
   [_agent task ctx]
   {:status :success :artifact {:task task :ctx ctx} :metrics {:tokens 1}})
+
+(defn- ^{:stratum 0} git!
+  "Run git in `dir` with hooks and signing off, so the host's git config
+   cannot fail a fixture commit."
+  [dir & args]
+  (apply shell/sh "git" "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false"
+         "-c" "user.email=test@test" "-c" "user.name=test" "-C" dir args))
+
+(defn- ^{:stratum 0} session-writing
+  "implementer-session stub that writes `files` (path to content) into
+   `worktree`, as an agent's tool calls would, and reports success with
+   no text, so no submission retry runs."
+  [worktree files]
+  (fn [& _]
+    (doseq [[path content] files]
+      (io/make-parents (io/file worktree path))
+      (spit (io/file worktree path) content))
+    {:success true :content "" :tokens 1}))
 
 (deftest ^{:stratum 0} parse-trusted-authors-test
   (testing "comma-separated logins become a set; blanks and repeats drop"
@@ -62,6 +84,31 @@
         (is (not (str/blank? (llm/client-model @seen))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} repo!
+  "A temp git repository with `files` (path to content) committed. The
+   host's global excludes file is not read."
+  [files]
+  (let [dir (str (fs/create-temp-dir {:prefix "pr-monitor-fix-"}))]
+    (git! dir "init" "-q")
+    (git! dir "config" "core.excludesFile" "/dev/null")
+    (doseq [[path content] files]
+      (io/make-parents (io/file dir path))
+      (spit (io/file dir path) content))
+    (git! dir "add" "-A")
+    (git! dir "commit" "-q" "-m" "base")
+    dir))
+
+(defn- ^{:stratum 1} fix!
+  "One change-request fix in `worktree` through the monitor's generate-fn,
+   with an implementer session that writes `files`. Returns the paths of
+   the fix artifact's files."
+  [worktree files]
+  (with-redefs [impl-session/invoke-implementer-session (session-writing worktree files)]
+    (->> ((generate-fn (llm/mock-client {}))
+          {:task/id "t" :task/type :fix :description "Rename foo"}
+          {:worktree-path worktree :execution/worktree-path worktree})
+         :artifact :code/files (mapv :path))))
 
 (deftest ^{:stratum 1} prompt-arity-returns-model-text-test
   (testing "one argument, completion-only backend: the monitor gets the model's text"
@@ -107,3 +154,14 @@
         (handlers/handle-change-request monitor {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"}
                                         {:comment {:comment/id 1 :comment/body "Rename foo"}}))
       (is (= worktree @workdir)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} tracked-agent-configs-keep-their-bytes-test
+  (testing "tracked .cursor/mcp.json and .codex/config.toml come back byte for byte, so a no-op fix collects nothing"
+    (let [configs {".cursor/mcp.json" "{\"mcpServers\":{\"docs\":{\"command\":\"docs-mcp\"}}}"
+                   ".codex/config.toml" "model = \"o3\""}
+          worktree (repo! configs)]
+      (is (= [] (fix! worktree {})))
+      (is (= configs (into {} (for [path (keys configs)] [path (slurp (io/file worktree path))]))))
+      (is (= "" (:out (git! worktree "status" "--porcelain")))))))

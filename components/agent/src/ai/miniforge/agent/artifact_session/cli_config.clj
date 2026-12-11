@@ -75,6 +75,24 @@
    so replacing it never destroys the user's only copy."
   ".unparseable.bak")
 
+(defn ^{:stratum 0} codex-config-file
+  "The Codex project config under `config-root` (default: the process's
+   working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".codex" "config.toml"))
+
+(defn ^{:stratum 0} cursor-mcp-file
+  "The Cursor MCP config under `config-root` (default: the process's
+   working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "mcp.json"))
+
+(defn ^{:stratum 0} file-bytes
+  "The bytes of the file at `path`, or nil when there is no such file."
+  [path]
+  (when (fs/regular-file? path)
+    (fs/read-all-bytes path)))
+
 (defn- ^{:stratum 0} read-cursor-mcp-config
   "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
    a blank file, or nil when the content is not a JSON object (unparseable
@@ -276,9 +294,8 @@
    Returns the path to the config file."
   [config-root server-cmd]
   (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".cursor")
-        config-file (io/file dir "mcp.json")
+        config-file (cursor-mcp-file config-root)
+        dir (.getParentFile config-file)
         backup-file (io/file dir (str "mcp.json" cursor-mcp-unparseable-backup-suffix))
         entry {"command" command "args" args}
         existing (when (.exists config-file)
@@ -430,6 +447,24 @@
       (io/copy config-file backup-file)
       (str backup-file))))
 
+(defn ^{:stratum 1} restore-config!
+  "Put a project config file the session wrote back as it was before the
+   session: its pre-session bytes (`original`), or no file when there was
+   none. Only while the file still holds exactly the bytes the session
+   wrote (`written`): a file the agent changed since is left to the
+   cleanup that removes just the session's entry. Returns true when it
+   restored the file, false otherwise (also when the restore failed)."
+  [path {:keys [original written]}]
+  (try+
+   (let [current (file-bytes path)]
+     (if (and written current (java.util.Arrays/equals ^bytes written ^bytes current))
+       (do (if original
+             (fs/write-bytes path original)
+             (fs/delete-if-exists path))
+           true)
+       false))
+   (catch Exception _ false)))
+
 (defn ^{:stratum 1} cleanup-cursor-permissions!
   "Restore .cursor/cli.json to its exact pre-session contents.
 
@@ -467,9 +502,8 @@
    Returns the path to the config file."
   [config-root server-cmd]
   (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".codex")
-        config-file (io/file dir "config.toml")
+        config-file (codex-config-file config-root)
+        dir (.getParentFile config-file)
         block-header "[mcp_servers.artifact]"
         block (str block-header "\n"
                    "command = " (json/generate-string command) "\n"

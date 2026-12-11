@@ -455,7 +455,10 @@
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,
-   .cursor/cli.json) in :mcp-cleanup-files for teardown.
+   .cursor/cli.json) in :mcp-cleanup-files for teardown. For
+   .codex/config.toml and .cursor/mcp.json it keeps, in
+   :mcp-config-restore, the bytes each had before (nil when absent) and
+   the bytes it wrote, so teardown can restore them exactly.
 
    Arguments:
    - session - Session map from create-session!
@@ -464,6 +467,9 @@
   [session]
   (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
         config-root   (:config-root session)
+        originals     (into {} (map (juxt str cli-config/file-bytes))
+                            [(cli-config/codex-config-file config-root)
+                             (cli-config/cursor-mcp-file config-root)])
         mcp-config    {"mcpServers" {"context" {"command" (:command srv-cmd)
                                                 "args"    (:args srv-cmd)}}}
         _             (spit (:mcp-config-path session)
@@ -478,6 +484,9 @@
     (assoc session
            :mcp-allowed-tools mcp-tools
            :mcp-cleanup-files [codex-path cursor-path cursor-perms]
+           :mcp-config-restore (into {} (for [[path original] originals]
+                                          [path {:original original
+                                                 :written (cli-config/file-bytes path)}]))
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
@@ -488,20 +497,26 @@
 (defn ^{:stratum 1} cleanup-session!
   "Delete the temporary session directory and clean up injected configs.
 
-   Removes the [mcp_servers.artifact] block from .codex/config.toml and the
-   artifact entry from .cursor/mcp.json (preserving any other config), and
-   restores .cursor/cli.json to its exact pre-session contents from the
-   backup snapshot (or deletes it if miniforge created it).
+   Puts .codex/config.toml and .cursor/mcp.json back byte for byte (or
+   deletes them if miniforge created them) when they still hold what
+   `write-mcp-config!` wrote; a tracked config reformatted here would be
+   a change the implementer collects. If the agent changed one, removes
+   only the [mcp_servers.artifact] block or the artifact entry
+   (preserving the agent's change). Restores .cursor/cli.json to its
+   exact pre-session contents from the backup snapshot (or deletes it if
+   miniforge created it).
 
    Arguments:
    - session - Session map from create-session!"
   [session]
   ;; Clean up injected MCP entries from project-scoped config files
   (doseq [path (:mcp-cleanup-files session)]
-    (cond
-      (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
-      (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
-      (str/ends-with? path "cli.json") (cleanup-cursor-permissions! path)))
+    (when-not (some->> (get (:mcp-config-restore session) path)
+                       (cli-config/restore-config! path))
+      (cond
+        (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
+        (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
+        (str/ends-with? path "cli.json") (cleanup-cursor-permissions! path))))
   ;; Delete temp session directory
   (try
     (let [dir (io/file (:dir session))]
