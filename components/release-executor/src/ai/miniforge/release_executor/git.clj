@@ -673,10 +673,12 @@
 
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name`
-   (`git <git-args> push origin <sha>:refs/heads/<branch>`): the remote gets
-   that commit and its history, whatever a local ref names by then. A plain
-   fast-forward push, never forced, so a remote branch that moved rejects
-   it. `sha` must be a full commit id. Token handling as push-branch!.
+   (`git <git-args> push --no-follow-tags origin <sha>:refs/heads/<branch>`):
+   the remote gets that commit and its history, whatever a local ref names
+   by then, and no tag, even with push.followTags set: a tag the gates did
+   not read, its annotation included, is not sent. A plain fast-forward
+   push, never forced, so a remote branch that moved rejects it. `sha`
+   must be a full commit id. Token handling as push-branch!.
    Returns {:success? bool :error string}"
   [worktree-path sha branch-name github-token git-args]
   (or
@@ -684,7 +686,7 @@
    (validate-commit-sha sha)
    (with-https-token-fallback!
     worktree-path github-token
-    #(raw-push! worktree-path ["origin" (commit-refspec sha branch-name)]
+    #(raw-push! worktree-path ["--no-follow-tags" "origin" (commit-refspec sha branch-name)]
                 github-token % git-args))))
 
 (defn ^{:stratum 2} force-push!

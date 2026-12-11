@@ -104,5 +104,13 @@
           (is (not (:success? (git/push-commit! worktree (subs fix 0 12) "fix/x" nil nil)))))
         (testing "a push that is not a fast-forward is rejected"
           (is (not (:success? (git/push-commit! worktree init "fix/x" nil nil)))))
-        (is (= fix (git! remote "rev-parse" "fix/x"))))
+        (is (= fix (git! remote "rev-parse" "fix/x")))
+        (testing "with push.followTags set, an annotated tag on the pushed history is not sent"
+          (git! worktree "config" "push.followTags" "true")
+          (git! worktree "tag" "-a" "-m" "fake annotation" "v-fake" init)
+          (git! worktree "reset" "-q" "--hard" fix)
+          (let [next-fix (commit! "next\n")]
+            (is (:success? (git/push-commit! worktree next-fix "fix/x" nil nil)))
+            (is (= next-fix (git! remote "rev-parse" "fix/x")))
+            (is (= "" (git! remote "tag" "--list"))))))
       (finally (fs/delete-tree base)))))
