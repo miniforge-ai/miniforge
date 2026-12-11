@@ -73,6 +73,22 @@
       (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
       (is (= 4 (count access/policies))))))
 
+(defn- ^{:stratum 0} class-admitted
+  "`run`, with a server-side dry run of a pod naming `fx/kata` refused as
+   RuntimeClass admission refuses a pod whose class is not installed."
+  [run]
+  (fn [settings args stdin]
+    (if (and (some #{"--dry-run=server"} args)
+             (= fx/kata (get-in (json/parse-string stdin true) [:spec :runtimeClassName])))
+      (fx/failed-with (str "pods \"check-probe\" is forbidden: pod rejected: RuntimeClass \"" fx/kata "\" not found"))
+      (run settings args stdin))))
+
+(defn- ^{:stratum 0} check-pod-classes
+  "The RuntimeClass each check-pod probe in `calls` named, nil for the node default."
+  [calls]
+  (let [sent (keep #(when (some #{"--dry-run=server"} (:args %)) (json/parse-string (:stdin %) true)) calls)]
+    (distinct (map #(get-in % [:spec :runtimeClassName]) (filter #(get-in % [:metadata :labels :miniforge.ai/readiness-check]) sent)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} installed
@@ -144,6 +160,17 @@
           (is (= plain [(digest (pool-settings)) (digest (fx/settings))])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-configured-class-not-installed-leaves-the-check-to-the-node-default
+  (testing "given the dedicated kernel's RuntimeClass not installed → the check-pod probe on the node default, and the install completes"
+    (let [calls (atom [])
+          install (installed calls [[["get" "runtimeclass"] (fx/result 0 "")]] {:wrap class-admitted})]
+      (is (= [:step/grant-applied :outcome/applied] (peek (outcomes install))))
+      (is (= [nil] (check-pod-classes @calls)))))
+  (testing "given it installed → the check-pod probe placed on it"
+    (let [calls (atom [])]
+      (installed calls [])
+      (is (= [fx/kata] (check-pod-classes @calls))))))
 
 (deftest ^{:stratum 2} test-the-install-applies-policy-then-parameter-then-grant
   (let [calls (atom [])
