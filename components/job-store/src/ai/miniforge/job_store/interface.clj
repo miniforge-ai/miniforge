@@ -18,11 +18,13 @@
 (ns ai.miniforge.job-store.interface
   "API surface class 1 (internal EDN). Where the hosted job service keeps
    runs and their histories, behind the `JobStore` port
-   (`interface.protocol`), with an in-memory adapter for tests. The
+   (`interface.protocol`), with an in-memory adapter for tests.
+   `check-adapter` runs the conformance checks against an adapter. The
    store does no authorization: it answers for whatever scope or run it is
    named. Functions return a value or an anomaly; none throws."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-store.conformance :as conformance]
    [ai.miniforge.job-store.interface.protocol :as protocol]
    [ai.miniforge.job-store.limits :as limits]
    [ai.miniforge.job-store.memory :as memory]
@@ -36,6 +38,14 @@
   "An empty job store in memory. It does not survive its process."
   []
   (memory/create))
+
+(defn ^{:stratum 0} check-adapter
+  "Every conformance check against the adapter `harness` builds, as a vector
+   of `{:check/id kw :check/passed? b :check/expected x :check/actual y}`;
+   the adapter conforms when every check passed. `harness` is `{:build f}`,
+   `(f)` returning an empty store."
+  [harness]
+  (conformance/check-adapter harness))
 
 ;------------------------------------------------------------------------------ Layer 1
 

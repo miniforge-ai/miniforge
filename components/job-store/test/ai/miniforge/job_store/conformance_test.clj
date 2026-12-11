@@ -1,0 +1,62 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-store.conformance-test
+  "The memory adapter passes the conformance checks, and the checks catch
+   an adapter that breaks the port's guarantees."
+  (:require
+   [ai.miniforge.job-store.interface :as job-store]
+   [ai.miniforge.job-store.interface.protocol :as protocol]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} core-checks
+  #{:create/admits :create/replay-returns-the-run :create/replay-with-another-digest
+    :create/same-key-in-another-scope :create/run-id-taken :create/at-once-admits-each-key-once
+    :read/run-and-scope :read/unknown-run :update/applies :update/stale-revision :update/model-refusal-changes-nothing
+    :update/one-of-two-racing-writers :history/replays-to-the-hash
+    :history/refusals-leave-nothing-uncommitted :list/scoped})
+
+(defn ^{:stratum 0} failed [checks]
+  (set (map :check/id (remove :check/passed? checks))))
+
+(defn ^{:stratum 0} forgetful
+  "The memory adapter, except that it keeps no history, reports no run as
+   unknown to `uncommitted-events`, and lists a caller's runs as its whole
+   tenant's."
+  []
+  (let [inner (job-store/memory-store)]
+    (reify protocol/JobStore
+      (create-run! [_ submission] (protocol/create-run! inner submission))
+      (read-run [_ run-id] (protocol/read-run inner run-id))
+      (list-runs [_ scope] (protocol/list-runs inner (subvec scope 0 1)))
+      (append-event! [_ run-id revision event] (protocol/append-event! inner run-id revision event))
+      (run-history [_ _] {:job-store/admission {} :job-store/events []})
+      (uncommitted-events [_ _] []))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} memory-adapter-conforms-test
+  (let [checks (job-store/check-adapter {:build job-store/memory-store})]
+    (is (= core-checks (set (map :check/id checks))))
+    (is (empty? (failed checks)))))
+
+(deftest ^{:stratum 1} checks-catch-a-broken-adapter-test
+  (testing "a store that loses history and widens scopes fails those checks"
+    (is (= #{:history/replays-to-the-hash :history/refusals-leave-nothing-uncommitted :list/scoped}
+           (failed (job-store/check-adapter {:build forgetful}))))))
