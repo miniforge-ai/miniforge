@@ -124,6 +124,10 @@
       (is (= {:pod/timed-out? true} answer))
       (is (= ["delete" "pod"] (peek (verbs @calls))))
       (is (= 22 (count (filter #(= ["get" "pod"] %) (verbs @calls)))) "a read each millisecond of the 21 ms window, and at its end")))
+  (testing "a pause longer than what is left of the window → cut to the window's end"
+    (let [clock (fake-clock)]
+      (check-pod/ran (sequenced (atom []) [[["get" "pod"] [pending]]]) (assoc (quick) :kubernetes/check-poll-ms 5) placed spec 20 clock)
+      (is (= 21 (quot ((:clock/now-ns clock)) check-pod/nanos-per-ms)))))
   (testing "a timeout whose delete failed → not reported; the delete's anomaly or check-pod-undeleted, marked"
     (let [[by-runner] (ran (quick) 20 [[["get" "pod"] [pending]] [["delete"] [lost]]])
           [by-api] (ran (quick) 20 [[["get" "pod"] [pending]] [["delete"] [(fx/refusal "Forbidden")]]])]
