@@ -9,13 +9,15 @@
 ## Overview
 
 For issue #2511, PR 3b: three gaps Copilot found in #2829, the PR that first runs HTTP checks, fixed
-here so #2829 stays under the 600-line budget. This PR merges directly after #2829, before any
-release.
+here so #2829 stays under the 600-line budget, and a fourth of the same kind found in review. This PR
+merges directly after #2829, before any release.
 
 1. A check pod create whose answer was lost, or that failed without a refusal, is now always reported
    as one whose pod may still run.
 2. The HTTP script accepts a status only from a first line ended by LF or CRLF.
 3. The HTTP script reports timed out only when its watchdog fired, not whenever `nc` died by a kill.
+4. A successful kubectl call that printed something other than JSON gives an `output-unparseable`
+   anomaly instead of a throw, and a check pod create answered that way counts as uncertain.
 
 API surface class 1: in-process EDN. No new cluster access. Base branch: #2829
 (`feat/agent-environment-kubernetes-http-checks`).
@@ -40,18 +42,23 @@ Each gap gave the judge a wrong reading:
 3. Bare CRLF. A server that sends `\r\n` and holds the connection read as timed out at once: the script
    kills `nc` after `head` returns, and it took `nc`'s exit 137 from that kill for the watchdog's.
    Reproduced on the kind cluster.
+4. Unparseable output. `cluster/parsed` threw on output that is not JSON from a call that exited 0, so
+   a check pod read answered that way left `ran` with no delete, and other callers threw too. Found by
+   the pre-push review; the same uncertain-create class as the first gap.
 
 ## Changes in Detail
 
 1. `check-pod`:
    1. `unseen`, shared by `settled` and `unconfirmed`, marks an anomaly `:call/may-still-run?`;
-   2. `unconfirmed` gives a create the API neither confirmed nor refused: the runner's anomaly, or the
-      new `check-pod-unconfirmed` with kubectl's error ("...; the check may still run"), marked;
+   2. `unconfirmed` gives a create the API did not confirm and did not refuse, whose pod may exist: the
+      runner's anomaly, or the new `check-pod-unconfirmed` with kubectl's error ("...; the pod may exist
+      and run until it is deleted or its deadline passes, so the check's result is unknown"), marked;
    3. `ran` branches on `cluster/created-outcome`, the rule `provider/namespace-outcome` applies to a
       lost namespace create: a lost answer is uncertain even when the name then reads absent. For an
       uncertain create it deletes the pod, then returns `unconfirmed`, whatever the delete answered.
       A refused or unsent create still runs nothing; an applied one is read and settled as before.
-      `check-pod-refused` now means only a refusal, which its message ("the check did not run") says.
+      `check-pod-refused` now means only a refusal; its message drops "or failed to create it" and
+      keeps "the check did not run".
 2. `checks/http-script`:
    1. `head`'s command substitution appends `.` after the line, so the line keeps its LF. Only a line
       that ends in LF, or CRLF, is checked as a status line; the LF, then a CR, are cut before the
@@ -63,6 +70,27 @@ Each gap gave the judge a wrong reading:
    3. the watchdog is killed before `nc`, which narrows the window where a line that ended just as
       the watchdog fired reads as timed out.
 3. `checks/unanswered-marker`'s docstring says "before its timeout".
+4. `cluster/parsed` gives the new `output-unparseable` for a successful call whose output is not JSON,
+   by a slingshot `try+` at this boundary; empty output is still nil. What each caller does with it:
+   1. `check-pod/ran`: a create answered that way is uncertain: the pod is deleted, then the anomaly is
+      given marked;
+   2. `check-pod/awaited`: a pod read answered that way ends the wait with the anomaly, after the
+      delete;
+   3. `access/managed-namespaces`: the anomaly, never an empty list;
+   4. `enforcement/failure`: the anomaly, with no dry run, when the check's namespace create is
+      answered that way;
+   5. the provider's `observe-state`: the anomaly, never an empty namespace;
+   6. the provider's provision, with no code change: the answer holds no UID, so the namespace create
+      is uncertain, which the lifecycle recovers;
+   7. `cluster/namespace-identity`, with no code change: a read that names no kube-system is
+      `cluster-read-failed`;
+   8. `cluster/pod-state`, with no code change: a pod that cannot be read is not ready, as its
+      docstring says.
+
+   Each of the last three threw before.
+
+   Two direct parses outside `parsed`, `access/server-version` and `cluster/runtime-class-scheduling`,
+   still throw on output that is not JSON; they are not changed here.
 
 What each response shape gives now:
 
@@ -92,8 +120,11 @@ status.
    may be made between `head` returning and the script's kill of the watchdog. Both readings are not
    ready. A status line `head` has read wins over the file.
 2. A cancel's label delete sees only the check pods that exist when it lists them. A lost create that
-   commits later is not deleted by it; the pod ends at its `activeDeadlineSeconds`.
-3. `cluster/refused?`, unchanged here, reads `AlreadyExists` as a refusal. A check pod's name is random,
+   commits later is not deleted by it; its `activeDeadlineSeconds`, the check's timeout plus
+   `:kubernetes/check-start-ms` rounded up to a second, bounds how long that pod runs.
+3. When the enforcement check's namespace create is answered with output that is not JSON, the
+   namespace may exist under a generated name the check never learns, so it is not deleted.
+4. `cluster/refused?`, unchanged here, reads `AlreadyExists` as a refusal. A check pod's name is random,
    so that answer could only come from a create retried after its first attempt committed; the pod
    would then run unreported until its deadline. Not seen; the rule is shared with other creates.
 
@@ -106,7 +137,13 @@ status.
    2. gaps a pre-push review found in #2829's tests, closed here: a window of 16.001 s gives a deadline
       of 17 s; each of the five image-error reasons ends the wait; the deadline fixture uses the literal
       reason, not the constant under test; a window that passed with the interrupt set, so the delete
-      did not wait, gives `check-pod-interrupted`, marked.
+      did not wait, gives `check-pod-interrupted`, marked;
+   3. a create, and a pod read, that succeeded but printed no JSON: `output-unparseable`, after a
+      delete, the create's marked.
+
+   `cluster_test` parses JSON, nil for a failed call or empty output, and `output-unparseable` for
+   other output; `access_test`, `enforcement_test` and `readiness_port_test` each give their caller output
+   that is not JSON and get the anomaly.
 
    The script is shell. `checks_test` compares the probe's argv with `http-script` itself, so it would
    pass for any script; the script's behaviour is tested on the kind cluster (items 3 to 5).

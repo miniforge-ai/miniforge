@@ -104,7 +104,11 @@
            [(:observed/environment-uid state) (:observed/namespace state) (:observed/cluster-domain state)
             (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready
                         #(mapv :pod/node-architecture (:workload/pods %)))
-                  (:observed/workloads state))]))))
+                  (:observed/workloads state))])))
+  (testing "given the namespace's objects listed with no JSON → output-unparseable, never an empty namespace"
+    (is (= :anomalies.agent-environment-kubernetes/output-unparseable
+           (anomaly/subtype (protocol/observe-state (provider (atom []) [[["get" observation/listed-kinds] (fx/result 0 "pod/x")]])
+                                                    fx/target ample-ms))))))
 
 (deftest ^{:stratum 2} test-observe-state-ends-at-its-budget-and-on-an-interrupt
   (testing "a read that failed once the budget passed → observe-timeout; before it → the read's own anomaly"

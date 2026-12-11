@@ -27,7 +27,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.walk :as walk]))
+   [clojure.walk :as walk]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -170,8 +171,17 @@
       (cond-> {:kubernetes/server url}
         (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
 
-(defn ^{:stratum 1} parsed [result]
-  (when (ok? result) (json/parse-string (:kubectl/out result) true)))
+(defn ^{:stratum 1} parsed
+  "The JSON a successful call printed, keys as keywords; nil for a failed
+   call or empty output; `output-unparseable` when a successful call
+   printed something that is not JSON, so its answer confirms nothing."
+  [result]
+  (when (ok? result)
+    (try+
+      (json/parse-string (:kubectl/out result) true)
+      (catch Exception _
+        (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/output-unparseable
+                             (msg/t :anomalies.agent-environment-kubernetes/output-unparseable) {})))))
 
 (defn ^{:stratum 1} runtime-class? [run class-name]
   (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))

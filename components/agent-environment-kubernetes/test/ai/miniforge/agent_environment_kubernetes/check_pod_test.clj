@@ -144,6 +144,10 @@
         (is (= [:anomalies.agent-environment-kubernetes/check-pod-unstarted reason false]
                [(anomaly/subtype answer) (get-in answer [:anomaly/data :pod/waiting-reason]) (marked? answer)]))
         (is (= ["delete" "pod"] (peek (verbs calls)))))))
+  (testing "a read that succeeded but printed no JSON → output-unparseable, after the delete"
+    (let [[answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [(fx/result 0 "pod/check-x")]]])]
+      (is (= [:anomalies.agent-environment-kubernetes/output-unparseable ["delete" "pod"]]
+             [(anomaly/subtype answer) (peek (verbs calls))]))))
   (testing "a read that failed → its anomaly, after the delete; marked when the delete failed too"
     (let [[answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [fx/unreachable]]])
           [unseen] (ran (fx/settings) budget-ms [[["get" "pod"] [lost]] [["delete"] [lost]]])]
@@ -167,7 +171,11 @@
                                [fx/unreachable :anomalies.agent-environment-kubernetes/check-pod-unconfirmed]]
             deleted [(fx/result 0 "") lost]]
       (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [created]] [["delete"] [deleted]]])]
-        (is (= [subtype true [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)]))))))
+        (is (= [subtype true [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)])))))
+  (testing "a create that succeeded but printed no JSON → output-unparseable, marked, after a delete; no read"
+    (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [(fx/result 0 "pod/check-x created")]]])]
+      (is (= [:anomalies.agent-environment-kubernetes/output-unparseable true [["create" "-f"] ["delete" "pod"]]]
+             [(anomaly/subtype answer) (marked? answer) (verbs calls)])))))
 
 (deftest ^{:stratum 2} test-an-interrupt-stops-the-wait-and-deletes-without-waiting
   (let [calls (atom [])

@@ -113,9 +113,10 @@
     (failed :anomalies.agent-environment-kubernetes/check-pod-refused (kubectl-error result))))
 
 (defn- ^{:stratum 1} unconfirmed
-  "A create the API neither confirmed nor refused, marked, since it may
-   commit after the delete: the runner's anomaly, or `check-pod-unconfirmed`
-   with kubectl's error."
+  "A create the API did not confirm and did not refuse, marked, since its
+   pod may already exist or be made after the delete, and run until its
+   deadline: the runner's anomaly, or `check-pod-unconfirmed` with
+   kubectl's error."
   [result]
   (unseen (if (anomaly/anomaly? result)
             result
@@ -142,8 +143,8 @@
    nanoseconds on `clock`, has passed, pausing through `clock`. The answer:
    `{:pod/timed-out? true}` once the pod's deadline or `until` passed; its
    container's end; `check-pod-unstarted` while the container waits on an
-   image error; a failed read's anomaly; or `check-pod-interrupted` once an
-   interrupt ended a pause."
+   image error; a failed or unparseable read's anomaly; or
+   `check-pod-interrupted` once an interrupt ended a pause."
   [run namespace pod poll-ms until {:clock/keys [now-ns pause!]}]
   (loop []
     (let [read (run ["get" "pod" pod "-n" namespace "-o" "json"] nil)
@@ -153,6 +154,7 @@
           left-ms (quot (- until (now-ns)) nanos-per-ms)]
       (cond
         (not (cluster/ok? read)) (cluster/unreadable read)
+        (anomaly/anomaly? read-pod) read-pod
         (= deadline-reason (get-in read-pod [:status :reason])) {:pod/timed-out? true}
         terminated {:pod/exit-code (:exitCode terminated)
                     :pod/message message
@@ -172,7 +174,8 @@
    :pod/reason}`; `{:pod/timed-out? true}`; `check-pod-refused` when the
    API refused the pod, and nothing ran; `check-pod-unstarted`; or a read's
    anomaly. A create `cluster/created-outcome` reads as uncertain, its
-   answer lost or not a refusal, is deleted too, then `unconfirmed`.
+   answer lost, unparseable or not a refusal, is deleted too, then
+   `unconfirmed`.
    `placed` is the target with its namespace UID and the isolation level
    its namespace records; `clock`, as `system-clock` is, times the wait."
   [run settings placed spec timeout-ms clock]
@@ -183,7 +186,9 @@
         deadline-seconds (quot (+ window-ms 999) 1000)
         runtime (get-in settings [:kubernetes/runtimes (keyword "isolation" (str (:target/isolation placed)))])
         manifest (manifests/check-pod-manifest settings runtime placed pod spec deadline-seconds)
-        created (cluster/create! run manifest)
+        answer (cluster/create! run manifest)
+        object (cluster/parsed answer)
+        created (if (anomaly/anomaly? object) object answer)
         outcome (cluster/created-outcome created)]
     (case outcome
       :outcome/failed (refusal created)
