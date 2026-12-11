@@ -128,7 +128,8 @@
    children it spawns as data, under :stage/spawns: stage defs whose ids
    derive from this stage's id and each child's name, so a spawn fn that
    names the same children again gets the same ids. A spawn fn that is
-   missing, throws or returns a malformed request fails the stage."
+   missing, throws or returns a malformed answer fails the stage; the
+   requests must be plain data, as a plan's stages are."
   [stage-def connectors context inputs]
   (let [result (->> (attempt-stage stage-def connectors context inputs)
                     (with-spawns stage-def context))]

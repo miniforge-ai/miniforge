@@ -31,17 +31,25 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} request-problem
-  "The message key and params for the first thing wrong with `requests`, or
-   nil. Each request names its child with a non-blank string under
-   :spawn/name, and no two share a name: the name is the child's key. A
-   request that is not a map has no name."
-  [requests]
-  (let [named?    (fn [child-name] (and (string? child-name) (not (str/blank? child-name))))
-        names     (map :spawn/name requests)
-        duplicate (some (fn [[child-name n]] (when (< 1 n) child-name)) (frequencies names))]
+  "The message key and params for the first thing wrong with `answer`, a
+   spawn fn's return value, or nil. The answer is nil or a collection of
+   requests other than a map; a string is not one. Each request names its
+   child with a non-blank string under :spawn/name, and no two share a
+   name: the name is the child's key. A request that is not a map has no
+   name. The requests are plain data, as admission checks a plan, so a
+   stage's result records its children as data: no request holds a
+   function, such as a built quality rule."
+  [answer]
+  (let [collection? (or (nil? answer) (and (coll? answer) (not (map? answer))))
+        requests    (when collection? (vec answer))
+        named?      (fn [child-name] (and (string? child-name) (not (str/blank? child-name))))
+        names       (map :spawn/name requests)
+        duplicate   (some (fn [[child-name n]] (when (< 1 n) child-name)) (frequencies names))]
     (cond
-      (not-every? named? names) [:run/spawn-unnamed {}]
-      duplicate                 [:run/spawn-duplicate {:child duplicate}])))
+      (not collection?)                  [:run/spawn-result-invalid {}]
+      (not-every? named? names)          [:run/spawn-unnamed {}]
+      duplicate                          [:run/spawn-duplicate {:child duplicate}]
+      (not (plan/plain-value? requests)) [:run/spawn-not-plain-data {}])))
 
 (defn- ^{:stratum 0} child-stage-def
   "The stage def for one spawn request: its id derived from the parent's id
@@ -78,16 +86,19 @@
   "The spawn fn's decision for `records`: {:children [stage-def ...]} in the
    order it returned the requests, or {:failure <failed-result extras>}. The
    requests are realized inside the catch, so a lazy seq that throws fails
-   the stage. Plain try: pipeline-runner has no slingshot dependency
-   (rule 211)."
+   the stage, and so does an AssertionError (a failed `assert` in the spawn
+   fn); other JVM errors stay fatal. Plain try: pipeline-runner has no
+   slingshot dependency (rule 211)."
   [spawn-fn stage-def records]
   (try
-    (let [requests (vec (spawn-fn records (:stage/config stage-def)))]
-      (if-let [[problem-key params] (request-problem requests)]
+    (let [answer (spawn-fn records (:stage/config stage-def))]
+      (if-let [[problem-key params] (request-problem answer)]
         {:failure {:error-message (msg/t problem-key (assoc params :name (:stage/name stage-def)))
                    :error-kind    :execution}}
-        {:children (mapv (partial child-stage-def stage-def) requests)}))
+        {:children (mapv (partial child-stage-def stage-def) answer)}))
     (catch Exception e
+      {:failure (exception-context e)})
+    (catch AssertionError e
       {:failure (exception-context e)})))
 
 (defn- ^{:stratum 1} downstream-stage-ids
@@ -101,8 +112,9 @@
   "`result` with the children a completed stage spawns under :stage/spawns,
    as stage defs. A stage that did not complete, or whose config names no
    :stage/spawn-fn, is returned as it is. The stage fails instead when its
-   spawn fn is not in the context's :spawn-fns, throws, or returns a
-   request without a name or with another request's name."
+   spawn fn is not in the context's :spawn-fns, throws, or returns
+   something other than a collection of requests, a request without a name
+   or with another request's name, or a request that is not plain data."
   [stage-def context result]
   (let [spawn-key  (get-in stage-def [:stage/config :stage/spawn-fn])
         spawn-fn   (get-in context [:spawn-fns spawn-key])

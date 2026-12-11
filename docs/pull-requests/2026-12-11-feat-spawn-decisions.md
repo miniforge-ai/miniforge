@@ -49,17 +49,24 @@ child graph". Before this change:
    1. the spawn fn is not in the context's `:spawn-fns`: a configuration
       failure, which `execute-pipeline`'s preflight already refuses before
       a run; a direct `execute-stage` caller used to get no children;
-   2. the spawn fn throws, or returns something that is not a collection:
-      a permanent failure, or a transient one when the thrown anomaly is
-      retryable, as for a transform;
-   3. a request has no non-blank string `:spawn/name`, which includes any
-      request that is not a map, or two requests share a name: the name is
-      the child's key. These are execution failures.
+   2. the spawn fn throws, including an `AssertionError` from a failed
+      `assert`, as data-quality treats a rule: a permanent failure, or a
+      transient one when the thrown anomaly is retryable, as for a
+      transform. Other JVM errors stay fatal;
+   3. the spawn fn returns something other than nil or a collection of
+      requests (a string, a map or a number), a request has no non-blank
+      string `:spawn/name`, which includes any request that is not a map,
+      two requests share a name (the name is the child's key), or a
+      request is not plain data by `pipeline-plan/plain-value?`, the check
+      admission applies to a plan, for example because it holds a function.
+      These are execution failures. The last keeps `:stage/spawns` plain
+      data that a backend can record and restore.
    A failed spawn keeps the stage's time window but drops its records and
    cursor, so an ingest stage whose spawning failed does not advance its
-   cursor. The three new messages in the user-locale catalog name the
-   stage and what to fix: the spawn fn key to register, a request missing
-   its name, or the name two requests share.
+   cursor. The five new messages in the user-locale catalog name the
+   stage and what to fix: the spawn fn key to register, an answer that is
+   not a collection of requests, a request missing its name, the name two
+   requests share, or a request that is not plain data.
 3. `execute-stage` applies `with-spawns` before computing the stage's
    outcome, so a spawn failure shows in `:stage/outcome`.
 4. `scheduler/step-pipeline` injects `(:stage/spawns result)`.
@@ -75,14 +82,16 @@ child graph". Before this change:
       `child-stage-id`, the parent as their dependency and the requested
       family; running it again gives equal stage defs; another parent id
       gives other child ids.
-   2. A stage that names no spawn fn has no `:stage/spawns`; a cancelled
-      stage has none and its spawn fn is not called.
+   2. A stage that names no spawn fn has no `:stage/spawns`; a spawn fn
+      that returns nil gives an empty one; a cancelled stage has none and
+      its spawn fn is not called.
    3. A table of bad decisions: a spawn fn that throws, a lazy seq that
-      throws when read, a thrown timeout anomaly (transient), a result that
-      is not a collection, a request that is not a map, one without a
-      name, one with a blank name, two with one name, and no registered
-      spawn fn. Each fails the stage with the expected error kind and
-      outcome and no children, records or cursor.
+      throws when read, a thrown timeout anomaly (transient), a failed
+      `assert` directly and in a lazy seq, a number, an empty string, a
+      map, a request that is not a map, one without a name, one with a
+      blank name, two with one name, one holding a function, and no
+      registered spawn fn. Each fails the stage with the expected error
+      kind and outcome and no children, records or cursor.
    4. One pipeline run twice, whose child spawns a grandchild: the same
       stages run in the same order both times, with the derived ids.
 2. `identity-test` (new): the child id for a fixed parent and name is
@@ -95,9 +104,10 @@ child graph". Before this change:
    run spawned children.
 4. Mutation checks: random child ids, no duplicate check, no blank-name
    check, no missing-fn branch, a failure that keeps records, spawning
-   after a stage that did not complete, no catch, `execute-stage` without
-   `with-spawns`, a scheduler that ignores `:stage/spawns`, and children
-   under the stage id prefix each fail a test.
+   after a stage that did not complete, no catch, no `AssertionError`
+   catch, no answer-shape check, no plain-data check, `execute-stage`
+   without `with-spawns`, a scheduler that ignores `:stage/spawns`, and
+   children under the stage id prefix each fail a test.
 
 ## Deployment Plan
 
@@ -114,7 +124,14 @@ None. Behavior changes for existing pipelines:
 3. A spawn fn that throws fails its stage and the run returns a failure,
    where before `execute-pipeline` threw. An unnamed request or a repeated
    name now fails the stage, where before an unnamed child ran and a
-   repeated name dropped records downstream.
+   repeated name dropped records downstream. An empty string or map, which
+   before spawned nothing, now fails the stage.
+4. Spawn requests must be plain data. A spawn fn that put a built quality
+   pack, with its check fns, into a child's config could spawn a validate
+   child before; that request now fails its stage. A spawned child's
+   rules would have to be bound when the child runs, and no such binding
+   exists yet. No spawn fn in this repo builds such a child; the only
+   spawn fns are in tests.
 
 ## Related Issues/PRs
 

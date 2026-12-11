@@ -112,6 +112,10 @@
                                                      :records  issues})]
       (is (= :completed (:status result)))
       (is (not (contains? result :stage/spawns)))))
+  (testing "given a spawn fn that returns nil → the stage completes with no children"
+    (let [result (run-parent parent-id {:spawn-fns {:notes (constantly nil)}})]
+      (is (= :completed (:status result)))
+      (is (= [] (:stage/spawns result)))))
   (testing "given a stage that does not complete → no :stage/spawns, and its spawn fn is not called"
     (let [called (atom false)
           result (run-parent parent-id {:cancelled? (constantly true)
@@ -130,8 +134,21 @@
            ["a thrown retryable anomaly"
             {:notes (fn [_ _] (throw (ex-info "source timed out" {:anomaly/category :anomalies/timeout})))}
             nil :transient-failure]
+           ["a failed assert"
+            {:notes (fn [_ _] (assert false "no notes"))} nil :permanent-failure]
+           ["a lazy seq whose assert fails when read"
+            {:notes (fn [records _] (map (fn [_] (assert false "late")) records))}
+            nil :permanent-failure]
            ["a result that is not a collection"
-            {:notes (fn [_ _] 42)} nil :permanent-failure]
+            {:notes (fn [_ _] 42)} :execution :permanent-failure]
+           ["an empty string"
+            {:notes (fn [_ _] "")} :execution :permanent-failure]
+           ["a map in place of a collection of requests"
+            {:notes (fn [_ _] {:spawn/name "A"})} :execution :permanent-failure]
+           ["a request holding a function"
+            {:notes (fn [_ _] [{:spawn/name   "A"
+                                :spawn/config {:check-fn string?}}])}
+            :execution :permanent-failure]
            ["a request that is not a map"
             {:notes (fn [_ _] ["Notes #1"])} :execution :permanent-failure]
            ["a request without a name"
