@@ -193,6 +193,10 @@ never looked at the envelope, so the record did not show that the runtime ever d
   namespace; the lifecycle write is then refused as `unstorable`. Ran locally after the fix: effect-transaction 128
   tests, 579 assertions, 0 failures. The six component suites in item 7: the same 1462 tests, 0 failures. The 36
   miniforge project integration namespaces in item 8: 236 tests, 0 failures.
+10. `unreadable_name_test/a-proposal-holding-an-unreadable-name-is-refused-test` now proposes each name with and without
+  an envelope. Both paths return `unreadable-name` and record nothing. With the `:name` clause removed and only the
+  unsigned path run, `propose!` throws StackOverflowError. `propose-without-envelope!` moves from `plain_data_test` to
+  the shared `fixtures`. Ran locally: effect-transaction 128 tests, 594 assertions, 0 failures.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
@@ -210,7 +214,7 @@ outcome write, since a disk failure returns one there. None throws, and the clai
 2. phase-deployment fails the `:apply` stage and revokes the grant. A later run takes the next free attempt id.
 3. pr-lifecycle returns `:merge-commit-refused` and revokes the grant. A later run takes the next free attempt id.
 4. phase-opsv's PR path revokes the grant, attaches the stored record to its anomaly and audits it. A rerun returns
-   `:conflict` for the existing effect, so the record waits for reconciliation.
+   `:conflict` for the existing effect, and nothing settles the record (Known Limits, item 4).
 5. phase-opsv's Kubernetes path attaches the stored record, fences further mutations and revokes the grant.
 
 ## Copilot Overview Items
@@ -221,7 +225,7 @@ Copilot's overview on 642d78237 listed four items for owner risk acceptance. Eac
    EDN data before anything prints it.
 2. Unsigned proposals: also closed by 2f98565fb. `persist!` runs `past-bound` before any write, whether or not `bind`
    ran. `plain_data_test/a-proposal-holding-a-carrier-is-refused-test` proposes each carrier with and without an
-   envelope. Both return `not-plain-data` and record nothing.
+   envelope. Both return `not-plain-data` and record nothing. `unreadable_name_test` does the same for names.
 3. Lifecycle writes skipping the round-trip check: closed by 9202445fc (item 17).
 4. Rollback or state-reset replay: a known limit, stated below.
 
@@ -232,6 +236,10 @@ Copilot's overview on 642d78237 listed four items for owner risk acceptance. Eac
 2. Detecting that needs a monotonic counter or a signed log head kept outside the directory. That is a follow-up, not
    this PR.
 3. The threat model assumes only the store's owner can write the store directory.
+4. phase-opsv has no reconcile path, an existing gap this PR does not add. A refused or failed outcome write leaves the
+   record `:committing`. Nothing settles it, and a rerun only returns `:conflict`, so it waits forever.
+5. Follow-up: give phase-opsv a reconcile pass for `:committing` records, as release-executor has. It is not built
+   here.
 
 ## Deployment Plan
 

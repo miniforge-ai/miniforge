@@ -133,6 +133,15 @@
   [v]
   (assoc merge-proposal :test/value v))
 
+(defn ^{:stratum 1} propose-without-envelope!
+  "Propose `proposal` in an empty store with no envelope, so only the store
+   checks it: the result, and the records the store holds after."
+  [proposal]
+  (let [dir (tmp-dir)
+        options {:effect-class :effect/merge :grant-id (random-uuid) :proposal proposal}]
+    {:result (fx/propose! dir options now)
+     :records (fx/list-records dir)}))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} propose-in-new-store!

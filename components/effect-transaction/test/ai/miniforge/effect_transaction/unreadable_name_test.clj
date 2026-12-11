@@ -83,9 +83,11 @@
       (is (nil? (wire-text/past-bound {:k v}))))))
 
 (deftest ^{:stratum 2} a-proposal-holding-an-unreadable-name-is-refused-test
-  (doseq [[label v] unreadable-names]
-    (testing (name label)
-      (let [{:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding v))]
+  (doseq [[label v] unreadable-names
+          [path propose!] {"with an envelope" fixture/propose-in-new-store!
+                           "without an envelope" fixture/propose-without-envelope!}]
+    (testing (str (name label) " " path)
+      (let [{:keys [result records]} (propose! (fixture/proposal-holding v))]
         (is (= :invalid-input (:anomaly/type result)))
         (is (= unreadable-subtype (anomaly/subtype result)))
         (is (= [] records) "nothing was recorded")))))

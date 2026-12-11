@@ -57,15 +57,6 @@
      :java-map (HashMap. {"k" scalars})
      :sorted-map (sorted-map :a scalars)}))
 
-(defn ^{:stratum 0} propose-without-envelope!
-  "Propose `proposal` in an empty store with no envelope, so only the store
-   checks it: the result, and the records the store holds after."
-  [proposal]
-  (let [dir (fixture/tmp-dir)
-        options {:effect-class :effect/merge :grant-id (random-uuid) :proposal proposal}]
-    {:result (fx/propose! dir options fixture/now)
-     :records (fx/list-records dir)}))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} carriers
@@ -91,7 +82,7 @@
 (deftest ^{:stratum 2} a-proposal-holding-a-carrier-is-refused-test
   (doseq [[label v] carriers
           [path propose!] {"with an envelope" fixture/propose-in-new-store!
-                           "without an envelope" propose-without-envelope!}]
+                           "without an envelope" fixture/propose-without-envelope!}]
     (testing (str (name label) " " path)
       (let [{:keys [result records]} (propose! (fixture/proposal-holding v))]
         (is (= :invalid-input (:anomaly/type result)))
