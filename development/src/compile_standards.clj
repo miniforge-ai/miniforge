@@ -48,11 +48,38 @@
     (str/replace v #"/Users/[^/\s]+/[^\s\"'`(){}\[\],;]*" "<repo>/")
     v))
 
+(defn- ^{:stratum 0} exit!
+  "`System/exit`, as a var a test can redefine."
+  [code]
+  (System/exit code))
+
+(defn- ^{:stratum 0} refusal-line
+  "The printed line for a rule the compiler refused: its id and the reason."
+  [refusal]
+  (str "  " (get-in refusal [:anomaly/data :rule/id]) ": " (:anomaly/message refusal)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} -main [& _args]
-  (let [result (mdc-compiler/compile-standards-pack standards-dir)]
-    (if (:success? result)
+  (let [result  (mdc-compiler/compile-standards-pack standards-dir)
+        refused (get result :rules-refused [])]
+    (cond
+      (not (:success? result))
+      (do
+        (println "Compilation failed:")
+        (println (str "  " (:anomaly/message result)))
+        (exit! 1))
+
+      ;; A refused rule is missing from :pack, and the written pack keeps no
+      ;; record of it, so a gate or `--pack` scan reading it could not tell.
+      ;; The pack on disk is left as it was.
+      (seq refused)
+      (do
+        (println (str "Not writing " output-path ": " (count refused) " rule(s) refused"))
+        (run! (comp println refusal-line) refused)
+        (exit! 1))
+
+      :else
       (let [pack (walk/postwalk (comp sanitize-user-paths instant->date)
                                 (:pack result))]
         (spit output-path (with-out-str (pprint/pprint pack)))
@@ -61,8 +88,4 @@
           (doseq [w (:warnings result)]
             (println (str "  Warning: " w))))
         (println (str "  Failed: " (:failed-count result)))
-        (println (str "  Wrote " output-path)))
-      (do
-        (println "Compilation failed:")
-        (println (str "  " (:anomaly/message result)))
-        (System/exit 1)))))
+        (println (str "  Wrote " output-path))))))
