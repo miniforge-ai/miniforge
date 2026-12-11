@@ -24,9 +24,9 @@ string through a catalog, developer-facing ones into the system locale. It
 has no exemption for bb tasks, but no bb task had a catalog, so no task could
 comply. Finding 97 of the Linux dogfood loop was an agent inventing an
 exemption. Two PR docs record the gap:
-`2026-12-04-fix-llm-probe-tls-trust.md` left a dogfood warning out because of
-it, and #2831's doc (open) leaves `tasks/stratum.clj` unchanged for the same
-reason.
+`2026-12-04-fix-llm-probe-tls-trust.md` left a dogfood warning out, citing
+it and SL003 in `tasks/dogfood.clj`. #2831's doc (open) keeps the raw prose
+in `tasks/stratum.clj` for the same reason.
 
 ## Changes in Detail
 

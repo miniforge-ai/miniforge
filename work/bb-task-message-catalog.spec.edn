@@ -1,7 +1,7 @@
 {:spec/title "Route every bb task's prose through the bb-task system catalog"
 
  :spec/description
- "Rule 050 (standards/miniforge/foundations/localization.mdc) sends every emitted prose string through a catalog; developer-facing prose goes to the system locale. It has no exemption for bb tasks. Finding 97 of the Linux dogfood loop was an agent inventing one, and docs/pull-requests/2026-12-04-fix-llm-probe-tls-trust.md left a dogfood warning out because no bb task had a catalog.
+ "Rule 050 (standards/miniforge/foundations/localization.mdc) sends every emitted prose string through a catalog; developer-facing prose goes to the system locale. It has no exemption for bb tasks. Finding 97 of the Linux dogfood loop was an agent inventing one, and docs/pull-requests/2026-12-04-fix-llm-probe-tls-trust.md left a dogfood warning out, citing SL003 in tasks/dogfood.clj and the missing catalog.
 
 The catalog now exists: tasks/config/bb-tasks/messages/system.edn, read by tasks/task_messages.clj. tasks/ is already on the bb classpath (bb.edn :paths) and the test classpath (deps.edn :test). tasks/stratum.clj is migrated and is the example to follow. This spec migrates the rest, one file per PR.
 
@@ -63,7 +63,7 @@ OUT OF SCOPE: scripts/*.bb and the root build.clj."
    :task/type :implement
    :task/dependencies []}
   {:task/id :split-dogfood
-   :task/description "Split tasks/dogfood.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral: dogfood_test passes unchanged."
+   :task/description "Split tasks/dogfood.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral."
    :task/type :implement
    :task/dependencies []}
   {:task/id :split-harvest
