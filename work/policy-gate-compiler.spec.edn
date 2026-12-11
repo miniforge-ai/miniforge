@@ -103,7 +103,7 @@
 
  :spec/constraints
  ["Conform to N4 §3.1: every check-fn is (fn [artifacts context] -> {:passed? :violations :metadata})"
-  "Capability check-fns read only `artifacts` and `context`, never the live working tree (N4 §3.1.1), with one scoped exception: the :lint capability may run the repository's declared linters, read-only, over the checkout at the task's base commit. It must return equal results for identical artifacts, checkout, base commit and linter, and have no other side effects. N4 §3.1.1 does not yet state this exception; n4-tool-backed-capabilities.spec.edn tracks the amendment"
+  "Capability check-fns read only `artifacts` and `context`, never the live working tree (N4 §3.1.1), with one scoped exception: the :lint capability may run the repository's declared linters, read-only, over the task's current checkout, with the declaration read at the task's base commit. It must return equal results for identical artifacts, checkout, base commit and linter, and have no other side effects. N4 §3.1.1 and §3.5.3 do not yet state this exception; n4-tool-backed-capabilities.spec.edn tracks the amendment"
   "A check-fn that throws, times out, or returns a malformed result fails closed per N4 §3.5.1, within the §3.5.2 per-rule timeout"
   "Check-fns return N4 §3.3.1 findings; the gate runtime completes them into violations"
   "No ENABLED rule may compile to a no-op (nil/never-violates) check-fn; an unbindable enabled rule fails compilation loudly"

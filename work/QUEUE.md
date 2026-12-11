@@ -82,7 +82,7 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 |---|---|---|---|---|
 | blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and bind :format to cljfmt | correctness+observation+dogfoodenabler |
 | high | ● | policy-enforcement | `lint-stratum-declaration.spec.edn` — Declare this repo's stratum-lint for the :lint gate | correctness+tokenconservation+dogfoodenabler |
-| medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 to allow a capability that runs a repository's declared tool | correctness |
+| medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 and §3.5.3 to allow a capability that runs a repository's declared tool | correctness |
 
 ## Theme — Operational Policy Synthesis (OPSV) (`operational-policy-synthesis`, status: planned)
 

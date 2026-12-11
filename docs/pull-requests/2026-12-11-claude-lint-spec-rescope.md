@@ -13,7 +13,7 @@
 repository declares in `.miniforge/config.edn`, and the operator's rule is
 that linters come from config: "we can't assume clojure for all outputs".
 This PR re-scopes the spec to the declared linters and records the N4
-§3.1.1 conflict that the re-scope exposes. It changes no code.
+§3.1.1 and §3.5.3 conflict that the re-scope exposes. It changes no code.
 
 ## Motivation
 
@@ -39,8 +39,8 @@ tracked as its own work item.
      - A linter with no mapping reports its whole output as one finding.
    - Constraints:
      - The purity constraint becomes the scoped exception: `:lint` may run
-       the declared linters, read-only, over the checkout at the task's base
-       commit. It returns equal results for identical artifacts, checkout,
+       the declared linters, read-only, over the task's current checkout,
+       with the declaration read at the task's base commit. It returns equal results for identical artifacts, checkout,
        base and linter, and has no other side effects.
      - New: never hard-code a linter in `:lint`.
      - The tool-gate constraint names gate `:lint` instead of clj-kondo.
@@ -56,7 +56,10 @@ tracked as its own work item.
    - `:format` still binds to cljfmt; the operator's choice covered `:lint`.
 2. **`work/n4-tool-backed-capabilities.spec.edn`** (new, tier medium):
    amend N4 §3.1.1 to state the exception and what determinism means for a
-   capability that runs a declared tool. Then point the policy-gate-compiler
+   capability that runs a declared tool. Clarify §3.5.3, whose restricted
+   context denies tool use, so a declared-tool capability is not
+   nonconformant there, while a pack still never gains capabilities beyond
+   the governed run's. Then point the policy-gate-compiler
    constraint at the amended section.
 3. **`work/QUEUE.md`**: regenerated with `bb work:queue`. Besides the two
    specs above, the regeneration drops
