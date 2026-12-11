@@ -163,7 +163,9 @@
 
    A `--standards` path that is not a directory, or a `--pack` that cannot
    be found or is not a pack, exits 1 before anything is checked out: none
-   of the rules asked for could run."
+   of the rules asked for could run. The review checks both again, after
+   checkout, since the PR can change either; a refusal there, or a pack
+   file that does not parse, exits 1 too."
   [opts]
   (let [{:keys [url repo base]} opts
         refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
@@ -174,7 +176,8 @@
 
       ;; --repo + --base path: operate on existing checkout
       (and repo base)
-      (pr-review/run-pr-review-by-path-cmd opts)
+      (when (options/source-refusal? (pr-review/run-pr-review-by-path-cmd opts))
+        (shared/exit! 1))
 
       ;; URL path: parse, checkout, derive base, delegate
       url
@@ -200,14 +203,16 @@
                 (let [cwd (System/getProperty "user.dir")]
                   (display/print-info
                    (messages/t :pr/respond-on-branch {:branch branch}))
-                  (pr-review/run-pr-review!
-                   cwd
-                   (cond-> {:base-ref base-ref}
-                     (:standards opts) (assoc :standards (:standards opts))
-                     (:pack opts)      (assoc :pack (:pack opts))
-                     (:rules opts)     (assoc :rules (:rules opts))
-                     (:out opts)       (assoc :out (keyword (:out opts)))
-                     (:post opts)      (assoc :post? true :pr-number number)))))))))
+                  (when (options/source-refusal?
+                         (pr-review/run-pr-review!
+                          cwd
+                          (cond-> {:base-ref base-ref}
+                            (:standards opts) (assoc :standards (:standards opts))
+                            (:pack opts)      (assoc :pack (:pack opts))
+                            (:rules opts)     (assoc :rules (:rules opts))
+                            (:out opts)       (assoc :out (keyword (:out opts)))
+                            (:post opts)      (assoc :post? true :pr-number number))))
+                    (shared/exit! 1))))))))
 
       :else
       (display/print-error

@@ -41,12 +41,11 @@
   (:require
    [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
    [clojure.pprint :as pprint]
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.commands.pr-review.render :as render]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
@@ -57,20 +56,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
-
-(defn- ^{:stratum 0} resolve-pack
-  "Resolve a pack by name or path; returns the loaded pack map or nil."
-  [pack-ref]
-  (cond
-    (nil? pack-ref) nil
-
-    (fs/exists? pack-ref)
-    (edn/read-string (slurp (str pack-ref)))
-
-    :else
-    (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
-      (when-let [url (io/resource resource-path)]
-        (edn/read-string (slurp url))))))
 
 (defn- ^{:stratum 0} pack-info
   "Best-effort pack-info extraction for the rendered comment payload.
@@ -203,41 +188,53 @@
    Returns the pr-review result map (per scanner/pr-review). When the scan
    refused a rule, scanner/pr-review returns an anomaly instead: each
    refused rule and the failure are printed, nothing is emitted or posted,
-   and the anomaly is returned."
+   and the anomaly is returned.
+
+   The pack and a named `:standards` path are checked here, against the
+   tree as it is now: the URL flow checks out the PR after its own check,
+   and the PR can change either. A pack that cannot be found, is not a
+   pack or does not parse, or a named path that is not a directory, is
+   printed and returned (`options/source-refusal?`), and nothing is
+   scanned or posted."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
            rules     :all
-           out       :table}}]
-  (let [pack-ref pack
-        pack-map (resolve-pack pack-ref)
-        rules-kw (cond
-                   (keyword? rules) rules
-                   (string? rules)  (keyword rules)
-                   :else            :all)
-        result   (scanner/pr-review
-                  repo-path standards
-                  (cond-> {:base-ref  base-ref
-                           :rules     rules-kw
-                           :pack-info (pack-info pack-map pack-ref)}
-                    pack-map (assoc :pack pack-map)))]
-    (if (anomaly/anomaly? result)
-      (do (refusals/print-refusals! (get-in result [:anomaly/data :rules-refused]))
-          (display/print-error
-           (messages/t :pr/review-failed {:message (:anomaly/message result)})))
-      (do (print-summary result)
-          (case out
-            :edn   (emit-edn (:pr-review/comments result))
-            :json  (emit-json (:pr-review/comments result))
-            :table (emit-table (:pr-review/comments result))
-            (display/print-error
-             (messages/t :pr/review-unknown-out {:fmt (name out)})))
-          (when post?
-            (maybe-post-review! repo-path
-                                pr-number
-                                (or commit-id (pr-lifecycle/git-head-sha repo-path))
-                                result))))
-    result))
+           out       :table}
+    :as   opts}]
+  (let [pack-map (when pack (options/resolve-pack pack))
+        refusal  (or (options/standards-refusal opts)
+                     (when (anomaly/anomaly? pack-map) pack-map))]
+    (if refusal
+      (do (display/print-error (options/refusal-message refusal))
+          refusal)
+      (let [rules-kw (cond
+                       (keyword? rules) rules
+                       (string? rules)  (keyword rules)
+                       :else            :all)
+            result   (scanner/pr-review
+                      repo-path standards
+                      (cond-> {:base-ref  base-ref
+                               :rules     rules-kw
+                               :pack-info (pack-info pack-map pack)}
+                        pack-map (assoc :pack pack-map)))]
+        (if (anomaly/anomaly? result)
+          (do (refusals/print-refusals! (get-in result [:anomaly/data :rules-refused]))
+              (display/print-error
+               (messages/t :pr/review-failed {:message (:anomaly/message result)})))
+          (do (print-summary result)
+              (case out
+                :edn   (emit-edn (:pr-review/comments result))
+                :json  (emit-json (:pr-review/comments result))
+                :table (emit-table (:pr-review/comments result))
+                (display/print-error
+                 (messages/t :pr/review-unknown-out {:fmt (name out)})))
+              (when post?
+                (maybe-post-review! repo-path
+                                    pr-number
+                                    (or commit-id (pr-lifecycle/git-head-sha repo-path))
+                                    result))))
+        result))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

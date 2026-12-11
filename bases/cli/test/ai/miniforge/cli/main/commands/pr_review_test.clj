@@ -19,7 +19,8 @@
   "Tests for `run-pr-review!` when the review fails because its scan
    refused a rule, and when its scan skipped a file; and for `--standards`
    and `--pack` in `pr review` and `pr review-monitor`: the default, a
-   named path that is not a directory, and a pack that cannot be found."
+   named path that is not a directory, and a pack that cannot be found or
+   is not a pack, checked before checkout and again by the review."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -104,6 +105,77 @@
                                  pr-lifecycle/poll-open-prs (fn [& _] (swap! calls conj :list) {})]
                      (cmd opts))))]
     {:calls @calls :exits @exits :output output}))
+
+(deftest ^{:stratum 0} run-pr-review-checks-its-rule-sources-again-test
+  (let [scanned (atom 0)
+        run     (fn [opts]
+                  (let [result (atom nil)
+                        output (with-out-str
+                                 (binding [*err* *out*]
+                                   (with-redefs [scanner/pr-review
+                                                 (fn [& _]
+                                                   (swap! scanned inc)
+                                                   {:pr-review/comments []
+                                                    :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
+                                                                         :files-affected 0 :rules-violated 0}})]
+                                     (reset! result (sut/run-pr-review! "/repo" (assoc opts :base-ref "origin/main"))))))]
+                    {:result @result :output output}))
+        file    (fn [content]
+                  (let [f (doto (java.io.File/createTempFile "review-pack" ".edn") (.deleteOnExit))]
+                    (spit f content)
+                    (.getPath f)))]
+    (testing "a pack file that now holds nil is printed and returned as the refusal"
+      (let [{:keys [result output]} (run {:pack (file "nil")})]
+        (is (= :anomalies.scan/pack-invalid (:anomaly/subtype result)))
+        (is (re-find #"is not a map with a :pack/rules list" output))))
+    (testing "a pack file that does not parse is refused with the file named"
+      (let [path (file "{:pack/rules [")
+            {:keys [result output]} (run {:pack path})]
+        (is (= :anomalies.scan/edn-parse-error (:anomaly/subtype result)))
+        (is (re-find (re-pattern (str "Failed to parse EDN from \\Q" path "\\E")) output))))
+    (testing "a named standards path that is not a directory is refused the same way"
+      (let [{:keys [result output]} (run {:standards (str "/no-such-standards-" (random-uuid))})]
+        (is (= :anomalies.scan/standards-not-found (:anomaly/subtype result)))
+        (is (re-find #"is not a directory" output))))
+    (testing "none of them was scanned"
+      (is (zero? @scanned)))
+    (testing "with a usable pack and no named path the review scans"
+      (run {:pack (file (pr-str {:pack/rules []}))})
+      (is (= 1 @scanned)))))
+
+(deftest ^{:stratum 0} pr-review-exits-1-on-a-refusal-from-the-review-test
+  (testing "by path, a pack file that does not parse exits 1, and nothing is scanned"
+    (let [f       (doto (java.io.File/createTempFile "path-pack" ".edn") (.deleteOnExit))
+          scanned (atom 0)
+          exits   (atom [])]
+      (spit f "{:pack/rules [")
+      (let [output (with-out-str
+                     (binding [*err* *out*]
+                       (with-redefs [shared/exit!      #(swap! exits conj %)
+                                     scanner/pr-review (fn [& _] (swap! scanned inc) {})]
+                         (pr/pr-review-cmd {:repo (System/getProperty "java.io.tmpdir")
+                                            :base "origin/main"
+                                            :pack (.getPath f)}))))]
+        (is (= [1] @exits))
+        (is (re-find #"Failed to parse EDN from " output))
+        (is (zero? @scanned)))))
+  (testing "the URL flow checks the pack before checkout and again after: a PR that replaces it
+            with nil exits 1 and nothing is scanned"
+    (let [f       (doto (java.io.File/createTempFile "url-pack" ".edn") (.deleteOnExit))
+          scanned (atom 0)
+          exits   (atom [])]
+      (spit f (pr-str {:pack/rules []}))
+      (let [output (with-out-str
+                     (binding [*err* *out*]
+                       (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
+                                        #'pr-lifecycle/parse-pr-url (fn [_] {:number 7})
+                                        #'pr/gh-pr-base-ref         (fn [_] "origin/main")
+                                        #'pr/checkout-pr!           (fn [_] (spit f "nil") "pr-7")
+                                        #'scanner/pr-review         (fn [& _] (swap! scanned inc) {})}
+                         #(pr/pr-review-cmd {:url "https://github.com/o/r/pull/7" :pack (.getPath f)}))))]
+        (is (= [1] @exits))
+        (is (re-find #"is not a map with a :pack/rules list" output))
+        (is (zero? @scanned))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
