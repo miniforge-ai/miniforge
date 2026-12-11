@@ -68,7 +68,17 @@
     (testing "a pod labelled as a readiness check no controller owns → left out; one without that label → read"
       (is (= [["app" 0 ["app"]]] (read [check-pod other]))))
     (testing "the label on a pod a controller owns does not take it from its workload"
-      (is (= [["db" 1 ["db-0"]]] (read [db db-pod]))))))
+      (is (= [["db" 1 ["db-0"]]] (read [db db-pod]))))
+    (let [by-namespace {:kind "Namespace"
+                        :uid "n1"
+                        :controller true}
+          by-config-map {:kind "ConfigMap"
+                         :uid "c1"}
+          owned #(assoc-in %1 [:metadata :ownerReferences] [%2])]
+      (testing "a Namespace as controller → the provider's own pod still read alone, its check pod still left out"
+        (is (= [["app" 0 ["app"]]] (read [(owned check-pod by-namespace) (owned other by-namespace)]))))
+      (testing "an owner not marked as controller → the pod still read alone"
+        (is (= [["app" 0 ["app"]]] (read [(owned other by-config-map)])))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

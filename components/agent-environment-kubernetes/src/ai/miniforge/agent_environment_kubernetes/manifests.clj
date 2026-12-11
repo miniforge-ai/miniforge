@@ -139,9 +139,16 @@
   "An owner reference from the pod to the namespace it was made for. If
    that namespace is gone, or was recreated under its name before the pod
    was created, no owner has this UID and garbage collection removes the
-   pod, so a late create never leaves a pod in a newcomer's namespace."
+   pod, so a late create never leaves a pod in a newcomer's namespace. It
+   marks the namespace as the pod's controller, so no ReplicaSet, Job or
+   other controller whose selector matches the pod's labels adopts it, or
+   deletes it as one replica too many."
   [namespace-name namespace-uid]
-  {:apiVersion "v1" :kind "Namespace" :name namespace-name :uid namespace-uid})
+  {:apiVersion "v1"
+   :kind "Namespace"
+   :name namespace-name
+   :uid namespace-uid
+   :controller true})
 
 ;------------------------------------------------------------------------------ Layer 1
 
