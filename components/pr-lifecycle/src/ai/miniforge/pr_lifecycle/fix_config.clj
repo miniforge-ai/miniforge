@@ -131,12 +131,13 @@
 (defn ^{:stratum 1} helper-files
   "One digest of the files the helpers of config `entries` run or name
    (`fix-helpers/named-files`), with those of the environment's helper
-   commands (`:env-programs`) and the programs git runs by name
-   (`:implicit-programs`), in context `ctx`: each file's real path and the
-   digest of its bytes, sorted, joined by NUL. A session that rewrites one
-   of them, through a hard link or by its path, or puts another file
-   first on PATH, changes it. Nil when `entries` is, or no helper names a
-   file."
+   commands (`:env-programs`), the programs git runs by name
+   (`:implicit-programs`) and the configuration files those read
+   (`fix-helpers/config-files`), in context `ctx`: each file's real path
+   and the digest of its bytes, sorted, joined by NUL. A session that
+   rewrites one of them, through a hard link or by its path, adds or
+   removes one, or puts another file first on PATH, changes it. Nil when
+   `entries` is, or no helper names a file."
   [entries ctx]
   (when entries
     (let [paths (into (sorted-set)
@@ -147,7 +148,8 @@
                               (for [[var value] (:env ctx)
                                     path (fix-helpers/named-files ctx (get-in ctx [:env-programs var]) value)]
                                 path)
-                              (keep #(fix-helpers/program-path ctx false %) (:implicit-programs ctx))))]
+                              (keep #(fix-helpers/program-path ctx false %) (:implicit-programs ctx))
+                              (fix-helpers/config-files ctx)))]
       (when (seq paths)
         (mf-config/sha256-hex (str/join "\u0000" (mapcat (fn [p] [p (str (file-digest p))]) paths)))))))
 

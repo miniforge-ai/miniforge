@@ -197,6 +197,50 @@
         (is (sut/implicit-inside? (ctx base (str base "/linked:" base "/bin")) "ssh"))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} an-implicit-program-that-resolves-to-no-file-fails-closed-test
+  (testing "ssh with only a file neither the shell nor git runs, or a link to nothing, on PATH counts as inside; a name with no entry does not; an unsafe PATH is named itself"
+    (let [base (layout!)
+          dir #(str base "/" %)]
+      (try
+        (fs/create-dirs (dir "plain"))
+        (spit (dir "plain/ssh") "")
+        (is (sut/implicit-inside? (ctx base (dir "plain")) "ssh"))
+        (fs/create-dirs (dir "dangling"))
+        (fs/create-sym-link (fs/path base "dangling" "ssh") (fs/path base "repo" "missing"))
+        (is (sut/implicit-inside? (ctx base (dir "dangling")) "ssh"))
+        (is (not (sut/implicit-inside? (ctx base (dir "bin")) "gpgsm")))
+        (is (not (sut/implicit-inside? (ctx base (str (dir "plain") ":")) "ssh")))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} config-files-test
+  (testing "ssh's config and what its Include lines name, nested, globbed and relative to ~/.ssh, and gpg's .conf files"
+    (let [base (layout!)
+          file! (fn [rel text] (let [f (io/file base rel)] (io/make-parents f) (spit f text)))
+          real #(sut/real-path (io/file base %))]
+      (try
+        (file! ".ssh/config" "Host x\n  Include inc/*.conf \"spaced name\" # inc/b.txt\ninclude=missing\n")
+        (file! ".ssh/inc/a.conf" "INCLUDE ~/.ssh/deep\n")
+        (file! ".ssh/inc/b.txt" "")
+        (file! ".ssh/spaced name" "")
+        (file! ".ssh/deep" "Include deep\n")
+        (file! ".gnupg/gpg.conf" "")
+        (file! ".gnupg/gpg-agent.conf" "")
+        (file! ".gnupg/pubring.kbx" "")
+        (let [c (ctx base (str base "/bin"))
+              files (sut/config-files c)]
+          (is (every? files (map real [".ssh/config" ".ssh/inc/a.conf" ".ssh/spaced name" ".ssh/deep"
+                                       ".gnupg/gpg.conf" ".gnupg/gpg-agent.conf"])))
+          (is (not-any? files (map real [".ssh/inc/b.txt" ".gnupg/pubring.kbx"])))
+          (testing "Includes are followed only :ssh-include-depth levels"
+            (is (not (contains? (sut/ssh-config-files (assoc c :ssh-include-depth 1)) (real ".ssh/deep"))))))
+        (testing "GNUPGHOME, when set, is where gpg's files are read"
+          (file! "gnupg-other/gpg.conf" "")
+          (is (contains? (sut/config-files (sut/context (str base "/repo") [] {"HOME" base "PATH" (str base "/bin")
+                                                                                "GNUPGHOME" (str base "/gnupg-other")}
+                                                        nil))
+                         (real "gnupg-other/gpg.conf"))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} git-checks-the-owner-execute-bit-test
   (testing "a file is owner-executable only with its owner execute bit; a missing file is not"
     (let [base (layout!)

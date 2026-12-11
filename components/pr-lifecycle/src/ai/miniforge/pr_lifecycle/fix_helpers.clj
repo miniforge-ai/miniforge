@@ -37,7 +37,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.io File)
-   (java.nio.file Files LinkOption)
+   (java.nio.file FileSystems Files LinkOption)
    (java.nio.file.attribute PosixFilePermission)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -165,6 +165,53 @@
    (catch UnsupportedOperationException _ (.canExecute (io/file f)))
    (catch Exception _ false)))
 
+(defn ^{:stratum 0} ssh-includes
+  "The paths the Include lines of ssh configuration `text` name, as
+   written: the words after the keyword, which may be followed by `=` and
+   is read in any case, double quotes removed, up to one that starts a
+   comment."
+  [text]
+  (for [line (str/split-lines (str text))
+        :let [args (second (re-matches #"(?i)\s*include\s*(?:=\s*|\s)(.*)" line))]
+        :when args
+        word (take-while #(not (str/starts-with? % "#"))
+                         (map #(str/replace % "\"" "") (re-seq #"\"[^\"]*\"|[^\s\"]+" args)))
+        :when (not (str/blank? word))]
+    word))
+
+(defn ^{:stratum 0} glob-paths
+  "The paths `pattern` names that exist, its `*`, `?` and `[` wildcards
+   matched in any component, as ssh's Include matches them; a relative
+   pattern is taken from directory `base`."
+  [base pattern]
+  (->> (str/split (if (str/starts-with? pattern "/") pattern (str base "/" pattern)) #"/")
+       (remove str/blank?)
+       (reduce (fn [paths part]
+                 (if (re-find #"[*?\[]" part)
+                   (let [matcher (.getPathMatcher (FileSystems/getDefault) (str "glob:" part))]
+                     (for [p paths
+                           ^File child (or (.listFiles (io/file p)) [])
+                           :when (.matches matcher (.getFileName (.toPath child)))]
+                       (str child)))
+                   (map #(str (io/file % part)) paths)))
+               ["/"])
+       (filter #(.exists (io/file %)))))
+
+(defn ^{:stratum 0} text-of
+  "The text of file `path`, or nil when it cannot be read."
+  [path]
+  (try+ (slurp path) (catch Exception _ nil)))
+
+(defn ^{:stratum 0} path-candidates
+  "Every entry named `n` on git's exec path and PATH in context `ctx`,
+   a link included whether or not it resolves: a file git or the shell
+   could run as `n`. A relative entry is taken from the worktree, where
+   git resolves it."
+  [{:keys [worktree path exec-path]} n]
+  (filter #(Files/exists (.toPath ^File %) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+          (map #(if (str/starts-with? % "/") (io/file % n) (io/file worktree % n))
+               (remove nil? (cons exec-path path)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} context
@@ -173,7 +220,10 @@
    and its git dirs `git-dirs` (`roots`), the home directory and the PATH
    entries of `git-env`, git's exec path `exec-path` (nil when unknown),
    the interpreters, code options and :implicit-programs of
-   `helper-rules`, the values in `git-env` of its :env-programs (:env),
+   `helper-rules`, the configuration files ssh and gpg read
+   (:ssh-configs, each with the directory a relative Include is taken
+   from, :ssh-include-depth and :gnupg-home, GNUPGHOME when `git-env`
+   sets it), the values in `git-env` of its :env-programs (:env),
    :unsafe-path?, true when a
    PATH entry is empty or relative, which git and its helpers resolve in
    the worktree they run in, or lies in the worktree or a git dir: a
@@ -183,8 +233,13 @@
    since git runs its own programs from it."
   [worktree-path git-dirs git-env exec-path]
   (let [roots (vec (keep real-path (remove nil? (cons worktree-path git-dirs))))
-        path  (str/split (str (get git-env "PATH")) #":" -1)]
+        path  (str/split (str (get git-env "PATH")) #":" -1)
+        home  (or (get git-env "HOME") (System/getProperty "user.home"))]
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
+     :ssh-configs  (into {} (map (fn [[f base]] [(expand-home home f) (expand-home home base)]))
+                         (:fix-helpers/ssh-configs @helper-rules))
+     :ssh-include-depth (:fix-helpers/ssh-include-depth @helper-rules)
+     :gnupg-home   (or (get git-env "GNUPGHOME") (expand-home home (:fix-helpers/gnupg-home @helper-rules)))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
      :implicit-programs (:fix-helpers/implicit-programs @helper-rules)
@@ -194,7 +249,7 @@
                                                     (under? roots (real-path exec-path)))))
      :worktree     (or (real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
      :roots        roots
-     :home         (or (get git-env "HOME") (System/getProperty "user.home"))
+     :home         home
      :path         path
      :exec-path    exec-path
      :unsafe-path? (boolean (some #(or (not (str/starts-with? % "/")) (under? roots (real-path %))) path))}))
@@ -233,6 +288,38 @@
           (str/starts-with? w "/") (real-path w)
           (str/includes? w "/")    (real-path (io/file worktree w))
           :else                    (on-path w))))))
+
+(defn ^{:stratum 1} ssh-config-files
+  "The real paths of the ssh configuration files in context `ctx`: each
+   of :ssh-configs that exists, and each file their Include lines name
+   (`ssh-includes`, `glob-paths`), `~` expanded and a relative path taken
+   from the directory :ssh-configs gives its root file, nested up to
+   :ssh-include-depth levels, ssh's own limit."
+  [{:keys [home ssh-configs ssh-include-depth]}]
+  (loop [level ssh-configs
+         depth 0
+         found #{}]
+    (let [files (distinct (for [[p base] level
+                                :let [real (real-path p)]
+                                :when (and real (.isFile (io/file real)) (not (found real)))]
+                            [real base]))]
+      (if (or (empty? files) (> depth ssh-include-depth))
+        found
+        (recur (for [[real base] files
+                     word (ssh-includes (text-of real))
+                     :let [w (expand-home home word)]
+                     :when w
+                     p (glob-paths base w)]
+                 [p base])
+               (inc depth)
+               (into found (map first) files))))))
+
+(defn ^{:stratum 1} gnupg-config-files
+  "The real paths of the `.conf` files in :gnupg-home of context `ctx`,
+   which gpg, gpgsm and gpg-agent read."
+  [{:keys [gnupg-home]}]
+  (set (keep #(when (and (str/ends-with? (.getName ^File %) ".conf") (.isFile ^File %)) (real-path %))
+             (.listFiles (io/file (str gnupg-home))))))
 
 (defn ^{:stratum 1} interpreter-refused?
   "True when a word of a helper command, `words`, is an interpreter or
@@ -317,9 +404,22 @@
   "True when `program`, one git runs by name when the config names none
    (`context`'s :implicit-programs), resolves (`program-path`) to a file
    in the worktree or a git dir, as through a link in a PATH directory
-   outside them."
+   outside them; and, failing closed, when it resolves to none while a
+   candidate for it exists (`path-candidates`), so a lookup this check
+   cannot follow is refused. Not for an unsafe PATH, which refuses every
+   name and is named itself."
   [ctx program]
-  (under? (:roots ctx) (program-path ctx false program)))
+  (if-let [resolved (program-path ctx false program)]
+    (under? (:roots ctx) resolved)
+    (and (not (:unsafe-path? ctx)) (boolean (seq (path-candidates ctx program))))))
+
+(defn ^{:stratum 2} config-files
+  "The real paths of the configuration files the implicit programs read in
+   context `ctx`: ssh's (`ssh-config-files`) and gpg's
+   (`gnupg-config-files`). A session that adds a ProxyCommand or a
+   program option there would have git's next ssh or gpg run it."
+  [ctx]
+  (into (ssh-config-files ctx) (gnupg-config-files ctx)))
 
 (defn ^{:stratum 2} named-files
   "The real paths of the regular files that helper command `value` of

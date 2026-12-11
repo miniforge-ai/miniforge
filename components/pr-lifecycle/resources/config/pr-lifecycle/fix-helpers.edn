@@ -34,7 +34,15 @@
 ;; of each gpg.format, the http transports' remote helpers and the local
 ;; transport's pack programs. Each is resolved as a bare name is, on git's
 ;; exec path then PATH, and refused when it resolves into the worktree or a
-;; git dir, as through a link in a PATH directory outside them.
+;; git dir, as through a link in a PATH directory outside them, or to no
+;; file while an entry of that name exists there.
+;;
+;; :ssh-configs maps the configuration files ssh reads to the directory a
+;; relative Include in them, or in a file they include, is taken from;
+;; Includes are followed :ssh-include-depth levels deep, ssh's own limit.
+;; :gnupg-home is where gpg, gpgsm and gpg-agent read their .conf files
+;; when GNUPGHOME is not set. The snapshot digests these files, so a
+;; session that adds a ProxyCommand or a program option to them is refused.
 {:fix-helpers/interpreters
  ["sh" "bash" "dash" "zsh" "ksh" "python[0-9.]*" "node" "deno" "bun"
   "perl[0-9.]*" "ruby[0-9.]*" "php[0-9.]*" "lua[0-9.]*" "Rscript" "pwsh"
@@ -52,6 +60,11 @@
  ["ssh" "ssh-keygen" "gpg" "gpgsm" "git-remote-http" "git-remote-https"
   "git-receive-pack" "git-upload-pack"]
 
+ :fix-helpers/ssh-configs
+ {"~/.ssh/config"      "~/.ssh"
+  "/etc/ssh/ssh_config" "/etc/ssh"}
+ :fix-helpers/ssh-include-depth 16
+ :fix-helpers/gnupg-home "~/.gnupg"
  :fix-helpers/env-programs
  {"GIT_SSH_COMMAND"     "core.sshcommand"
   "GIT_SSH"             "core.sshcommand"
