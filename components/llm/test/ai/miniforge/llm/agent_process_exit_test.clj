@@ -31,6 +31,7 @@
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.subprocess.interface :as process-tree]
    [clojure.string :as str]
+   [malli.core :as m]
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.lang ProcessHandle]
@@ -117,6 +118,16 @@
         (is (fixtures/deregistered? agent-processes/registry process))
         (finally
           (.destroyForcibly process))))))
+
+(deftest ^{:stratum 0} test-the-exit-stop-slack-comes-from-the-client-defaults
+  (testing "given the shipped llm/client-defaults.edn → the exit waits 1000 ms past its grace periods"
+    (is (= 1000 group-stops/slack-ms)))
+  (testing "given a slack below 0, or one that is not a whole number → refused by its schema, so loading throws"
+    (doseq [bad [-1 1.5 "1s" nil]]
+      (is (not (m/validate group-stops/SlackMs bad)) (pr-str bad))))
+  (testing "given 0 or more whole milliseconds → accepted"
+    (doseq [good [0 1000 60000]]
+      (is (m/validate group-stops/SlackMs good) (pr-str good)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

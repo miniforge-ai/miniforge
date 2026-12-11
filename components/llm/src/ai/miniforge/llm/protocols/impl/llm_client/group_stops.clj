@@ -23,7 +23,9 @@
    once the stop has ended (`start!`): an agent that has left the agent
    registry, or whose stop has not yet begun, is still waited for."
   (:require
-   [ai.miniforge.subprocess.interface :as subprocess]))
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
+   [ai.miniforge.subprocess.interface :as subprocess]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,12 +36,26 @@
 
 (def ^{:stratum 0} nanos-per-ms 1000000)
 
-(def ^{:stratum 0} slack-ms
-  "How much longer than its two grace periods `await!` waits for the
-   pending group stops: time for their two ps listings."
+(def ^{:stratum 0} default-slack-ms
+  "Slack used when llm/client-defaults.edn leaves
+   `[:agent-process :exit-stop-slack-ms]` out: 1 s, the value that file
+   ships with."
   1000)
 
+(def ^{:stratum 0} SlackMs
+  "The slack is a whole number of milliseconds, 0 or more."
+  [:int {:min 0}])
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} slack-ms
+  "How much longer than its two grace periods `await!` waits for the
+   pending group stops: time for their ps listings. From
+   llm/client-defaults.edn; a value that fails `SlackMs` throws when this
+   namespace loads, so a bad setting stops startup instead of shutdown."
+  (m/coerce SlackMs (get (settings/client-default [:agent-process])
+                         :exit-stop-slack-ms
+                         default-slack-ms)))
 
 (defn ^{:stratum 1} enroll!
   "A new pending group stop: a promise in `pending` until `finish!`."
@@ -56,7 +72,9 @@
   (deliver stop true)
   (swap! pending disj stop))
 
-(defn ^{:stratum 1} await!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} await!
   "Wait for the pending group stops, taking in stops enrolled while it
    waits, for up to two `grace-ms` periods and `slack-ms` in all: what one
    stop takes at most, apart from a ps that hangs. A stop still pending
@@ -71,8 +89,6 @@
         (when-let [stop (and (pos? left-ms) (first (remove realized? @pending)))]
           (deref stop left-ms nil)
           (recur))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start!
   "Stop what is left of the group `leader` led (`subprocess/stop-group!`)
