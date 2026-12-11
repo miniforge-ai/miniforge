@@ -94,12 +94,15 @@
 (defn ^{:stratum 1} cancel-script
   "Signal the harness's whole process group (the id `launch-script` wrote to
    `pgid`), so tools it started stop with it; the wrapper sits outside the
-   group and records the exit. `-s TERM` rather than `-TERM --`: busybox's
-   kill reads `--` as a bad pid and exits 1 although it signalled. Exits
-   nonzero when nothing was signalled, such as before the group id is
-   written, so the request reports false."
+   group and records the exit. `kill -TERM -<id>` is the form busybox ash,
+   dash and bash all signal a group with: dash and bash 3.2 read the id in
+   `-s TERM -<id>` as an option, and busybox reads `--` as a bad pid. An
+   empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1`
+   signal far more than the turn. Exits nonzero when nothing was signalled,
+   so the request reports false."
   [dir]
-  (str "kill -s TERM -\"$(cat " (quote-arg (turn-file dir "pgid")) ")\" 2>/dev/null"))
+  (str "p=$(cat " (quote-arg (turn-file dir "pgid")) " 2>/dev/null); case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; "
+       "kill -TERM -\"$p\" 2>/dev/null"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 
