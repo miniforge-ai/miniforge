@@ -222,6 +222,9 @@
      - :messages  - Vector of message maps [{:role \"user\" :content \"...\"}]
      - :system    - Optional system prompt string
      - :max-tokens - Optional max tokens (claude backend only)
+     - :effort  - Optional reasoning effort (:low, :medium, :high, ...);
+                  the claude and codex backends pass it to their CLI,
+                  other backends ignore it
 
    Returns:
    - On success: {:success true :content \"...\" :usage {...}}

@@ -241,6 +241,13 @@
       (is (some #(= "--model" %) args))
       (is (some #(= "claude-sonnet-4-6" %) args)))))
 
+(deftest ^{:stratum 1} claude-args-effort-test
+  (testing "effort adds --effort with the level's name"
+    (let [args ((private-fn 'claude-args) {:prompt "p" :effort :low})]
+      (is (= "low" (second (drop-while #(not= "--effort" %) args))))))
+  (testing "no effort, no --effort flag"
+    (is (not (some #{"--effort"} ((private-fn 'claude-args) {:prompt "p"}))))))
+
 (deftest ^{:stratum 1} claude-args-resume-test
   (testing "resume adds --resume flag"
     (let [args ((private-fn 'claude-args) {:prompt "p" :resume "session-abc"})]
@@ -294,6 +301,14 @@
       ;; approval_policy=never is set via -c so any config.toml default
       ;; cannot relax it.
       (is (some #(re-matches #"approval_policy=\"?never\"?" %) args)))))
+
+(deftest ^{:stratum 1} codex-args-effort-test
+  (testing "effort sets model_reasoning_effort through -c"
+    (let [args ((private-fn 'codex-args) {:prompt "p" :effort :low})]
+      (is (some #{"model_reasoning_effort=low"} args))))
+  (testing "no effort, no reasoning-effort override"
+    (is (not (some #(str/starts-with? % "model_reasoning_effort")
+                   ((private-fn 'codex-args) {:prompt "p"}))))))
 
 (deftest ^{:stratum 1} codex-args-model-test
   (testing "model adds -m flag"
