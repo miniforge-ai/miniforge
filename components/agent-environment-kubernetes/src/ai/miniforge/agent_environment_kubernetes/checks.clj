@@ -19,9 +19,11 @@
   "Readiness checks as commands in the environment's workload container. Each
    runs under `bounded-script`, which stops the check and every process it
    started at the check's timeout, so a check is reported timed out only once
-   it was stopped. A TCP check connects to its Service's cluster IP, read from
-   the API, never to a name the container resolves: the workload can write
-   its own /etc/hosts."
+   it was stopped. Two limits remain: a process that both leaves the check's
+   session and clears its environment is not found, and a pid can be reused
+   between reading it and killing it, as in the provider's cancel. A TCP check
+   connects to its Service's cluster IP, read from the API, never to a name
+   the container resolves: the workload can write its own /etc/hosts."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
@@ -36,6 +38,19 @@
 (def ^{:stratum 0} timed-out-marker
   "The last line `bounded-script` writes to stderr once it stopped a check, which a check exiting 124 itself lacks."
   "miniforge-check-timed-out")
+
+(def ^{:stratum 0} escaped-exit
+  "What `bounded-script` exits with when a process the check started still runs after the sweep."
+  125)
+
+(def ^{:stratum 0} escaped-marker
+  "The last line `bounded-script` writes to stderr when a process the check started escaped, which a check exiting
+   125 itself lacks."
+  "miniforge-check-escaped")
+
+(def ^{:stratum 0} tag-variable
+  "The environment variable that carries a check's token to every process the check starts."
+  "MINIFORGE_CHECK")
 
 (def ^{:stratum 0} headless-ip "A headless Service's cluster IP: it has no address to connect to." "None")
 
@@ -77,28 +92,52 @@
    launcher's pid instead; either kill exits 0, so the timeout is reported.
    Should the launcher make its session between the two kills and start
    processes, the group kill after `wait` stops them. `$c` is `$!` from
-   this shell, so it is never 0, 1, -1 or the shell's own pid. The shell's
-   own notices go to /dev/null and the watchdog holds no output stream, so
-   kubectl exec returns as soon as the check ends."
-  (str "s=$1; shift; exec 3>&2 2>/dev/null; setsid \"$@\" 2>&3 3>&- & c=$!; "
+   this shell, so it is never 0, 1, -1 or the shell's own pid. The check
+   runs with `tag-variable` set to a token, this shell's pid and a fresh
+   UUID, so no two running checks share one; every process it starts
+   inherits it, including one that leaves the session, unless it clears its
+   environment. This shell and the watchdog do not carry it. After each
+   group kill, in the watchdog and after `wait`, a sweep kills every
+   process whose environment, split on NUL, holds the exact line of the
+   token. It never signals 0, 1, this shell or a pid that is not a number,
+   and skips a process whose environment cannot be read. The shell then
+   waits up to a second for each tagged process to be gone or a zombie; if
+   one still runs, it writes `escaped-marker` on a line of its own and
+   exits `escaped-exit`, never reporting a timeout. A process that both
+   leaves the session and clears its environment is not found, and a pid
+   can be reused between the read and the kill, as in the provider's
+   cancel. The shell's own notices go to /dev/null and the watchdog holds
+   no output stream, so kubectl exec returns as soon as the check ends."
+  (str "s=$1; shift; exec 3>&2 2>/dev/null; t=$$-$(cat /proc/sys/kernel/random/uuid); "
+       "e() { for p in /proc/[0-9]*; do p=${p#/proc/}; case $p in *[!0-9]*|0|1|$$) continue;; esac; "
+       "tr '\\000' '\\n' < \"/proc/$p/environ\" | grep -qxF \"" tag-variable "=$t\" && echo \"$p\"; done; }; "
+       "k() { for p in $(e); do kill -KILL \"$p\"; done; }; "
+       "a() { for p in $(e); do v=$(cat \"/proc/$p/stat\") || continue; set -- ${v##*) }; "
+       "[ \"$1\" = Z ] || [ \"$1\" = X ] || return 0; done; return 1; }; "
+       tag-variable "=$t setsid \"$@\" 2>&3 3>&- & c=$!; "
        "( n=${s%.*}; while [ \"$n\" -gt 0 ]; do sleep 1; n=$((n-1)); done; sleep \"0.${s#*.}\"; "
-       "trap '' TERM; kill -KILL -\"$c\" 2>/dev/null || kill -KILL \"$c\" ) >/dev/null 3>&- & w=$!; "
-       "wait \"$c\"; r=$?; kill -KILL -\"$c\"; kill \"$w\"; "
-       "if wait \"$w\"; then echo >&3; echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
+       "trap '' TERM; kill -KILL -\"$c\" 2>/dev/null || kill -KILL \"$c\"; f=$?; k; exit $f ) >/dev/null 3>&- & w=$!; "
+       "wait \"$c\"; r=$?; kill -KILL -\"$c\"; k; kill \"$w\"; wait \"$w\"; f=$?; i=0; "
+       "while a; do [ \"$i\" -lt 10 ] || { echo >&3; echo " escaped-marker " >&3; exit " escaped-exit "; }; "
+       "sleep 0.1; i=$((i+1)); done; "
+       "if [ \"$f\" = 0 ]; then echo >&3; echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
 
 (defn ^{:stratum 1} result
-  "A check's result from its exec: timed out once `bounded-script` reported
-   stopping it, else the command's exit, which a TCP check reads as whether
+  "A check's result from its exec: escaped, and not timed out, once
+   `bounded-script` reported a process it could not stop; timed out once it
+   reported stopping the check; else the command's exit, which a TCP check reads as whether
    it connected; or the exec's anomaly, marked as one whose end was unseen
    when it was."
   [check exec]
-  (let [named {:result/check (:check/name check)}]
+  (let [named {:result/check (:check/name check)}
+        exit (:kubectl/exit exec)
+        marker (last (str/split-lines (str (:kubectl/err exec))))]
     (cond
       (anomaly/anomaly? exec) (cluster/marked-if-unseen exec)
-      (and (= timed-out-exit (:kubectl/exit exec)) (= timed-out-marker (last (str/split-lines (str (:kubectl/err exec))))))
-      (assoc named :result/timed-out? true)
-      (= :check/tcp (:check/kind check)) (assoc named :result/connected? (zero? (:kubectl/exit exec)))
-      :else (assoc named :result/exit-code (:kubectl/exit exec)))))
+      (and (= escaped-exit exit) (= escaped-marker marker)) (assoc named :result/timed-out? false :result/escaped? true)
+      (and (= timed-out-exit exit) (= timed-out-marker marker)) (assoc named :result/timed-out? true)
+      (= :check/tcp (:check/kind check)) (assoc named :result/connected? (zero? exit))
+      :else (assoc named :result/exit-code exit))))
 
 (defn- ^{:stratum 1} tcp-ran
   "`check` through `bounded`, its runner: `nc -z` against its Service's cluster IP. A Service that does not exist has

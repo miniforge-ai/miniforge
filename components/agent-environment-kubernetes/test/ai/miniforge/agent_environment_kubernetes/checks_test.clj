@@ -70,7 +70,15 @@
     (is (= {:result/check :ok :result/exit-code 3} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit 3 "")]]))))
     (is (= {:result/check :ok :result/timed-out? true}
            (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit (str "partial\n" checks/timed-out-marker "\n"))]]))))
-    (is (= {:result/check :ok :result/exit-code checks/timed-out-exit} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit "")]]))))))
+    (is (= {:result/check :ok :result/exit-code checks/timed-out-exit} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit "")]])))))
+  (testing "a process that outlived the check → escaped and never timed out, only with the script's closing line"
+    (let [escaped (fx/remote-exit checks/escaped-exit (str "partial\n" checks/escaped-marker "\n"))]
+      (is (= {:result/check :ok :result/timed-out? false :result/escaped? true}
+             (first (checked command-check budget-ms [[["exec"] escaped]]))))
+      (is (= {:result/check :db :result/timed-out? false :result/escaped? true}
+             (first (checked tcp-check budget-ms [[["exec"] escaped]])))))
+    (is (= {:result/check :ok :result/exit-code checks/escaped-exit}
+           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/escaped-exit "")]]))))))
 
 (deftest ^{:stratum 2} test-a-tcp-check-connects-to-the-cluster-ip
   (let [[result [exec]] (checked tcp-check 4500 [])]
