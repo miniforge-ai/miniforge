@@ -192,6 +192,8 @@
 
 (def ^{:stratum 0} slow-setsid-dir "Where the planted `setsid` lives, put first on the check's PATH." "/tmp/slow")
 
+(def ^{:stratum 0} tr-less-dir "A PATH holding every program the check script needs but `tr`." "/tmp/no-tr")
+
 (def ^{:stratum 0} slow-check-argv "The check behind the planted `setsid`, which outlives the bound." ["sleep" "10"])
 
 (def ^{:stratum 0} session-leaving-check
@@ -344,6 +346,20 @@
    `check-bound-ms`."
   (let [script (str "PATH=" slow-setsid-dir ":$PATH; " checks/bounded-script)
         argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] slow-check-argv)]
+    {:exec/argv argv
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} plant-tr-less-path
+  "An exec that links every program `bounded-script` needs but `tr` into `tr-less-dir`."
+  (let [command (str "mkdir -p " tr-less-dir " && for b in setsid grep cat sleep; do ln -sf /bin/busybox "
+                     tr-less-dir "/$b; done")]
+    {:exec/argv ["sh" "-c" command]
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} tr-less-check
+  "An exec of `bounded-script` with only `tr-less-dir` on its PATH, running `true` under `check-bound-ms`."
+  (let [script (str "PATH=" tr-less-dir "; " checks/bounded-script)
+        argv ["sh" "-c" script "sh" (checks/seconds check-bound-ms) "true"]]
     {:exec/argv argv
      :exec/timeout-ms probe-timeout-ms}))
 
@@ -613,6 +629,11 @@
             (is (< elapsed-ms (* 1000 slow-setsid-seconds)) "before the planted setsid makes the group"))
           (Thread/sleep (long settle-ms))
           (is (= stopped-marker (process-state provider leased late-session-probe))))
+        (testing "given a PATH without `tr` → nothing runs, and the script says so on its own line"
+          (is (= 0 (:exec/exit (protocol/exec! provider leased plant-tr-less-path))))
+          (let [ran (protocol/exec! provider leased tr-less-check)]
+            (is (= checks/unsupported-exit (:exec/exit ran)))
+            (is (= checks/unsupported-marker (last (str/split-lines (str (:exec/stderr ran))))))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-a-process-that-leaves-the-check-session-is-swept-by-its-tag

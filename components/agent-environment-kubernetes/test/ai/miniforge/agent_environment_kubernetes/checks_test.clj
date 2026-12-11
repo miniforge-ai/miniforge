@@ -78,7 +78,15 @@
       (is (= {:result/check :db :result/timed-out? false :result/escaped? true}
              (first (checked tcp-check budget-ms [[["exec"] escaped]])))))
     (is (= {:result/check :ok :result/exit-code checks/escaped-exit}
-           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/escaped-exit "")]]))))))
+           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/escaped-exit "")]])))))
+  (testing "a program missing from the image → unsupported and not still running, only with the script's closing line"
+    (doseq [check [command-check tcp-check]]
+      (let [missing (fx/remote-exit checks/unsupported-exit (str checks/unsupported-marker "\n"))
+            result (first (checked check budget-ms [[["exec"] missing]]))]
+        (is (= [:anomalies.agent-environment-kubernetes/check-unsupported nil]
+               [(anomaly/subtype result) (get-in result [:anomaly/data :call/may-still-run?])]))))
+    (is (= {:result/check :ok :result/exit-code checks/unsupported-exit}
+           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/unsupported-exit "")]]))))))
 
 (deftest ^{:stratum 2} test-a-tcp-check-connects-to-the-cluster-ip
   (let [[result [exec]] (checked tcp-check 4500 [])]

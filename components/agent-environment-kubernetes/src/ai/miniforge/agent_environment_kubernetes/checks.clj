@@ -23,7 +23,13 @@
    session and clears its environment is not found, and a pid can be reused
    between reading it and killing it, as in the provider's cancel. A TCP check
    connects to its Service's cluster IP, read from the API, never to a name
-   the container resolves: the workload can write its own /etc/hosts."
+   the container resolves: the workload can write its own /etc/hosts.
+
+   The workload image needs a POSIX `sh`, `setsid`, `tr`, `grep`, `cat`,
+   `sleep` and a readable /proc, and `nc` for a TCP check. Without `sh` the
+   exec cannot start, so the call ends as `exec-status-unknown`; without any
+   of the others the script runs nothing and the check is
+   `check-unsupported`. A TCP check without `nc` has not connected."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
@@ -47,6 +53,15 @@
   "The last line `bounded-script` writes to stderr when a process the check started escaped, which a check exiting
    125 itself lacks."
   "miniforge-check-escaped")
+
+(def ^{:stratum 0} unsupported-exit
+  "What `bounded-script` exits with, running nothing, when the image lacks a program it needs or /proc."
+  126)
+
+(def ^{:stratum 0} unsupported-marker
+  "The last line `bounded-script` writes to stderr when it ran nothing for want of a program, which a check exiting
+   126 itself lacks."
+  "miniforge-check-unsupported")
 
 (def ^{:stratum 0} tag-variable
   "The environment variable that carries a check's token to every process the check starts."
@@ -81,11 +96,14 @@
    holds the output streams open. Exit with the check's status, or write
    `timed-out-marker` to stderr on a line of its own and exit
    `timed-out-exit` once the watchdog killed the group. $1 has a fraction,
-   as `seconds` writes it. The watchdog counts the whole seconds down one
-   `sleep 1` at a time, then sleeps the fraction, with no trap set: a
-   cancel kills it at once and leaves at most its current sleep, which ends
-   within a second. Once the countdown ends it ignores cancelling before it
-   kills the group, so a timeout is always reported. A cancel that lands
+   as `seconds` writes it. First, when `setsid`, `tr`, `grep`, `cat` or
+   `sleep` is missing or /proc cannot be read, write `unsupported-marker`
+   on a line of its own and exit `unsupported-exit`, running nothing. The
+   watchdog counts the whole seconds down one `sleep 1` at a time, then
+   sleeps the fraction, with no trap set: a cancel kills it at once and
+   leaves at most its current sleep, which ends within a second. Once the
+   countdown ends it ignores cancelling before it kills the group, so a
+   timeout is always reported. A cancel that lands
    before that comes only after the check exited by itself, so the check's
    own status is the right answer. A check that has not yet made its
    session has no group, so the group kill fails and the watchdog kills the
@@ -108,7 +126,10 @@
    can be reused between the read and the kill, as in the provider's
    cancel. The shell's own notices go to /dev/null and the watchdog holds
    no output stream, so kubectl exec returns as soon as the check ends."
-  (str "s=$1; shift; exec 3>&2 2>/dev/null; t=$$-$(cat /proc/sys/kernel/random/uuid); "
+  (str "s=$1; shift; exec 3>&2 2>/dev/null; u=; "
+       "for b in setsid tr grep cat sleep; do command -v \"$b\" >/dev/null || u=1; done; [ -r /proc/self/environ ] && "
+       "[ -z \"$u\" ] || { echo >&3; echo " unsupported-marker " >&3; exit " unsupported-exit "; }; "
+       "t=$$-$(cat /proc/sys/kernel/random/uuid); "
        "e() { for p in /proc/[0-9]*; do p=${p#/proc/}; case $p in *[!0-9]*|0|1|$$) continue;; esac; "
        "tr '\\000' '\\n' < \"/proc/$p/environ\" | grep -qxF \"" tag-variable "=$t\" && echo \"$p\"; done; }; "
        "k() { for p in $(e); do kill -KILL \"$p\"; done; }; "
@@ -123,17 +144,19 @@
        "if [ \"$f\" = 0 ]; then echo >&3; echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
 
 (defn ^{:stratum 1} result
-  "A check's result from its exec: escaped, and not timed out, once
-   `bounded-script` reported a process it could not stop; timed out once it
-   reported stopping the check; else the command's exit, which a TCP check reads as whether
-   it connected; or the exec's anomaly, marked as one whose end was unseen
-   when it was."
+  "A check's result from its exec: `check-unsupported` once `bounded-script`
+   reported running nothing for want of a program; escaped, and not timed
+   out, once it reported a process it could not stop; timed out once it
+   reported stopping the check; else the command's exit, which a TCP check
+   reads as whether it connected; or the exec's anomaly, marked as one whose
+   end was unseen when it was."
   [check exec]
   (let [named {:result/check (:check/name check)}
         exit (:kubectl/exit exec)
         marker (last (str/split-lines (str (:kubectl/err exec))))]
     (cond
       (anomaly/anomaly? exec) (cluster/marked-if-unseen exec)
+      (and (= unsupported-exit exit) (= unsupported-marker marker)) (unsupported check)
       (and (= escaped-exit exit) (= escaped-marker marker)) (assoc named :result/timed-out? false :result/escaped? true)
       (and (= timed-out-exit exit) (= timed-out-marker marker)) (assoc named :result/timed-out? true)
       (= :check/tcp (:check/kind check)) (assoc named :result/connected? (zero? exit))
