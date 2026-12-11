@@ -12,7 +12,8 @@ When the test command exits non-zero and no test in its output failed,
 verify's summary now lists the compile errors the output names, each with
 its file, line and cause. Before, the summary said only that the run failed
 outside any test, "for example, a brick that did not compile", and gave no
-file.
+file. Because the listed errors are test output, `leave-verify` never reads
+them as a rate limit or a timeout.
 
 ## Motivation
 
@@ -39,32 +40,52 @@ exit. The `:tests-pass` denial the implementer received was:
  :failures []}
 ```
 
-With no file or line to go on, the implementer did not find the error. Two
-verify rounds (about 21 minutes) failed on the same form, which moved from
-line 156 to line 196 between them.
+With no file or line to go on, the implementer did not find the error. Three
+verify rounds (about 32 minutes) failed on the same form, which moved from
+line 156 to line 196 and then to line 189.
 
 ## Changes in Detail
 
 1. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output_config.clj`:
    `compile-error-pattern` matches Clojure's `Syntax error ... at (f.clj:L:C).`
-   and the cause printed after it on the same line; `max-compile-errors`
-   caps the list at 5.
+   (the location is required) as one group, and as a second the cause
+   printed after it on the same line, up to poly's `{:form ...}` trailer,
+   a color code or the line's end. `max-compile-errors` caps the list at 5.
 2. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output.clj`:
-   - `compile-errors` returns each distinct match once. A stack trace's copy
-     that names the location without the cause is dropped in favor of the
-     copy with it.
-   - `uncounted-exit-message` appends the compile errors to the exit
-     message under a `:verify/compile-errors` heading, and
-     `verify-failure-message` uses it for an uncounted exit. With no
-     compile error in the output, the message is unchanged.
-3. `components/phase-software-factory/resources/config/phase/messages/en-US.edn`:
+   - `compile-errors` returns each distinct error once, rendered as the
+     error and its cause. A copy without a cause, as a stack trace prints
+     it, is dropped when a copy of the same error has one.
+   - `parse-clojure` and `parse-no-tests` pass those errors to
+     `uncounted-exit-result`, which records them as `:compile-errors`.
+   - `uncounted-exit-message` appends them to the exit message under a
+     `:verify/compile-errors` heading, cut at the existing 2,000-character
+     preview limit. With no compile error in the output, the message is
+     unchanged.
+3. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj`:
+   - `enter-verify` sets the `:compile-errors?` metric when the summary
+     lists compile errors, unless the run timed out (a timed-out run's
+     summary is the timeout message).
+   - `leave-verify` treats `:compile-errors?` like the parse-error and
+     output-capture flags: the message holds test output, so it is not
+     matched against the rate-limit pattern or the timeout text. Without
+     this, an error at line 429, in a file named for rate limits, or with a
+     cause that says "timed out" would end the workflow instead of sending
+     it back to implement.
+4. `components/phase-software-factory/resources/config/phase/messages/en-US.edn`:
    new `:verify/compile-errors` heading.
-4. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_failure_modes_test.clj`:
-   a fixture in the shape poly printed in run 60 (the error line twice, a
-   stack-trace copy, the roll-up line), and a test that the summary names
-   the file, line and cause once. The existing
-   `verify-reports-the-exit-of-an-uncounted-run-test` still pins the bare
-   exit message for an uncounted exit with no compile error.
+5. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_failure_modes_test.clj`:
+   - a `poly-compile-error` fixture in the shape poly printed in run 60, and
+     a run with the error line twice, a stack-trace copy and the roll-up
+     line; the summary names the file, line and cause once.
+   - text with no compiler location lists nothing; a cause holding braces
+     and semicolons is kept whole; two causes at one location, one a prefix
+     of the other, are both listed; a long cause is cut at the preview
+     limit.
+   - an error at line 429 and a cause that says "timed out" redirect to
+     implement; a timed-out run with a compile error in its output is still
+     a timeout.
+   - the existing `verify-reports-the-exit-of-an-uncounted-run-test` still
+     pins the bare exit message for an uncounted exit with no compile error.
 
 ## What this does not change
 
@@ -75,15 +96,19 @@ line 156 to line 196 between them.
 3. Errors in other formats (an `Execution error` at run time, a clojure CLI
    cause printed on the next line) are not matched; the location of a
    two-line compile error is still named.
+4. A run that timed out still ends with the `:verify/timeout` verdict.
 
 ## Testing Plan
 
 1. `clojure -M:dev:test` on `verify-failure-modes-test`,
    `verify-gate-validation-test`, `verify-test` and
-   `verify-output-limit-test`: 46 tests, 179 assertions, 0 failures,
-   0 errors.
-2. The pattern on run 60's recorded verify output (502k characters) returns
-   the one error, with its cause, in under a millisecond.
+   `verify-output-limit-test`: 48 tests, 188 assertions, 0 failures,
+   0 errors. Against the source without this change, 7 assertions fail:
+   every new one except the timed-out case, which passes both ways, and the
+   names test, whose rendering changed.
+2. The pattern on run 60's recorded verify output (502k characters) finds
+   the error three times, two with its cause and one without, in about 5 ms
+   under babashka; `compile-errors` keeps the one with its cause.
 3. clj-kondo and stratum-lint on the changed files: clean.
 
 ## Deployment Plan

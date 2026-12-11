@@ -61,9 +61,11 @@
   5)
 
 (def ^{:stratum 0} compile-error-pattern
-  "Clojure's compile error, `Syntax error compiling at (f.clj:3:1).`, with
-   the cause a runner such as `poly test` prints after it on the same line."
-  #"Syntax error\b[^\n]*?\)\.(?:;? ?[^\n{;]+)?")
+  "Clojure's compile error, `Syntax error compiling at (f.clj:3:1).`, as
+   group 1, and as group 2 the cause a runner such as `poly test` prints
+   after it on the same line, up to poly's ` {:form ...}` trailer, a color
+   code or the line's end."
+  #"(?m)(Syntax error [^\n]*? at \([^()\n]+:\d+(?::\d+)?\)\.)(?:(?! \{:form );? ?([^\n\u001b]+?))?(?= \{:form |\u001b|$)")
 
 (def ^{:stratum 0} max-compile-errors
   "Distinct compile errors named when a run fails outside any test. A
