@@ -325,7 +325,17 @@
             (let [result (scan/scan-repo path path
                                          {:rules #{:std/bb-over-shell}
                                           :pack  (shebang-pack ["examples/**"])})]
-              (is (= [:std/bb-over-shell] (:rules-scanned result))))))
+              (is (= [:std/bb-over-shell] (:rules-scanned result)))))
+
+          (testing "an exclusion that does not compile refuses the rule: it scans no
+                    file, the tree it names included, and the refusal names it"
+            (let [result (scan/scan-repo path path
+                                         {:rules #{:std/bb-over-shell}
+                                          :pack  (shebang-pack ["examples/{demo,x"])})]
+              (is (empty? (:violations result)))
+              (is (empty? (:rules-scanned result)))
+              (is (= [{:rule/id :std/bb-over-shell :key :exclude-globs :pattern "examples/{demo,x"}]
+                     (mapv :anomaly/data (:rules-refused result)))))))
         (finally
           (doseq [f (reverse (file-seq tmp-dir))]
             (.delete f)))))))

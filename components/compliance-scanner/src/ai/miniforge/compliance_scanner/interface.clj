@@ -151,7 +151,9 @@
    - standards-path - string path to .standards dir
    - opts           - map with :rules (default :all), :since (git ref, optional)
 
-   Returns ScanResult map."
+   Returns ScanResult map. A content-scan rule whose `:file-globs` or
+   `:exclude-globs` does not compile is not run; `:rules-refused` lists its
+   anomaly, which names the rule, key and pattern."
   [repo-path standards-path opts]
   (scan/scan-repo repo-path standards-path opts))
 

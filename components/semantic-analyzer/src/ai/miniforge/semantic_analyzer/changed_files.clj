@@ -14,6 +14,7 @@
      file; deadline failures for a file; one judge call within the budget
    Layer 1: the batched per-file fold across all rules (over Layer 0)"
   (:require
+   [ai.miniforge.policy-pack.interface :as policy-pack]
    [ai.miniforge.semantic-analyzer.judge :as judge]
    [ai.miniforge.semantic-analyzer.limits :as limits]
    [ai.miniforge.semantic-analyzer.parsing :as parsing]
@@ -29,24 +30,32 @@
    file, and returns the same result shape as `core/analyze-rule`.
 
    This is the changed-files scope: a run gates only the files it touched, and
-   an in-scope file is judged in full (every violation in it must be fixed)."
+   an in-scope file is judged in full (every violation in it must be fixed).
+
+   A rule whose `:file-globs` or `:exclude-globs` does not compile judges no
+   file and returns `:status :error` naming the pattern, as `analyze-rule`
+   does."
   [llm-client complete-fn rule files]
   (let [start-ms (System/currentTimeMillis)
-        eligible (vec (->> files
-                           (filter (fn [{:keys [path content]}]
-                                     (and (string? path) (string? content)
-                                          (selection/file-under-size-limit? content)
-                                          (selection/in-rule-scope? rule path))))
-                           (take limits/max-files-per-rule)))
+        refused  (policy-pack/scope-glob-anomaly rule)
+        eligible (if refused
+                   []
+                   (vec (->> files
+                             (filter (fn [{:keys [path content]}]
+                                       (and (string? path) (string? content)
+                                            (selection/file-under-size-limit? content)
+                                            (selection/in-rule-scope? rule path))))
+                             (take limits/max-files-per-rule))))
         viols    (vec (mapcat (fn [{:keys [path content]}]
                                 (judge/analyze-file llm-client complete-fn rule path content))
                               eligible))
         end-ms   (System/currentTimeMillis)]
-    {:rule/id        (get rule :rule/id)
-     :violations     viols
-     :files-analyzed (count eligible)
-     :duration-ms    (- end-ms start-ms)
-     :status         :completed}))
+    (cond-> {:rule/id        (get rule :rule/id)
+             :violations     viols
+             :files-analyzed (count eligible)
+             :duration-ms    (- end-ms start-ms)
+             :status         :completed}
+      refused (assoc :status :error :error (get refused :anomaly/message)))))
 
 (defn- ^{:stratum 0} applicable-rules
   "The rules whose path scope covers ONE changed file, or nil when the file is
@@ -96,7 +105,12 @@
    call runs within what is left of it, and a call still running when it
    passes is cancelled. That file and every file still unjudged get
    judge-failure violations for their applicable rules, and the status is
-   :deadline-exceeded. Nothing is skipped."
+   :deadline-exceeded. Nothing is skipped.
+
+   Every rule's globs must compile: an exclusion that does not compile
+   excludes nothing. The gate's judge, the production caller, holds only
+   rules from packs `policy-pack/compile-pack-checks` accepted, and that
+   refuses a pack with such a rule before any judge call."
   ([llm-client complete-fn rules files]
    (analyze-rules-on-files llm-client complete-fn rules files {}))
   ([llm-client complete-fn rules files {:keys [deadline-ms]

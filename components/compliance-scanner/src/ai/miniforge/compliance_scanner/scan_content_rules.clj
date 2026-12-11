@@ -49,7 +49,8 @@
 
 (defn ^{:stratum 0} load-pack-detection-configs
   "Load compiled pack from standards-path and convert rules to detection configs.
-   Returns vector of detection config maps, or nil if pack unavailable."
+   Returns vector of detection config maps, with the anomaly of each rule
+   `pack-config/pack-rule->detection-config` refuses, or nil if pack unavailable."
   [standards-path opts]
   (try
     (let [result (policy-pack/compile-standards-pack standards-path)]
@@ -86,7 +87,8 @@
 
 (defn ^{:stratum 1} get-rule-configs
   "Resolve detection configs from opts :pack or by compiling from standards-path.
-   Returns vector of detection config maps, or nil if none found."
+   Returns vector of detection config maps, with the anomaly of each rule
+   `pack-config/pack-rule->detection-config` refuses, or nil if none found."
   [opts standards-path]
   (or (when-let [pack (get opts :pack)]
         (let [rules    (get pack :pack/rules)

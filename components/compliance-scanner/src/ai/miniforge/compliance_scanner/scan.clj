@@ -26,7 +26,8 @@
 
    Layer 0: Top-level scan-repo entry point — resolves rule configs
             across all detection types and assembles the ScanResult"
-  (:require [ai.miniforge.compliance-scanner.exceptions-as-data  :as exc-data]
+  (:require [ai.miniforge.anomaly.interface                      :as anomaly]
+            [ai.miniforge.compliance-scanner.exceptions-as-data  :as exc-data]
             [ai.miniforge.compliance-scanner.factory             :as factory]
             [ai.miniforge.compliance-scanner.scan-content-rules  :as scan-rules]
             [ai.miniforge.compliance-scanner.scan-diff-plan      :as diff-plan]
@@ -53,7 +54,8 @@
        :pack            - pre-compiled PackManifest (optional, bypasses compilation)
        :terraform-plan  - plan output string for :plan-output rules
 
-   Returns ScanResult map."
+   Returns ScanResult map. A content-scan rule whose glob does not compile
+   is not run; its anomaly is listed under `:rules-refused`."
   [repo-path standards-path opts]
   (let [start-ms   (System/currentTimeMillis)
         index      (repo-index/build-index repo-path)
@@ -77,6 +79,7 @@
 
         ;; Content-scan rules use the detection config format (from pack-rule->detection-config)
         content-cfgs (filterv #(contains? % :detect-mode) all-cfgs)
+        refused      (filterv anomaly/anomaly? all-cfgs)
 
         ;; Diff/plan rules use pack rule format directly
         pack-rules   (when compiled-pack
@@ -105,11 +108,8 @@
                                  (map :rule/id (concat diff-rules plan-rules)))
                      (diff-plan/exceptions-as-data-selected? opts)
                      (conj exc-data/rule-id))]
-    (factory/->scan-result
-     all-violations
-     rule-ids
-     file-count
-     (- end-ms start-ms))))
+    (cond-> (factory/->scan-result all-violations rule-ids file-count (- end-ms start-ms))
+      (seq refused) (assoc :rules-refused refused))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

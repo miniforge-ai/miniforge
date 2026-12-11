@@ -15,6 +15,9 @@
    untracked and gitignored files, such as a local `.env`, and the judge
    copies every selected file into the LLM prompt.
 
+   A rule whose glob does not compile is refused before any file is listed:
+   such an exclusion matches nothing, so the files it names would be sent.
+
    Layer 0: behavioral-rule filtering, path scope, path relativization,
      size predicates, the repository-binding git variables, the work-tree
      and no-symlink checks
@@ -136,9 +139,11 @@
 (defn ^{:stratum 2} select-files-for-rule
   "Select the files Git tracks under repo-path that are in the rule's path
    scope. Limits to max-files-per-rule, skips files over max-file-size-bytes.
-   Returns `tracked-paths`' anomaly unchanged when git cannot list the files."
+   Returns `policy-pack/scope-glob-anomaly` when one of the rule's
+   `:file-globs` or `:exclude-globs` does not compile, before listing any
+   file, and `tracked-paths`' anomaly unchanged when git cannot list them."
   [repo-path rule]
-  (let [paths (tracked-paths repo-path)]
+  (let [paths (or (policy-pack/scope-glob-anomaly rule) (tracked-paths repo-path))]
     (if (anomaly/anomaly? paths)
       paths
       (->> paths

@@ -33,6 +33,19 @@
       (is (re-find #"\(def x 1\)" (first @judged))
           "the judged file's content reached the prompt"))))
 
+(deftest ^{:stratum 0} analyze-rule-on-files-invalid-glob-test
+  (testing "an exclusion that does not compile → :status :error naming the pattern, no file judged"
+    (let [rule   {:rule/id :std/test :rule/knowledge-content "Check it."
+                  :rule/applies-to {:exclude-globs ["vendor/{a,b"]}}
+          calls  (atom 0)
+          mock   (fn [_client _request] (swap! calls inc) {:success true :content "[]"})
+          result (sut/analyze-rule-on-files :mock mock rule
+                                            [{:path "vendor/a/x.clj" :content "(def x 1)"}])]
+      (is (= :error (:status result)))
+      (is (re-find #"vendor/\{a,b" (:error result)))
+      (is (= 0 (:files-analyzed result)))
+      (is (= 0 @calls)))))
+
 (deftest ^{:stratum 0} analyze-rules-on-files-batched-test
   (testing "one LLM call per file across many rules; violations distributed by rule-id"
     (let [rule-a {:rule/id :std/a :rule/title "A" :rule/category "001" :rule/severity :high
