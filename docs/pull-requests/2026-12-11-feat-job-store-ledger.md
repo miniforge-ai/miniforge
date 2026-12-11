@@ -23,7 +23,7 @@ the stores alone, not on the environment controller.
 ## Layer
 
 Infrastructure adapter. Changes inside `job-store`; the `job-service` project gains `ledger-store` and the
-bricks it needs (`file-durability`, `resource-cleanup`). Base branch: `feat/job-store` (#2808).
+bricks it needs (`file-durability`, `resource-cleanup`). Base branch: `main`, after #2808 merged as 2091b3331.
 
 ## Changes in Detail
 
@@ -168,7 +168,7 @@ which write commits each, and what a reader sees when a process stops between th
    walk appended to the store and read back after a reopen equals the walk done in memory: the run, the
    events, and no uncommitted events.
 4. Counts: 17 tests, 389 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
-   97d2889da); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
+   06d4293f1); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
    now states it (revision 1, only the winner's event, the winner's run stored) on all three ledgers.
 5. Mutants: 40 of 40 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
    file byte-identically, checked by SHA-256. Mutants 1 to 32 ran on 7bf9c8d37, with a passing baseline (14 tests,
@@ -233,7 +233,7 @@ which write commits each, and what a reader sees when a process stops between th
 ## Size
 
 `bb pr-budget` counts 705 reportable lines, over the 600 ceiling, measured from its merge base with
-`feat/job-store` (#2808). It was 542 when the PR opened. Review found four faults in the adapter's own
+`main`. It was 542 when the PR opened. Review found four faults in the adapter's own
 guarantees, and their fixes and tests added 163 lines:
 
 1. A write that kept losing its compare-and-set retried forever inside a request.
@@ -255,7 +255,7 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 
 1. Issue #2508: authenticated durable job API for consuming applications.
 2. #2804 (merged): `ledger-store`, the port and stores this adapter runs on.
-3. Base: #2808, `feat/job-store`: the port, the memory adapter and the core checks.
+3. #2808 (merged as 2091b3331): the port, the memory adapter and the core checks.
 4. Next: the service, which calls this store and the Authorizer.
 
 ## Checklist
