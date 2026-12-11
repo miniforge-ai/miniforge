@@ -104,12 +104,14 @@ expose real capability differences.
    for its turn, which a concurrent recovery may have recorded first. A recovering steer whose
    session the record no longer holds after the readiness wait is refused as `unknown-session`.
    A launch can also start the harness and still come back as a plain failure, when the environment
-   cannot clear the call's admission. So a failed launch command returns `:call/may-still-run?`, and
-   the start or steer is recorded as uncertain and recovered as above, spend grant or not; a refusal
-   that reached no provider is marked too, and recovery then finds nothing launched. Only a failure
-   to stage the inputs, before any launch command, stays a plain failure. A launch of a turn that
-   recorded its pid also adopts it only when the turn's `prompt.txt` is the same text, and otherwise
-   refuses as `turn-uncertain`.
+   cannot clear the call's admission. It can also exit nonzero after starting the harness, as when
+   its shell is killed, or print no pid. So every failed launch command returns
+   `:call/may-still-run?`, and the start or steer is recorded as uncertain and recovered as above,
+   spend grant or not; a launch that started nothing, refused before any provider or whose inputs
+   could not move, is marked too, and recovery then finds nothing launched. Only a failure to stage
+   the inputs, before any launch command, stays a plain failure. A launch of a turn that recorded
+   its pid also adopts it only when the turn's `prompt.txt` is the same text, and otherwise refuses
+   as `turn-uncertain`.
    An uncertain start or steer stays uncertain until a session replaces it, so a failed retry leaves
    it retryable, and a recorded session is never replaced by a later failure.
    The recorded pid that recovery reads is in the workspace, which the harness can write, so after a

@@ -274,9 +274,19 @@
     (is (nil? (get-in failed [:anomaly/data :call/may-still-run?])) "no launch command was sent")
     (is (empty? (nf/launched-scripts w)))))
 
-(deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
-  (is (= :anomalies.agent-worker/launch-failed
-         (reason (fx/start! (nf/native-world :worker/claude :pid) (fx/config :worker/claude) 1 prompt)))))
+(deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed-but-may-have-started
+  (doseq [missing [:pid :pid-exit]]
+    (let [w (nf/native-world :worker/claude missing)
+          submission (fx/submission w (fx/config :worker/claude) 1 prompt)
+          start (fn [grant] (worker/start! (:wc w) (:acting w) grant (:lease w) submission))
+          failed (start (:spend w))]
+      (testing (str "given " missing " → launch-failed, marked may still run")
+        (is (= :anomalies.agent-worker/launch-failed (reason failed)))
+        (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
+      (testing (str "given " missing ", the pid recorded and no spend grant any more → the retry recovers the session")
+        (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
+        (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
+        (is (= 1 (count (nf/launched-scripts w))) "nothing launched again")))))
 
 (deftest ^{:stratum 1} test-missing-harness-credential-or-cancel-tool-fails-preflight
   (doseq [missing [:cli :credential :cancel-tool]]

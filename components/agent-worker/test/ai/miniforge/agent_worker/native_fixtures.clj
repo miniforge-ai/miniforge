@@ -18,7 +18,8 @@
 (ns ai.miniforge.agent-worker.native-fixtures
   "A fake environment that answers a native worker's shell lines: tools and
    credentials present unless a check is named missing (`:cli`,
-   `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
+   `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing, or
+   exits 137 printing none when `:pid-exit` is,
    and a turn whose status script reports a clean exit unless `:status` is, when it times out, or
    `:status-exit`, when it exits 2.
    `:start-reply` and `:launch-reply` lose the reply to the first or second turn's first launch after
@@ -82,7 +83,10 @@
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
-      (str/includes? script "& p=$!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
+      (str/includes? script "& p=$!") (case missing
+                                        :pid ok
+                                        :pid-exit (assoc ok :exec/exit 137)
+                                        (assoc ok :exec/stdout (str harness-pid "\n")))
       (str/starts-with? script "[ -d /proc/self/task ]") (case missing
                                                    :status (anomaly/anomaly :timeout "status exec timed out" {})
                                                    :status-exit {:exec/exit 2 :exec/stdout "" :exec/stderr "sh: cannot read /proc"}
