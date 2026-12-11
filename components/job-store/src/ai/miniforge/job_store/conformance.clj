@@ -90,6 +90,7 @@
               (created s ["tenant-a" "alice"] "key-1" :b 3) (created s ["tenant-b" "erin"] "key-1" :a 4)
               (created s ["tenant-b" "erin"] "key-2" :a 1) (created s ["tenant-a" "bob"] "key-1" :a 6)
               (created s ["tenant-a/alice"] "key-1" :a 10) (created s ["tenant-a" "alice"] "key-1" :a 11)]
+        collided (mapv #(apply created s ["tenant-e" "frank"] "key-1" %) [[:a 1] [:a 1] [:a 12]])
         walked (appended s (sc/id 1) 0 sc/path)
         refused-event (sc/event :execution :admitted)
         stale (store/append-event! s (sc/id 1) 0 sc/cancel)
@@ -107,6 +108,10 @@
      (sc/check :create/conflict-changes-nothing [false admitted] (made 7))
      (sc/check :create/same-key-in-another-scope true (first (made 3)))
      (sc/check :create/run-id-taken [:refused :anomalies.job-store/run-id-taken] (made 4))
+     (sc/check :create/retry-after-a-taken-run-id
+               [[:refused :anomalies.job-store/run-id-taken] [:refused :anomalies.job-store/run-id-taken]
+                [true (job-run/admit (sc/admission 12))] [[(sc/id 12)]]]
+               (conj collided (listed-ids s [["tenant-e"]])))
      (sc/check :create/at-once-admits-each-key-once [#{true false} true [2 true]]
                [(set (take 2 at-once)) (peek at-once) (listing-summary s ["tenant-d"] (sc/id 9))])
      (sc/check :read/run-and-scope [(peek walked) ["tenant-a" "alice"]]

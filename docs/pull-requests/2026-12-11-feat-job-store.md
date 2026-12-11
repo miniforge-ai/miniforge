@@ -80,18 +80,24 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
 6. **`uncommitted-events`** reports events written for a run but on no path back from its history hash. The
    memory adapter writes atomically and always reports none; the ledger adapter uses it for an append cut off
    between its event and its run.
-7. **Limits are config** (rule 007), validated when `limits.edn` loads. Limits off their schema make every
+7. **A run id another scope holds.** A create whose run id is another submission's run is `run-id-taken`,
+   and it leaves nothing a retry with the same scope and key would follow to that run. Retrying with the
+   same id is refused the same way; retrying with a fresh id is admitted. No refusal carries the other
+   run's data. Run ids are random UUIDs from the service, but a caller bug can repeat one, so the check
+   `:create/retry-after-a-taken-run-id` holds every adapter to the same answer.
+8. **Limits are config** (rule 007), validated when `limits.edn` loads. Limits off their schema make every
    interface call return the `invalid-limits` fault, as job-run's model does for a bad model.
-8. The ledger adapter's design (claim key, run compare-and-set as the commit point, events keyed by history
+9. The ledger adapter's design (claim key, run compare-and-set as the commit point, events keyed by history
    hash, the per-scope index and what a crash leaves) is in the next PR's design notes.
 
 ## Testing Plan
 
 1. `conformance_test`:
-   1. The memory adapter passes all 16 checks:
+   1. The memory adapter passes all 17 checks:
       1. Create: admit, replay with the same digest, replay with another digest, a replay after that refusal
-         still returning the run, the same key in another scope, a run id another submission holds, and
-         three creates at once, two of them one key.
+         still returning the run, the same key in another scope, a run id another submission holds, retries
+         after that refusal in a third scope (the same id refused again, a fresh id admitted, and only the
+         fresh run listed), and three creates at once, two of them one key.
       2. Read: the run with its scope, and an unknown run refused by read, history, uncommitted events and
          append.
       3. Update: appends in order, a stale revision, a model refusal that changes nothing, and two writers
@@ -111,8 +117,9 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
    restored the file byte-identically, checked by SHA-256. The baseline run passed (5 tests, 38
    assertions). Seventeen mutants failed an assertion; mutant 14 raised an error in `invalid-input-test`,
    where a keyword reaches the adapter as a store. None failed by a compile error. The run was made before
-   this branch moved onto #2804's merge with main and before the `conflict-changes-nothing` check was
-   added; the four files it mutates are byte-identical at this PR's head.
+   this branch moved onto #2804's merge with main and before the `conflict-changes-nothing` and
+   `retry-after-a-taken-run-id` checks were added; the four files it mutates are byte-identical at this PR's
+   head.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -140,7 +147,7 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
 
 ## Size
 
-`bb pr-budget` counts 538 reportable lines against the 600 ceiling, measured from `refactor/ledger-store`
+`bb pr-budget` counts 544 reportable lines against the 600 ceiling, measured from `refactor/ledger-store`
 (#2804). The whole store measured 697, so the ledger adapter follows in its own PR.
 
 ## Deployment Plan
