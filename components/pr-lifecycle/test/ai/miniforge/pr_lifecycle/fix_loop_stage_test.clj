@@ -23,14 +23,22 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+;; The fix loop records approved configurations and quarantines.
+(use-fixtures :each with-temp-home)
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} no-guard
+  "A `commit-fix` guard that never stops it."
+  (constantly nil))
 
 (defn- ^{:stratum 0} git!
   "Run git in `dir` without the repository variables a git hook exports;
@@ -82,7 +90,7 @@
         (git! dir "commit" "-q" "-m" "init")
         (spit (str (fs/path dir "a.txt")) "a2\n")
         (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
+                                     [{:path "a.txt" :action :modify}] no-guard)]
           (is (dag/ok? result))
           (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
           (is (= "" (git! dir "status" "--short")))
@@ -119,7 +127,7 @@
     (let [dir (repo-with-unrelated-change)]
       (try
         (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "missing.txt" :action :modify}])]
+                                     [{:path "missing.txt" :action :modify}] no-guard)]
           (is (dag/err? result))
           (is (= :stage-failed (get-in result [:error :code]))))
         (finally (fs/delete-tree dir))))))
@@ -135,7 +143,7 @@
               before (git! dir "ls-files" "--stage")
               result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
                                      [{:path "a.txt" :action :modify}
-                                      {:path "ignored.txt" :action :create}])]
+                                      {:path "ignored.txt" :action :create}] no-guard)]
           (is (= :stage-failed (get-in result [:error :code])))
           (is (= before (git! dir "ls-files" "--stage")))
           (is (= "" (git! dir "diff" "--cached" "--name-only")))
@@ -179,7 +187,7 @@
         (let [head   (git! dir "rev-parse" "HEAD")
               before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))
               result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
+                                     [{:path "a.txt" :action :modify}] no-guard)]
           (is (= :stage-failed (get-in result [:error :code])))
           (is (= before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))))
           (is (= "held by someone else" (slurp (str lock))))
@@ -200,7 +208,7 @@
         (spit (str (fs/path dir "a.txt")) "a2\n")
         (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))
               result   (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
+                                       [{:path "a.txt" :action :modify}] no-guard)]
           (is (dag/ok? result))
           (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
           (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
@@ -215,7 +223,7 @@
         (let [head   (git! dir "rev-parse" "HEAD")
               before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))
               result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
+                                     [{:path "a.txt" :action :modify}] no-guard)]
           (is (= :stage-failed (get-in result [:error :code])))
           (is (re-find #"already has staged changes" (str (get-in result [:error :message]))))
           (is (= before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))))

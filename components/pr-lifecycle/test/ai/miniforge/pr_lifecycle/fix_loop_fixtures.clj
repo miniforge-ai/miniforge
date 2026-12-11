@@ -16,9 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-fixtures
-  "Git for the fix-loop tests that set up real repositories."
+  "Git and a temp miniforge home for the fix-loop tests that set up real
+   repositories."
   (:require
+   [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]))
 
@@ -31,3 +34,14 @@
   (str/trim (str (:out (apply process/sh {:dir (str dir) :env (release/local-git-env)}
                               "git" "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false"
                               "-c" "user.email=t@example.com" "-c" "user.name=t" args)))))
+
+(defn ^{:stratum 0} with-temp-home
+  "clojure.test fixture: the miniforge home is a fresh temp dir during
+   the test, so the state the fix loop keeps (approved configurations,
+   quarantines) is never written under the real one."
+  [f]
+  (let [home (str (fs/create-temp-dir {:prefix "fix-loop-home-"}))]
+    (try
+      (with-redefs [mf-config/miniforge-home (constantly home)]
+        (f))
+      (finally (fs/delete-tree home)))))

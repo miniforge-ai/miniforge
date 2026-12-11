@@ -21,6 +21,7 @@
    This is the highest-ROI component for automated PR iteration.
    Takes failure context (CI logs, review comments) and generates fixes."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
@@ -28,6 +29,7 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
@@ -169,12 +171,19 @@
 
 (defn ^{:stratum 0} refuse-fix
   "Log the refusal `message-key` (with `params`) as a warning and return
-   it as a failed fix-loop result carrying `data` and :reason `reason`."
+   it as a failed fix-loop result carrying `data` and :reason `reason`. A
+   reason in `fix-trust/quarantine-reasons` also quarantines the worktree
+   at `params`' :path."
   [logger reason message-key params data]
-  (let [message (messages/system-t message-key params)]
+  (let [message (messages/system-t message-key params)
+        held (fix-trust/quarantine! (:path params) reason data)]
     (when logger
       (log/warn logger :pr-lifecycle (keyword "fix-loop" (name reason))
-                {:message message :data (dissoc data :metrics)}))
+                {:message message :data (dissoc data :metrics)})
+      (when (anomaly/anomaly? held)
+        (log/warn logger :pr-lifecycle :fix-loop/quarantine-failed
+                  {:message (messages/system-t :fix/quarantine-failed
+                                               {:path (:path params) :error (:anomaly/message held)})})))
     (schema/failure :commit-sha message (assoc data :reason reason))))
 
 ;; Fix application
@@ -244,6 +253,18 @@
                         :data {:error (.getMessage e)}}))
           (dag/err :fix-apply-failed (.getMessage e)))))))
 
+(defn ^{:stratum 0} config-guard
+  "A `commit-fix` guard: nil while the git configuration of
+   `worktree-path`, read with `git-env`, is still `config`; else dag/err
+   :fix-git-config-changed with the changed names and `message-key`, the
+   refusal to give."
+  [worktree-path git-env config message-key]
+  (let [changed (fix-config/changed config (fix-config/snapshot worktree-path git-env))]
+    (when (seq changed)
+      (dag/err :fix-git-config-changed
+               (messages/system-t message-key {:path worktree-path :keys (str/join ", " changed)})
+               {:changed changed :message-key message-key}))))
+
 (defn ^{:stratum 0} commit-fix
   "Stage the files the fix wrote or deleted and commit them, every git
    command with hooks disabled: the fix just wrote LLM-proposed files, and
@@ -262,9 +283,12 @@
    - fix-context: Fix context for commit message
    - branch: The PR branch, for the log
    - files: The applied artifact's `:code/files` (`:path`, `:action`)
+   - guard: called with a message key just before staging and again just
+     before the commit; a dag/err it returns stops there and is returned
+     (`config-guard`)
 
    Returns result with commit SHA."
-  [worktree-path fix-context branch logger files]
+  [worktree-path fix-context branch logger files guard]
   (let [fix-type (:fix/type fix-context)
         commit-msg (str "fix: " (case fix-type
                                   :ci-failure "resolve CI failures"
@@ -280,19 +304,31 @@
                 {:message "Committing fix"
                  :data {:branch branch :fix-type fix-type}}))
 
-    (let [staged (fix-stage/stage-files! worktree-path files)]
-      (if-let [stage-error (:error staged)]
-        (dag/err :stage-failed stage-error)
-        (let [commit-result (release/commit-changes! worktree-path commit-msg
+    (if-let [stopped (guard :fix/git-config-changed-before-stage)]
+      stopped
+      (let [staged (fix-stage/stage-files! worktree-path files)
+            stopped (when-not (:error staged) (guard :fix/git-config-changed-before-commit))
+            commit-result (when-not (or (:error staged) stopped)
+                            (release/commit-changes! worktree-path commit-msg
                                                      git-dir/hooks-disabled-args
-                                                     {"GIT_INDEX_FILE" (:lock staged)})]
-          (if-not (:success? commit-result)
-            (do (fix-stage/discard-index! staged)
-                (dag/err :commit-failed (:error commit-result)))
-            (if-let [install-error (fix-stage/install-index! staged)]
-              (dag/err :index-update-failed install-error)
-              (dag/ok {:commit-sha (:commit-sha commit-result)
-                       :branch branch}))))))))
+                                                     {"GIT_INDEX_FILE" (:lock staged)}))]
+        (cond
+          (:error staged)
+          (dag/err :stage-failed (:error staged))
+
+          stopped
+          (do (fix-stage/discard-index! staged)
+              stopped)
+
+          (not (:success? commit-result))
+          (do (fix-stage/discard-index! staged)
+              (dag/err :commit-failed (:error commit-result)))
+
+          :else
+          (if-let [install-error (fix-stage/install-index! staged)]
+            (dag/err :index-update-failed install-error)
+            (dag/ok {:commit-sha (:commit-sha commit-result)
+                     :branch branch})))))))
 
 (defn ^{:stratum 0} push-fix
   "Push commit `sha` to the PR branch `branch` by its id, with hooks
@@ -381,6 +417,12 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
+   First, before any git command that can run a program the git
+   configuration names, the worktree must not be quarantined and its
+   configuration must be the approved one (`fix-trust/admission-refusal!`),
+   else :fix-quarantined or :fix-git-config-changed and no session
+   (:fix-config-unreadable or :fix-config-unverified when the
+   configuration or the approved one cannot be read).
    The base is pinned when the loop starts: the PR branch's tip on
    origin (`fix-head/remote-tip`). Before each attempt HEAD and the PR
    branch must be at it (`fix-head/state`), else the loop stops as
@@ -393,11 +435,14 @@
    (`fix-config/snapshot`), else :fix-git-config-changed naming the
    changed keys: the commit and push would run what it names. A process
    the session left running can still change the worktree before the
-   commit, so the fix commit must be one commit whose only parent is the
-   base (else :fix-head-moved), its files must pass the gates again
-   (else :fix-commit-rejected), and the config must still be as it was
-   (else :fix-git-config-changed); only then is it pushed, by its id.
-   Each refusal leaves what it found in place for the operator. The
+   commit, so the config is compared again just before staging and just
+   before the commit (`config-guard`), the fix commit must be one commit
+   whose only parent is the base (else :fix-head-moved), its files must
+   pass the gates again (else :fix-commit-rejected), and the config must
+   still be as it was (else :fix-git-config-changed); only then is it
+   pushed, by its id. Each refusal leaves what it found in place for the
+   operator, and :fix-head-moved and :fix-git-config-changed quarantine
+   the worktree (`fix-trust/quarantine!`). The
    gates and these checks run git with `release/local-git-env`, as the
    commit and push do, and read objects without replace refs, as the
    push sends them.
@@ -415,11 +460,15 @@
         pr-id (:pr/id pr-info)
         branch (:pr/branch pr-info)
         git-env (release/local-git-env)
+        ;; Read and checked against the approved one before any git
+        ;; command that can run a program it names: ls-remote can run
+        ;; core.sshCommand.
+        config (fix-config/snapshot worktree-path git-env)
+        admission (fix-trust/admission-refusal! worktree-path config)
         ;; Pinned once: every attempt measures from and commits onto the
         ;; PR branch's tip on origin, never the HEAD of the moment.
-        tip (fix-head/remote-tip worktree-path branch)
+        tip (when-not admission (fix-head/remote-tip worktree-path branch))
         base (:sha tip)
-        config (fix-config/snapshot worktree-path git-env)
         ;; The implementer's artifact session reads only
         ;; :execution/worktree-path; without it the session's context tools,
         ;; hook root and snapshot are the process's cwd, not the worktree
@@ -462,13 +511,16 @@
 
               ;; HEAD and the PR branch must be at the base before the
               ;; session, and the session must leave them as they are.
-              before (fix-head/state worktree-path git-env branch)
+              ;; Without a base (refused at admission, or no tip) no git runs.
+              before (when base (fix-head/state worktree-path git-env branch))
               ready? (and base before (= base (:head before) (:branch before)))
 
               ;; Generate fix
               fix-result (when ready? (generate-fix fix-context generate-fn agent-context))
-              config-after (when ready? (fix-config/snapshot worktree-path git-env))
               after (when ready? (fix-head/state worktree-path git-env branch))
+              ;; Read after HEAD: nothing that can run a program the
+              ;; configuration names runs between this read and check-fix.
+              config-after (when ready? (fix-config/snapshot worktree-path git-env))
 
               ;; Update metrics
               new-metrics (merge-with + total-metrics
@@ -476,6 +528,10 @@
                                                    [:tokens :cost-usd :duration-ms]))]
 
           (cond
+            admission
+            (refuse-fix logger (:reason admission) (:message-key admission) (:params admission)
+                        (assoc (:data admission) :attempts 0 :metrics total-metrics))
+
             (:error tip)
             (refuse-fix logger :fix-head-unreadable :fix/tip-unreadable
                         {:branch branch :path worktree-path :error (:error tip)}
@@ -527,7 +583,8 @@
                 ;; base whose files pass the gates and that the config is
                 ;; as it was, then push it by its id.
                 (let [commit-result (commit-fix worktree-path fix-context branch logger
-                                                (:code/files artifact))
+                                                (:code/files artifact)
+                                                (partial config-guard worktree-path git-env config))
                       commit-sha (get-in commit-result [:data :commit-sha])
                       found (when commit-sha
                               (fix-head/unpushable-commits worktree-path git-env base commit-sha))
@@ -543,6 +600,12 @@
                       push-result (when (and (dag/ok? recheck) (= config config-now))
                                     (push-fix worktree-path commit-sha branch))]
                   (cond
+                    (= :fix-git-config-changed (get-in commit-result [:error :code]))
+                    (let [{:keys [changed message-key]} (get-in commit-result [:error :data])]
+                      (refuse-fix logger :fix-git-config-changed message-key
+                                  {:path worktree-path :keys (str/join ", " changed)}
+                                  {:changed changed :attempts attempt :metrics new-metrics}))
+
                     (not (dag/ok? commit-result))
                     (recur (inc attempt)
                            (conj previous-fixes {:attempt attempt

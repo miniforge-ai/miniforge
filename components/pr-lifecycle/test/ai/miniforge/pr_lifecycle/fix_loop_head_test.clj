@@ -27,12 +27,15 @@
   (:require
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git! with-temp-home]]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+;; The fix loop records approved configurations and quarantines.
+(use-fixtures :each with-temp-home)
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -128,13 +131,13 @@
   {:code/files (vec (for [[path content] files] {:path path :content content :action :create}))})
 
 (deftest ^{:stratum 1} unreadable-head-starts-no-session-test
-  (testing "outside a git repository the fix is refused before any session runs"
+  (testing "outside a git repository the fix is refused at admission, before any session runs"
     (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-head-"}))
           sessions (atom 0)
           pushed (atom false)]
       (try
         (let [result (run-fix! dir #(do (swap! sessions inc) {:code/files []}) pushed)]
-          (is (= :fix-head-unreadable (:reason result)))
+          (is (= :fix-config-unreadable (:reason result)))
           (is (zero? @sessions))
           (is (false? @pushed)))
         (finally (fs/delete-tree dir))))))

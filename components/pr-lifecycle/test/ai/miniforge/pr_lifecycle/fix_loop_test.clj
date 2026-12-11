@@ -29,6 +29,7 @@
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
@@ -216,6 +217,7 @@
       (with-redefs [fix-head/remote-tip (constantly {:sha "c0"})
                     fix-head/state (constantly {:head "c0" :branch "c0"})
                     fix-config/snapshot (constantly {})
+                    fix-trust/admission-refusal! (constantly nil)
                     fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
                     fix/check-fix (fn [& _] (dag/ok {}))
@@ -585,7 +587,7 @@
         (spit (str (fs/path worktree "a.txt")) "2\n")
         (let [result (fix/commit-fix worktree {:fix/type :review-changes
                                                :fix/affected-files ["a.txt"]}
-                                     "fix/x" nil [{:path "a.txt" :action :modify}])
+                                     "fix/x" nil [{:path "a.txt" :action :modify}] (constantly nil))
               sha    (get-in result [:data :commit-sha])]
           (is (dag/ok? result))
           (is (dag/ok? (fix/push-fix worktree sha "fix/x")))

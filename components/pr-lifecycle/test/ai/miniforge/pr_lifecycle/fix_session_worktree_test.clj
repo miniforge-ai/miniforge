@@ -21,6 +21,7 @@
    reads, rather than leaving it to the process's cwd."
   (:require
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.interface :as pr]
    [clojure.test :refer [deftest is testing]]))
@@ -57,7 +58,8 @@
     ;; reads origin's tip, HEAD and the git config before a session.
     (with-redefs [fix-head/remote-tip (constantly {:sha "c1"})
                   fix-head/state (constantly {:head "c1" :branch "c1"})
-                  fix-config/snapshot (constantly {})]
+                  fix-config/snapshot (constantly {})
+                  fix-trust/admission-refusal! (constantly nil)]
       (fix! controller))
     @seen))
 

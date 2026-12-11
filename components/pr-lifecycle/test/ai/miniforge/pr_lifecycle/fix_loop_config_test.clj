@@ -23,12 +23,14 @@
   (:require
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git! with-temp-home]]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+(use-fixtures :each with-temp-home)
 
 ;------------------------------------------------------------------------------ Layer 0
 

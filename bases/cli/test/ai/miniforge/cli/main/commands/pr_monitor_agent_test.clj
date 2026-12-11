@@ -28,6 +28,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
@@ -38,9 +39,20 @@
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} with-temp-home
+  "clojure.test fixture: the miniforge home is a fresh temp dir during
+   the test, so the fix loop's approved configurations and quarantines
+   are never written under the real one."
+  [f]
+  (let [home (str (fs/create-temp-dir {:prefix "pr-monitor-home-"}))]
+    (try
+      (with-redefs [config/miniforge-home (constantly home)]
+        (f))
+      (finally (fs/delete-tree home)))))
 
 (defn- ^{:stratum 0} generate-fn
   "monitor-generate-fn with `client` for both fixes and prompts."
@@ -178,7 +190,9 @@
           workdir (atom :not-created)
           monitor (atom {:config {:worktree-path worktree :generate-fn (generate-fn (llm/mock-client {}))}})]
       ;; The stubbed session stops the attempt before the agent runs or anything is written.
-      (with-redefs [fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
+      ;; The temp dir is no repository, so admission is stubbed too.
+      (with-redefs [fix-trust/admission-refusal! (constantly nil)
+                    fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
                     fix-guard/dirty? (constantly false)
                     fix-head/remote-tip (constantly {:sha "c1"})
                     fix-head/state (constantly {:head "c1" :branch "c1"})
@@ -249,3 +263,5 @@
       (is (false? (:success? result)))
       (is (= head (head-sha worktree)))
       (is (false? @pushed)))))
+
+(use-fixtures :each with-temp-home)
