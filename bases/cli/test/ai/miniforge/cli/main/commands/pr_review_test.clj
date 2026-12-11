@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-review-test
   "Tests for `run-pr-review!` when the review fails because its scan
-   refused a rule."
+   refused a rule, and when its scan skipped a file."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -51,3 +51,16 @@
       (is (re-find #"pr-review failed: Scan incomplete: 1 rule\(s\) refused" output))
       (is (not (re-find #"policy-review:" output)))
       (is (zero? @posts)))))
+
+(deftest ^{:stratum 0} run-pr-review-prints-each-skipped-file-test
+  (testing "a file the review's scan did not read is printed after the summary"
+    (let [result {:pr-review/comments      []
+                  :pr-review/files-skipped [{:path "linked.clj" :reason :symlink}]
+                  :pr-review/summary       {:total 0 :auto-fixable 0 :needs-review 0
+                                            :files-affected 0 :rules-violated 0}}
+          output (with-out-str
+                   (binding [*err* *out*]
+                     (with-redefs [scanner/pr-review (fn [& _] result)]
+                       (sut/run-pr-review! "/repo" {:base-ref "origin/main"}))))]
+      (is (re-find #"policy-review: 0 violations" output))
+      (is (re-find #"Not scanned \(symlink\): linked\.clj" output)))))

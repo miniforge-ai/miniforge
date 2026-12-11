@@ -18,10 +18,13 @@
 (ns ai.miniforge.cli.main.commands.scan.refusals
   "Reporting the rules a scan refused. A refused rule was not run, so a
    scan that refused any is incomplete: its findings say nothing about
-   that rule. The scan command and pr-review print the same line per rule.
+   that rule. The scan command and pr-review print the same line per rule,
+   and the same line per file not scanned because it is, or sits under, a
+   symbolic link.
 
-   Layer 0: the line for one refusal, one refusal per distinct rule
-   Layer 1: printing the refusals
+   Layer 0: the line for one refusal or skipped file, one refusal per
+            distinct rule
+   Layer 1: printing the refusals and the skipped files
    Layer 2: the scan command's incomplete-scan report"
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -43,6 +46,11 @@
                 {:rule   (name (or (get data :rule/id) :unknown))
                  :reason message})))
 
+(defn- ^{:stratum 0} skipped-line
+  "The line for one file the scan did not read, `{:path p :reason r}`."
+  [{:keys [path reason]}]
+  (messages/t :scan/file-skipped {:path path :reason (name reason)}))
+
 (defn ^{:stratum 0} distinct-refusals
   "One refusal per distinct `:anomaly/data`, ordered by rule id. Without
    `--pack`, the policy scan and the semantic pass compile the same
@@ -56,6 +64,12 @@
        vec))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} print-skipped!
+  "Print one line per file in `skipped`, each `{:path p :reason r}`."
+  [skipped]
+  (doseq [file skipped]
+    (display/print-info (skipped-line file))))
 
 (defn ^{:stratum 1} print-refusals!
   "Print one error line per refusal in `refused`."

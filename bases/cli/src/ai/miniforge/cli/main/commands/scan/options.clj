@@ -18,17 +18,19 @@
 (ns ai.miniforge.cli.main.commands.scan.options
   "Pack, repo-config and rule-selector resolution for the scan command,
    split out of `commands.scan` (rule 210: that namespace measured 6
-   layers, max 3). Nothing here prints; a file that does not parse comes
-   back as an anomaly for `commands.scan` to report.
+   layers, max 3). Nothing here prints; a file that does not parse, or a
+   `--standards` path that is not a directory, comes back as an anomaly for
+   `commands.scan` to report.
 
-   Layer 0: EDN reading, the rules selector
+   Layer 0: EDN reading, the rules selector, the `--standards` check
    Layer 1: one pack by name or path, the repo config
    Layer 2: the packs a repo config declares"
   (:require
    [babashka.fs :as fs]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.cli.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -55,6 +57,19 @@
     (= "all" rules-opt)        :all
     (= "always-apply" rules-opt) :always-apply
     :else                      (keyword rules-opt)))
+
+(defn ^{:stratum 0} standards-refusal
+  "An `:invalid-input` anomaly (subtype `:anomalies.scan/standards-not-found`)
+   naming the path when `opts` names a `:standards` path that is not a
+   directory: the user asked for rules that would never run. Nil when the
+   path is a directory or `opts` names none, so a missing default stays
+   silent."
+  [opts]
+  (let [path (get opts :standards)]
+    (when (and (some? path) (not (fs/directory? path)))
+      (anomaly/sub-anomaly :invalid-input :anomalies.scan/standards-not-found
+                           (messages/t :scan/standards-not-found {:path path})
+                           {:standards path}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -441,7 +441,9 @@
     :spec {:pack      {:alias :p}
            :rules     {:alias :r}
            :since     {:alias :s}
-           :standards {:default "standards/miniforge"}
+           ;; no :default: `scan` refuses a --standards path that is not a
+           ;; directory, so it must see whether the user named one
+           :standards {:default-desc "standards/miniforge"}
            :execute   {:coerce :boolean :alias :x}
            :report    {:coerce :boolean :default true}
            :no-lint   {:coerce :boolean}

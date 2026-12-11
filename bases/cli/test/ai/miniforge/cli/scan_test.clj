@@ -7,6 +7,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.compliance-scanner.interface :as compliance-scanner]
+   [ai.miniforge.cli.main :as main]
    [ai.miniforge.cli.main.commands.scan :as sut]
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
@@ -182,6 +183,12 @@
                                         {:standards-dir "s"})])))]
       (is (re-find #"Error: Standards directory s did not compile" output))
       (is (not (re-find #"unknown" output))))))
+
+(deftest ^{:stratum 0} scan-spec-gives-standards-no-default-test
+  (testing "the scan spec sets no --standards value, so scan-cmd can tell a named path from none"
+    (let [spec (:spec (first (filter #(= ["scan"] (:cmds %)) main/dispatch-table)))]
+      (is (contains? spec :standards))
+      (is (not (contains? (:standards spec) :default))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -382,3 +389,44 @@
           (is (= [] (:violations @result)))
           (is (= [{:rule/id :std/bad :filename "bad.mdc"}]
                  (mapv :anomaly/data (:rules-refused @result)))))))))
+
+(deftest ^{:stratum 1} scan-cmd-refuses-a-named-standards-path-that-is-not-a-directory-test
+  (with-refusal-fixtures
+    (fn [repo pack _]
+      (let [missing (str repo "/no-such-standards")
+            scanned (atom false)
+            run     #(with-redefs [compliance-scanner/scan (fn [& _] (reset! scanned true) nil)]
+                       (run-scan-cmd %))]
+        (testing "a named path that does not exist exits 1, naming the path, before any scan"
+          (let [{:keys [exits output]} (run {:repo repo :standards missing})]
+            (is (= [1] exits))
+            (is (= 1 (count (re-seq (re-pattern (str "Standards path \\Q" missing "\\E is not a directory"))
+                                    output))))
+            (is (false? @scanned))))
+        (testing "a named path that is a file is refused the same way"
+          (is (= [1] (:exits (run {:repo repo :standards pack})))))
+        (testing "with no --standards, a missing default is not refused"
+          (is (nil? (options/standards-refusal {})))
+          (is (= [] (:exits (run-scan-cmd {:repo repo :pack "kubernetes-1.0.0"})))))))))
+
+(deftest ^{:stratum 1} scan-cmd-prints-each-skipped-and-refused-file-test
+  (with-refusal-fixtures
+    (fn [repo _ _]
+      (testing "a file the scan skipped is printed with its reason"
+        (let [{:keys [exits output]}
+              (with-redefs [compliance-scanner/scan
+                            (fn [& _] {:violations [] :rules-scanned [] :files-scanned 1 :scan-duration-ms 1
+                                       :files-skipped [{:path "linked.clj" :reason :symlink}]})]
+                (run-scan-cmd {:repo repo :pack "kubernetes-1.0.0"}))]
+          (is (= [] exits))
+          (is (re-find #"Not scanned \(symlink\): linked\.clj" output))))
+      (testing "a file --execute refused to patch is printed"
+        (let [refusal (anomaly/anomaly :invalid-input "linked.clj: not patched" {:file "linked.clj"})
+              output  (with-out-str
+                        (binding [*err* *out*]
+                          (with-redefs [compliance-scanner/execute!
+                                        (fn [& _] {:violations-fixed 0 :files-changed 0
+                                                   :files-refused [refusal]})]
+                            ((var-get #'sut/execute-if-requested)
+                             {:dag-tasks [{:task/violations [{:auto-fixable? true}]}]} repo true))))]
+          (is (re-find #"linked\.clj: not patched" output)))))))

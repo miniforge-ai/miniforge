@@ -40,16 +40,17 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Pack resolution
-(def ^{:stratum 0} ^:private default-standards-path ".standards")
+(def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
 
 (defn- ^{:stratum 0} print-scan-summary
-  "Print scan result summary. Returns the scan result."
+  "Print scan result summary and each file not scanned. Returns the scan result."
   [scan-result]
   (display/print-info
    (messages/t :scan/policy-summary
                {:count       (count (:violations scan-result))
                 :files       (:files-scanned scan-result)
                 :duration-ms (:scan-duration-ms scan-result)}))
+  (refusals/print-skipped! (:files-skipped scan-result))
   scan-result)
 
 (defn- ^{:stratum 0} classify-and-report
@@ -73,7 +74,8 @@
     plan-result))
 
 (defn- ^{:stratum 0} execute-if-requested
-  "Apply auto-fixes if --execute flag is set."
+  "Apply auto-fixes if --execute flag is set, then print each file the run
+   refused to patch."
   [plan-result repo-path execute?]
   (when (and execute? (seq (filter :auto-fixable? (mapcat :task/violations (:dag-tasks plan-result)))))
     (display/print-info (messages/t :scan/exec-banner))
@@ -81,7 +83,9 @@
       (display/print-info
        (messages/t :scan/exec-summary
                    {:fixed (get exec-result :violations-fixed 0)
-                    :files (get exec-result :files-changed 0)})))))
+                    :files (get exec-result :files-changed 0)}))
+      (doseq [refused (:files-refused exec-result)]
+        (display/print-error (:anomaly/message refused))))))
 
 (defn- ^{:stratum 0} run-linters
   "Run language-specific linters for detected technologies.
@@ -152,22 +156,25 @@
 
 (defn- ^{:stratum 1} run-scan
   "Execute the scan→linters→semantic→classify→plan→execute pipeline.
-   Returns a canonical `:invalid-input` anomaly when build-scan-opts fails,
-   and the `:anomalies.scan/rules-refused` anomaly when the policy scan or
+   Returns a canonical `:invalid-input` anomaly when build-scan-opts fails
+   or, after printing it, when `--standards` names a path that is not a
+   directory; and the `:anomalies.scan/rules-refused` anomaly when the policy scan or
    the semantic pass refused a rule, after printing each one; nil
    otherwise."
   [repo-path opts]
   (let [standards   (get opts :standards default-standards-path)
         repo-config (options/load-repo-config repo-path)
         scan-opts   (build-scan-opts opts repo-config)
+        no-dir      (options/standards-refusal opts)
         report?     (get opts :report false)
         execute?    (get opts :execute false)
         no-lint?    (get opts :no-lint false)
         semantic?   (get opts :semantic false)]
 
-    (if (anomaly/anomaly? scan-opts)
-      scan-opts
-      (do
+    (cond
+      (anomaly/anomaly? scan-opts) scan-opts
+      no-dir (do (display/print-error (:anomaly/message no-dir)) no-dir)
+      :else (do
     ;; Phase 1: Policy pack scan
     (display/print-info (messages/t :scan/banner {:path repo-path}))
     (let [scan-result     (-> (scanner/scan repo-path standards scan-opts)
@@ -227,8 +234,9 @@
 ;; Command entry point
 (defn ^{:stratum 2} scan-cmd
   "CLI entry point for the scan command. Exits 1 when the repository does
-   not exist, when a config file does not parse, when the scan throws, and
-   when the scan refused a rule (`run-scan` has already printed each)."
+   not exist, when a config file does not parse, when `--standards` names a
+   path that is not a directory, when the scan throws, and when the scan
+   refused a rule (`run-scan` has already printed the last two)."
   [opts]
   (let [repo-path (get opts :repo (str (fs/cwd)))]
     (cond
@@ -240,7 +248,8 @@
       (try
         (let [result (run-scan repo-path opts)]
           (when (anomaly/anomaly? result)
-            (when-not (= :anomalies.scan/rules-refused (:anomaly/subtype result))
+            (when-not (#{:anomalies.scan/rules-refused :anomalies.scan/standards-not-found}
+                       (:anomaly/subtype result))
               (display/print-error (messages/t :scan/edn-parse-error
                                                {:source  (get-in result [:anomaly/data :source])
                                                 :message (:anomaly/message result)})))

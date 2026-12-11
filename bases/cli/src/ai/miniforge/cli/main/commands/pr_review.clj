@@ -92,15 +92,16 @@
     {:pack/id "miniforge-standards" :pack/version "0.0.0"}))
 
 (defn- ^{:stratum 0} print-summary
-  "Print a one-line summary of the review."
-  [{:pr-review/keys [summary]}]
+  "Print a one-line summary of the review, then each file not scanned."
+  [{:pr-review/keys [summary files-skipped]}]
   (display/print-info
    (messages/t :pr/review-summary
                {:total        (:total summary)
                 :auto-fixable (:auto-fixable summary)
                 :needs-review (:needs-review summary)
                 :files        (:files-affected summary)
-                :rules        (:rules-violated summary)})))
+                :rules        (:rules-violated summary)}))
+  (refusals/print-skipped! files-skipped))
 
 (defn- ^{:stratum 0} emit-edn
   "Print the comments vector as pretty EDN to stdout."
