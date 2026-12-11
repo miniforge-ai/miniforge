@@ -158,13 +158,19 @@
    event, or `:job-store/link-mismatch` for a record whose key is not
    `job-run/next-history-hash` of its previous hash and event, or a walk
    that ends anywhere but the admission's history hash. So a changed
-   previous hash is caught, not only a changed event."
+   previous hash is caught, not only a changed event. A stored revision
+   that is not a natural number is `:job-store/malformed-revision`, and an
+   admission that no longer admits gives no hash to end at."
   [store {:run/keys [id revision history-hash] :as run}]
-  (loop [h history-hash links () n revision]
-    (let [{:ledger/keys [entry] :as found} (when (pos? n) (read! store (event-key id h)))
-          {:job-store/keys [previous event]} entry]
-      (cond (zero? n) (if (= h (history/admitted-hash run)) (vec links) (history/broken id :job-store/link-mismatch))
-            (anomaly/anomaly? found) found
-            (nil? entry) (history/broken id :job-store/missing-event)
-            (not= h (job-run/next-history-hash previous event)) (history/broken id :job-store/link-mismatch)
-            :else (recur previous (conj links [h event]) (dec n))))))
+  (if-not (nat-int? revision)
+    (history/broken id :job-store/malformed-revision)
+    (loop [h history-hash links () n revision]
+      (let [{:ledger/keys [entry] :as found} (when (pos? n) (read! store (event-key id h)))
+            {:job-store/keys [previous event]} entry]
+        (cond (zero? n) (if (some-> (history/admitted-hash run) (= h))
+                          (vec links)
+                          (history/broken id :job-store/link-mismatch))
+              (anomaly/anomaly? found) found
+              (nil? entry) (history/broken id :job-store/missing-event)
+              (not= h (job-run/next-history-hash previous event)) (history/broken id :job-store/link-mismatch)
+              :else (recur previous (conj links [h event]) (dec n)))))))

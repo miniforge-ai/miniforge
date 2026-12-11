@@ -163,7 +163,19 @@
     (testing "the run's admission no longer gives the hash its history starts from"
       (let [[l s] (with-two-events)]
         (rewrite! l (entries/run-key (sc/id 1)) #(assoc-in % [:job-store/run :run/created-at] (.plusSeconds ^Instant sc/t0 1)))
-        (is (= [mismatch mismatch] (reads s)))))))
+        (is (= [mismatch mismatch] (reads s)))))
+    (testing "a run at revision 0 lost both its admission time and its history hash"
+      (let [l (ledger-store/memory-ledger)
+            s (job-store/ledger-backed-store l)]
+        (job-store/create-run! s (sc/submission ["tenant-a"] "key-1" :a 1))
+        (rewrite! l (entries/run-key (sc/id 1)) #(update % :job-store/run dissoc :run/created-at :run/history-hash))
+        (is (= [mismatch mismatch] (reads s)))))
+    (testing "the stored run's revision is missing or not a number"
+      (doseq [f [#(dissoc % :run/revision) #(assoc % :run/revision "2")]]
+        (let [[l s] (with-two-events)
+              malformed [:anomalies.job-store/history-broken :job-store/malformed-revision]]
+          (rewrite! l (entries/run-key (sc/id 1)) #(update % :job-store/run f))
+          (is (= [malformed malformed] (reads s))))))))
 
 (deftest ^{:stratum 1} unavailable-ledger-test
   (let [s (job-store/ledger-backed-store (reify ledger/LedgerStore
