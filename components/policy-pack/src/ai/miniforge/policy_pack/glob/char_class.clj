@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.policy-pack.glob.char-class
-  "Where a glob character class starts and ends.
+  "Where a glob character class starts and ends, and whether its ranges
+   are well formed.
 
    Two readers need the same answer. `glob/glob->regex` translates the
    class. The `.mdc` inline-array splitter must step over it whole, since a
@@ -25,7 +26,7 @@
    from how each item then matches. It lives here rather than in `glob`
    because a helper there would push that file to four layers.
 
-   Layer 0: span"
+   Layer 0: span, stray-hyphen?"
   (:require
    [clojure.string :as str]))
 
@@ -54,10 +55,36 @@
       (when end
         {:negated? negated? :body-start body-start :end end}))))
 
+;; A `-` in a class body is read as `java.nio.file.PathMatcher` reads it:
+;; first in the body it is a literal, and anywhere else it must follow a
+;; character that is not already a range's end. A Java regex reads
+;; `[a-b-c]` as `a` to `b`, `-` and `c`; PathMatcher refuses it, and the
+;; author's meaning is unclear, so the pattern is refused here too.
+(defn ^{:stratum 0} stray-hyphen?
+  "Whether the class `body`, negated or not, holds a `-` that starts no
+   range: the second `-` in `[a-b-c]` or `[a-b-]`, or the second in `[--0]`.
+   A `-` first in the body, as in `[-a]` or `[!-a]`, and one after a
+   range's start and before the class's end, as in `[a-]`, are literals.
+   As under PathMatcher, a `^` that opens a class that is not negated is a
+   literal that starts no range, so `[^-a]` holds a stray `-` too."
+  [negated? ^String body]
+  (let [n (count body)]
+    (loop [i 0, range-start? false]
+      (if (>= i n)
+        false
+        (let [c (.charAt body i)]
+          (cond
+            (not= \- c) (recur (inc i) (not (and (zero? i) (not negated?) (= \^ c))))
+            (zero? i) (recur (inc i) false)
+            range-start? (recur (+ i 2) false)
+            :else true))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (span "a[!x]b" 1)  ;; => {:negated? true :body-start 3 :end 4}
   (span "[]a]" 0)    ;; => {:negated? false :body-start 1 :end 3}
   (span "a[b" 1)     ;; => nil (unclosed: a literal `[`)
+  (stray-hyphen? false "a-b-c") ;; => true
+  (stray-hyphen? false "a-")    ;; => false
 
   :leave-this-here)

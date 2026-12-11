@@ -182,7 +182,8 @@
                      "docs/**/*.md" "components/**/src/**/*.clj"
                      "src/file\\?.clj" "{a\\,b,c}" "x\\{y\\}" "x\\*y" "[\\a]"
                      "src/🧪.clj" "src/?.clj" "[🧪]" "a}b" "{a,b}}" "x}"
-                     "a[{]b" "a[,]b" "{x,[}]y}"]
+                     "a[{]b" "a[,]b" "{x,[}]y}"
+                     "[-a]" "[a-]" "[!a-]" "[a-cx-z]" "[^a-c]"]
             path    ["bb.edn" "src/a.clj" "src/ab.clj" "src/a/b.clj" "src/a/b"
                      "tools/a/b.clj" "examples/d/x.sh" "src/a.ts" "src/a.js"
                      "src/a/b.tsx" "a/x" "d/x" "src/foo" "srcyfoo" "srcxfoo"
@@ -219,9 +220,11 @@
 
 (deftest ^{:stratum 1} malformed-pattern-test
   (testing "a pattern that does not compile is not `valid?` and matches nothing, and PathMatcher refuses it too: an
-            unclosed or nested brace group, a trailing escape, a class holding `/`, a reversed class range. Rule
-            loading refuses these, since as an exclusion they would exclude nothing"
-    (doseq [pattern ["vendor/{a,b" "{a,{b,c}}/**" "{{a}}" "docs\\" "a[b/c]d" "[z-a]"]]
+            unclosed or nested brace group, a trailing escape, a class holding `/`, a reversed class range, a
+            class `-` that starts no range. Rule loading refuses these, since as an exclusion they would exclude
+            nothing, or files the author did not name"
+    (doseq [pattern ["vendor/{a,b" "{a,{b,c}}/**" "{{a}}" "docs\\" "a[b/c]d" "[z-a]"
+                     "[a-b-c]" "[a-b-]" "x[a-c-e]y" "[--0]" "[^-a]"]]
       (is (false? (sut/valid? pattern)) pattern)
       (is (false? (sut/matches? pattern "vendor/a")) pattern)
       (is (thrown? Exception (nio-matches? pattern "x")) pattern)))

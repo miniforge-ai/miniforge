@@ -44,7 +44,8 @@
    it cannot quietly become a different pattern.
 
    A pattern that does not compile, such as an unclosed or nested `{`
-   group, a trailing `\\` or a class containing `/`, matches no path. In
+   group, a trailing `\\`, a class containing `/` or a class with a `-`
+   that starts no range, such as `[a-b-c]`, matches no path. In
    `excludeGlobs` that silently scans the files it names, so a rule
    carrying one is refused: the rule schema and the `.mdc` compiler test
    each pattern with `valid?` when the rule loads, and the callers that
@@ -81,9 +82,9 @@
    - Anchored regex string.
 
    Throws:
-   - IllegalArgumentException when a character class contains '/', which
-     is malformed rather than meaningful. `pattern->matcher` catches it
-     and the pattern matches nothing."
+   - IllegalArgumentException when a character class contains '/' or a
+     '-' that starts no range, which are malformed rather than meaningful.
+     `pattern->matcher` catches it and the pattern matches nothing."
   [pattern]
   (let [n (count pattern)]
     (loop [i 0, in-group? false, out (StringBuilder. "^")]
@@ -132,6 +133,13 @@
                   (when (str/includes? body "/")
                     (throw (IllegalArgumentException.
                             (str "glob character class may not contain '/': " pattern))))
+                  ;; A `-` that starts no range, as in `[a-b-c]`, compiles
+                  ;; as a literal in a Java regex but is refused by
+                  ;; PathMatcher; as an exclusion it would skip files the
+                  ;; author did not name.
+                  (when (char-class/stray-hyphen? negated? body)
+                    (throw (IllegalArgumentException.
+                            (str "glob character class has a '-' that starts no range: " pattern))))
                   (recur (inc end) in-group?
                          (-> out
                              ;; No class matches the separator, negated or
@@ -210,7 +218,8 @@
 (defn ^{:stratum 2} valid?
   "Whether `pattern` is a string glob that compiles, so `matches?` can apply
    it. Nested or unclosed `{` groups, a trailing `\\`, a class containing
-   `/` and a reversed class range do not compile. An empty alternative
+   `/`, a reversed class range and a `-` that starts no range, as in
+   `[a-b-c]`, do not compile. An empty alternative
    does, as under PathMatcher: `a{}b` matches `ab`, and `x{,.bak}` matches
    `x` and `x.bak`."
   [pattern]

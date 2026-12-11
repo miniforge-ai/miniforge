@@ -31,7 +31,8 @@ own examples, and a pattern using one matched nothing.
 
 1. **`policy-pack/glob` (new).** One left-to-right translation of `*`, `?`, `**`, `**/`, `{a,b}`, `[abc]` and
    `[!abc]` to a regex, memoized. No wildcard crosses `/` except `**`. A class never matches `/`, negated or not.
-   A class containing `/` is rejected, so the pattern matches nothing, as `PathMatcher` refuses it. Inside a
+   A class containing `/`, or a `-` that starts no range as in `[a-b-c]`, is rejected, so the pattern matches
+   nothing, as `PathMatcher` refuses it. Inside a
    class every character is literal: `\`, `&`, `^`, `[` and `]` are escaped. Outside a class, `\` makes the next
    character literal, as in `PathMatcher`, so `src/file\?.clj` matches only `src/file?.clj`. A literal outside the
    BMP, such as an emoji, is quoted as one code point rather than two surrogate halves, so it matches itself. An
@@ -159,7 +160,11 @@ A glob that does not compile matches no path. In `excludeGlobs` that scans every
 nothing reported it. The matcher treats each shape the same in `globs` and `excludeGlobs`:
 
 1. An unclosed group (`vendor/{a,b`), a nested group (`{a,{b,c}}`), a trailing `\`, a class holding `/`
-   (`a[b/c]d`) and a reversed range (`[z-a]`) do not compile. `PathMatcher` refuses each of them too.
+   (`a[b/c]d`), a reversed range (`[z-a]`) and a class `-` that starts no range (`[a-b-c]`, `[a-b-]`, `[--0]`,
+   `[^-a]`) do not compile. `PathMatcher` refuses each of them too. A Java regex would read `[a-b-c]` as `a` to `b`,
+   `-` and `c`, so as an exclusion it would also skip paths with a `-` there, which its author did not name. A `-`
+   first in a class, as in `[-a]` or `[!-a]`, and one just before its end, as in `[a-]`, stay literals, as under
+   `PathMatcher`.
 2. An empty alternative compiles and matches the empty string, as under `PathMatcher`: `a{}b` matches `ab`, and
    `config{,.local}.edn` matches `config.edn` and `config.local.edn`. It stays valid. `{,x}` is a real idiom, and
    refusing `{}` alone would be arbitrary.
@@ -607,6 +612,11 @@ effect for every file under it.
     post failed: [:gh-failed] …` and exits 1, a post with no PR number or a blank commit-id exits 1, and a post that
     succeeds exits 0. Three mutants were killed: the post failures returning nil, the review ignoring the post's
     outcome, and the scan's anomaly not returned. The same cli suites: 91 tests, 488 assertions, all passing.
+31. `glob_test`: `[a-b-c]`, `[a-b-]`, `x[a-c-e]y`, `[--0]` and `[^-a]` are not `valid?`, match nothing, and
+    `PathMatcher` refuses each; `[-a]`, `[a-]`, `[!a-]`, `[a-cx-z]` and `[^a-c]` match as under `PathMatcher` over
+    the path table. Two mutants, loaded in place of `char-class/stray-hyphen?` with the glob namespace reloaded,
+    were killed: one that finds no stray `-`, and one where a leading `^` starts a range. `glob_test`: 4 tests,
+    1854 assertions, all passing.
 
 ## Deployment Plan
 
