@@ -84,10 +84,13 @@
   (testing "given a start and a candidate → revision 2, one attempt, the candidate's hash kept"
     (let [run (f/run-through [(f/event :execution :running) f/candidate])]
       (is (= [2 1 f/digest] [(:run/revision run) (:run/attempt run) (:run/candidate-hash run)]))))
-  (testing "given the same events → the same history hash; another event → another"
+  (testing "given other events → another history hash"
     (let [hash-of (comp :run/history-hash f/run-through)]
-      (is (= (hash-of [(f/event :execution :running)]) (hash-of [(f/event :execution :running)])))
-      (is (= 3 (count (set (map hash-of [[] [(f/event :execution :running)] [(f/event :execution :failed)]]))))))))
+      (is (= 3 (count (set (map hash-of [[] [(f/event :execution :running)] [(f/event :execution :failed)]])))))))
+  (testing "given *print-namespace-maps* bound true or false → the same admission and replayed history hashes"
+    (let [hashes #(binding [*print-namespace-maps* %]
+                    (mapv :run/history-hash [(job-run/admit f/admission) (f/run-through (:published f/paths))]))]
+      (is (= (hashes true) (hashes false))))))
 
 (deftest ^{:stratum 0} test-a-model-fault-reaches-the-caller
   (testing "given a model that did not load → admitting and moving a run return its :fault"

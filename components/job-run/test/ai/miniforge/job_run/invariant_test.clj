@@ -32,19 +32,17 @@
   "Per invariant: events a run takes, then one that would break it."
   (let [{:keys [validated accepted]} f/paths
         running [(f/event :execution :running)]]
-    {:acquisition-holds-admission      [[(f/event :environment :acquiring)] (f/event :execution :running)]
-     :candidate-needs-a-started-run    [[] f/candidate]
-     :judgment-needs-a-completed-run   [(conj running f/candidate) (f/event :domain :validated)]
-     :acceptance-needs-an-approval     [(conj validated (f/queue :reject)) (f/event :domain :accepted)]
-     :delivery-needs-acceptance        [validated (f/event :delivery :pending)]
-     :publication-needs-delivery       [accepted (f/event :domain :published)]
-     :applied-cancel-means-cancelled   [(conj running (f/queue :cancel)) (f/control :cancel :applied)]
-     :applied-approval-means-accepted  [(conj validated (f/queue :approve)) (f/control :approve :applied)]
-     :applied-rejection-means-rejected [(conj validated (f/queue :reject)) (f/control :reject :applied)]}))
-
-(defn ^{:stratum 0} refusal
-  [events event]
-  (job-run/transition (f/run-through events) event))
+    [[:acquisition-holds-admission      [(f/event :environment :acquiring)] (f/event :execution :running)]
+     [:candidate-needs-a-started-run    [] f/candidate]
+     [:candidate-needs-a-started-run    [(f/event :execution :failed)] f/candidate]
+     [:candidate-needs-a-started-run    [(f/event :execution :cancelled)] f/candidate]
+     [:judgment-needs-a-completed-run   (conj running f/candidate) (f/event :domain :validated)]
+     [:acceptance-needs-an-approval     (conj validated (f/queue :reject)) (f/event :domain :accepted)]
+     [:delivery-needs-acceptance        validated (f/event :delivery :pending)]
+     [:publication-needs-delivery       accepted (f/event :domain :published)]
+     [:applied-cancel-means-cancelled   (conj running (f/queue :cancel)) (f/control :cancel :applied)]
+     [:applied-approval-means-accepted  (conj validated (f/queue :approve)) (f/control :approve :applied)]
+     [:applied-rejection-means-rejected (conj validated (f/queue :reject)) (f/control :reject :applied)]]))
 
 (deftest ^{:stratum 0} test-the-order-the-invariants-ask-for
   (testing "given a candidate through approval, delivery and publication → published"
@@ -60,8 +58,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-each-invariant-refuses-its-breach
-  (doseq [[id [events event]] breaches]
-    (testing (str "given a run that would break " id " → refused, naming it")
-      (let [refused (refusal events event)]
+  (doseq [[id events event] breaches]
+    (testing (str "given " (pr-str (map :event/to events)) " then a run that would break " id " → refused, naming it")
+      (let [refused (job-run/transition (f/run-through events) event)]
         (is (= :anomalies.job-run/invariant-broken (anomaly/subtype refused)))
         (is (some #{id} (get-in refused [:anomaly/data :invariants])))))))

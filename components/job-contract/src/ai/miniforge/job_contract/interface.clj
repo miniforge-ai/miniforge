@@ -52,8 +52,7 @@
 
 ;; Run values the run model builds on
 (def ^{:stratum 0} run-states
-  "Each state dimension of a job's run and its values: `:execution`,
-   `:environment`, `:domain`, `:delivery` and `:control`."
+  "Each state dimension of a job's run, keyed by name, and its values."
   record/run-states)
 
 (def ^{:stratum 0} WorkflowRef schema/WorkflowRef)
