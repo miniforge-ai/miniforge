@@ -119,6 +119,13 @@
    Returns {:success? bool :error string}"
   git/push-commit!)
 
+(def ^{:stratum 0} remote-branch-sha!
+  "The commit origin's branch names, via `git ls-remote`.
+   Args: [worktree-path branch github-token].
+   Returns {:success? true :sha sha-or-nil} (nil: no such branch), or a
+   failure when origin cannot be asked or its fetch and push URLs differ."
+  git/remote-branch-sha!)
+
 (def ^{:stratum 0} create-pr!
   "Create a PR using gh CLI.
    Returns {:success? bool :pr-number int :pr-url string :error string}"

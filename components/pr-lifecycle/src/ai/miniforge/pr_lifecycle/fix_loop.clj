@@ -138,13 +138,14 @@
    Both gates read the content of each `:code/files` entry; the inner
    loop's built-in gates read only `:artifact/content`, which an
    implementer's fix does not carry, so they pass it unread. The changes
-   are measured from BASE, the commit HEAD named before the fix session,
-   so what the PR branch already holds is not counted. Base refs the
-   artifact names are dropped: an agent could name a commit that already
-   holds its credential, which would then read as unchanged. Git runs
-   with GIT-ENV as its whole environment, so an inherited GIT_DIR or
-   GIT_WORK_TREE cannot point the gates at another checkout. The fix
-   loop runs it again on the fix commit's own files before the push.
+   are measured from BASE, the PR branch's tip on origin when the fix
+   loop started, so what the PR branch already holds is not counted.
+   Base refs the artifact names are dropped: an agent could name a
+   commit that already holds its credential, which would then read as
+   unchanged. Git runs with GIT-ENV as its whole environment, so an
+   inherited GIT_DIR or GIT_WORK_TREE cannot point the gates at another
+   checkout. The fix loop runs it again on the fix commit's own files
+   before the push.
    Returns dag/ok, or dag/err :fix-rejected with each failed gate's
    errors; the secret gate names a file and line, never the match."
   [worktree-path base git-env fix-artifact logger]
@@ -379,19 +380,23 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
-   Each generated fix passes `check-fix` before it is written. Every
-   session must leave HEAD and the PR branch where they were
-   (`fix-head/state`): otherwise the push would carry commits the gates
-   never read, so the fix is refused as :fix-head-moved, naming the
-   commits the session added, and no later attempt runs on top of them.
-   When git cannot read HEAD, no session starts (:fix-head-unreadable).
-   A process the session left running can still change the worktree
-   before the commit, so the fix commit must be one commit whose only
-   parent is that head (else :fix-head-moved) and its files must pass
-   the gates again (else :fix-commit-rejected); only then is it pushed,
-   by its id. The gates and these checks run git with
-   `release/local-git-env`, as the commit and push do, and read objects
-   without replace refs, as the push sends them.
+   The base is pinned when the loop starts: the PR branch's tip on
+   origin (`fix-head/remote-tip`). Before each attempt HEAD and the PR
+   branch must be at it (`fix-head/state`), else the loop stops as
+   :fix-head-moved, naming the commits they hold beyond it: one a failed
+   commit step left behind, for example. When origin or HEAD cannot be
+   read, no session starts (:fix-head-unreadable). Each generated fix
+   passes `check-fix`, measured from the base, before it is written.
+   Every session must leave HEAD and the PR branch where they were,
+   else :fix-head-moved. A process the session left running can still
+   change the worktree before the commit, so the fix commit must be one
+   commit whose only parent is the base (else :fix-head-moved) and its
+   files must pass the gates again (else :fix-commit-rejected); only
+   then is it pushed, by its id. Each refusal leaves what it found in
+   place for the operator. The
+   gates and these checks run git with `release/local-git-env`, as the
+   commit and push do, and read objects without replace refs, as the
+   push sends them.
 
    Returns {:success? bool :commit-sha string :reply-posted? bool
             :attempts int :metrics {...}}. :reply-posted? is true when
@@ -406,6 +411,10 @@
         pr-id (:pr/id pr-info)
         branch (:pr/branch pr-info)
         git-env (release/local-git-env)
+        ;; Pinned once: every attempt measures from and commits onto the
+        ;; PR branch's tip on origin, never the HEAD of the moment.
+        tip (fix-head/remote-tip worktree-path branch)
+        base (:sha tip)
         ;; The implementer's artifact session reads only
         ;; :execution/worktree-path; without it the session's context tools,
         ;; hook root and snapshot are the process's cwd, not the worktree
@@ -446,13 +455,14 @@
               fix-context (create-fix-context task pr-info failure-info
                                               :previous-fixes previous-fixes)
 
-              ;; What the gates measure from and the commit goes onto;
-              ;; the session must leave it as it is.
+              ;; HEAD and the PR branch must be at the base before the
+              ;; session, and the session must leave them as they are.
               before (fix-head/state worktree-path git-env branch)
+              ready? (and base before (= base (:head before) (:branch before)))
 
               ;; Generate fix
-              fix-result (when before (generate-fix fix-context generate-fn agent-context))
-              after (when before (fix-head/state worktree-path git-env branch))
+              fix-result (when ready? (generate-fix fix-context generate-fn agent-context))
+              after (when ready? (fix-head/state worktree-path git-env branch))
 
               ;; Update metrics
               new-metrics (merge-with + total-metrics
@@ -460,12 +470,26 @@
                                                    [:tokens :cost-usd :duration-ms]))]
 
           (cond
+            (:error tip)
+            (refuse-fix logger :fix-head-unreadable :fix/tip-unreadable
+                        {:branch branch :path worktree-path :error (:error tip)}
+                        {:attempts (dec attempt) :metrics total-metrics})
+
             (nil? before)
             (refuse-fix logger :fix-head-unreadable :fix/head-unreadable {:path worktree-path}
                         {:attempts (dec attempt) :metrics total-metrics})
 
-            ;; Checked whether or not generation succeeded: a later attempt
-            ;; would otherwise record the session's commits as its base.
+            ;; Not reset: the operator inspects what is there.
+            (not ready?)
+            (let [commits (fix-head/new-commits worktree-path git-env {:head base} before)]
+              (refuse-fix logger :fix-head-moved :fix/head-not-at-base
+                          {:branch branch :path worktree-path :base base
+                           :commits (str/join ", " commits)}
+                          {:commits commits :base base :before before :previous-fixes previous-fixes
+                           :attempts (dec attempt) :metrics total-metrics}))
+
+            ;; Checked whether or not generation succeeded, so the refusal
+            ;; names what the session did.
             (not= before after)
             (let [commits (fix-head/new-commits worktree-path git-env before after)]
               (refuse-fix logger :fix-head-moved :fix/head-moved
@@ -479,7 +503,7 @@
 
                   ;; A fix that fails a fix gate is not written,
                   ;; committed or pushed.
-                  checked (check-fix worktree-path (:head before) git-env artifact logger)
+                  checked (check-fix worktree-path base git-env artifact logger)
 
                   ;; Apply fix to worktree
                   apply-result (if (dag/ok? checked)
@@ -488,10 +512,9 @@
 
               (if (dag/ok? apply-result)
                 ;; Commit, check that the commit is one commit on the
-                ;; recorded head whose files pass the gates, then push it
-                ;; by its id.
-                (let [base (:head before)
-                      commit-result (commit-fix worktree-path fix-context branch logger
+                ;; base whose files pass the gates, then push it by its
+                ;; id.
+                (let [commit-result (commit-fix worktree-path fix-context branch logger
                                                 (:code/files artifact))
                       commit-sha (get-in commit-result [:data :commit-sha])
                       found (when commit-sha
@@ -528,6 +551,7 @@
                                 {:unpushed-commit commit-sha :before before
                                  :attempts attempt :metrics new-metrics})
 
+                    ;; The next attempt finds HEAD past the base and stops.
                     (not (dag/ok? push-result))
                     (recur (inc attempt)
                            (conj previous-fixes {:attempt attempt

@@ -27,8 +27,14 @@
    files before the fix is committed, so the fix commit itself must be
    one commit on the recorded head (`unpushable-commits`), and its files
    (`commit-files`) pass the gates again before it is pushed by its id.
+   Every attempt measures from one commit, pinned when the fix loop
+   starts: the PR branch's tip on origin (`remote-tip`). An attempt whose
+   commit step failed may leave a commit behind, and an attempt that
+   read HEAD afresh would take it as its base and push it unread.
    Git runs in the worktree with the environment the fix loop gives it."
   (:require
+   [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.process :as process]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -46,6 +52,17 @@
                                  (catch Exception _ nil))]
     (when (= 0 exit)
       out)))
+
+(defn ^{:stratum 0} remote-tip
+  "{:sha s}, the commit `branch` names on origin, the remote the fix is
+   pushed to; or {:error message} when origin cannot be asked or has no
+   such branch."
+  [worktree-path branch]
+  (let [{:keys [success? sha error]} (release/remote-branch-sha! worktree-path branch nil)]
+    (cond
+      (not success?) {:error (str error)}
+      sha            {:sha sha}
+      :else          {:error (messages/system-t :fix/no-remote-branch {:branch branch})})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -19,19 +19,19 @@
   "The fix loop pushes only commits its gates read: the gates read the
    fix worktree whatever repository variables this process inherited, a
    session that commits or moves the PR branch is refused, an artifact
-   cannot choose the commit the gates measure from, and what changes the
-   worktree after the session is not pushed. Real git repositories; the
-   session is stubbed, and so is the push except where an origin is
-   set up."
+   cannot choose the commit the gates measure from, what changes the
+   worktree after the session is not pushed, and a commit a failed
+   attempt leaves behind is not built on. Real git repositories; the
+   session is stubbed, and so are the push and origin's tip of the PR
+   branch except where an origin is set up."
   (:require
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
-   [babashka.process :as process]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
-   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,14 +40,6 @@
   "A line the secret gate flags (a quoted value assigned to a name ending
    in _TOKEN), built in pieces so that this source does not match."
   (str "FAKE_TEST" "_TOKEN" "=" \" "not-a-real-token" \" "\n"))
-
-(defn- ^{:stratum 0} git!
-  "Trimmed stdout of `git args` in `dir`, without the repository
-   variables a git hook exports, with hooks and signing off."
-  [dir & args]
-  (str/trim (str (:out (apply process/sh {:dir (str dir) :env (release/local-git-env)}
-                              "git" "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false"
-                              "-c" "user.email=t@example.com" "-c" "user.name=t" args)))))
 
 (defn- ^{:stratum 0} write!
   "Write `content` to `path` in `dir`, or delete it when `content` is nil."
@@ -78,15 +70,29 @@
                        :worktree-path dir :max-attempts 1)))
 
 (defn- ^{:stratum 0} run-fix!
-  "One review fix for branch fix/x through the fix loop in `dir`. The
+  "One review fix for branch fix/x through the fix loop in `dir`, with
+   fix/x and its tip on origin at HEAD and HEAD left where it is. The
    session runs `(session)`, which returns the fix artifact; the push only
    sets `pushed`. Returns the fix loop's result."
   [dir session pushed]
+  (git! dir "branch" "-f" "fix/x")
   (with-redefs [fix/generate-fix (fn [& _] {:success true :artifact (session) :metrics {}})
+                fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
                 release/push-commit! (fn [& _] (reset! pushed true) {:success? true})]
     (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
                       {:type :review-changes} (fn [& _]) {}
                       :worktree-path dir :max-attempts 1)))
+
+(defn- ^{:stratum 0} origin!
+  "Put `dir` on branch fix/x and give it a bare origin holding that
+   branch. Returns the origin's path."
+  [dir]
+  (let [remote (str (fs/create-temp-dir {:prefix "fix-loop-origin-"}))]
+    (git! remote "init" "-q" "--bare")
+    (git! dir "checkout" "-q" "-B" "fix/x")
+    (git! dir "remote" "add" "origin" remote)
+    (git! dir "push" "-q" "origin" "fix/x")
+    remote))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -113,17 +119,6 @@
   (apply git! dir "add" "--" (keys files))
   (git! dir "commit" "-q" "-m" "agent commit")
   (git! dir "rev-parse" "HEAD"))
-
-(defn- ^{:stratum 1} origin!
-  "Put `dir` on branch fix/x and give it a bare origin holding that
-   branch. Returns the origin's path."
-  [dir]
-  (let [remote (str (fs/create-temp-dir {:prefix "fix-loop-origin-"}))]
-    (git! remote "init" "-q" "--bare")
-    (git! dir "checkout" "-q" "-B" "fix/x")
-    (git! dir "remote" "add" "origin" remote)
-    (git! dir "push" "-q" "origin" "fix/x")
-    remote))
 
 (defn- ^{:stratum 1} fix-files!
   "Write `files` (path to content) in `dir`, uncommitted, and return them
@@ -206,7 +201,7 @@
           pushed (atom false)
           moved (atom nil)]
       (try
-        (let [result (run-fix! dir #(do (git! dir "checkout" "-q" "-b" "fix/x")
+        (let [result (run-fix! dir #(do (git! dir "checkout" "-q" "fix/x")
                                         (reset! moved (commit! dir {"settings.txt" fake-credential}))
                                         (git! dir "checkout" "-q" "-")
                                         (fix-files! dir {"fix.txt" "fixed\n"}))
@@ -252,7 +247,7 @@
 (deftest ^{:stratum 2} gates-measure-from-the-recorded-head-test
   (testing "commits that land after the session check are still read: a credential committed and removed is not committed on or pushed"
     (let [dir (repo! {"README" "base\n"})
-          recorded {:head (git! dir "rev-parse" "HEAD") :branch nil}
+          recorded (let [head (git! dir "rev-parse" "HEAD")] {:head head :branch head})
           pushed (atom false)
           removal (atom nil)]
       (try
@@ -373,3 +368,29 @@
           (is (= :fix-commit-rejected (:reason result)))
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote) (fs/delete credential))))))
+
+(deftest ^{:stratum 2} a-commit-a-failed-attempt-left-is-not-built-on-test
+  (testing "the commit step fails after it commits: the next attempt does not run, the commit is named and left, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          sessions (atom 0)
+          commit fix/commit-fix
+          commit-then-fail (fn [& args]
+                             (apply commit args)
+                             {:ok? false :error {:code :index-update-failed :message "stub"}})]
+      (try
+        (let [result (with-redefs [fix/generate-fix (fn [& _]
+                                                      (swap! sessions inc)
+                                                      {:success true :metrics {}
+                                                       :artifact (fix-files! dir {"fix.txt" (str "fix " @sessions "\n")})})
+                                   fix/commit-fix commit-then-fail]
+                       (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                                         {:type :review-changes} (fn [& _]) {}
+                                         :worktree-path dir :max-attempts 2))]
+          (is (= 1 @sessions))
+          (is (= :fix-head-moved (:reason result)))
+          (is (= [(git! dir "rev-parse" "HEAD")] (:commits result)))
+          (is (= head (git! dir "rev-parse" "HEAD^")))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))

@@ -131,9 +131,12 @@
 (defn- ^{:stratum 1} loop-fix!
   "One review fix through the fix loop in `worktree`, with the monitor's
    generate-fn, an implementer session that writes `files`, and a push
-   that only sets `pushed`. Returns the fix loop's result."
+   that only sets `pushed`. Branch fix/x and its tip on origin are
+   `worktree`'s HEAD. Returns the fix loop's result."
   [worktree files pushed]
+  (git! worktree "branch" "-f" "fix/x")
   (with-redefs [impl-session/invoke-implementer-session (session-writing worktree files)
+                fix-head/remote-tip (constantly {:sha (str/trim (:out (git! worktree "rev-parse" "HEAD")))})
                 release/push-commit! (fn [& _] (reset! pushed true) {:success? true})]
     (pr-lifecycle/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
                                {:type :review-changes} (generate-fn (llm/mock-client {})) {}
@@ -177,7 +180,8 @@
       ;; The stubbed session stops the attempt before the agent runs or anything is written.
       (with-redefs [fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
                     fix-guard/dirty? (constantly false)
-                    fix-head/state (constantly {:head "c1"})
+                    fix-head/remote-tip (constantly {:sha "c1"})
+                    fix-head/state (constantly {:head "c1" :branch "c1"})
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [_ _ pr-budget f & _] (f pr-budget))
                     session/create-session! (fn [opts] (reset! workdir (:workdir opts)) (throw (ex-info "stop" {})))]

@@ -17,9 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-stage-test
   "The fix loop commits what the fix wrote, and only that, in a real git
-   repository. Generation and push are stubbed."
+   repository. Generation and push are stubbed, and origin's tip of the
+   PR branch is the repository's HEAD."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.release-executor.interface :as release]
@@ -92,9 +94,11 @@
 (deftest ^{:stratum 2} run-fix-loop-commits-exactly-the-files-the-fix-wrote-test
   (let [dir (repo-with-unrelated-change)]
     (try
+      (git! dir "branch" "fix/x")
       (with-redefs [fix/generate-fix (fn [& _] {:success true
                                                 :artifact {:code/files fix-files}
                                                 :metrics {}})
+                    fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
                     release/push-commit! (fn [& _] {:success? true})]
         (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                        {:pr/id 1 :pr/branch "fix/x"}
@@ -148,11 +152,13 @@
         (git! dir "add" "target.txt" "link.txt")
         (git! dir "commit" "-q" "-m" "link")
         (let [head (git! dir "rev-parse" "HEAD")]
+          (git! dir "branch" "fix/x")
           (with-redefs [fix/generate-fix (fn [& _] {:success true
                                                     :artifact {:code/files [{:path "link.txt"
                                                                              :content "t2\n"
                                                                              :action :modify}]}
                                                     :metrics {}})
+                        fix-head/remote-tip (constantly {:sha head})
                         release/push-commit! (fn [& _] {:success? true})]
             (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                            {:pr/id 1 :pr/branch "fix/x"}

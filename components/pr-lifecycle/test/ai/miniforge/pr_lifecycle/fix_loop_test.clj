@@ -212,7 +212,8 @@
                    :summary "1 requested change"
                    :comment-id 456
                    :parent-pr-number 123}]
-      (with-redefs [fix-head/state (constantly {:head "c0"})
+      (with-redefs [fix-head/remote-tip (constantly {:sha "c0"})
+                    fix-head/state (constantly {:head "c0" :branch "c0"})
                     fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
                     fix/check-fix (fn [& _] (dag/ok {}))
