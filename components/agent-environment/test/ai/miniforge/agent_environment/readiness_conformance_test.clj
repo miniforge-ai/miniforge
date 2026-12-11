@@ -248,6 +248,22 @@
                             (when (sequential? results) results))]
       (is (= [:check/failed :no-answer] [(:check/outcome interrupted) (get-in interrupted [:check/detail :result])])))))
 
+(deftest ^{:stratum 1} test-a-deprovision-that-never-returns-fails-each-check-at-the-cleanup-bound
+  (with-redefs [fx/cleanup-budget-ms 300 fx/interrupt-answer-ms 200 world/delete (fn [& _] (never-returning))]
+    (let [results (by-id (suite-within 30000 env/fake-provider))
+          bound (+ 300 fx/slack-ms)]
+      (testing "given a deprovision! that never returns → the suite finishes, each check failed at the bound"
+        (is (= (repeat 5 [:check/failed bound])
+               (map #(detail-of results % :cleanup/no-answer-ms)
+                    [:check/judge-reads-state-and-runs-checks :check/readiness-port-refuses-another-uid
+                     :check/readiness-observe-bounded :check/readiness-check-bounded
+                     :check/readiness-interrupt-unseen]))))
+      (testing "given the bounded check's command timed out first → its answer kept beside the cleanup's"
+        (is (= {:result/check :conformance-sleep :result/timed-out? true}
+               (get-in results [:check/readiness-check-bounded :check/detail :answer]))))
+      (testing "given no cleanup answered → none confirmed"
+        (is (= [:check/failed 5] (detail-of results :check/cleanup-confirmed :unconfirmed)))))))
+
 (deftest ^{:stratum 1} test-a-port-that-ignores-its-budget-fails-each-check-that-had-to-interrupt-it
   (with-redefs [fx/slack-ms 100 fx/exec-timeout-ms 300 fx/declared-timeout-seconds 1 fx/check-answer-ms 5000
                 fx/interrupt-answer-ms 200]
