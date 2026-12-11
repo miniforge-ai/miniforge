@@ -19,9 +19,10 @@
   "An agent CLI config file reached through a symbolic link in the
    worktree is not written when the session starts, and is not restored,
    rewritten or deleted when it ends: each would follow the link out of
-   the worktree. A restore replaces the file, never writing through it,
-   and .cursor/cli.json's pre-session bytes are kept in memory, never in
-   a file in the worktree."
+   the worktree. A restore, and every write of a config file, replaces
+   the file, never writing through it, so a hard link there is never
+   written through either. .cursor/cli.json's pre-session bytes are kept
+   in memory, never in a file in the worktree."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
@@ -102,6 +103,28 @@
         (session/cleanup-session! s))
       (is (= original (slurp (str (fs/path cursor "cli.json")))))
       (is (= ["cli.json"] (vec (.list (io/file cursor))))))))
+
+(deftest ^{:stratum 1} hard-linked-configs-are-replaced-test
+  (testing "each config file hard-linked to an outside file before the session, and again before cleanup: the outside files keep their bytes"
+    (let [wt (temp-dir "link-wt-")
+          out (temp-dir "link-out-")
+          files {".codex/config.toml" rewritten
+                 ".cursor/mcp.json" "{\"mcpServers\": {\"artifact\": {}, \"other\": {}}}\n"
+                 ".cursor/cli.json" "{}\n"}
+          target #(str (fs/path out (fs/file-name %)))
+          link-all! #(doseq [[rel content] files
+                             :let [path (fs/path wt rel)]]
+                       (spit (target rel) content)
+                       (fs/create-dirs (fs/parent path))
+                       (fs/delete-if-exists path)
+                       (Files/createLink path (fs/path (target rel))))
+          outside #(into {} (for [rel (keys files)] [rel (slurp (target rel))]))]
+      (link-all!)
+      (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+        (is (= files (outside)) "the session's writes")
+        (link-all!)
+        (session/cleanup-session! s))
+      (is (= files (outside)) "the cleanup"))))
 
 (deftest ^{:stratum 1} restore-replaces-a-link-test
   (testing "restore-config! puts the bytes in a new file in place of a link, never through it"

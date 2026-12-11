@@ -19,7 +19,9 @@
   "Agent CLI config an artifact session writes: the miniforge and MCP
    server commands, the Claude PreToolUse hook settings, the Codex MCP
    block, and the Cursor MCP config and permission allowlist, with their
-   cleanup."
+   cleanup. Every file written in the worktree goes to a temp file moved
+   over it (`readers/replace-file!`): a hard link there to a file outside
+   is replaced, never written through."
   (:require
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
@@ -236,7 +238,7 @@
                         (assoc config "mcpServers" servers))]
           (if (empty? config')
             (.delete f)
-            (spit f (json/generate-string config' {:pretty true}))))
+            (readers/replace-file! f (.getBytes ^String (json/generate-string config' {:pretty true}) "UTF-8"))))
         (catch Exception _ nil)))))
 
 (defn ^{:stratum 0} hook-eval-command
@@ -322,7 +324,7 @@
     (when (and (.exists config-file) (nil? existing) (not (.exists backup-file)))
       (fs/copy config-file backup-file {:copy-attributes true}))
     (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
+    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 1} resolve-miniforge-command
@@ -496,14 +498,16 @@
                    "default_tools_approval_mode = \"approve\"\n"
                    "required = true\n")]
     (.mkdirs dir)
-    (if (.exists config-file)
-      (let [content (slurp config-file)
-            preserved (-> content strip-codex-artifact-config str/trim)]
-        (spit config-file
-              (if (str/blank? preserved)
-                block
-                (str preserved "\n\n" block))))
-      (spit config-file block))
+    (readers/replace-file! config-file
+                           (.getBytes ^String (if (.exists config-file)
+                                                (let [preserved (-> (slurp config-file)
+                                                                    strip-codex-artifact-config
+                                                                    str/trim)]
+                                                  (if (str/blank? preserved)
+                                                    block
+                                                    (str preserved "\n\n" block)))
+                                                block)
+                                      "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-cursor-permissions!
@@ -537,7 +541,7 @@
                           (assoc-in ["permissions" "deny"]
                                     (vec (distinct (concat user-deny cursor-permission-deny)))))]
     (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
+    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-claude-settings!
@@ -566,4 +570,4 @@
       (let [cleaned (-> (slurp f) strip-codex-artifact-config str/trim)]
         (if (str/blank? cleaned)
           (.delete f)
-          (spit f (str cleaned "\n")))))))
+          (readers/replace-file! f (.getBytes (str cleaned "\n") "UTF-8")))))))
