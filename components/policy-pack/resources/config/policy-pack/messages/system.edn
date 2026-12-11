@@ -67,6 +67,11 @@
   :mdc/invalid-glob
   "frontmatter {key} has '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). It would match no path, so the rule is not compiled."
 
+  ;; A quoted inline-array item with no closing quote ends nowhere; kept
+  ;; with its quote as a glob it matches no path, so the file is refused.
+  :mdc/unclosed-quote
+  "frontmatter inline-array item {item} has no closing quote, so where it ends cannot be told and the rule is not compiled"
+
   :scope/invalid-glob
   "rule {rule} has {key} pattern '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). Its path scope cannot be applied, so the rule is refused."
 

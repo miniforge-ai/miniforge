@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.policy-pack.mdc-compiler.frontmatter-values-test
-  "Tests for backslash-escape handling in MDC frontmatter values.
+  "Tests for backslash-escape handling in MDC frontmatter values, and for
+   splitting and unquoting inline-array items.
 
    MDC frontmatter has no block-scalar (`|`) syntax, so a multi-line literal
    can only be declared as a single-line quoted scalar carrying `\\n`. Escape
@@ -147,6 +148,39 @@
       "[\"a[b\", \"c]\"]"  ["a[b" "c]"]
       "['a[{', x]"         ["a[{" "x"]
       "[a\\[,]b, c]"       ["a\\[" "]b" "c"])))
+
+(deftest ^{:stratum 0} inline-arrays-read-yaml-quote-escapes-test
+  (testing "inside single quotes `''` is one apostrophe and keeps the item open, so
+            its comma splits nothing"
+    (are [raw expected] (= expected (sut/parse-frontmatter-value raw))
+      "['docs/owner''s-guide, v.md', 'vendor/**']" ["docs/owner's-guide, v.md" "vendor/**"]
+      "['docs/a.md', b]"                           ["docs/a.md" "b"]
+      "[\"docs/a, b.md\", c]"                      ["docs/a, b.md" "c"]
+      "['', 'it''s']"                              ["" "it's"]))
+
+  (testing "a single-quoted scalar reads `''` the same way"
+    (is (= "it's" (sut/parse-frontmatter-value "'it''s'"))))
+
+  (testing "a quoted item with no closing quote throws, naming the item. Kept with
+            its quote, as before, `['src/**, test/**]` was the one glob
+            `'src/**, test/**`, which matches no path, so the rule ran on nothing"
+    (are [raw item] (thrown-with-msg? clojure.lang.ExceptionInfo
+                                      (re-pattern (str "item \\Q" item "\\E has no closing quote"))
+                                      (sut/parse-frontmatter-value raw))
+      "['src/**, test/**]" "'src/**, test/**"
+      "[a, \"b]"           "\"b"
+      "['x'']"             "'x''")))
+
+(deftest ^{:stratum 0} mdc->rule-reads-quoted-array-items-test
+  (testing "an exclusion with `''` compiles to the one path it names"
+    (let [content "---\ndewey: \"001\"\nexcludeGlobs: ['docs/owner''s-guide, v.md', 'vendor/**']\n---\nBody"]
+      (is (= ["docs/owner's-guide, v.md" "vendor/**"]
+             (get-in (compiler/mdc->rule "x.mdc" content) [:rule :rule/applies-to :exclude-globs])))))
+
+  (testing "a glob list with an unclosed quote fails the file, so a pack lists it as refused"
+    (let [result (compiler/mdc->rule "x.mdc" "---\ndewey: \"001\"\nglobs: ['src/**, test/**]\n---\nBody")]
+      (is (false? (:success? result)))
+      (is (str/includes? (:error result) "item 'src/**, test/** has no closing quote")))))
 
 (deftest ^{:stratum 0} unescape-literal-text-passes-non-strings-through-test
   (testing "parsed booleans and inline arrays are returned as-is"
