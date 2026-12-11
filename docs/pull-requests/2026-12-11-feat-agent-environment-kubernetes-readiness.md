@@ -18,8 +18,8 @@ the observer can report a wrong-architecture image from what the cluster shows.
 API surface class 1: in-process EDN. Cluster access: list and get reads in each environment
 namespace.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for six review findings. They
-change the same observation and check code this PR adds and cannot land apart from it.
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for two rounds of six review
+findings. They change the same observation and check code this PR adds and cannot land apart from it.
 
 ## Layer
 
@@ -47,7 +47,10 @@ judge's snapshot with an anomaly and fail the suite.
       or `:source/log-tail`. The text is never kept;
    2. the classifier counts such entries as `image-architecture-mismatch`, beside the existing path
       through digests and architectures. Each cause reads `pod/container source`;
-   3. the interface exports `ClusterDomain`.
+   3. `Job` gains an optional `:job/pods`. The classifier reads a Job's pods for the same architecture
+      evidence, in a step named `architecture/job.<name>`; whether the Job succeeded is still read from
+      the Job alone;
+   4. the interface exports `ClusterDomain`.
 2. `agent-environment` interface: `port-anomaly`. A provider uses it to return `observe-timeout`,
    `observe-interrupted` and `check-interrupted` with the same type and wording as the controller's own.
 3. `agent-environment-kubernetes` settings, both required, defaults in `provider.edn`:
@@ -62,27 +65,29 @@ judge's snapshot with an anomaly and fail the suite.
    container's log and not to its status. Under this policy the kubelet copies the log's tail into the
    terminated state's message, which the observer reads.
 6. `observation` (new, pure): one List of the namespace's objects and the nodes' architectures become
-   an `ObservedState`. `objects` (new, pure) holds the helpers it reads objects with: by kind, owner,
-   controller, condition, label and annotation.
-   1. Deployments, StatefulSets and DaemonSets. Ready counts the owned pods whose Ready condition is
-      true and whose revision is the controller's current one. For a Deployment, the current pods are
-      those of the ReplicaSet whose `deployment.kubernetes.io/revision` annotation matches the
-      Deployment's. For a StatefulSet, the pod's `controller-revision-hash` label matches
-      `status.updateRevision`. For a DaemonSet, the pod's `pod-template-generation` label matches the
-      `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod. Ready
+   an `ObservedState`. `objects` (new, pure) holds the helpers it reads objects with: by kind,
+   controller, deletion, condition, label and annotation. A pod or ReplicaSet belongs to the object its
+   owner reference marked `controller: true` names; other owner references only tie deletion.
+   1. Deployments, StatefulSets and DaemonSets. Ready counts the controlled pods whose Ready condition
+      is true, that are not being deleted, and whose revision is the controller's current one. For a
+      Deployment, the current pods are those of the ReplicaSet whose `deployment.kubernetes.io/revision`
+      annotation matches the Deployment's. For a StatefulSet, the pod's `controller-revision-hash`
+      label matches `status.updateRevision`. For a DaemonSet, the pod's `pod-template-generation`
+      label matches the `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod. Ready
       is 0 until `status.observedGeneration` reaches `metadata.generation`;
    2. their pods, with a Deployment's pods found through its ReplicaSets by owner UID. Waiting and
       terminated reasons come from every container's current and last state, init containers
       included. A container whose status message holds `exec format error` is named as an
-      architecture error. `:pod/images` stays empty;
+      architecture error. A running container's last state is not read for it: one restarted on a
+      fixed image keeps the old message there. `:pod/images` stays empty;
    3. each pod with no controller owner reference, the provider's own pod among them (its Namespace
       owns it but does not control it), as a workload of kind `pod` with one desired pod. It is ready
-      when its Ready condition is true or it has succeeded. A pod a controller owns counts only under
-      that controller;
+      when its Ready condition is true and it is not being deleted, or when it has succeeded. A pod a
+      controller owns counts only under that controller;
    4. Services with their ports, and the addresses of ready endpoints from EndpointSlices. An endpoint
       with no ready condition counts as ready, as kube-proxy treats it. ExternalName Services and
       Services with no ports are left out;
-   5. Jobs, from their `Complete` and `Failed` conditions;
+   5. Jobs, from their `Complete` and `Failed` conditions, each with the pods it controls;
    6. refusals: the messages of `FailedCreate` events, once each. An event counts only while the
       ReplicaSet, StatefulSet, DaemonSet or Job it names is in the same read and still short of pods.
       An event lasts an hour, and a controller that has since been fixed or deleted has no current
@@ -93,10 +98,12 @@ judge's snapshot with an anomaly and fail the suite.
    The script starts the check with `setsid`, so the check leads one process group with every process
    it starts. A watchdog kills that group at the check's timeout. When the check exits first, the
    script kills the group before cancelling the watchdog, so no process the check left behind holds
-   the output streams open. Only when the watchdog has killed the group does the script write a marker
-   to stderr, on a line of its own, and exit 124, so `:result/timed-out?` means the check was stopped.
-   The shell's notices go to /dev/null and the watchdog holds no output stream, so kubectl exec returns
-   as soon as the check ends.
+   the output streams open. The watchdog sleeps in a child; cancelled first, it kills and reaps that
+   child and exits non-zero, so no timer outlives a check. Once the sleep ends it ignores cancelling,
+   so a cancel that arrives as it kills the group cannot hide the timeout. Only when the watchdog has
+   killed the group does the script write a marker to stderr, on a line of its own, and exit 124, so
+   `:result/timed-out?` means the check was stopped. The shell's notices go to /dev/null and the
+   watchdog holds no output stream, so kubectl exec returns as soon as the check ends.
    1. A command check returns its exit code.
    2. A TCP check reads its Service's type and cluster IP from the API and runs `nc -z -n` against
       the IP. A missing Service has not connected, and nothing runs. A headless or ExternalName
@@ -115,7 +122,8 @@ judge's snapshot with an anomaly and fail the suite.
    the provider's kubectl execs by namespace through a runner the test wraps; the provider itself
    keeps no log of its execs. A second kind test runs, with a 1 s bound and a 5 s grace, a check that
    exits and leaves `sleep 10` running, and a check that writes stderr with no closing newline and
-   then outlives its bound.
+   then outlives its bound. It then runs a check that exits at once under a 29.517 s bound and reads
+   `ps` in the container: no process holding that bound, the watchdog's sleep, is left.
 
 ## Design Notes
 
@@ -170,23 +178,32 @@ operation deadline. A check's budget is its own, and the call around it may take
 pod with its end unseen. If the call still outlives its deadline, its anomaly is marked as an unseen
 end, and the script still stops the check in the pod at its timeout.
 
+The watchdog's late cancel. The script cancels the watchdog only after the check's leader has died,
+and after a timeout the leader dies from the watchdog's own group kill. A cancel can then reach the
+watchdog between its sleep ending and its exit. The watchdog ignores TERM from the moment its sleep
+ends, so such a cancel cannot turn a timeout into exit 137. No test forces this window: it lasts from
+the group kill to the watchdog's exit, and the cluster mutant that drops the `trap '' TERM` survives.
+
 Workload images. The checks need `sh`, `setsid`, `sleep`, `kill` and an `nc` with `-z` in the workload
 image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `kill`.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for both components: 120 tests, 676 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for both components: 122 tests, 684 assertions, no failures.
    1. `observation_test`: a namespace list with a Deployment mid-rollout whose old ReplicaSet's pod is
       still ready, a pod that cannot start, one killed for memory, a StatefulSet behind its spec and
       left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet whose
       spec generation is past its template generation with a ready old pod and an unready new one on
-      one node, pods no controller owns, a Job's pod, six Jobs, Services of every shape, and current
-      and stale refusals. The stale ones include a Job running its one pod, a Job running a pod for
-      each completion left, and a suspended Job. The result validates as an `ObservedState`. The architecture error
-      names the container and source; the secret printed in the fixture's message appears nowhere in
-      the state or the verdict; and the error alone decides `image-architecture-mismatch`. A failed
-      service container in the provider's own pod gives `dependency-unready` while the command check
-      passes;
+      one node, a Deployment whose Ready pod is being deleted beside an unready replacement, pods no
+      controller owns (one being deleted, one with a non-controller reference to a StatefulSet), a
+      ready sidecar whose last state holds `exec format error`, six Jobs, one with a pod showing that
+      error, Services of every shape, and current and stale refusals. The stale ones include a Job
+      running its one pod, a Job running a pod for each completion left, and a suspended Job. The
+      result validates as an `ObservedState`. The architecture error names the container and source;
+      the secret printed in the fixture's message appears nowhere in the state or the verdict; and the
+      error alone decides `image-architecture-mismatch`. A failed service container in the provider's
+      own pod gives `dependency-unready` while the command check passes. A running Job's pod with the
+      error gives `image-architecture-mismatch`, not `dependency-unready`;
    2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; TCP to the
       cluster IP with the `nc` wait rounded up; a missing, headless or ExternalName Service; HTTP; an
       unseen end marked; and a Service read failure left unmarked;
@@ -197,12 +214,14 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    4. `settings_test`: both settings are required and checked. `manifests_test`: every container
       the provider builds sets `FallbackToLogsOnError`;
    5. `classifier_test`: an architecture error alone is a mismatch, an empty set is not, and an entry
-      with text under any key, a free-text container or an unknown source is invalid evidence.
-2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 24 tests with 155
-   assertions and no failures in 893 s, including `run-readiness-conformance` against the provider and
-   the check test above, with all six review fixes in. The last commit then split one line in
-   `observed-state` and moved a fixture pod, neither of which the cluster tests read. By hand on the
-   same cluster, with scratch namespaces deleted afterwards:
+      with text under any key, a free-text container or an unknown source is invalid evidence. A Job
+      pod's error is a mismatch named `architecture/job.<name>`, and a Job pod's entry with text is
+      invalid as well.
+2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 24 tests with 157
+   assertions and no failures in 887 s, including `run-readiness-conformance` against the provider and
+   the check test above, with both rounds of review fixes in. A later commit put the check maps one
+   key per line; the check test passed again on that tree. By hand on the same cluster, with scratch
+   namespaces deleted afterwards:
    1. the exec format error status shape above, with and without `FallbackToLogsOnError`;
    2. the Service read gives `ClusterIP/<ip>`, `ClusterIP/None` for a headless Service,
       `ExternalName/` for an ExternalName Service, and nothing for an absent one;
@@ -217,7 +236,13 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       ReplicaSet carries the next `deployment.kubernetes.io/revision`, as the Deployment does; a
       DaemonSet's generation rose to 2 on a `minReadySeconds` change while its template generation
       annotation and its pod's `pod-template-generation` stayed 1, and both moved to 2 when the
-      template changed. Version 1.30 was not checked.
+      template changed. Version 1.30 was not checked;
+   6. the watchdog in a busybox pod. The old script left no sleep behind a fast check there, because
+      busybox ran `sleep` inside the watchdog's shell; the leak needs a shell that runs `sleep` as its
+      own process. The new script's backgrounded sleep is its own process, so the kind test checks
+      for it. With the new script a fast check exits 0, a check exiting 3 exits 3, a check past a 1 s
+      bound exits 124 with the marker after 1 s, and a check that leaves a child behind returns at
+      once; no sleeper remains in any case.
 3. Mutants: 93 runs over six rounds, each reverted byte-identical (the driver compares the tree before
    and after). On the final code every mutant is killed:
    1. `observation`: the ready count (the old-pod subtraction, the DaemonSet and Deployment totals, the
@@ -239,8 +264,17 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    the revision match for each kind, the template generation against `metadata.generation`, the Ready
    condition, the seen-generation rule, an unknown revision, the controller check, pods no controller
    owns, a succeeded pod, the Job shortfall (`min`, completions left, active pods, finished Jobs,
-   default parallelism, suspension), each controller's shortfall, a late state, and in `bounded-script`, run on
-   the cluster, the group kill after the check exits and the newline before the marker.
+   default parallelism, suspension), each controller's shortfall, a late state, and in `bounded-script`,
+   run on the cluster, the group kill after the check exits and the newline before the marker.
+
+   The second review round added 13 unit mutants and 3 cluster mutants. All 13 unit mutants are
+   killed: the running guard on the last state, both ways; the deletion guard in the ready-pod rule,
+   in the controller count, in the standalone count and in `deleting?`; the `controller: true` term;
+   a Job's pods dropped or found under no owner; the Job architecture step dropped or misnamed; the
+   Job pods key made required; and its pods made `:any`, which survived until the test above that a
+   Job pod's entry with text is invalid. Two cluster mutants are killed: a cancel that leaves the
+   sleep running, and a cancel that exits 0. The third, dropping `trap '' TERM`, survives, as the
+   design notes explain.
 
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
    first round could not reach observation mutants until the driver reloaded it; the StatefulSet
