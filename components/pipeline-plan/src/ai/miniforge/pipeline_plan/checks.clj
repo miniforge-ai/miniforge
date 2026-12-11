@@ -66,6 +66,43 @@
                   (or (and (some ratio? numbers) (some decimal? numbers))
                       (some apart? (vals (group-by double numbers))))))))
 
+(defn- ^{:stratum 0} mixed-columns?
+  "True for a set whose sequential members of one length hold, in one
+   position, non-nil elements of two kinds, or nested sequential elements
+   that do. Content hashing sorts set elements with `compare`, which
+   orders two vectors of one length element by element and throws at the
+   first position whose elements differ in kind (`z` and `true`); it then
+   compares their printed text instead. Text and `compare` disagree on
+   some kinds: symbols sort namespace first, `z` before `a/b`, while
+   `a/b` prints before `z`. So `#{[z 1] [a/b 2] [true 3]}` sorts in a
+   cycle, by insertion order, and equal sets hash apart. With one kind
+   per position, two vectors either compare or, past an equal prefix,
+   both fall back to text, and the order is total either way.
+
+   Some sets refused here sort the same in any order: `#{[:a 1] [:b \"s\"]}`
+   never compares 1 with \"s\". One kind per position is the rule that
+   holds without comparing members pairwise."
+  [x]
+  (letfn [(kind [e]
+            (cond
+              (nil? e)        nil
+              (boolean? e)    :boolean
+              (number? e)     :number
+              (sequential? e) :sequential
+              (map? e)        :map
+              (set? e)        :set
+              :else           (class e)))
+          (mixed? [members]
+            (some (fn [same-length]
+                    (some (fn [column]
+                            (let [kinds (set (keep kind column))]
+                              (or (next kinds)
+                                  (and (= kinds #{:sequential})
+                                       (mixed? (distinct column))))))
+                          (apply map vector same-length)))
+                  (vals (group-by count (filter sequential? members)))))]
+    (boolean (and (set? x) (mixed? (seq x))))))
+
 (defn- ^{:stratum 0} spelled-apart?
   "True for a number that equals another number written differently, so
    equal requests would hash apart: an N integer that fits a long, a
@@ -155,6 +192,9 @@
 (defn- ^{:stratum 1} numbers-unordered? [x]
   (some unordered-numbers? (tree-seq coll? seq x)))
 
+(defn- ^{:stratum 1} columns-mixed? [x]
+  (some mixed-columns? (tree-seq coll? seq x)))
+
 (defn- ^{:stratum 1} collection-keyed?
   "True when a map anywhere in `x` has a collection as a key. Content hashing
    leaves such keys as they print, so equal maps keyed by `(1 2)` and
@@ -176,6 +216,7 @@
         keyed?  (and valid? (collection-keyed? request))
         apart?  (and valid? (numbers-spelled-apart? request))
         mixed?  (and valid? (numbers-unordered? request))
+        columns (and valid? (columns-mixed? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
@@ -186,6 +227,7 @@
       keyed?       [:admit/collection-key {}]
       apart?       [:admit/number-spelling {}]
       mixed?       [:admit/unordered-numbers {}]
+      columns      [:admit/mixed-columns {}]
       dup          [:admit/duplicate-stage {:name dup}]
       unknown      [:admit/unknown-dependency unknown]
       cycle        [:admit/dependency-cycle {:names cycle}])))
@@ -194,7 +236,7 @@
   "True when `plan` as a whole passes the value checks a request passes:
    plain data that reads back from its canonical EDN, no collection map
    keys, numbers in their one spelling, no keys or set elements mixing a
-   ratio and a decimal. A record, a mutable number or
+   ratio and a decimal or equal numbers of two types. A record, a mutable number or
    another spelling anywhere in it, its hashes and version included,
    fails. Equality with a rebuilt plan does not catch these: a record of
    hashes equals itself, and an AtomicLong of 1 equals 1."

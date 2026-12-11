@@ -51,7 +51,13 @@ reuse, and survives JSON.
       printed text, so `#{[1 :a] [1.0 "s"] [1 "t"]}` sorts in a cycle by
       insertion order and equal values can hash apart; the numbers are
       grouped by value, so the check is one pass however often a number
-      repeats); two
+      repeats); a set whose vectors of one length mix kinds of value in one
+      position, nil aside, at any depth (`compare` throws between `z` and
+      `true` and falls back to printed text, which disagrees with symbols'
+      namespace-first order, so `#{[z 1] [a/b 2] [true 3]}` sorts in a
+      cycle; one kind per position is stricter than needed, since
+      `#{[:a 1] [:b "s"]}` never compares 1 with "s", but holds without
+      comparing members pairwise); two
       stages with one name; a dependency on no stage; and a dependency
       cycle, naming the stages it leaves unordered (read through
       dag-primitives' `ok?` and `unwrap-anomaly`, not the result map).
@@ -131,10 +137,12 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       Map keys mixing ratios or decimals with longs and doubles, but not a
       ratio with a decimal, are admitted, and the same entries in another
       order reuse the plan; so are values mixing a ratio and a decimal,
-      and a set of vectors mixing unequal longs and doubles.
+      and a set of vectors mixing unequal longs and doubles. Sets whose
+      vectors hold one kind per position are admitted, with nil, maps and
+      nested vectors in a position.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Thirty-nine invalid requests or priors each give their own reason,
+   7. Forty-one invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
@@ -142,7 +150,9 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       `AtomicLong` in a stage config, a stage written as a sorted map, a
       stage config sorted by a custom comparator, input keys mixing `1/3`
       and `0.4M`, a set of `[1/3]` and `[0.4M]` in a stage config, sets
-      of vectors mixing `1` with `1.0` and with `1M` in inputs, a
+      of vectors mixing `1` with `1.0` and with `1M` in inputs, sets of
+      vectors and of nested vectors mixing symbols and `true` in one
+      position, a
       pipeline sorted by a comparator that throws once the map is built,
       and a prior altered after
       admission (another stage config, another run id, an equal `10N` or
@@ -157,7 +167,10 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    compare by their sorted text). A sampled check over 3,301 canonical
    collections found 455 of 60,000 random sets whose order depended on
    insertion, every one of them refused by `unordered-numbers?`, and none
-   among the sets admission accepts; ids, names,
+   among the sets admission accepts. A second, over sets of vectors mixing
+   symbols, booleans, nil, numbers, keywords, strings, characters, maps,
+   sets and vectors, found 91 of 60,000 whose order depended on
+   insertion, every one refused by `mixed-columns?`; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
    hash, two disagreeing fields, a changed request key, a changed stage
@@ -174,7 +187,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
    check, the plain-data (or its collection-class part), read-back,
-   UTF-8, collection-key, number-spelling, mixed-number or equal-numbers
+   UTF-8, collection-key, number-spelling, mixed-number, equal-numbers or
+   mixed-kind
    check, hashing before the checks in `rebuilds?`, skipping the
    admission checks on a prior's request, the whole-plan value check or
    its number-spelling part, running that check after the plan or request is read, copying the

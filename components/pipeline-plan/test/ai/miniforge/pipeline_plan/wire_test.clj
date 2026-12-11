@@ -80,7 +80,7 @@
 
 (deftest ^{:stratum 0} test-sets-of-collections-round-trip
   (testing "given a stage config holding a set of vectors, maps and sets → its JSON decodes to the same plan"
-    (let [members #{[1 {:a 0}] [2] [1 {:b 0}] [10 "s"] {:k [3]} #{:x :y}}
+    (let [members #{[1 {:a 0}] [2] [1 {:b 0}] [10 {:c "s"}] [nil {:d 0}] {:k [3]} #{:x :y}}
           request {:request/key      "nightly/sets"
                    :request/pipeline {:pipeline/name   "Sets"
                                       :pipeline/stages [{:stage/name   "Ingest"

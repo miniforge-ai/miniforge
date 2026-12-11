@@ -112,6 +112,13 @@
       (is (nil? (refusal plan)))
       (is (identical? plan (plan/admit numbered plan))))))
 
+(deftest ^{:stratum 1} test-sets-with-one-kind-per-position-are-admitted
+  (testing "given a set whose vectors hold one kind per position, nil, maps and nested vectors included → admitted"
+    (doseq [members [#{['z 1] ['a/b 2] [nil 3]}
+                     #{[:a {:x 1}] [:a {:y 2}] [:b nil]}
+                     #{[[1 :p]] [[2 :q]] [[3]]}]]
+      (is (nil? (refusal (plan/admit (assoc-in request [:request/inputs :s] members) nil)))))))
+
 (deftest ^{:stratum 1} test-mixed-number-keys-reuse-in-any-order
   (testing "given map keys mixing ratios, longs, doubles and decimals but not a ratio with a decimal, values mixing a ratio and a decimal, or set members mixing unequal longs and doubles → admitted, and the same entries in another order reuse the plan"
     (let [inputs-of (fn [by] (assoc request :request/inputs {:by    by
@@ -123,7 +130,7 @@
         (let [plan (plan/admit admitted-as nil)]
           (is (nil? (refusal plan)))
           (is (identical? plan (plan/admit reordered plan)))))
-      (is (nil? (refusal (plan/admit (assoc-in request [:request/inputs :s] #{[1 :a] [2.5 "s"] [1 "t"]}) nil)))))))
+      (is (nil? (refusal (plan/admit (assoc-in request [:request/inputs :s] #{[1 "a"] [2.5 "s"] [1 "t"]}) nil)))))))
 
 (deftest ^{:stratum 1} test-surrogate-pairs-are-admitted
   (testing "given a request key and stage name with a paired surrogate → admitted, with ids apart from the same text written with ?"
@@ -210,6 +217,8 @@
                [:admit/unordered-numbers (assoc-in request [:request/pipeline :pipeline/stages 2 :stage/config :s] #{[1/3] [0.4M]}) nil]
                [:admit/unordered-numbers (assoc-in request [:request/inputs :s] #{[1 :a] [1.0 "s"] [1 "t"]}) nil]
                [:admit/unordered-numbers (assoc-in request [:request/inputs :s] #{[1 :a] [1M "s"]}) nil]
+               [:admit/mixed-columns (assoc-in request [:request/inputs :s] #{['z 3384305661] ['a/b 689403205] [true 2737266358]}) nil]
+               [:admit/mixed-columns (assoc-in request [:request/pipeline :pipeline/stages 2 :stage/config :s] #{[['z 1]] [['a/b 2]] [[true 3]]}) nil]
                [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
                [:admit/invalid-prior request {:plan/version 1}]
                [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
