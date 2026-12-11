@@ -52,9 +52,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-pending
-  [checkpoint record]
-  (assoc checkpoint :audit/pending
-         (entry/encode (next-sequence checkpoint) (:audit/digest checkpoint) record)))
+  "`checkpoint` naming `record`'s entry pending, claimed by the append
+   whose own id is `claim`."
+  [checkpoint record claim]
+  (assoc checkpoint
+         :audit/pending (entry/encode (next-sequence checkpoint) (:audit/digest checkpoint) record)
+         :audit/claim claim))
 
 (defn ^{:stratum 1} readable?
   "True when `checkpoint` is one a sink writes: nil, or a map holding a
@@ -124,11 +127,12 @@
 (defn ^{:stratum 2} claim-outcome
   "What an append returns once writing `claimed` as the checkpoint failed
    at `failed`, not a lost race. A ledger can make a write visible and
-   then fail to force it, so the checkpoint is read again. Still `claimed`:
-   the claim stands and is settled now. Its entry stored at its sequence:
-   another append settled it. Neither: it was not written, and `failed`
-   is returned, to retry. A ledger or store that cannot answer gives
-   `append-unknown`."
+   then fail to force it, so the checkpoint is read again. Still `claimed`,
+   its claim id included: the claim stands and is settled now. Its text
+   stored at its sequence: another append settled it, or stored a
+   byte-identical record there, so `append-unknown`. Neither: it was not
+   written, and `failed` is returned, to retry. A ledger or store that
+   cannot answer also gives `append-unknown`."
   [entries ledger k claimed failed]
   (let [text (:audit/pending claimed)
         receipt (entry/text-receipt text)
@@ -137,10 +141,9 @@
     (cond
       (anomaly/anomaly? now) (anomalies/append-unknown receipt failed)
       (= claimed (:ledger/entry now)) (own-receipt claimed (settle! entries ledger k now))
-      (= text @stored) receipt
-      (anomaly/anomaly? @stored) (anomalies/append-unknown receipt failed)
+      (or (= text @stored) (anomaly/anomaly? @stored)) (anomalies/append-unknown receipt failed)
       :else failed)))
 
 (comment
   (readable? {:audit/sequence 1 :audit/digest "ab"})
-  (with-pending nil {:event :start}))
+  (with-pending nil {:event :start} (random-uuid)))

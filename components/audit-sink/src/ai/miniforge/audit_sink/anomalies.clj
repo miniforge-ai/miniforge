@@ -32,9 +32,10 @@
 
 (defn ^{:stratum 0} append-unknown
   "Claiming the entry `receipt` names failed at `cause`, and whether the
-   claim was written could not be read back. If it was, the next append
-   to succeed stores it first. After that, the entry at the receipt's
-   sequence has the receipt's digest only if the record is stored."
+   claim was written could not be told. If it was, the next append to
+   succeed stores it first. After that, the entry at the receipt's
+   sequence has the receipt's digest only if the record, or a
+   byte-identical one, is stored."
   [receipt cause]
   (anomaly/sub-anomaly :unavailable :anomalies.audit-sink/append-unknown
                        (msg/t :append/unknown {:sequence (:audit/sequence receipt)})

@@ -192,7 +192,7 @@
           k (sink/ledger-key sink-id)
           _ (audit/append! sink {:event/n 1})
           {:ledger/keys [entry revision]} (ledger/read-entry store k)]
-      (ledger/write-entry! store k revision (checkpoint/with-pending entry {:event/n 2}))
+      (ledger/write-entry! store k revision (checkpoint/with-pending entry {:event/n 2} (random-uuid)))
       (is (= [{:event/n 1}] (mapv :audit/record (audit/read-range sink 1 nil))))
       (is (= 3 (:audit/sequence (audit/append! sink {:event/n 3}))))
       (is (= [1 2 3] (mapv (comp :event/n :audit/record)
@@ -267,13 +267,18 @@
                     (apply publish store other args)
                     (audit/append! other {:event/n 2}))
         take-it (fn [_ other & _] (audit/append! other {:event/n 2}))
+        claim-same (fn [store _ k revision _]
+                     (ledger/write-entry! store k revision
+                                          (checkpoint/with-pending (:ledger/entry (ledger/read-entry store k))
+                                                                   {:event/n 1} (random-uuid))))
         unknown {:anomaly/type :unavailable
                  :anomaly/subtype :anomalies.audit-sink/append-unknown
                  :anomaly/data {:audit/receipt claimed :audit/cause ledger-down}}]
     (doseq [[given before blind? store-blind? expected read-back]
             [["written, then failed → the claim is settled" publish false false claimed [1 3]]
              ["not written → the failure, to retry" skip false false ledger-down [3]]
-             ["written, then settled by another append → the receipt" settle-it false false claimed [1 2 3]]
+             ["written, then settled by another append → append-unknown" settle-it false false unknown [1 2 3]]
+             ["not written while another append claimed the same record → the failure" claim-same false false ledger-down [1 3]]
              ["not written while another append took its sequence → the failure" take-it false false ledger-down [2 3]]
              ["written, then not readable → append-unknown" publish true false unknown [1 3]]
              ["not written, the sequence taken and its entry not readable → append-unknown" take-it false true unknown [2 3]]]]

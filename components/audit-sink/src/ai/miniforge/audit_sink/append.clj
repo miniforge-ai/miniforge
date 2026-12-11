@@ -24,7 +24,7 @@
    `checkpoint/own-receipt`), and a failed claim write what reading it
    back finds (see `checkpoint/claim-outcome`)."
   [entries ledger k found record]
-  (let [claimed (checkpoint/with-pending (:ledger/entry found) record)
+  (let [claimed (checkpoint/with-pending (:ledger/entry found) record (random-uuid))
         written (ledger/write-entry! ledger k (:ledger/revision found) claimed)]
     (cond
       (checkpoint/conflict? written) written
