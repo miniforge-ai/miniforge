@@ -62,9 +62,10 @@ Base branch: `main`.
    6. members listed, but none that started at least the ownership margin before the leader's `:exited`,
       the instant the exit callback saw the exit (`:ownership-unknown`, item 8). A group with no members is
       `{:stopped? true :members 0}`;
-   7. a member whose session id is not the leader's `:session`, or is missing (`:session-mismatch`), and a
-      `:session` recorded with a session listing that gives no ids, or the reverse (`:session-unknown`),
-      item 9.
+   7. a member still alive once the session listing is taken whose session id is not the leader's
+      `:session`, or is missing (`:session-mismatch`), and a `:session` recorded with a session listing that
+      gives no ids, or the reverse (`:session-unknown`), item 9. A member whose handle is dead by then exited
+      after the group listing, or its pid is another process's; it is not signalled, so it is not checked.
 6. Pid 1 and this process's pid are never members, whatever the listing says.
 7. Why the leader's group is only the agent's processes: POSIX does not give a new process a pid that is
    still the id of an existing process group. The agent got its pid at start, so no group with that id
@@ -218,9 +219,11 @@ own still holds the pipe until the stream's timeout, as before.
    leader with no `:exited` give `:ownership-unknown`, and nothing is signalled.
 9. `termination-guard-test/session-test`, stubbed the same way, with the session listing stubbed too:
    every member in the leader's recorded session is stopped; a member in another session, even one that
-   started before the exit, or one missing from the session listing gives `:session-mismatch`; with no
-   session ids in the listing and none recorded the start-time check alone decides; a recorded session with
-   a listing that gives no ids, or the reverse, gives `:session-unknown`. Nothing is signalled on a refusal.
+   started before the exit, or a live one missing from the session listing gives `:session-mismatch`; a
+   member whose handle is dead by the session listing, missing from it or with its pid in another session,
+   is not checked, and the live members are stopped; with no session ids in the listing and none recorded
+   the start-time check alone decides; a recorded session with a listing that gives no ids, or the reverse,
+   gives `:session-unknown`. Nothing is signalled on a refusal.
    `process-sessions-test`: a listing that gives this process a session id above 0 is kept; one that gives
    0, none, or no listing is nil. `group-leader-session-test`, with the session listing stubbed: a session
    id that is never the leader's pid leaves `:session` out after 5 listings, and that leader's stop is
@@ -245,14 +248,14 @@ temp file that cannot be made throws. All 13 were killed. A thirteenth showed th
 check for a missing listing was redundant, since a missing listing also lacks this process; that check was
 removed.
 
-The ownership, margin and session checks have 7 mutants: the ownership check is dropped; the margin is
+The ownership, margin and session checks have 9 mutants: the ownership check is dropped; the margin is
 ignored in `ownership-shown?`; the schema takes a margin below 1000 ms; the session check is dropped; a
 recorded session with a listing that gives no session ids counts as a match; `process-sessions` keeps a
 listing that gives this process no session id; `group-leader` keeps the last session id read when none
-was its pid; and `group-leader` reads the start time after the session listing. Their tests stub every
-lookup and handle, or only load config, so they ran here. All 8 were killed. An earlier mutant that set the margin in
-`termination.edn` to
-0 now fails at load, which the schema mutant covers.
+was its pid; `group-leader` reads the start time after the session listing; and the session check counts
+members whose handle is dead. Their tests stub every lookup and handle, or only load config, so they ran
+here. All 9 were killed. An earlier mutant that set the margin in `termination.edn` to 0 now fails at load,
+which the schema mutant covers.
 
 The handoff mutants edit code that sends no signal, and their tests stub `stop-group!`, so they ran here.
 There are 4, all killed: the wait drops a pending stop it cannot join (the reported bug), the stop is enrolled
