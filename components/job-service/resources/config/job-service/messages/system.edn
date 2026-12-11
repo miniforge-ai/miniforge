@@ -14,7 +14,7 @@
   :anomalies.job-service/above-ceiling "The request asks for more of a resource than this service allows one job"
   :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
   :anomalies.job-service/unreadable-ceilings "The resource ceilings config is missing or is not EDN"
-  :anomalies.job-service/port-failed "A clock or run id function the job service was given threw or answered a value of the wrong type"
+  :anomalies.job-service/port-failed "A port the job service was given threw, or answered a value of the wrong type"
   :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
   :anomalies.job-service/not-found "No run with this id is visible to the caller"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"}}

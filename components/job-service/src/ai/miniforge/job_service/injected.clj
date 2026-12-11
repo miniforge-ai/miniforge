@@ -16,9 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-service.injected
-  "The current time and new run ids, from the functions the service was
-   given. One that throws, or answers a value of the wrong type, is a
-   `port-failed` fault instead, as the identity ports treat their adapters."
+  "Calls to the ports the service was given: the clock, the run id source
+   and the job store. A call that throws an exception, or a clock or id
+   source that answers a value of the wrong type, is a `port-failed` fault
+   instead, as the identity ports treat their adapters."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service.refusal :as refusal]
@@ -30,25 +31,34 @@
 
 (defn- ^{:stratum 0} instant? [x] (instance? Instant x))
 
-(defn ^{:stratum 0} answer
+(defn ^{:stratum 0} called
+  "What `f` answers for `args`, a value or an anomaly; a `port-failed`
+   fault naming `port` when it throws."
+  [port f & args]
+  (try+
+   (apply f args)
+   (catch refusal/caught? _
+     (let [data {:port port :cause (:message &throw-context)}]
+       (refusal/refusal :fault :anomalies.job-service/port-failed data)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} answer
   "What `f` answers when `valid?` accepts it; else a `port-failed` fault
    naming `port`, also when `f` throws."
   [port f valid?]
-  (let [value (try+
-               (f)
-               (catch refusal/caught? _
-                 (let [data {:port port :cause (:message &throw-context)}]
-                   (refusal/refusal :fault :anomalies.job-service/port-failed data))))]
+  (let [value (called port f)]
     (if (or (anomaly/anomaly? value) (valid? value))
       value
       (refusal/refusal :fault :anomalies.job-service/port-failed {:port port}))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} now [svc] (answer :now (:now svc) instant?))
+(defn ^{:stratum 2} now [svc] (answer :now (:now svc) instant?))
 
-(defn ^{:stratum 1} run-id [svc] (answer :run-id (:run-id svc) uuid?))
+(defn ^{:stratum 2} run-id [svc] (answer :run-id (:run-id svc) uuid?))
 
 (comment
   (now {:now #(Instant/now)})
-  (run-id {:run-id (constantly "run-1")}))
+  (run-id {:run-id (constantly "run-1")})
+  (called :store (fn [_] (throw (ex-info "disk gone" {}))) :run-1))

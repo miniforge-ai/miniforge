@@ -111,6 +111,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} store-fault-test
+  (let [store (job-store/memory-store)
+        job (job-service/submit! (job-service/service (f/ports {:store store})) (f/as "alice") "key-1" (f/body "a"))
+        run-id (get-in job [:job-service/job :run-id])
+        creates-throw (job-service/service (f/ports {:store (f/raising store :create-run!)}))
+        reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)}))]
+    (testing "a store whose create throws is a fault from submit!, not a throw"
+      (is (= [:fault :anomalies.job-service/port-failed]
+             (failure (job-service/submit! creates-throw (f/as "alice") "key-2" (f/body "a"))))))
+    (testing "a store whose read throws is a fault from inspect, and readiness reports it not ready"
+      (is (= [:fault :anomalies.job-service/port-failed]
+             (failure (job-service/inspect reads-throw (f/as "alice") run-id))))
+      (is (false? (:readiness/write? (job-service/readiness reads-throw)))))))
+
 (deftest ^{:stratum 1} injected-fault-test
   (testing "a clock that throws, takes an argument or answers a string is a fault from each operation"
     (is (= (repeat 3 (repeat 3 [:fault :anomalies.job-service/port-failed]))

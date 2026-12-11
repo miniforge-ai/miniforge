@@ -53,7 +53,7 @@
     (authenticate [_ _] (throw (ex-info "identity provider down" {})))))
 
 (defn ^{:stratum 0} throwing
-  "A clock or run id source that fails."
+  "A clock, run id source or store call that fails."
   []
   (throw (ex-info "port down" {})))
 
@@ -115,6 +115,18 @@
     (read-run [_ run-id] (if reads-fail? down (store/read-run inner run-id)))
     (list-runs [_ scope] (store/list-runs inner scope))
     (append-event! [_ _ _ _] down)
+    (run-history [_ run-id] (store/run-history inner run-id))
+    (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
+
+(defn ^{:stratum 1} raising
+  "A job store over `inner` whose `op`, `:create-run!` or `:read-run`,
+   throws."
+  [inner op]
+  (reify store/JobStore
+    (create-run! [_ submission] (if (= :create-run! op) (throwing) (store/create-run! inner submission)))
+    (read-run [_ run-id] (if (= :read-run op) (throwing) (store/read-run inner run-id)))
+    (list-runs [_ scope] (store/list-runs inner scope))
+    (append-event! [_ run-id revision event] (store/append-event! inner run-id revision event))
     (run-history [_ run-id] (store/run-history inner run-id))
     (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
 

@@ -137,19 +137,19 @@
                    _ (published (:workflows svc) (:workflow request))
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
-                   admitted (created (job-store/create-run! (:store svc) pending))]
+                   admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
     (receipt svc acting admitted)))
 
 (defn ^{:stratum 1} inspect
   [svc material run-id]
   (anomaly/let-ok [acting (access/acting svc material)
-                   stored (visible (job-store/read-run (:store svc) run-id) acting run-id)
+                   stored (visible (injected/called :store job-store/read-run (:store svc) run-id) acting run-id)
                    _ (access/allowed svc acting :run/read (access/run-in (:job-store/scope stored)))]
     (job-run/job (:job-store/run stored))))
 
 (defn ^{:stratum 1} readiness
   [{:keys [store]}]
-  (let [probe (job-store/read-run store probe-run-id)]
+  (let [probe (injected/called :store job-store/read-run store probe-run-id)]
     {:readiness/write? (or (not (anomaly/anomaly? probe))
                            (= :anomalies.job-store/run-not-found (anomaly/subtype probe)))}))
 

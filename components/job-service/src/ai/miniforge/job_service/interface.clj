@@ -18,9 +18,10 @@
 (ns ai.miniforge.job-service.interface
   "API surface class 1 (internal EDN): the hosted job service core (#2508),
    over the identity ports, a job store and a workflow catalog; an HTTP base
-   maps its answers onto /v1. Each answer is a value or an anomaly; only a
-   job store adapter's throw passes through. A refusal a caller can act on
-   carries `:job-service/error`, the job-contract code its response sends."
+   maps its answers onto /v1. Each answer is a value or an anomaly: a port
+   that throws an exception answers a fault, and only an Error propagates.
+   A refusal a caller can act on carries `:job-service/error`, the
+   job-contract code its response sends."
   (:require
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
