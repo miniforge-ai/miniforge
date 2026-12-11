@@ -66,10 +66,15 @@ tracked as its own work item.
    `workflow-resume-emits-resumed-event.spec.edn`, which #2553 moved to
    `work/done/` without regenerating the queue. It also moves the
    DAG-orchestration theme section to where the generator now places it.
+4. **`work/themes.edn`**: the `:policy-enforcement` completion criterion
+   said lint and format are "bound to clj-kondo / cljfmt". It now says
+   `:lint` runs the linters the repository declares (no linter is
+   hard-coded) and `:format` is bound to cljfmt, matching the re-scoped
+   spec. Copilot's review of the second commit flagged the conflict.
 
 ## Testing Plan
 
-- Both specs read as EDN, and `bb work:queue` lists them under
+- Both specs and `work/themes.edn` read as EDN, and `bb work:queue` lists the specs under
   `policy-enforcement`.
 - Claims checked against the repository:
   - connector-linter's interface has `get-mapping` and `apply-mapping`, and
