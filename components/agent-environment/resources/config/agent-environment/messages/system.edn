@@ -35,6 +35,7 @@
   :anomalies.agent-environment/operation-not-admitted "No environment state admits this operation"
   :anomalies.agent-environment/stale-lease "The lease is not the environment's current lease"
   :anomalies.agent-environment/uid-mismatch "The namespace now has a different UID than the lease"
+  :anomalies.agent-environment/namespace-mismatch "The provider's read names a namespace other than the lease's"
   :anomalies.agent-environment/provisioning-failed "Provisioning stopped before the environment was complete"
   :anomalies.agent-environment/ledger-unavailable "The lease ledger store did not answer; the ledger does not record this call"
   :anomalies.agent-environment/ledger-conflict "The ledger entry changed under every write attempt; retry the call"

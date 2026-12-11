@@ -42,10 +42,12 @@ mistake.
    Both refuse a target whose UID is not the environment's. Neither throws on an interrupt: each returns
    an anomaly (`observe-interrupted`, or `check-interrupted` marked as an unseen end) with the thread's
    interrupt flag set again, so the judge's admission and receipt settle as for any provider anomaly.
-   `leased`, where every leased call settles, clears that flag once the provider answers and sets it
-   again only after the settlement and receipt are written: the file and journal ledgers write through
-   `FileChannel`, which closes on an interrupted thread. This also fixes exec, whose Kubernetes boundary
-   answers `kubectl-interrupted` with the flag set and settled the same way on main.
+   `leased`, where every leased call settles, clears that flag once the call returns (from a provider's
+   answer or a retry's pause cut short by an interrupt) and sets it again in a `finally` after the
+   settlement and receipt are written: the file and journal ledgers write through `FileChannel`, which
+   closes on an interrupted thread. Without this, an interrupted call's settlement write failed with
+   both durable ledgers (verified below). This also fixes exec, whose Kubernetes boundary answers
+   `kubectl-interrupted` with the flag set and settled the same way on main.
    The boundary is the provider's, as for `exec!`; the Kubernetes provider's kubectl boundary already
    turns an interrupt into `kubectl-interrupted` this way. A separate protocol leaves the Kubernetes
    provider working unchanged until it implements the port in PR 3.
@@ -65,7 +67,10 @@ mistake.
 5. `lifecycle/judge` and `interface/judge!`: `(judge! controller acting lease declaration
    command-exit-code)` returns the Verdict, or a refusal or failure anomaly. Each snapshot:
    1. reads the state within what is left before the deadline; one naming another environment UID
-      is refused, `uid-mismatch`, before any check runs;
+      is refused, `uid-mismatch`, and one with the environment's UID under a namespace other than the
+      lease's fails, `namespace-mismatch` (a fault: endpoints are built from that namespace), both
+      before any check runs. The cluster domain and Service names have nothing in the lease to compare
+      with: the domain is the provider's cluster configuration, the Services the environment's own;
    2. runs the checks in order, each for its own timeout or what is left before the deadline (the
       declaration's timeout, capped by `:judge/max-timeout-seconds`). A check not started by then
       has no result, which the classifier reads as `readiness-timeout`;
@@ -165,7 +170,8 @@ Open questions:
       10 seconds and the third none (`readiness-timeout`, 86); a 25-second cap bounds a 900-second
       declaration;
    3. a provider without the port is refused, `readiness-unsupported`; a state naming another UID is
-      refused, `uid-mismatch`, and no check runs;
+      refused, `uid-mismatch`, and one with the right UID under another namespace fails,
+      `namespace-mismatch`, with nothing in flight; no check runs in either;
    4. a namespace gone from the provider fails the call and clears its admission; a state that fails
       its schema gives the classifier's `invalid-evidence`; a check whose end was unseen keeps the
       admission in flight and is not retried;
@@ -189,9 +195,10 @@ Open questions:
    13. a cancel while a check runs reports the workload's stop uncertain, not applied, and nothing is
       left counted in flight once the check ends;
    14. with the memory, file and journal ledgers: a judge interrupted during a read clears its
-      admission, and one interrupted during a check marks its admission's end unseen, both written to
-      the ledger; each is receipted failed, returns with the interrupt flag set, and the next judge on
-      the same ledger is ready and receipted applied. An exec its provider answered with an interrupt
+      admission, one interrupted during a check marks its admission's end unseen, both written to the
+      ledger and receipted failed; one interrupted during a retry's pause returns its last verdict,
+      receipted applied, with its admission cleared. Each returns with the interrupt flag set, and the
+      next judge on the same ledger settles and is receipted applied. An exec its provider answered with an interrupt
       (as `kubectl-interrupted`) is marked unseen in each ledger, returns with the flag set, and the
       next exec runs.
 4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
@@ -199,9 +206,9 @@ Open questions:
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check. A provider whose read overruns a short budget fails the bounded-read
    check.
-5. The component's whole suite, run in one JVM: 224 tests, 956 assertions, no failures. The
+5. The component's whole suite, run in one JVM: 224 tests, 971 assertions, no failures. The
    existing tests pass unchanged.
-6. Mutations, one at a time in one JVM, each reverted byte-identical: 50 mutants, each caught. In
+6. Mutations, one at a time in one JVM, each reverted byte-identical: 54 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -217,8 +224,9 @@ Open questions:
    before clamping, let the suite ignore a read's time, and type `observe-timeout` as a fault. For the
    second review they let an interrupt escape a read or a check, clear the restored flag, mark an
    interrupted check as seen, and skip counting a check in flight or uncounting it. For settlement
-   they set the flag again before the ledger write, never clear it, or never set it again; the first
-   two fail only with the file and journal ledgers, which confirms the channel closes.
+   they set the flag again before the ledger write, never clear it, or never set it again (dropping
+   the `finally`); the first two fail only with the file and journal ledgers, which confirms the
+   channel closes. One drops the namespace comparison.
 7. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -238,9 +246,10 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 815 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 839 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
 overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks, and
-settling an interrupted call before its flag is set again, with their tests.
+settling an interrupted call before its flag is set again, and the observed namespace check, with their
+tests.

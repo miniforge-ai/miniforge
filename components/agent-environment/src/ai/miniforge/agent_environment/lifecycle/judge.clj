@@ -30,12 +30,21 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} observed-for
-  "`state` when it reads the leased environment, else `uid-mismatch`."
-  [lease state]
-  (if (or (anomaly/anomaly? state) (= (:lease/environment-uid lease) (:observed/environment-uid state)))
-    state
+  "`state` when it reads the leased environment, by UID and by `target`'s
+   namespace. Another UID is `uid-mismatch`, refused: the namespace was
+   replaced. The right UID under another namespace is `namespace-mismatch`,
+   a fault: the provider read another place, and endpoints built from it
+   would send callers to another namespace."
+  [lease target state]
+  (cond
+    (anomaly/anomaly? state) state
+    (not= (:lease/environment-uid lease) (:observed/environment-uid state))
     (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch
-                            {:observed/environment-uid (:observed/environment-uid state)})))
+                            {:observed/environment-uid (:observed/environment-uid state)})
+    (not= (:target/namespace target) (:observed/namespace state))
+    (refusal/reason-anomaly :anomalies.agent-environment/namespace-mismatch
+                            {:observed/namespace (:observed/namespace state)})
+    :else state))
 
 (defn- ^{:stratum 0} verdict-call
   "A verdict as the call's value, its reason on the receipt; an anomaly as is."
@@ -93,7 +102,7 @@
   [c lease target declaration exit-code deadline]
   (anomaly/let-ok [left (- deadline (inst-ms (support/now c)))
                    state (if (pos? left)
-                           (observed-for lease (protocol/observe-state (support/provider c) target left))
+                           (observed-for lease target (protocol/observe-state (support/provider c) target left))
                            (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms 0}))
                    results (reduce (partial with-result c target deadline) [] (:declaration/checks declaration))]
     (readiness/classify declaration {:evidence/observed state

@@ -172,7 +172,12 @@
     (let [w (leased-world (faked {:fake/observed-fn #(assoc % :observed/environment-uid "another")}) {})]
       (is (= :anomalies.agent-environment/uid-mismatch (anomaly/subtype (judge w one-check))))
       (is (empty? (checks-run w)))
-      (is (= [:outcome/refused] (fx/outcomes w :environment/judge))))))
+      (is (= [:outcome/refused] (fx/outcomes w :environment/judge)))))
+  (testing "given a state with the environment's UID under another namespace → failed before any check runs"
+    (let [w (leased-world (faked {:fake/observed-fn #(assoc % :observed/namespace "mf-another")}) {})]
+      (is (= :anomalies.agent-environment/namespace-mismatch (anomaly/subtype (judge w one-check))))
+      (is (empty? (checks-run w)))
+      (is (= [[:outcome/failed] []] [(fx/outcomes w :environment/judge) (in-flight w)])))))
 
 (deftest ^{:stratum 2} test-a-snapshot-not-ready-is-taken-again-within-the-bounds
   (let [w (leased-world (unready-for 1) {:judge {:judge/retry-interval-seconds 10}})]
@@ -254,28 +259,37 @@
 
 (deftest ^{:stratum 2} test-an-interrupted-judge-settles-in-every-ledger-and-keeps-the-interrupt
   (doseq [[kind make-store] ledger-kinds
-          [label make-opts expected unseen]
-          [["a read" (fn [waiting] {:fake/observe-ms 60000
-                                    :fake/wait! (once-then #(do (deliver waiting true) (Thread/sleep (long %)))
+          {:keys [label make-provider make-options expected unseen receipted then]}
+          [{:label "a read" :expected :anomalies.agent-environment/observe-interrupted :unseen []
+            :receipted :outcome/failed :then [true nil 0]
+            :make-provider #(faked {:fake/observe-ms 60000
+                                    :fake/wait! (once-then (fn [ms] (deliver % true) (Thread/sleep (long ms)))
                                                            identity)})
-            :anomalies.agent-environment/observe-interrupted []]
-           ["a check" (fn [waiting] {:fake/exec-fn (once-then (fn [_] (deliver waiting true) @(promise)) exit-0)})
-            :anomalies.agent-environment/check-interrupted [true]]]]
-    (testing (str "given a " (name kind) " ledger and " label " interrupted → " (name expected)
+            :make-options (constantly {})}
+           {:label "a check" :expected :anomalies.agent-environment/check-interrupted :unseen [true]
+            :receipted :outcome/failed :then [true nil 0]
+            :make-provider #(faked {:fake/exec-fn (once-then (fn [_] (deliver % true) @(promise)) exit-0)})
+            :make-options (constantly {})}
+           {:label "a retry's pause" :expected [false :reason/dependency-unready 84] :unseen []
+            :receipted :outcome/applied :then [false :reason/dependency-unready 84]
+            :make-provider (constantly (unready-for 3600))
+            :make-options #(hash-map :sleep! (once-then (fn [ms] (deliver % true) (controller/pause ms))
+                                                         (constantly false)))}]]
+    (testing (str "given a " (name kind) " ledger and " label " interrupted → " expected
                   ", settled and receipted, the flag set, the ledger still usable")
       (let [waiting (promise)
             answer (promise)
-            w (leased-world (faked (make-opts waiting)) {:ledger (make-store)})
+            w (leased-world (make-provider waiting) (assoc (make-options waiting) :ledger (make-store)))
             judging (Thread. #(deliver answer [(judge w (declaration 120 :a))
                                                (.isInterrupted (Thread/currentThread))]))]
         (.start judging)
         (deref waiting 10000 nil)
         (.interrupt judging)
         (let [[result flag] (deref answer 10000 [:no-answer])]
-          (is (= [expected true] [(anomaly/subtype result) flag]))
+          (is (= [expected true] [(if (anomaly/anomaly? result) (anomaly/subtype result) (outcome result)) flag]))
           (is (= unseen (unseen-marks w)))
-          (is (= [true nil 0] (outcome (judge w (declaration 120 :a)))))
-          (is (= [[:outcome/failed :outcome/applied] unseen]
+          (is (= then (outcome (judge w (declaration 120 :a)))))
+          (is (= [[receipted :outcome/applied] unseen]
                  [(fx/outcomes w :environment/judge) (unseen-marks w)])))))))
 
 (deftest ^{:stratum 2} test-an-exec-answered-interrupted-settles-in-every-ledger-and-keeps-the-interrupt
