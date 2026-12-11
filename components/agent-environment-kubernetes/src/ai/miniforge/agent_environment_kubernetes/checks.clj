@@ -87,6 +87,19 @@
       (= :check/tcp (:check/kind check)) (assoc named :result/connected? (zero? (:kubectl/exit exec)))
       :else (assoc named :result/exit-code (:kubectl/exit exec)))))
 
+(defn- ^{:stratum 1} tcp-ran
+  "`check` through `bounded`, its runner: `nc -z` against its Service's cluster IP. A Service that does not exist has
+   not connected, and nothing runs; a headless or ExternalName Service has no IP to connect to."
+  [run placed check timeout-ms bounded]
+  (let [service (cluster-ip run placed (:check/service check))
+        ip (when (string? service) (second (str/split service #"/" 2)))
+        wait-seconds (str (max 1 (quot (+ timeout-ms 999) 1000)))]
+    (cond
+      (anomaly/anomaly? service) service
+      (str/blank? service) {:result/check (:check/name check) :result/connected? false}
+      (contains? #{nil "" headless-ip} ip) (unsupported check)
+      :else (bounded ["nc" "-z" "-n" "-w" wait-seconds ip (str (:check/port check))]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} ran
@@ -98,14 +111,7 @@
                                              (into ["sh" "-c" bounded-script "sh" (seconds timeout-ms)] %) nil))]
     (case (:check/kind check)
       :check/command (bounded (:check/argv check))
-      :check/tcp (let [service (cluster-ip run placed (:check/service check))
-                       ip (when (string? service) (second (str/split service #"/" 2)))]
-                   (cond
-                     (anomaly/anomaly? service) service
-                     (str/blank? service) {:result/check (:check/name check) :result/connected? false}
-                     (contains? #{nil "" headless-ip} ip) (unsupported check)
-                     :else (bounded ["nc" "-z" "-n" "-w" (str (max 1 (quot (+ timeout-ms 999) 1000))) ip
-                                     (str (:check/port check))])))
+      :check/tcp (tcp-ran run placed check timeout-ms bounded)
       (unsupported check))))
 
 ;------------------------------------------------------------------------------ Rich Comment

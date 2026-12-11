@@ -115,12 +115,14 @@
                  (into #{} (comp (filter #(owned-by? #{(:uid metadata)} %)) (map uid-of)) (of-kind "ReplicaSet" items))
                  #{(:uid metadata)})
         [desired ready updated total] (counts workload)
-        current? (<= (get metadata :generation 0) (get status :observedGeneration 0))]
+        current? (<= (get metadata :generation 0) (get status :observedGeneration 0))
+        ready-current (if current? (min updated (max 0 (- ready (max 0 (- total updated))))) 0)
+        pods (into [] (comp (filter #(owned-by? owners %)) (map #(pod-of architectures %))) (of-kind "Pod" items))]
     {:workload/name (:name metadata)
      :workload/kind (str/lower-case kind)
      :workload/desired desired
-     :workload/ready (if current? (min updated (max 0 (- ready (max 0 (- total updated))))) 0)
-     :workload/pods (into [] (comp (filter #(owned-by? owners %)) (map #(pod-of architectures %))) (of-kind "Pod" items))}))
+     :workload/ready ready-current
+     :workload/pods pods}))
 
 (defn- ^{:stratum 1} job-of [job]
   {:job/name (get-in job [:metadata :name])
@@ -142,13 +144,15 @@
    from `node-architectures`. A Service of type ExternalName or with no ports routes to no endpoint and is left out."
   [environment-uid namespace cluster-domain architectures listed]
   (let [items (:items listed)
-        routed? #(and (seq (get-in % [:spec :ports])) (not= "ExternalName" (get-in % [:spec :type])))]
+        routed? #(and (seq (get-in % [:spec :ports])) (not= "ExternalName" (get-in % [:spec :type])))
+        workloads (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
+        services (mapv #(service-of (of-kind "EndpointSlice" items) %) (filter routed? (of-kind "Service" items)))]
     {:observed/environment-uid environment-uid
      :observed/namespace namespace
      :observed/cluster-domain cluster-domain
      :observed/refusals (refusals items)
-     :observed/workloads (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
-     :observed/services (mapv #(service-of (of-kind "EndpointSlice" items) %) (filter routed? (of-kind "Service" items)))
+     :observed/workloads workloads
+     :observed/services services
      :observed/jobs (mapv job-of (of-kind "Job" items))}))
 
 ;------------------------------------------------------------------------------ Rich Comment
