@@ -21,7 +21,8 @@
    collection, which runs git, no recovery session, and an error that
    carries what the check returned. Any non-nil result stops it, `false`
    included; the check runs once per session; a recovery session it
-   stops ends the turn with that error, whatever the recovery submitted."
+   stops ends the turn with that error, whatever the recovery submitted.
+   After a failed call, the error's message is still the stop's."
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
@@ -54,9 +55,10 @@
 (defn- ^{:stratum 1} turn!
   "One implementer turn whose session answers with prose and no
    artifact, with `check` as :execution/session-check-fn and a recovery
-   session returning `recovery` (nil by default). Returns [result steps]:
-   the collection and recovery steps that ran."
-  [check & [recovery]]
+   session returning `recovery` (nil by default). `primary` replaces the
+   session's LLM response. Returns [result steps]: the collection and
+   recovery steps that ran."
+  [check & [recovery primary]]
   (let [steps (atom [])
         step (fn [k] (fn [& _] (swap! steps conj k) nil))
         [logger _] (log/collecting-logger {:min-level :trace})]
@@ -66,8 +68,8 @@
                   artifact-session/read-context-misses (constantly nil)
                   artifact-session/cleanup-session! (constantly nil)
                   budget/resolve-cost-budget-usd (constantly 1.0)
-                  llm/chat (constantly {:success true :content "I would rename foo." :tokens 1
-                                        :cost-usd 0.0 :tools-called []})
+                  llm/chat (constantly (or primary {:success true :content "I would rename foo." :tokens 1
+                                                    :cost-usd 0.0 :tools-called []}))
                   llm/success? :success
                   llm/get-content :content
                   file-artifacts/collect-worktree-files (step :collect-worktree)
@@ -127,3 +129,18 @@
         (is (= stop (get-in result [:error :data :session-check])))
         (is (nil? (:output result)))
         (is (= 3 (get-in result [:metrics :tokens])) "1 from the primary turn, 2 from the recovery")))))
+
+(deftest ^{:stratum 2} a-stop-after-a-failed-call-reports-the-stop-test
+  (doseq [[label results steps] [["the primary session" [{:changed ["d"]}] []]
+                                 ["the recovery session" [nil {:changed ["d"]}] [:recovery]]]]
+    (testing (str "the call fails with a recoverable cli_error, then the check stops " label
+                  ": the error is the stop, and the failure stays in :data")
+      (let [[check calls] (apply checks! results)
+            failed {:success false :content "I would rename foo." :tokens 1 :cost-usd 0.0
+                    :error {:type "cli_error" :message "the CLI exited 1" :stdout "I would rename foo."}}
+            [result ran] (turn! check nil failed)]
+        (is (= (count results) @calls))
+        (is (= steps (filterv #{:recovery} ran)))
+        (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
+        (is (= {:changed ["d"]} (get-in result [:error :data :session-check])))
+        (is (= "cli_error" (get-in result [:error :data :type])))))))

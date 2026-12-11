@@ -25,7 +25,9 @@
    pre-session bytes are kept in memory, never in a file in the worktree.
    Cursor is not run when its role allowlist could not be installed where
    Cursor starts, or outside an artifact session, and the session
-   directory is deleted without following links."
+   directory is deleted without following links. Cleanup touches no
+   config file when the config root itself was moved or swapped for a
+   link after the session started."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
@@ -133,10 +135,10 @@
         entry (if (= :final where) path (str (fs/parent path)))]
     (spit target content)
     (link! entry (if (= :final where) target out))
-    (session/cleanup-session! {:dir (temp-dir "link-session-") :config-root wt
-                               :mcp-cleanup-files [path]
-                               :mcp-config-restore {path {:original (some-> original .getBytes)
-                                                          :written (.getBytes written)}}})
+    (session/cleanup-session! (assoc (session/create-session! {:workdir wt})
+                                     :mcp-cleanup-files [path]
+                                     :mcp-config-restore {path {:original (some-> original .getBytes)
+                                                                :written (.getBytes written)}}))
     {:outside (slurp target) :link? (Files/isSymbolicLink (fs/path entry))}))
 
 (deftest ^{:stratum 1} cli-json-cleanup-replaces-a-link-test
@@ -320,6 +322,45 @@
       (session/cleanup-session! s)
       (is (= "keep\n" (slurp (str (fs/path out "keep.txt")))))
       (is (not (fs/exists? (:dir s) {:nofollow-links true}))))))
+
+(deftest ^{:stratum 1} cleanup-leaves-a-moved-config-root-alone-test
+  (testing "a default session's root swapped for a link to a directory with a regular .cursor/cli.json: the file is kept and the refusal returned"
+    (let [out (temp-dir "link-out-")
+          outside (str (cli-config/cursor-permissions-file out))
+          s (-> (session/create-session! {}) session/write-mcp-config!)
+          root (:config-root s)]
+      (fs/create-dirs (fs/parent outside))
+      (spit outside "{\"user\": 1}\n")
+      (fs/move root (str root "-moved"))
+      (link! root out)
+      (let [result (session/cleanup-session! s)]
+        (is (= "{\"user\": 1}\n" (slurp outside)))
+        (is (= :conflict (:anomaly/type result)))
+        (is (= root (get-in result [:anomaly/data :config-root]))))
+      (is (not (fs/exists? root {:nofollow-links true})) "the link is deleted, not followed")))
+  (testing "a worktree replaced by another directory at the same path, with its own .cursor/cli.json: the file is kept"
+    (let [wt (temp-dir "link-wt-")
+          s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)
+          perms (str (cli-config/cursor-permissions-file wt))]
+      (fs/move wt (str wt "-moved"))
+      (fs/create-dirs (fs/parent perms))
+      (spit perms "{\"user\": 1}\n")
+      (is (= :conflict (:anomaly/type (session/cleanup-session! s))))
+      (is (= "{\"user\": 1}\n" (slurp perms)))))
+  (testing "a worktree given through a link when the session starts: cleanup removes the files it wrote"
+    (let [wt (temp-dir "link-wt-")
+          via (str (fs/path (temp-dir "link-via-") "wt"))
+          perms (cli-config/cursor-permissions-file wt)]
+      (link! via wt)
+      (let [s (-> (session/create-session! {:workdir via}) session/write-mcp-config!)]
+        (is (fs/exists? perms))
+        (is (nil? (session/cleanup-session! s))))
+      (is (not (fs/exists? perms)))))
+  (testing "a session with no recorded root: nothing is touched"
+    (let [s (-> (session/create-session! {:workdir (temp-dir "link-wt-")}) session/write-mcp-config!)
+          perms (cli-config/cursor-permissions-file (:config-root s))]
+      (is (= :conflict (:anomaly/type (session/cleanup-session! (dissoc s :config-root-id)))))
+      (is (fs/exists? perms)))))
 
 (deftest ^{:stratum 1} a-config-file-keeps-its-mode-test
   (doseq [mode ["rwxr-xr-x" "rw-r-----"]]
