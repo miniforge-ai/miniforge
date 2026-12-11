@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.config :as config]
@@ -81,11 +82,51 @@
     (testing "each principal sees the workflows the Authorizer lets it submit, in catalog order"
       (is (= [f/catalog [(first f/catalog)] []]
              (map #(job-service/workflows svc (f/as %)) ["alice" "bob" "carol"]))))
-    (testing "submitting a published workflow outside the principal's grants is forbidden, with the reason"
-      (is (= {:decision/reason :denied/workflow-not-granted :job-service/error :forbidden}
-             (:anomaly/data (job-service/submit! svc (f/as "bob") "key-1" (f/deploy "a"))))))
     (testing "an unauthenticated request learns nothing"
       (is (= :anomalies.job-service/not-authenticated (anomaly/subtype (job-service/workflows svc (f/as "frank"))))))))
+
+(deftest ^{:stratum 0} hidden-workflow-test
+  (let [logged (atom [])
+        bob-deploys (fn [overrides]
+                      (let [ports (f/ports (merge {:refusal-log #(swap! logged conj %)} overrides))]
+                        (job-service/submit! (job-service/service ports) (f/as "bob") "key-1" (f/deploy "a"))))
+        hidden (bob-deploys {})
+        unpublished (bob-deploys {:workflows [(first f/catalog)]})
+        allowed-unpublished (bob-deploys {:workflows [(first f/catalog)] :authorizer f/allowing})]
+    (testing "given a published workflow bob may not submit, or one not published → equal refusals"
+      (is (= :anomalies.job-service/unknown-workflow (anomaly/subtype hidden)))
+      (is (= (dissoc hidden :anomaly/at) (dissoc unpublished :anomaly/at) (dissoc allowed-unpublished :anomaly/at))))
+    (testing "given either → the refusal carries only the workflow asked for"
+      (is (= {:workflow {:id "deploy" :version "2.0.0"} :job-service/error :invalid-request} (:anomaly/data hidden))))
+    (testing "given either → the Authorizer is asked first, and its reason goes only to the refusal log"
+      (is (= (repeat 2 [:run/submit (f/id "bob") "deploy" :denied/workflow-not-granted])
+             (map (juxt :refusal/action (comp :acting/principal-id :refusal/acting)
+                        (comp :workflow/id :resource/workflow :refusal/resource)
+                        (comp :decision/reason :refusal/decision))
+                  @logged))))
+    (testing "given a refusal log that throws → the same refusal"
+      (is (= (dissoc hidden :anomaly/at) (dissoc (bob-deploys {:refusal-log (fn [_] (f/throwing))}) :anomaly/at))))))
+
+(deftest ^{:stratum 0} no-reason-reaches-a-caller-test
+  (let [store (job-store/memory-store)
+        submitted (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a"))
+        run-id (get-in submitted [:job-service/job :run-id])
+        answers (for [action [:run/submit :run/read]
+                      who ["alice" "bob" "carol" "erin"]
+                      :let [svc (job-service/service (f/ports {:store store :authorizer (f/denying action)}))]]
+                  [(job-service/workflows svc (f/as who))
+                   (job-service/submit! svc (f/as who) "key-1" (f/body "a"))
+                   (job-service/submit! svc (f/as who) "key-2" (f/deploy "a"))
+                   (job-service/inspect svc (f/as who) run-id)
+                   (job-service/events svc (f/as who) run-id nil)])]
+    (testing "given each action denied to each principal → no answer of any operation holds a decision's reason"
+      (is (some anomaly/anomaly? (flatten answers)))
+      (is (not (str/includes? (pr-str answers) ":decision/reason")))))
+  (testing "given a denial → forbidden holds only its code, for whatever calls it next"
+    (let [svc (job-service/service (f/ports {:authorizer (f/denying :run/submit)}))
+          acting (access/acting svc (f/as "alice"))]
+      (is (= {:job-service/error :forbidden}
+             (:anomaly/data (access/allowed svc acting :run/submit (access/own-run acting (first f/catalog)))))))))
 
 (deftest ^{:stratum 0} adapter-fault-test
   (testing "an Authenticator that fails is a fault, not a caller refused"
@@ -99,14 +140,21 @@
           svc (job-service/service (f/ports {:store store :authorizer f/faulty}))]
       (is (= [:anomalies.caller-identity/adapter-failed :anomalies.caller-identity/adapter-failed]
              (map anomaly/subtype [(job-service/workflows svc (f/as "alice"))
-                                   (job-service/inspect svc (f/as "alice") run-id)]))))))
+                                   (job-service/inspect svc (f/as "alice") run-id)])))))
+  (testing "an Authorizer that fails is a fault from a submit, of a published workflow and of an unpublished one"
+    (let [svc (job-service/service (f/ports {:authorizer f/faulty}))]
+      (is (= [:anomalies.caller-identity/adapter-failed :anomalies.caller-identity/adapter-failed]
+             (map #(anomaly/subtype (job-service/submit! svc (f/as "alice") "key-1" %))
+                  [(f/body "a") (str/replace (f/body "a") "implement" "release")]))))))
 
 (deftest ^{:stratum 0} ports-test
   (let [cap (:max-workflows catalog/shipped)]
-    (testing "a service needs both identity ports, a job store, valid ceilings and a catalog of input-free workflows"
-      (is (= (repeat 5 :anomalies.job-service/invalid-ports)
+    (testing "a service needs both identity ports, a job store, valid ceilings, a catalog of input-free workflows
+              and a refusal log that is a function"
+      (is (= (repeat 6 :anomalies.job-service/invalid-ports)
              (map (comp anomaly/subtype job-service/service f/ports)
                   [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}
+                   {:refusal-log "log"}
                    {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
                    {:workflows (vec (repeat (inc cap) (first f/catalog)))}]))))
     (testing "a catalog of the loaded max-workflows entries is taken"
@@ -234,14 +282,19 @@
                :anomalies.job-service/unsupported-version]
               ["alice" "key-1" (str/replace (f/body "a") "implement" "release") :anomalies.job-service/unknown-workflow]
               ["alice" "key-1" (f/body "a" (f/asking (f/above :cpu-millicores))) :anomalies.job-service/above-ceiling]
+              ["alice" "key-1" (str/replace (f/body "a" (f/asking (f/above :cpu-millicores))) "implement" "release")
+               :anomalies.job-service/unknown-workflow]
+              ["carol" "key-1" (f/body "a" (f/asking (f/above :cpu-millicores)))
+               :anomalies.job-service/unknown-workflow]
               ["alice" "a key" (f/body "a") :anomalies.job-service/invalid-request]
-              ["carol" "key-1" (f/body "a") :anomalies.job-service/forbidden]
+              ["carol" "key-1" (f/body "a") :anomalies.job-service/unknown-workflow]
               ["carol" "key-1" (f/body "a" ",\"role\":\"admin\"") :anomalies.job-service/invalid-request]
-              ["bob" "key-1" (f/deploy "a") :anomalies.job-service/forbidden]
+              ["bob" "key-1" (f/deploy "a") :anomalies.job-service/unknown-workflow]
               ["frank" "key-1" (f/body "a") :anomalies.job-service/not-authenticated]
               ["frank" "key-1" (f/body "a" forged) :anomalies.job-service/not-authenticated]]
         results (mapv (fn [[who k text _]] (job-service/submit! svc (f/as who) k text)) rows)]
-    (testing "each refusal names its reason, in the order: authenticate, read the body, authorize, admit"
+    (testing "each refusal names its reason, in the order: authenticate, read the body, authorize, check the
+              catalog, check the ceilings, admit"
       (is (= (map peek rows) (map anomaly/subtype results))))
     (testing "each refusal answers with a contract error body, and none admits a run"
       (is (every? #(m/validate contract/ErrorBody (f/error-body %)) results))

@@ -48,14 +48,20 @@
 
 (defn ^{:stratum 0} allowed
   "The Authorizer's decision when it lets `acting` take `action` on
-   `resource`; else `forbidden`, carrying only the decision's reason."
-  [{:keys [authorizer]} acting action resource]
+   `resource`; else `forbidden`, which carries nothing. The decision's
+   reason stays on the server: the `:refusal-log` port is called with
+   the action, `acting`, `resource` and the decision. Its answer, or an
+   exception it throws, changes nothing; an Error propagates, as from
+   every port."
+  [{:keys [authorizer refusal-log]} acting action resource]
   (let [decision (caller-identity/authorize authorizer acting action resource)]
     (cond
       (anomaly/anomaly? decision) decision
       (:decision/allowed? decision) decision
-      :else (refusal/error :unauthorized :anomalies.job-service/forbidden :forbidden
-                           {:decision/reason (:decision/reason decision)}))))
+      :else (do (injected/called :refusal-log refusal-log
+                                 {:refusal/action action :refusal/acting acting
+                                  :refusal/resource resource :refusal/decision decision})
+                (refusal/error :unauthorized :anomalies.job-service/forbidden :forbidden {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

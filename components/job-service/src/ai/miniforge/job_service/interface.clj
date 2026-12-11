@@ -58,12 +58,15 @@
   "`{:job-service/job j :job-service/created? b}`: the `Job` record of the
    run that `body`, SubmitRequest JSON text, admits under `idempotency-key`
    for the principal `material` authenticates to. In order: authenticate,
-   read the body against the /v1 contract, check that it names a published
-   workflow, ask the Authorizer for `:run/submit` on a run of that workflow
-   the principal would own, check that it asks for no resource above its
-   ceiling, and admit through the store. The tenant and principal come
-   from the authenticated answer; the contract refuses a body naming
-   either. The answer comes only once the store holds the run.
+   read the body against the /v1 contract, ask the Authorizer for
+   `:run/submit` on a run of the workflow it names that the principal would
+   own, check that the catalog publishes that workflow, check that it asks
+   for no resource above its ceiling, and admit through the store. A
+   workflow the Authorizer refuses answers `unknown-workflow` exactly as an
+   unpublished one does, so no caller learns that a workflow it may not
+   run exists. The tenant and principal come from the authenticated
+   answer; the contract refuses a body naming either. The answer comes
+   only once the store holds the run.
 
    A retry with the same key and body replays: `created?` is false, and
    the Job is the run as it is now when the Authorizer lets the principal
@@ -72,9 +75,8 @@
    key with another body is `key-conflict` and admits nothing.
    The key is required; one the store does not take is `invalid-request`.
    Else a refusal: `not-authenticated`, `unsupported-version`,
-   `invalid-request`, `unknown-workflow`, `forbidden` with the decision's
-   reason, `above-ceiling`, or `not-write-ready` when the store does not
-   take the write."
+   `invalid-request`, `unknown-workflow`, `above-ceiling`, or
+   `not-write-ready` when the store does not take the write."
   [svc material idempotency-key body]
   (ops/submit! svc material idempotency-key body))
 
@@ -118,8 +120,12 @@
    `inputs` is checked only as a JSON object. `:ceilings` caps each
    resource limit a submit asks for, and `:paging` sizes a page of
    events. `:now` returns the current `Instant` and `:run-id` a new run
-   id. Left out, they are the shipped ceilings and paging, the system
-   clock and a random UUID."
+   id. `:refusal-log` is called with the record of each action the
+   Authorizer refuses, discovery's included: `:refusal/action`,
+   `:refusal/acting`, `:refusal/resource` and `:refusal/decision`, which
+   holds the reason no caller is told; its answer is ignored. Left out,
+   they are the shipped ceilings and paging, the system clock, a random
+   UUID and a log that keeps nothing."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -129,7 +135,8 @@
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
-   [:run-id {:optional true} fn?]])
+   [:run-id {:optional true} fn?]
+   [:refusal-log {:optional true} fn?]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -52,11 +52,21 @@
       (refusal/error :unsupported :anomalies.job-service/unsupported-version :unsupported data)
       :else (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request data))))
 
-(defn ^{:stratum 0} published
-  "Nil when `catalog` publishes `workflow`; else `unknown-workflow`."
-  [catalog workflow]
-  (when-not (some #(= workflow (select-keys % [:id :version])) catalog)
-    (refusal/error :invalid-input :anomalies.job-service/unknown-workflow :invalid-request {:workflow workflow})))
+(defn ^{:stratum 0} submittable
+  "The Authorizer's decision to let `acting` submit a run of `workflow`,
+   when the catalog publishes it. The Authorizer is asked first, and a
+   refusal answers the same `unknown-workflow` an unpublished workflow
+   gets, carrying only the workflow asked for, so no caller learns that a
+   workflow it may not run exists. An Authorizer fault passes through."
+  [svc acting workflow]
+  (let [decision (access/allowed svc acting :run/submit (access/own-run acting workflow))
+        unknown (refusal/error :invalid-input :anomalies.job-service/unknown-workflow :invalid-request
+                               {:workflow workflow})]
+    (cond
+      (= :anomalies.job-service/forbidden (anomaly/subtype decision)) unknown
+      (anomaly/anomaly? decision) decision
+      (some #(= workflow (select-keys % [:id :version])) (:workflows svc)) decision
+      :else unknown)))
 
 (defn ^{:stratum 0} submission
   [svc acting decision idempotency-key request]
@@ -133,19 +143,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} configured
-  "`ports` with the system clock, random run ids, and the shipped ceilings
-   and paging for any it leaves out; else a shipped config's load fault."
+  "`ports` with the system clock, random run ids, a refusal log that keeps
+   nothing, and the shipped ceilings and paging for any it leaves out;
+   else a shipped config's load fault."
   [ports]
   (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)
                    paging (get ports :paging paging/shipped)]
-    (merge {:now system-now :run-id random-uuid :ceilings ceilings :paging paging} ports)))
+    (merge {:now system-now :run-id random-uuid :refusal-log (constantly nil) :ceilings ceilings :paging paging}
+           ports)))
 
 (defn ^{:stratum 1} submit!
   [svc material idempotency-key body]
   (anomaly/let-ok [acting (access/acting svc material)
                    request (requested body)
-                   _ (published (:workflows svc) (:workflow request))
-                   decision (access/allowed svc acting :run/submit (access/own-run acting (:workflow request)))
+                   decision (submittable svc acting (:workflow request))
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
                    admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
@@ -186,4 +197,4 @@
 
 (comment
   (requested "{\"api_version\":\"2.0\"}")
-  (published [{:id "implement" :version "1.0.0" :input-schema {}}] {:id "deploy" :version "1.0.0"}))
+  (submittable {:authorizer nil :workflows []} {} {:id "deploy" :version "1.0.0"}))
