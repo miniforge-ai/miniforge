@@ -73,8 +73,9 @@ which added `code-text`. This PR extends `code-text`.
    its head (`form-heads`): `#_`, metadata (`^` or the older `#^`), a
    quote or syntax quote, an
    unquote or deref, a dispatch (`#(`, `#{`, `#?(`), a tag, a collection,
-   or a token or string, which is whole. A tag may sit after whitespace
-   and holds a `#` after its first char, and a number ends at a reader
+   or a token or string, which is whole. A tag holds a `#` after its
+   first char, a `#` apart from its tag reads the tag and its payload as
+   two forms, and a number ends at a reader
    macro or `:`, as the readers end them. `form-end` bounds the form by balanced delimiters, reading
    the forms each kind holds (`forms-read`), and a run of `#_` in a loop.
 2. `stale-references.unevaluated` (new, 3 strata). `form-spans` reads the
@@ -193,7 +194,10 @@ reader conditional, or nested in any form.
   - A tag may sit after whitespace, commas or a comment (`# my/config
     {...}`), so `#_# my/config {...}` discards the tag and its payload.
     Only `#_#` was blanked, and deleting that example reported its keys
-    as removed.
+    as removed. A second review of ca3dc85 found the tag may also follow
+    metadata or a `#_` (`#_# #_ x ^:m my/config (def workflow {})`), so
+    a `#` apart from its tag is now its own head (:tag-form), which reads
+    the tag as a form and then the payload.
 - Copilot's review of ca3dc85 found that the char before `#!` cannot
   tell whether a form begins there. After `#_`, in
   `[#_#! #_\n:ignored\n{...}]`, the readers read a comment and keep the
@@ -216,12 +220,12 @@ reader conditional, or nested in any form.
 1. New tests:
    - `stale-references-lexical-test`: `masked-text`, `form-head`'s kind
      for each head (`#^` among them) and where a number before a reader
-     macro or `:`, and a tag holding `#` or apart from its `#`, end,
+     macro or `:`, and a tag holding `#` end, a `#` apart from its tag,
      `#!` masked after a line break but not after a quote or inside a
      symbol, `form-head` past a `#!` comment, and `form-end` on a token,
      a string or character literal holding a paren, a collection, each
      prefix kind, `#_`, metadata, a tagged literal (one whose tag holds
-     `#_` too), a reader conditional, a closing delimiter and an unclosed
+     `#_`, and one apart from its `#` past `#_` and metadata), a reader conditional, a closing delimiter and an unclosed
      collection.
    - `stale-references-unevaluated-test`: `evaluated-text` blanks 14
      top-level rich-comment shapes and 12 discarded-form shapes whole (a
@@ -261,8 +265,8 @@ reader conditional, or nested in any form.
        `comment`, and in a `case` clause a splicing conditional supplies.
        So is a key a reader reads after a discarded number (`#_0:k`,
        `#_1':k`), in the form a tag holding `#_` takes, or after a `#!`
-       comment naming `#_`, at a line's start or after `#_`. Deleting `#_# my/config {...}` removes
-       nothing.
+       comment naming `#_`, at a line's start or after `#_`. Deleting
+       `#_# #_ x ^:m my/config (def workflow {})` removes nothing.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
      also deletes a rich comment holding a char outside the BMP.
 2. On main, which has miniforge-ai/miniforge#2724 and #2801, three new assertions
@@ -272,13 +276,14 @@ reader conditional, or nested in any form.
    13 of the 16 number, tag and run assertions fail; the other three pin
    ends it already had (`@`, `~`, `##Inf`). On b84d70b, all 7 `#!` and
    spaced-tag assertions fail. On ca3dc85, the 5 `#!` assertions for
-   `#_`, a number, a quote and a symbol fail. The
+   `#_`, a number, a quote and a symbol fail. On 0745a73, the 4 for a `#`
+   apart from its tag fail. The
    rich-comment deletion test passes on main since
    miniforge-ai/miniforge#2724 and failed before it. The unbalanced-paren
    test passes on main too: it guards the new scanner, not the old gate.
 3. Mutants, each killed (failures in brackets):
    - no prose masking (10);
-   - `form-end` stopping a `#_` at the form it discards (2);
+   - `form-end` stopping a `#_` at the form it discards (5);
    - `form-end` (1) or `form-spans` (1) recursing on a run of `#_`;
    - `#^` read as a token, not metadata (3);
    - a character literal masked as `x`s (3);
@@ -288,8 +293,9 @@ reader conditional, or nested in any form.
      qualified ones (33);
    - line breaks blanked too (3);
    - a nested `#_` kept (4);
-   - a tag stopping at `#` (4), starting with one (1), not after
-     whitespace (4), or after spaces but not commas (1);
+   - a tag stopping at `#` (4), or starting with one (1); no
+     `:tag-form` (4), one reading only its tag (3), or none after a
+     comma (1);
    - the walk not skipping `#!` (3); no `#!` masked (1), one masked
      anywhere (2) or after a quote (2), or one masked as a string (1);
    - no number arm (8); a number not ending at `:` (3), `'` (2), `#` (3)

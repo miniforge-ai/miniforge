@@ -38,6 +38,7 @@
    "metadata and the form it is on"          "^:private x"
    "a tagged literal"                        "#inst \"2026\""
    "a tagged literal whose tag holds #_"     "#my/config#_ {:a 1}"
+   "a tag apart from its #, past #_ and ^"   "# #_ a ^:m my/c {:a 1}"
    "a reader conditional"                    "#?(:clj a)"
    "a set literal"                           "#{:a}"
    "a regex literal holding a paren"         "#\"(\""
@@ -54,13 +55,13 @@
     (doseq [[text kind] {"#_ a" :discard "^:m a" :meta "'a" :quote "`a" :quote "~a" :unquote
                          "~@a" :unquote "@a" :unquote "#(f)" :dispatch "#{1}" :dispatch
                          "#?(:clj 1)" :dispatch "#'a" :tag "#inst \"x\"" :tag "(a)" :collection
-                         "#^:m a" :meta "a'#b" :token "##Inf" :token ")" nil}]
+                         "#^:m a" :meta "#, my/c" :tag-form "a'#b" :token "##Inf" :token ")" nil}]
       (is (= kind (second (lexical/form-head (lexical/masked-text text) 0))) text))
     (is (= [1 :token 5] (lexical/form-head " a'#b" 0))))
   (testing "given a number before a reader macro or `:`, or a tag holding `#`
             or apart from its `#` → the number ends there, as the readers
             end it, and the tag holds the `#` and runs past the whitespace"
-    (doseq [[text end] {"1':k" 1 "0:k" 1 "-1#_ a" 2 "1.5e3%a" 5 "0x1F@x" 4 "2r101~x" 5 "#my/config#_ {}" 12 "# my/c 1" 6 "#,\nmy/c 1" 7
+    (doseq [[text end] {"1':k" 1 "0:k" 1 "-1#_ a" 2 "1.5e3%a" 5 "0x1F@x" 4 "2r101~x" 5 "#my/config#_ {}" 12
                         "#! c\n:k" 7}]
       (is (= end (nth (lexical/form-head text 0) 2)) text))))
 

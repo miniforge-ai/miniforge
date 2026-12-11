@@ -47,7 +47,7 @@
             comment after `v'`, headed past `#_` or metadata, or whose head
             a character literal ends, deleted → no token is removed"
     (is (= [] (stale/removed-tokens ["(ns a)\n#_(def workflow {:workflow/id 1})"] ["(ns a)"])))
-    (is (= [] (stale/removed-tokens ["(ns a)\n#_# my/config {:ledger/skipped 0}"] ["(ns a)"])))
+    (is (= [] (stale/removed-tokens ["(ns a)\n#_# #_ x ^:m my/config (def workflow {})"] ["(ns a)"])))
     (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
     (doseq [head ["#_ :ignored comment" "^:m comment" "#^:m comment" "comment\\a"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))

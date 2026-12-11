@@ -64,7 +64,7 @@
    "a discarded string with an open paren"          "#_\"(\""
    "a discarded regex literal with an open paren"   "#_#\"(\""
    "a discarded paren character literal"            "#_\\("
-   "a discarded tag apart from its #"               "#_# my/config {:gone/key 0}"})
+   "a discarded tag apart from its #"               "#_# #_ x ^:m my/config {:gone/key 0}"})
 
 (def ^{:stratum 0} evaluated-forms
   "Text that names `comment` or `#_` but is code, a comment list nested

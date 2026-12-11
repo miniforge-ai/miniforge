@@ -48,25 +48,27 @@
    `#_` (:discard); `^` or `#^` (:meta); a quote or syntax quote (:quote); an
    unquote or deref (:unquote); the `#` of a fn or set literal, or a
    reader conditional (:dispatch); a var quote, read-eval, the `#` of a
-   regex literal, or a tagged literal's tag, after any whitespace, a `#`
-   inside it included (:tag); an opening delimiter (:collection); and a
-   number, which ends at a reader macro or `:` as the readers end it, a
-   string literal, or a token, which is whole, a quote or `#` inside it
-   included (:token)."
+   regex literal, or a tagged literal's tag, a `#` inside it included
+   (:tag); a `#` apart from its tag (:tag-form); an opening delimiter
+   (:collection); and a number, which ends at a reader macro or `:` as
+   the readers end it, a string literal, or a token, which is whole, a
+   quote or `#` inside it included (:token)."
   [[#"#_" :discard]
    [#"#?\^" :meta]
    [#"'|`" :quote]
    [#"~@?|@" :unquote]
    [#"#\?@?|#(?=[({])" :dispatch]
-   [#"#'|#=|#(?=\")|#[\p{javaWhitespace},]*[^\p{javaWhitespace},\";@^`~()\[\]{}\\#][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+" :tag]
+   [#"#'|#=|#(?=\")|#[^\p{javaWhitespace},\";@^`~()\[\]{}\\#][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+" :tag]
+   [#"#(?=[\p{javaWhitespace},])" :tag-form]
    [#"[(\[{]" :collection]
    [#"[+-]?\d[^\p{javaWhitespace},\";@^`~()\[\]{}\\'#%:]*+|\"[^\"]*+\"?|[^\p{javaWhitespace},\";@^`~()\[\]{}\\]++" :token]])
 
 (def ^{:stratum 0} forms-read
   "How many forms after its head a form of each kind (`form-heads`) but
-   `#_` holds: 2 after `^`, whose first is metadata on the second; 1
-   after a prefix; 0 after a token."
-  {:meta 2 :quote 1 :unquote 1 :dispatch 1 :tag 1 :token 0})
+   `#_` holds: 2 after `^`, whose first is metadata on the second, and
+   after a `#` apart from its tag, whose first is the tag; 1 after a
+   prefix; 0 after a token."
+  {:meta 2 :tag-form 2 :quote 1 :unquote 1 :dispatch 1 :tag 1 :token 0})
 
 (defn ^{:stratum 0} prose-mask
   "What `masked-text` leaves of a `prose-pattern` match, as long as the
