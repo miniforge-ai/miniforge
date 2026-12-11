@@ -226,14 +226,15 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
 
 ## Size
 
-`bb pr-budget` counts 719 reportable lines, over the 600 ceiling. The PR opened at 566. The REPL comment blocks (18),
-the fixes for Copilot's first review (140, 98 and 25, partly replacing earlier lines) and the job store wrapping (70)
-brought it to 719. The commits count 123, 188, 137, 118, 0 (this doc), 18, 140, 98, 25, 0, 70 and 0. The events
-operation and its cursor already moved to their own PR.
+`bb pr-budget` counts 724 reportable lines, over the 600 ceiling. The PR opened at 566. The REPL comment blocks (18),
+the fixes for Copilot's reviews (140, 98, 25 and 17, partly replacing earlier lines) and the job store wrapping (70)
+brought it to 724. The commits count 123, 188, 137, 118, 0 (this doc), 18, 140, 98, 25, 0, 70, 0, 17, 0 and 0. The
+events operation and its cursor already moved to their own PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the 119 lines over are the REPL comment blocks rule 210 asks for, the fixes for Copilot's
-first review (a read check on replay, the input-free catalog check, checked clock and id calls) and the same check on
-job store calls. Splitting them into a later PR would merge the replay read bypass and the unchecked port calls first.
+MINIFORGE_PR_BUDGET_OVERRIDE: the 124 lines over are the REPL comment blocks rule 210 asks for, the fixes for Copilot's
+reviews (a read check on replay, the input-free catalog check, checked clock and id calls, any non-Error throw caught)
+and the same check on job store calls. Splitting them into a later PR would merge the replay read bypass and the
+unchecked port calls first.
 
 ## Deployment Plan
 
