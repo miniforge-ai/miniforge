@@ -33,6 +33,11 @@
    changes, every stored admission hash stops matching its retries."
   "21d4ffd004df2fd8a9e23406aff54e1b04f204e25bcc1ee952f8411edea14359")
 
+(def ^{:stratum 0} ^:private pinned-large-integer-hash
+  "The hash of a submit whose input `n` is 10^30, as `number-submit` spells
+   it from 1e30. It pins the form an integer beyond a long hashes in."
+  "72061be2ddfabcb94653d3664345af34f93b2cf438bd9f3037a17042fff11aa7")
+
 (def ^{:stratum 0} ^:private uuid-pattern
   #"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -72,8 +77,13 @@
       (is (not= text capitals))
       (is (= (contract/request-hash :control (contract/read-control text))
              (contract/request-hash :control (contract/read-control capitals))))))
-  (testing "given one decimal spelled 2.5, 2.50, 25e-1 or 2.500E0 → one hash"
-    (is (apply = (map (comp submit-hash number-submit) ["2.5" "2.50" "25e-1" "2.500E0"])))))
+  (testing "given one number spelled several ways, as an integer, a decimal or with an exponent → one hash"
+    (doseq [spellings [["2.5" "2.50" "25e-1" "2.500E0"]
+                       ["2" "2.0" "2e0" "20e-1"]
+                       ["0" "-0" "0.0" "-0.0" "0e5"]
+                       ["1000000000000000000000000000000" "1e30" "1.0E+30"]
+                       ["9007199254740993" "9007199254740993.0"]]]
+      (is (apply = (map (comp submit-hash number-submit) spellings)) (pr-str spellings)))))
 
 (deftest ^{:stratum 1} test-hash-follows-content
   (testing "given a changed field, a dropped limit, or the same input array in another order → another hash"
@@ -86,9 +96,11 @@
                        (dissoc (f/submit-body) "resources")
                        (f/submit-body)])]
       (is (apply distinct? hashes))))
-  (testing "given two decimals one double cannot tell apart → two hashes"
-    (is (not= (submit-hash (number-submit "9007199254740992.0"))
-              (submit-hash (number-submit "9007199254740993.0"))))))
+  (testing "given two numbers one double cannot tell apart, or 2^64 and the 0 a long would wrap it to → two hashes"
+    (doseq [pair [["9007199254740992.0" "9007199254740993.0"]
+                  ["9007199254740992" "9007199254740993"]
+                  ["18446744073709551616" "0"]]]
+      (is (apply not= (map (comp submit-hash number-submit) pair)) (pr-str pair)))))
 
 (deftest ^{:stratum 1} test-lone-surrogate-is-refused-before-hashing
   (testing "given prompts that differ only by a lone surrogate versus ? → the first is refused, the second hashes"
@@ -111,4 +123,6 @@
 
 (deftest ^{:stratum 1} test-hashed-form-is-pinned
   (testing "given the fixture submit → the pinned hash"
-    (is (= pinned-submit-hash (submit-hash (f/->json (f/submit-body)))))))
+    (is (= pinned-submit-hash (submit-hash (f/->json (f/submit-body))))))
+  (testing "given a submit holding 10^30 → the pinned hash"
+    (is (= pinned-large-integer-hash (submit-hash (number-submit "1e30"))))))
