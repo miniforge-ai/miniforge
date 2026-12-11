@@ -40,7 +40,8 @@
    `java.time.Instant` or a `java.util.Date`; other scalars pass
    through. Logically equal inputs produce identical output regardless
    of original insertion order, and regardless of the caller's printer
-   bindings except `*print-namespace-maps*`.
+   bindings. A map whose keys share one namespace prints as `#:ns{...}`,
+   as babashka prints it.
 
    Throws `IllegalArgumentException` in two cases, rather than hashing
    a value under a rendering nothing has checked or quietly losing one:
@@ -52,7 +53,8 @@
 
    Example:
      (canonical-edn {:b 2 :a 1}) ;; => \"{:a 1, :b 2}\"
-     (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\""
+     (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\"
+     (canonical-edn {:a/x 1})    ;; => \"#:a{:x 1}\""
   [x]
   (digest/canonical-edn x))
 

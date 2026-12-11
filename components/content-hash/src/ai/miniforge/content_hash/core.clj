@@ -92,19 +92,19 @@
    `*print-dup*` and `*print-readably*` change the rendering. A default
    process already holds these values, so no digest it computes moves.
 
-   `*print-namespace-maps*` is not pinned, because digests are already
-   stored under both values. The calling thread sees true under
-   babashka, under clojure.main and in the test runners. A thread the
-   JVM starts without conveying bindings, and a gen-class main, see the
-   root value false, and some callers bind false themselves. Pinning
-   either value would move the digests stored under the other; which
-   form is canonical is an open decision."
+   `*print-namespace-maps*` is pinned true, so a map whose keys share one
+   namespace prints as `#:ns{...}`. Babashka, which runs the released CLI,
+   holds true on every thread, so no digest that CLI stored moves. A JVM
+   thread started without conveyed bindings, a gen-class main, and a
+   caller that bound false (the agent-environment ledger) printed the
+   other form; their digests of such maps move."
   ^String [x]
-  (binding [*print-length*   nil
-            *print-level*    nil
-            *print-meta*     false
-            *print-dup*      false
-            *print-readably* true]
+  (binding [*print-length*         nil
+            *print-level*          nil
+            *print-meta*           false
+            *print-dup*            false
+            *print-readably*       true
+            *print-namespace-maps* true]
     (pr-str x)))
 
 ;; Comparator

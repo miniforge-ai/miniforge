@@ -19,9 +19,8 @@
   "A digest is a hash of printed text, so a printer var the caller has
    bound must not reach it. Under `*print-length*` 1, `[:tag {:a 1}]` and
    `[:tag {:a 2}]` both print `[:tag ...]`; unpinned, they shared a digest.
-
-   `*print-namespace-maps*` is not pinned (see `pinned-pr-str`), so every
-   map here has unqualified keys and that var cannot change the text."
+   A map whose keys share one namespace prints as `#:ns{...}` under either
+   `*print-namespace-maps*`, as the released CLI printed it under babashka."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.content-hash.interface :as ch]))
@@ -61,7 +60,25 @@
     (binding [*print-length* 1]
       (is (= digest (ch/content-hash keyed))))))
 
+(def ^{:stratum 0} ^:private one-namespace
+  "A map whose keys share one namespace, built out of key order."
+  {:a/y 2
+   :a/x 1})
+
+(def ^{:stratum 0} ^:private released-cli-digest
+  "The digest of `one-namespace` from the released CLI, which runs under
+   babashka with `*print-namespace-maps*` true on every thread."
+  "25a105f1313fd600fbc8be092daeea3bb3adc98b690c4eb269896685087c2009")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} namespace-maps-print-as-the-released-cli-printed-them
+  (doseq [setting [true false]]
+    (testing (str "*print-namespace-maps* " setting)
+      (binding [*print-namespace-maps* setting]
+        (is (= "#:a{:x 1, :y 2}" (ch/canonical-edn one-namespace)))
+        (is (= released-cli-digest (ch/content-hash one-namespace)))
+        (is (= "{:a/x 1, :b/y 2}" (ch/canonical-edn {:b/y 2 :a/x 1})))))))
 
 (deftest ^{:stratum 1} caller-printer-bindings-do-not-reach-the-digest
   (let [bare   (pr-str sample)

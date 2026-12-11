@@ -4,69 +4,89 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(content-hash): pin printer settings in canonical-edn
+# fix(content-hash): pin the namespace-map form in canonical EDN
 
 ## Overview
 
-`canonical-edn` printed with whatever printer bindings the calling thread
-had, so the same value could give different EDN and a different
-`content-hash`. The interface now binds the printer settings canonical
-EDN needs around both calls.
+`canonical-edn` printed a map whose keys share one namespace as
+`#:ns{...}` or as `{:ns/k ...}`, depending on the calling thread's
+`*print-namespace-maps*`. The same value could therefore give two digests.
+`core/pinned-pr-str` now pins the var to true, the form the released CLI
+has always printed.
 
 ## Motivation
 
-A review of #2744 found that admission hashes and wire EDN depend on the
-caller's printer state. Checked under `clojure -M -e`:
+PR #2760 pinned the other five printer vars inside `pinned-pr-str` and
+left this one open, because digests are already stored under both values.
+Its trace, by launch mode:
 
-1. `clojure.main` binds `*print-namespace-maps*` true for `-m`, `-e` and
-   scripts, so `{:a/x 1 :a/y 2}` canonicalizes to `#:a{:x 1, :y 2}` there
-   and to `{:a/x 1, :a/y 2}` under a test runner.
-2. A bound `*print-length*` of 1 turns `[1 2 3]` into `[1 ...]`, which
-   is no longer the value and does not read back.
+1. Babashka holds true on every thread. The released CLI runs under
+   babashka, so every digest it stored over such a map uses `#:ns{...}`.
+   That includes evidence bundles and the OPSV payload hash, whose payload
+   has only `:pr/*` keys.
+2. clojure.main and the test runners bind true on the calling thread and
+   in futures. A thread the JVM starts without conveying bindings, and a
+   gen-class main, see the root value false.
+3. agent-environment's lease and ledger digests go through
+   `ledger.printing/plain-content-hash`, which binds false. qualification's
+   `run-gate!` binds false around its run.
 
-`agent-environment`'s ledger printing, `file-durability` and
-`effect-transaction` already bind these settings around their own
-printing for the same reason. Other `content-hash` callers did not.
+Pinning false would move every digest the released CLI stored over such a
+map. N6 §7 requires a recomputed hash that differs from
+`:evidence/content-hash` to be reported as tampered, so a sealed bundle
+restored on resume would fail. Pinning true moves the agent-environment
+and qualification digests instead, which are newer. The operator chose
+true.
 
 ## Changes in Detail
 
-1. The interface's `canonical-edn` and `content-hash` bind
-   `*print-length*` and `*print-level*` to nil, `*print-meta*`,
-   `*print-dup*` and `*print-namespace-maps*` to false, and
-   `*print-readably*` to true around the `core` call. The canonical walk,
-   including its comparator's `pr-str` fallback, runs inside the binding.
-   Nothing outside the component calls `core` directly.
-2. The binding sits in the interface because `core.clj` predates the
-   three-layer rule: it has five layers, and any edit to it fails
-   stratum-lint's SL003 until the namespace is split.
-3. Both docstrings say the output does not depend on printer bindings.
+1. `core/pinned-pr-str` binds `*print-namespace-maps*` true beside the
+   five vars #2760 pinned. The comparator's `pr-str` fallback prints
+   through the same function, so map-key order follows the same form.
+2. The docstrings of `pinned-pr-str`, `digest/canonical-edn` and
+   `interface/canonical-edn` say which form is printed and why. The
+   interface example shows `(canonical-edn {:a/x 1})` giving `#:a{:x 1}`.
+3. This branch first bound six vars in the interface. #2760 reached main
+   first and moved the pinning into `core`, so the merge takes main's
+   interface and drops this branch's `printer_settings_test`, which
+   duplicated #2760's `printer_bindings_test`.
 
 ## Testing Plan
 
-1. `printer-settings-test`: under each of seven bindings (namespace maps
-   true and false, a length limit, a level limit, metadata, `print-dup`,
-   unreadable strings), `canonical-edn` and `content-hash` equal their
-   unbound results. The value holds a namespaced map, a string with a
-   newline, a deep vector and a symbol carrying metadata. Against the old
-   `canonical-edn`, every row fails.
-2. The canonical EDN of a namespaced map reads back as the value.
-3. The existing `content-hash` tests pass (46 tests).
+1. `printer_bindings_test` gains
+   `namespace-maps-print-as-the-released-cli-printed-them`. Under
+   `*print-namespace-maps*` true and false, `{:a/y 2 :a/x 1}` gives
+   `#:a{:x 1, :y 2}` and the digest `25a105f1...2009`, which the released
+   code gives under babashka. A map with two namespaces stays
+   `{:a/x 1, :b/y 2}`. Without the pin, the false row fails.
+2. Cross-runtime check on one evidence-shaped value: the released code and
+   this code under babashka, and this code on a JVM main thread and on a
+   pool thread, all give `44dbd42d...eeef`. The released code on a JVM
+   pool thread gave `5c7431d1...49d1`.
+3. Every test namespace of the components that require
+   `ai.miniforge.content-hash.interface`, plus content-hash's own, in one
+   `clojure -M:dev:test` run.
 
 ## Deployment Plan
 
-None. Output under default printer settings is unchanged. A caller that
-hashed a namespaced map, or a value long or deep enough to hit a bound
-limit, under other bindings now gets the digest every other context
-already got. A digest such a caller stored from an earlier run would not
-match a recomputation.
+Digests change for maps whose keys share one namespace, computed where the
+var was false: on JVM threads without conveyed bindings, in a gen-class
+main, and through `ledger.printing/plain-content-hash` and qualification's
+`run-gate!`. A ledger or qualification digest stored over such a map
+before this change does not match a recomputation after it. Digests the
+released CLI computed do not change. The ledger's `plain-printing`
+bindings still govern its `plain-pr-str` text; around
+`plain-content-hash` they no longer reach the digest.
 
 ## Related Issues/PRs
 
-Found in review of #2744 (A3 of #2435), whose admission hashes and wire
-encoding go through `canonical-edn`.
+Follows #2760, which pinned the other printer vars and recorded the trace
+above. Found in review of #2744 (A3 of the pipeline track), whose
+admission hashes and wire encoding go through `canonical-edn`.
 
 ## Checklist
 
 - [x] Same value, same EDN and digest, whatever the caller's printer
       bindings.
-- [x] Every new test row fails against the old code.
+- [x] Digests the released CLI stored still verify.
+- [x] The new test row fails without the pin.
