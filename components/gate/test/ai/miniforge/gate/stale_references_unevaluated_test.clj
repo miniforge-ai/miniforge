@@ -1,0 +1,100 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.stale-references-unevaluated-test
+  "The forms a Clojure file never evaluates, `(comment ...)` forms and
+   `#_` discarded forms, are blanked whole: their bounds are the reader's,
+   which no string, comment or character literal inside them moves."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.gate.stale-references.unevaluated :as unevaluated]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} code-before
+  "Code ahead of each form under test, which must be kept whole."
+  "(def first-def :kept/before)\n")
+
+(def ^{:stratum 0} code-after
+  "Code after each form under test, which must be kept whole."
+  "\n(def kept {:kept/after [1]})")
+
+(def ^{:stratum 0} unevaluated-forms
+  "Forms the reader never evaluates, by what each shows."
+  {"a rich comment"                                 "(comment (f :gone/key))"
+   "an empty rich comment"                          "(comment)"
+   "a qualified rich comment"                       "(clojure.core/comment :gone/key)"
+   "a rich comment with space before its head"      "( comment :gone/key)"
+   "a rich comment whose string has an open paren"  "(comment (str \"(\" :gone/key))"
+   "a rich comment with paren character literals"   "(comment [\\( \\) :gone/key])"
+   "a rich comment whose line comment has a paren"  "(comment ;; )\n  :gone/key)"
+   "a rich comment holding nested collections"      "(comment (def workflow {:workflow/id [:test #{1}]}))"
+   "a discarded keyword"                            "#_:gone/key"
+   "a discarded form after whitespace"              "#_ (f :gone/key)"
+   "two forms discarded by two #_"                  "#_ #_ :gone/key :gone/other"
+   "a discarded form with metadata"                 "#_^:private (def gone :gone/key)"
+   "a discarded namespaced map"                     "#_#:gone{:key 1}"
+   "a discarded reader conditional"                 "#_#?(:clj :gone/key)"
+   "a discarded tagged literal"                     "#_#inst \"2026\""
+   "a discarded quoted form"                        "#_'(:gone/key)"
+   "a discarded string with an open paren"          "#_\"(\""
+   "a discarded regex literal with an open paren"   "#_#\"(\""
+   "a discarded paren character literal"            "#_\\("})
+
+(def ^{:stratum 0} evaluated-forms
+  "Text that names `comment` or `#_` but is code, or prose that
+   `evaluated-text` leaves to `code-text`, by what each shows."
+  {"a list headed by another symbol"   "(comment-out :kept/key)"
+   "a quoted list headed by comment"   "'(comment :kept/key)"
+   "a symbol that contains #_"         "(f x#_y)"
+   "a string naming a rich comment"    "(f \"(comment :kept/key)\")"
+   "a line comment naming #_"          ";; #_ :kept/key"})
+
+(defn ^{:stratum 0} blanked
+  "TEXT as `evaluated-text` blanks it: a space for each character but a
+   line break."
+  [text]
+  (str/replace text #"[^\n]" " "))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} evaluated-text-blanks-unevaluated-forms-whole
+  (doseq [[shows form] unevaluated-forms]
+    (testing (str "given " shows " between code → it is blanked, line breaks
+                   kept, and the code around it is unchanged")
+      (is (= (str code-before (blanked form) code-after)
+             (unevaluated/evaluated-text (str code-before form code-after)))))))
+
+(deftest ^{:stratum 1} evaluated-text-keeps-code
+  (doseq [[shows text] evaluated-forms]
+    (testing (str "given " shows " → it is unchanged")
+      (let [content (str code-before text code-after)]
+        (is (= content (unevaluated/evaluated-text content)))))))
+
+(deftest ^{:stratum 1} evaluated-text-bounds
+  (testing "given a rich comment no delimiter closes → it runs to the end, as
+            the reader reads it"
+    (is (= (str code-before (blanked "(comment (f :gone/key)"))
+           (unevaluated/evaluated-text (str code-before "(comment (f :gone/key)")))))
+  (testing "given a discarded form at the end of a vector → only the form is
+            blanked, not the vector's closing bracket"
+    (is (= (str "[:kept/key " (blanked "#_:gone/key") "]")
+           (unevaluated/evaluated-text "[:kept/key #_:gone/key]"))))
+  (testing "given unevaluated forms at the start, at the end and side by side
+            → each is blanked and only the text between them is kept"
+    (is (= (str (blanked "#_:gone/a") " " (blanked "(comment :gone/b)") (blanked "#_:gone/c"))
+           (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c")))))

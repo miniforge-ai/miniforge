@@ -23,6 +23,7 @@
    (`import-needles`), and whether a line references a token whole."
   (:require [ai.miniforge.gate.stale-references.lexical :as lexical]
             [ai.miniforge.gate.stale-references.produced :as produced]
+            [ai.miniforge.gate.stale-references.unevaluated :as unevaluated]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -127,11 +128,13 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} code-text
-  "`content` with its prose (`lexical/prose-pattern`) blanked
-   (`prose-blank`): the text whose keywords and def'd names a producer
-   provides or reads. Public for tests."
+  "`content` with the forms it never evaluates
+   (`unevaluated/evaluated-text`) and its prose
+   (`lexical/prose-pattern`) blanked (`prose-blank`): the text whose
+   keywords and def'd names a producer provides or reads. Public for
+   tests."
   [content]
-  (str/replace (str content) lexical/prose-pattern prose-blank))
+  (str/replace (unevaluated/evaluated-text content) lexical/prose-pattern prose-blank))
 
 (defn ^{:stratum 1} content-tokens
   "The keyword literals and def'd names in `content` that
@@ -163,10 +166,13 @@
    the content itself, of those in its code (`code-text`)) that no
    after-content names, read or written: as a whole token in its code, or
    as a keyword it holds or a key it destructures (`produced/names`).
-   Longest first (a rename's long form is the real contract; its
-   fragments are noise). Public for tests."
+   Each content is read without the forms it never evaluates
+   (`unevaluated/evaluated-text`). Longest first (a rename's long form
+   is the real contract; its fragments are noise). Public for tests."
   [befores afters]
-  (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
+  (let [befores       (map unevaluated/evaluated-text befores)
+        afters        (map unevaluated/evaluated-text afters)
+        before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
         after-names   (reduce into #{} (map produced/names afters))
         after-blob    (str/join "\n" (map code-text afters))]
     (->> before-tokens
