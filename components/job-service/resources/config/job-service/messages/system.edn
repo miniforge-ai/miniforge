@@ -1,0 +1,19 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; One message per refusal subtype. `:job-service/error` in a refusal's data
+;; is the job-contract error code a response carries.
+{:job-service/messages
+ {:anomalies.job-service/invalid-ports "The job service's ports or workflow catalog failed validation"
+  :anomalies.job-service/not-authenticated "The request's authentication material did not prove a caller acting for its principal"
+  :anomalies.job-service/forbidden "The acting principal may not take this action on this run"
+  :anomalies.job-service/unsupported-version "The body names an api_version this service does not accept"
+  :anomalies.job-service/invalid-request "The request does not match the /v1 contract"
+  :anomalies.job-service/unknown-workflow "The request names a workflow this service does not publish"
+  :anomalies.job-service/above-ceiling "The request asks for more of a resource than this service allows one job"
+  :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
+  :anomalies.job-service/unreadable-ceilings "The resource ceilings config is missing or is not EDN"
+  :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
+  :anomalies.job-service/not-found "No run with this id is visible to the caller"
+  :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"}}

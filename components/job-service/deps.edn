@@ -1,0 +1,11 @@
+{:paths ["src" "resources"]
+ :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/caller-identity {:local/root "../caller-identity"}
+        ai.miniforge/job-contract {:local/root "../job-contract"}
+        ai.miniforge/job-run {:local/root "../job-run"}
+        ai.miniforge/job-store {:local/root "../job-store"}
+        ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/tenancy {:local/root "../tenancy"}
+        metosin/malli {:mvn/version "0.16.4"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {ai.miniforge/ledger-store {:local/root "../ledger-store"}}}}}
