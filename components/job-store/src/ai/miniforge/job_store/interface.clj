@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-store.interface
+  "API surface class 1 (internal EDN). Where the hosted job service keeps
+   runs and their histories, behind the `JobStore` port
+   (`interface.protocol`), with an in-memory adapter for tests. The
+   store does no authorization: it answers for whatever scope or run it is
+   named. Functions return a value or an anomaly; none throws."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-store.interface.protocol :as protocol]
+   [ai.miniforge.job-store.limits :as limits]
+   [ai.miniforge.job-store.memory :as memory]
+   [ai.miniforge.job-store.refusal :as refusal]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Store [:fn #(satisfies? protocol/JobStore %)])
+
+(defn ^{:stratum 0} memory-store
+  "An empty job store in memory. It does not survive its process."
+  []
+  (memory/create))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} refusal-for
+  "Nil when `values` are a store and values of the schemas `(f shapes)`
+   names, `shapes` being the limits' `:scope` and `:submission`; else the
+   invalid-input refusal, or the limits' load fault."
+  [f values]
+  (anomaly/let-ok [shapes limits/shipped]
+    (refusal/invalid (into [:tuple Store] (f shapes)) values)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-run!
+  "Admit `submission` once per scope and idempotency key: `{:job-store/run r
+   :job-store/created? b}`. `submission` is `{:submission/scope s
+   :submission/idempotency-key k :submission/request-digest d
+   :submission/admission a}`: `s` a vector of visible-ASCII strings,
+   outermost first, such as a tenant id then a caller id, within the
+   configured depth and length; `k` visible ASCII; `a` as `job-run/admit`
+   takes it. A replay with the same request digest returns the stored run,
+   `created?` false; another digest is an `idempotency-conflict`, and a run
+   id another submission holds `run-id-taken`."
+  [store submission]
+  (or (refusal-for (juxt :submission) [store submission])
+      (protocol/create-run! store submission)))
+
+(defn ^{:stratum 2} read-run
+  "`{:job-store/run r :job-store/scope s}` for `run-id`, or `run-not-found`."
+  [store run-id]
+  (or (refusal-for (constantly [:uuid]) [store run-id])
+      (protocol/read-run store run-id)))
+
+(defn ^{:stratum 2} list-runs
+  "The runs whose scope is `scope` or begins with it, oldest first. The
+   caller decides who may list a scope: listing a tenant lists every run
+   in it."
+  [store scope]
+  (or (refusal-for (juxt :scope) [store scope])
+      (protocol/list-runs store scope)))
+
+(defn ^{:stratum 2} append-event!
+  "`{:job-store/run r}` after `event` when the run is still at `revision`;
+   else `stale-revision`, or `job-run/transition`'s refusal."
+  [store run-id revision event]
+  (or (refusal-for (constantly [:uuid [:int {:min 0}]]) [store run-id revision])
+      (protocol/append-event! store run-id revision event)))
+
+(defn ^{:stratum 2} run-history
+  "`{:job-store/admission a :job-store/events [e]}` for `run-id`, oldest
+   first, replayed to the stored run; else `history-broken`."
+  [store run-id]
+  (or (refusal-for (constantly [:uuid]) [store run-id])
+      (protocol/run-history store run-id)))
+
+(defn ^{:stratum 2} uncommitted-events
+  "History hashes of events written for `run-id` but never committed."
+  [store run-id]
+  (or (refusal-for (constantly [:uuid]) [store run-id])
+      (protocol/uncommitted-events store run-id)))
