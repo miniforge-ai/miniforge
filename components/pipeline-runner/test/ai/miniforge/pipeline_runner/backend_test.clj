@@ -21,7 +21,6 @@
             [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-plan.interface :as plan]
             [ai.miniforge.pipeline-runner.interface :as runner]
-            [ai.miniforge.pipeline-runner.interface.backend :as backend]
             [ai.miniforge.schema.interface :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -108,8 +107,8 @@
                                            :connectors {:issues (gated-source (promise) release)}
                                            :context    {:cancelled? cancelled?}})
             run-id  (:plan/run-id issues-plan)]
-        (backend/submit backend issues-plan)
-        (is (= expected (get-in (backend/await-result backend run-id 10000)
+        (runner/submit backend issues-plan)
+        (is (= expected (get-in (runner/await-result backend run-id 10000)
                                 [:pipeline-run :pipeline-run/status])))))))
 
 (deftest ^{:stratum 1} test-a-plan-that-does-not-bind-fails-its-run
@@ -123,11 +122,11 @@
                                            :connectors {}
                                            :context    {}})
             run-id  (:plan/run-id issues-plan)]
-        (backend/submit backend issues-plan)
-        (let [result (backend/await-result backend run-id 10000)]
+        (runner/submit backend issues-plan)
+        (let [result (runner/await-result backend run-id 10000)]
           (is (false? (:success? result)))
           (is (str/includes? (str (:error result)) expected))
-          (is (= :failed (:execution/status (backend/status backend run-id)))))))))
+          (is (= :failed (:execution/status (runner/execution-status backend run-id)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -136,51 +135,51 @@
         run-id (:plan/run-id issues-plan)]
     (deliver release true)
     (testing "given an admitted plan → submit answers with its run id, and the run completes the plan's stages"
-      (is (= {:execution/id run-id} (backend/submit backend issues-plan)))
-      (let [result (backend/await-result backend run-id 10000)]
+      (is (= {:execution/id run-id} (runner/submit backend issues-plan)))
+      (let [result (runner/await-result backend run-id 10000)]
         (is (:success? result))
         (is (= (mapv :stage/id (:plan/stages issues-plan))
                (mapv :stage/id (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
         (is (= {:execution/id     run-id
                 :execution/status :completed}
-               (backend/status backend run-id)))))
+               (runner/execution-status backend run-id)))))
     (testing "given the same plan again → the same id, and the plan is not bound or run again"
       (let [rebound (promise)]
         (add-watch bound ::rebound (fn [_ _ _ plans]
                                      (when (< 1 (count plans))
                                        (deliver rebound true))))
-        (is (= {:execution/id run-id} (backend/submit backend issues-plan)))
+        (is (= {:execution/id run-id} (runner/submit backend issues-plan)))
         (is (nil? (deref rebound 500 nil)))
         (is (= 1 (count @bound)))))))
 
 (deftest ^{:stratum 2} test-a-running-plan-reports-its-status-and-stops-when-cancelled
   (let [{:keys [started release backend]} (local-run)
         run-id (:plan/run-id issues-plan)]
-    (backend/submit backend issues-plan)
+    (runner/submit backend issues-plan)
     (deref started 10000 nil)
     (testing "given a run whose first stage is running → it is :executing, and a short await times out"
-      (is (= :executing (:execution/status (backend/status backend run-id))))
-      (is (= :timeout (:anomaly/type (backend/await-result backend run-id 50)))))
+      (is (= :executing (:execution/status (runner/execution-status backend run-id))))
+      (is (= :timeout (:anomaly/type (runner/await-result backend run-id 50)))))
     (testing "given a cancel while the first stage runs → that stage finishes, the next does not start, and the run ends :cancelled"
-      (is (= :executing (:execution/status (backend/cancel backend run-id))))
+      (is (= :executing (:execution/status (runner/cancel-execution backend run-id))))
       (deliver release true)
-      (let [result (backend/await-result backend run-id 10000)]
+      (let [result (runner/await-result backend run-id 10000)]
         (is (= [:completed :cancelled]
                (mapv :status (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
         (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
-        (is (= :cancelled (:execution/status (backend/status backend run-id))))))))
+        (is (= :cancelled (:execution/status (runner/execution-status backend run-id))))))))
 
 (deftest ^{:stratum 2} test-unknown-runs-and-unidentified-plans-are-anomalies
   (let [{:keys [backend]} (local-run)
         unknown #uuid "00000000-0000-4000-8000-000000000001"]
     (testing "given a run id the backend was not given → status, await and cancel are :not-found"
       (is (= [:not-found :not-found :not-found]
-             (mapv :anomaly/type [(backend/status backend unknown)
-                                  (backend/await-result backend unknown 10)
-                                  (backend/cancel backend unknown)]))))
+             (mapv :anomaly/type [(runner/execution-status backend unknown)
+                                  (runner/await-result backend unknown 10)
+                                  (runner/cancel-execution backend unknown)]))))
     (testing "given a value with no uuid run id → submit is :invalid-input"
       (doseq [value [nil {} {:plan/run-id "not-a-uuid"}]]
-        (is (= :invalid-input (:anomaly/type (backend/submit backend value))))))))
+        (is (= :invalid-input (:anomaly/type (runner/submit backend value))))))))
 
 (deftest ^{:stratum 2} test-selection-names-a-backend-or-fails
   (let [{:keys [backend]} (local-run)
@@ -200,9 +199,9 @@
         run-id    (:plan/run-id issues-plan)]
     (deliver release true)
     (testing "given an admitted plan → the inner backend binds the plan read back from its JSON, and the log holds each operation in order"
-      (is (= {:execution/id run-id} (backend/submit recording issues-plan)))
-      (is (:success? (backend/await-result recording run-id 10000)))
-      (is (= :completed (:execution/status (backend/status recording run-id))))
+      (is (= {:execution/id run-id} (runner/submit recording issues-plan)))
+      (is (:success? (runner/await-result recording run-id 10000)))
+      (is (= :completed (:execution/status (runner/execution-status recording run-id))))
       (is (= [:submit :await-result :status] (mapv :recorded/op @log)))
       (is (= issues-plan (plan/decode (:recorded/plan (first @log)))))
       (is (= [issues-plan] @bound))
@@ -210,9 +209,9 @@
     (testing "given a plan altered after admission → refused as :invalid-input, logged with no JSON, and never submitted"
       (let [other-id #uuid "00000000-0000-4000-8000-000000000002"
             altered  (assoc issues-plan :plan/run-id other-id)]
-        (is (= :invalid-input (:anomaly/type (backend/submit recording altered))))
+        (is (= :invalid-input (:anomaly/type (runner/submit recording altered))))
         (is (nil? (:recorded/plan (last @log))))
-        (is (= :not-found (:anomaly/type (backend/status backend other-id))))))))
+        (is (= :not-found (:anomaly/type (runner/execution-status backend other-id))))))))
 
 (comment
-  (backend/submit (:backend (local-run)) issues-plan))
+  (runner/submit (:backend (local-run)) issues-plan))

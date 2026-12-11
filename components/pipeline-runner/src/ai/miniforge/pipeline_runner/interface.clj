@@ -1,6 +1,7 @@
 (ns ai.miniforge.pipeline-runner.interface
   (:require [ai.miniforge.pipeline-runner.backend :as execution]
             [ai.miniforge.pipeline-runner.core :as core]
+            [ai.miniforge.pipeline-runner.interface.backend :as backend]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
             [ai.miniforge.pipeline-runner.recording :as recording]
             [ai.miniforge.pipeline-runner.run :as run]
@@ -54,9 +55,36 @@
   (stage-exec/execute-stage stage-def connectors context inputs))
 
 ;; -- Execution Backends --
-;; The operations are the protocol's, in
-;; ai.miniforge.pipeline-runner.interface.backend: submit, status,
-;; await-result and cancel.
+;; A backend implements ai.miniforge.pipeline-runner.interface.backend/
+;; ExecutionBackend; callers use the operations below.
+(defn ^{:stratum 0} submit
+  "Start running admitted `plan` on `backend`. Returns {:execution/id <the
+   plan's :plan/run-id>}; a plan whose run id the backend already has starts
+   nothing. A value with no uuid :plan/run-id is an :invalid-input anomaly."
+  [backend plan]
+  (backend/submit backend plan))
+
+(defn ^{:stratum 0} execution-status
+  "{:execution/id id :execution/status s}, where s is :pending, :executing,
+   :completed, :failed or :cancelled; a :not-found anomaly for an id the
+   backend was not given."
+  [backend execution-id]
+  (backend/status backend execution-id))
+
+(defn ^{:stratum 0} await-result
+  "The run's result, as `execute-pipeline` returns it, once the run ends; a
+   :timeout anomaly when it has not ended within `timeout-ms`, and the run
+   goes on; a :not-found anomaly for an unknown id."
+  [backend execution-id timeout-ms]
+  (backend/await-result backend execution-id timeout-ms))
+
+(defn ^{:stratum 0} cancel-execution
+  "Ask the run to stop: no stage starts after this, so it ends :cancelled
+   unless it ends first; a stage already running finishes. Returns the
+   status as `execution-status` does, or a :not-found anomaly."
+  [backend execution-id]
+  (backend/cancel backend execution-id))
+
 (defn ^{:stratum 0} local-backend
   "A backend that runs each submitted plan in this process, with
    `execute-pipeline` on a thread of its own, and keeps each run in memory.

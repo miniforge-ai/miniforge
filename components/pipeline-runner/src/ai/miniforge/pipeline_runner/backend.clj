@@ -52,14 +52,14 @@
   [result]
   (get-in result [:pipeline-run :pipeline-run/status] :failed))
 
-(defn- ^{:stratum 0} with-cancel
-  "`context` whose :cancelled? also answers true once `flag` is set. A
-   context without a :cancelled? fn, or with nil, has only the flag."
-  [context flag]
-  (let [caller-cancelled? (:cancelled? context)]
-    (assoc context :cancelled? (fn [] (or @flag
-                                          (and (some? caller-cancelled?)
-                                               (true? (caller-cancelled?))))))))
+(defn- ^{:stratum 0} cancel-requested?
+  "True once `flag` is set, or when `caller-cancelled?`, the caller's own
+   :cancelled? fn, answers true. A caller with none, or nil, cancels only
+   through the flag."
+  [flag caller-cancelled?]
+  (or @flag
+      (and (some? caller-cancelled?)
+           (true? (caller-cancelled?)))))
 
 (defn- ^{:stratum 0} failed-run
   "A failed result for run `id`, whose message `message-key` fills in from
@@ -94,7 +94,9 @@
                (let [bound (bind plan)]
                  (if (schema/failed? bound)
                    bound
-                   (run/execute-pipeline (:pipeline bound) connectors (with-cancel context cancel-flag)))))
+                   (run/execute-pipeline (:pipeline bound)
+                                         connectors
+                                         (assoc context :cancelled? (partial cancel-requested? cancel-flag (:cancelled? context)))))))
       (catch Exception e
         (deliver result (failed-run :run/execution-error id e)))
       (catch AssertionError e

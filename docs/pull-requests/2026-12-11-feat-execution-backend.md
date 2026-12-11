@@ -81,7 +81,11 @@ plan it decoded.
    5. `:run/execution-error`: see why a run stopped.
    6. `:run/execution-no-result`: see that a run ended on an error the
       backend could not report.
-6. `pipeline-runner/deps.edn` declares `anomaly`, which it now requires
+6. `interface.clj` holds the public API: `local-backend`,
+   `recording-backend` and `select-backend`, and the operations as
+   `submit`, `execution-status`, `await-result` and `cancel-execution`.
+   The protocol namespace is for backends that implement it.
+7. `pipeline-runner/deps.edn` declares `anomaly`, which it now requires
    directly.
 
 ## Testing Plan
