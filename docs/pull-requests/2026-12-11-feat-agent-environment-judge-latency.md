@@ -118,7 +118,7 @@ a change worth making; one that stays in its bucket is not.
    as a plain throw. In `latency/timed` they swallow the throw, wrap
    it, skip `keep!` on a throw or on a value, drop the suppressed failure, or let a failing `keep!`
    replace the throw.
-4. The component's whole suite: 252 tests, 1091 assertions, no failures. The latency
+4. The component's whole suite: 253 tests, 1094 assertions, no failures. The latency
    and agent-worker tests: 28 tests, 148 assertions, no failures.
 5. clj-kondo and stratum-lint are clean.
 
