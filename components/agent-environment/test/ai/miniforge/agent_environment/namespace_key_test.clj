@@ -23,6 +23,7 @@
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [clojure.test :refer [deftest is testing]]))
@@ -134,7 +135,17 @@
     (testing "given a grant that expires while the authority answers → grant-inactive, nothing provisioned"
       (is (= :anomalies.agent-environment/grant-inactive
              (reason (env/acquire! slow (:a w) record (fx/request w (:a w))))))
-      (is (empty? (live w))))))
+      (is (empty? (live w))))
+    (testing "given a request that expires while the authority answers → request-expired, nothing provisioned"
+      (let [plain (fx/provision-grant w (:a w))
+            authority (get-in w [:c :controller/current-grant])
+            slow (assoc slow :controller/current-grant (fn [id] (reset! clock later) (authority id)))
+            soon (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds ^java.time.Instant (:now w) 60))]
+        (reset! clock (:now w))
+        (is (= :anomalies.agent-environment/request-expired (reason (env/acquire! slow (:a w) plain soon))))
+        (is (= 120 (.getSeconds (java.time.Duration/between (:now w) @clock))) "the lookup moved the clock")
+        (is (empty? (live w)))
+        (is (= [] (ledger/all-entries (get-in w [:c :controller/ledger]))) "nothing claimed")))))
 
 (deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key
   (let [w (world offering)

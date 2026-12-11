@@ -261,17 +261,20 @@
       :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
 
 (defn ^{:stratum 1} grant-record-refusal
-  "Nil when the grant authority's own record of the grant whose id `grant`
-   names authorizes `acting` to provision `request` now, read after the
-   lookup; else the refusal reason, `grant-absent` when the authority holds
-   no record, or the anomaly when it cannot be read. The copy a caller
-   presents only names the grant, so a copy with a broader scope gains
-   nothing."
+  "Nil when, at the time read after the lookup, `request` has not expired
+   and the grant authority's own record of the grant whose id `grant` names
+   authorizes `acting` to provision it; else the refusal reason,
+   `grant-absent` when the authority holds no record, or the anomaly when
+   it cannot be read. The lookup can block, so both are judged after it.
+   The copy a caller presents only names the grant, so a copy with a
+   broader scope gains nothing."
   [c grant acting request]
-  (let [current (live-grant c (:grant/id grant))]
-    (if (anomaly/anomaly? current)
-      current
-      (admission/grant-refusal admission/provision-effect current acting request (now c)))))
+  (let [current (live-grant c (:grant/id grant))
+        at (now c)]
+    (cond
+      (anomaly/anomaly? current) current
+      (admission/expiry-refusal request at) (admission/expiry-refusal request at)
+      :else (admission/grant-refusal admission/provision-effect current acting request at))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist
