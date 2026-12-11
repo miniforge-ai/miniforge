@@ -79,7 +79,13 @@
           caught (try (latency/timed (clock-of (atom []) [0 1]) (fn [_] (throw failed)) {:span/name :a} #(throw thrown))
                       (catch Throwable t t))]
       (is (identical? thrown caught))
-      (is (= [failed] (vec (.getSuppressed thrown)))))))
+      (is (= [failed] (vec (.getSuppressed thrown))))))
+  (testing "given a keep! that throws the thunk's own throwable → that throwable, unchanged, nothing suppressed"
+    (let [thrown (IllegalStateException. "part")
+          caught (try (latency/timed (clock-of (atom []) [0 1]) (fn [_] (throw thrown)) {:span/name :a} #(throw thrown))
+                      (catch Throwable t t))]
+      (is (identical? thrown caught))
+      (is (empty? (.getSuppressed thrown))))))
 
 (deftest ^{:stratum 1} test-summary-says-where-the-call-time-went
   (let [call (span :judge/call 11500 {:snapshots 3})

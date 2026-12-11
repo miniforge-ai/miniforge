@@ -39,8 +39,8 @@
    thunk's value. The span is `fields` with the start, end, milliseconds
    and bucket added. A thunk that throws still has its span kept, ended
    when it threw and marked `:span/outcome :threw`; then the same
-   throwable is thrown on, with any failure to keep the span attached to
-   it as suppressed. The buckets are read first, so a bad config fails
+   throwable is thrown on, with any other failure to keep the span
+   attached to it as suppressed. The buckets are read first, so a bad config fails
    before `thunk` runs."
   [clock keep! fields thunk]
   (let [config @config/shipped
@@ -54,7 +54,8 @@
         value (try (thunk)
                    (catch Throwable t
                      (try (keep! (ended-span :threw))
-                          (catch Throwable failed (.addSuppressed t failed)))
+                          (catch Throwable failed
+                            (when-not (identical? t failed) (.addSuppressed t failed))))
                      (throw t)))]
     (keep! (ended-span nil))
     value))
