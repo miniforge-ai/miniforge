@@ -32,12 +32,19 @@
   (mapv #(sc/outcome :job-store/run (store/append-event! s run-id %1 %2)) (iterate inc from) events))
 
 (defn- ^{:stratum 0} raced
-  "Outcomes of `events` appended at once to the run at `revision`."
+  "`events` appended at once to the run at `revision`. `:race/won` is the
+   event whose append succeeded; `:race/seen` is the outcomes, then what is
+   stored after: the run's revision, its history's events, and whether the
+   run is the one the winner got back."
   [s run-id revision events]
   (let [gate (promise)
-        racers (mapv #(future @gate (store/append-event! s run-id revision %)) events)]
-    (deliver gate true)
-    (frequencies (map #(sc/outcome (constantly :appended) (deref %)) racers))))
+        racers (mapv #(future @gate (store/append-event! s run-id revision %)) events)
+        results (do (deliver gate true) (mapv deref racers))
+        won (some #(when (:job-store/run (nth results %)) %) (range (count results)))
+        stored (:job-store/run (store/read-run s run-id))]
+    {:race/won (some->> won (nth events))
+     :race/seen [(frequencies (map #(sc/outcome (constantly :appended) %) results)) (:run/revision stored)
+                 (:job-store/events (store/run-history s run-id)) (= (some :job-store/run results) stored)]}))
 
 (defn- ^{:stratum 0} created-at-once
   "Whether each submission under `scope`, `[key digest n]` in `specs`,
@@ -122,7 +129,8 @@
      (sc/check :update/model-refusal-changes-nothing
                [(sc/outcome identity (job-run/transition (peek walked) refused-event)) (peek walked)]
                [(sc/outcome identity refused) (:job-store/run (store/read-run s (sc/id 1)))])
-     (sc/check :update/one-of-two-racing-writers {:appended 1 stale-refusal 1} race)
+     (sc/check :update/one-of-two-racing-writers [{:appended 1 stale-refusal 1} 1 [(:race/won race)] true]
+               (:race/seen race))
      (sc/check :history/replays-to-the-hash [sc/path (:run/history-hash (peek walked))]
                [events (replayed-hash admission events)])
      (sc/check :history/refusals-leave-nothing-uncommitted [] (store/uncommitted-events s (sc/id 1)))
