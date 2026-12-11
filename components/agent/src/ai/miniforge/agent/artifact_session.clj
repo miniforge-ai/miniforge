@@ -80,6 +80,9 @@
       ;; artifacts from prior dogfood runs) from polluting the WARN signal.
       :explicit-workdir? (some? workdir)
       :config-root (or workdir dir)
+      ;; Where the config root leads before the agent runs; cleanup
+      ;; touches its config files only while it still leads there.
+      :config-root-id (readers/path-identity (or workdir dir))
       :source-root source-root
       :mcp-config-path config-path
       :artifact-path artifact-path
@@ -308,6 +311,18 @@
    a write, restore or delete of `f` would follow it out of the worktree."
   [config-root f]
   (some? (readers/linked-entry (or config-root (System/getProperty "user.dir")) f)))
+
+(defn ^{:stratum 0} config-root-moved?
+  "True when the session's config root no longer leads where it did when
+   the session was created (`:config-root-id`): moved, replaced, or
+   swapped for a link. `linked-config?` starts below the root, so it
+   cannot see that; a root that was already a link then is recorded as
+   one and is not moved. A session with no recorded identity counts as
+   moved."
+  [session]
+  (let [recorded (:config-root-id session)]
+    (or (nil? recorded)
+        (not= recorded (readers/path-identity (:config-root session))))))
 
 (defn ^{:stratum 0} allowlist-refused?
   "True when `response` is `cursor-allowlist-refusal`'s."
@@ -558,25 +573,37 @@
    it, would follow the link out of the worktree. The session directory,
    which holds them when there is no workdir, is deleted without
    following links (`fs/delete-tree`).
+   When the config root itself was moved or swapped for a link since the
+   session was created (`config-root-moved?`), no config or role file is
+   touched:
+   the message is printed on stderr and returned as a `:conflict`
+   anomaly. Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"
   [session]
-  (some->> (:pre-session-role-bytes session)
-           (readers/restore-role-files! (:workdir session)))
-  ;; Clean up injected MCP entries from project-scoped config files
-  (doseq [path (:mcp-cleanup-files session)
-          :when (not (linked-config? (:config-root session) path))]
-    (when-not (some->> (get (:mcp-config-restore session) path)
-                       (cli-config/restore-config! path))
-      (cond
-        (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
-        (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
-        (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
-                                           path (get-in (:mcp-config-restore session) [path :original])))))
-  (try+
-   (fs/delete-tree (:dir session))
-   (catch Object _ nil)))
+  (let [files  (:mcp-cleanup-files session)
+        roles  (:pre-session-role-bytes session)
+        moved? (and (or (seq files) roles) (config-root-moved? session))]
+    (when-not moved?
+      (some->> roles (readers/restore-role-files! (:workdir session))))
+    ;; Clean up injected MCP entries from project-scoped config files
+    (doseq [path files
+            :when (not (or moved? (linked-config? (:config-root session) path)))]
+      (when-not (some->> (get (:mcp-config-restore session) path)
+                         (cli-config/restore-config! path))
+        (cond
+          (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
+          (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
+          (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
+                                             path (get-in (:mcp-config-restore session) [path :original])))))
+    (try+
+     (fs/delete-tree (:dir session))
+     (catch Object _ nil))
+    (when moved?
+      (let [message (msg/t :artifact-session/config-root-moved {:root (:config-root session)})]
+        (binding [*out* *err*] (println message))
+        (anomaly/anomaly :conflict message {:config-root (:config-root session) :files files})))))
 
 (defn ^{:stratum 1} validate-session
   "Validate a session map against the Session schema.

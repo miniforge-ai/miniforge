@@ -16,11 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent.artifact-session-restore-test
-  "Session cleanup puts the role files back, and never writes or deletes
-   through a link the session put on a role file's path."
+  "Session cleanup puts the role files back, and the role links from
+   before the session; it never writes or deletes through a link the
+   session put on a role file's path, nor restores a moved worktree."
   (:require
+   [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [babashka.fs :as fs]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,6 +37,13 @@
         file    (fs/path outside "implement.edn")]
     (spit (str file) "outside\n")
     {:base base :worktree (str (fs/create-dirs (fs/path base "wt"))) :outside outside :outside-file file}))
+
+(defn- ^{:stratum 0} commit-all!
+  "Make `dir` a git repository and commit all of it, hooks and signing off."
+  [dir]
+  (doseq [args [["init" "-q"] ["add" "-A"] ["commit" "-qm" "base"]]]
+    (apply shell/sh "git" "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false"
+           "-c" "user.email=test@test" "-c" "user.name=test" "-C" (str dir) args)))
 
 (def ^{:stratum 0} saved
   "The role file's bytes from before the session."
@@ -108,4 +118,43 @@
         (is (= "outside\n" (slurp (str outside-file))))
         (is (not (fs/sym-link? link)))
         (is (= (String. ^bytes saved) (slurp (str link))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-committed-role-link-is-put-back-test
+  (doseq [[linked to by] [[:file :outside :file] [:directory :outside :directory]
+                          [:file "../implement.edn" :file] [:file "../implement.edn" :link]]]
+    (testing (str "role " (name linked) " linked to " to ", replaced by a " (name by) ": the same link back, unread, git clean")
+      (let [{:keys [base worktree outside outside-file]} (layout!)
+            link (cond-> (fs/path worktree ".miniforge") (= :file linked) (fs/path "implement.edn"))
+            to (str (if (= :outside to) (if (= :file linked) outside-file outside) to))]
+        (try
+          (spit (str worktree "/implement.edn") "in repo\n")
+          (fs/create-dirs (fs/parent link))
+          (fs/create-sym-link link to)
+          (commit-all! worktree)
+          (let [s (session/create-session! {:workdir worktree})]
+            (is (= #{(str link)} (set (map :link (vals (:pre-session-role-bytes s))))))
+            (fs/delete link)
+            (if (= :link by)
+              (fs/create-sym-link link "../session.edn")
+              (spit (str (fs/create-dirs (fs/path worktree ".miniforge")) "/implement.edn") "session\n"))
+            (session/cleanup-session! s))
+          (is (= to (str (fs/read-link link))))
+          (is (= ["outside\n" "in repo\n"] (map #(slurp (str %)) [outside-file (fs/path worktree "implement.edn")])))
+          (is (= "" (:out (shell/sh "git" "status" "--porcelain" :dir worktree))))
+          (finally (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} a-moved-worktree-gets-no-role-restore-test
+  (testing "the worktree swapped for a link to a directory with its own role file: that file is kept, and the refusal returned"
+    (let [{:keys [base worktree outside]} (layout!)
+          other (fs/path outside ".miniforge" "implement.edn")]
+      (try
+        (fs/create-dirs (fs/parent other))
+        (spit (str other) "outside\n")
+        (spit (str (fs/create-dirs (fs/path worktree ".miniforge")) "/implement.edn") "saved\n")
+        (let [s (session/create-session! {:workdir worktree})]
+          (fs/move worktree (str worktree "-moved"))
+          (fs/create-sym-link worktree outside)
+          (is (= :conflict (:anomaly/type (session/cleanup-session! s)))))
+        (is (= "outside\n" (slurp (str other))))
         (finally (fs/delete-tree base))))))

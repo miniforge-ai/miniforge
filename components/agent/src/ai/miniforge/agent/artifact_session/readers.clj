@@ -29,7 +29,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute BasicFileAttributes FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -59,13 +59,17 @@
 (defn ^{:stratum 0} role-file-bytes
   "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role; a
    role with no file is left out. Taken when a session starts, so
-   `restore-role-files!` can put the role files back as they were."
+   `restore-role-files!` can put the role files back as they were. A
+   link at `.miniforge/` or the role file is recorded as `{:link
+   :target}`, its target unread, for the restore to put back."
   [workdir]
   (into {}
         (keep (fn [role]
                 (let [f (parsing/worktree-artifact-file workdir role)]
-                  (when (fs/regular-file? f)
-                    [role (fs/read-all-bytes f)]))))
+                  (if-let [link (first (filter fs/sym-link? [(fs/parent f) f]))]
+                    [role {:link (str link) :target (str (fs/read-link link))}]
+                    (when (fs/regular-file? f)
+                      [role (fs/read-all-bytes f)])))))
         parsing/worktree-roles))
 
 (defn ^{:stratum 0} linked-entry
@@ -80,6 +84,18 @@
             (let [entry (.resolve root (.subpath rel 0 n))]
               (when (Files/isSymbolicLink entry) entry)))
           (range 1 (inc (.getNameCount rel))))))
+
+(defn ^{:stratum 0} path-identity
+  "Where `dir` leads now, links followed: its real path and its file key
+   (device and inode, where the file system has them), or nil when it
+   cannot be read. `linked-entry` starts below a directory, so comparing
+   this is how a directory swapped for a link, or replaced, is seen."
+  [dir]
+  (try+
+   (let [real (.toRealPath ^Path (fs/path dir) (make-array LinkOption 0))
+         attrs (Files/readAttributes real BasicFileAttributes (make-array LinkOption 0))]
+     {:real (str real) :key (some-> (.fileKey ^BasicFileAttributes attrs) str)})
+   (catch Exception _ nil)))
 
 (defn ^{:stratum 0} replace-file!
   "Write `content` (bytes) to `f` through a temp file in its directory,
@@ -296,14 +312,20 @@
 (defn ^{:stratum 1} restore-role-file!
   "Put the role file `f` back as `original` (bytes, or nil when there
    was none): delete it when the session created it, write `original`
-   back when the session rewrote or deleted it, else leave it."
+   back when the session rewrote or deleted it, else leave it. A link
+   `role-file-bytes` recorded is put back as it was, after whatever the
+   session left at its path is deleted without following links."
   [f original]
   (try+
-   (let [current (when (Files/isRegularFile (fs/path f) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-                   (fs/read-all-bytes f))]
-     (cond
-       (nil? original) (when current (fs/delete f))
-       (not (java.util.Arrays/equals ^bytes original ^bytes current)) (replace-file! f original)))
+   (if-let [{:keys [link target]} (when (map? original) original)]
+     (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
+       (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
+       (fs/create-sym-link link target))
+     (let [current (when (Files/isRegularFile (fs/path f) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                     (fs/read-all-bytes f))]
+       (cond
+         (nil? original) (when current (fs/delete f))
+         (not (java.util.Arrays/equals ^bytes original ^bytes current)) (replace-file! f original))))
    (catch Exception _ nil)))
 
 (defn ^{:stratum 1} stale-roles
@@ -319,7 +341,7 @@
           now-bytes (role-file-bytes workdir)]
       (into #{}
             (filter #(and (= (get stamps %) (get now %))
-                          (java.util.Arrays/equals ^bytes (get originals %) ^bytes (get now-bytes %))))
+                          (= (seq (get originals %)) (seq (get now-bytes %)))))
             (keys stamps)))
     #{}))
 
@@ -426,16 +448,18 @@
    (`role-file-bytes` before the session) has it (`restore-role-file!`).
    Run once the session's role files are read: in a repo that does not
    ignore `.miniforge/`, a role file left behind is a change that no fix
-   commits. A role file with a symbolic link on its path
-   (`linked-entry`) is left alone: neither the write nor the delete may
-   follow a link out of the worktree. Returns the links found."
+   commits. A link on a role file's path (`linked-entry`) other than one
+   `originals` recorded is left alone: neither the write nor the delete
+   may follow a link out of the worktree. Returns the links left."
   [workdir originals]
   (into []
         (comp (keep (fn [role]
-                      (let [f (parsing/worktree-artifact-file workdir role)]
-                        (if-let [linked (linked-entry workdir f)]
+                      (let [f (parsing/worktree-artifact-file workdir role)
+                            original (get originals role)
+                            linked (linked-entry workdir f)]
+                        (if (and linked (not= (str linked) (:link original)))
                           (str linked)
-                          (do (restore-role-file! f (get originals role))
+                          (do (restore-role-file! f original)
                               nil)))))
               (distinct))
         parsing/worktree-roles))
