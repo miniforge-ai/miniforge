@@ -8,6 +8,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.compliance-scanner.interface :as compliance-scanner]
    [ai.miniforge.cli.main.commands.scan :as sut]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.scan.semantic :as semantic-pass]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.policy-pack.interface :as policy-pack]
@@ -18,13 +20,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Access private functions via var
-(def ^{:stratum 0} resolve-rules-selector (var-get #'sut/resolve-rules-selector))
+(def ^{:stratum 0} resolve-rules-selector options/resolve-rules-selector)
 
-(def ^{:stratum 0} resolve-pack (var-get #'sut/resolve-pack))
+(def ^{:stratum 0} resolve-pack options/resolve-pack)
 
 (def ^{:stratum 0} build-scan-opts (var-get #'sut/build-scan-opts))
 
-(def ^{:stratum 0} run-semantic-analysis (var-get #'sut/run-semantic-analysis))
+(def ^{:stratum 0} run-semantic-analysis semantic-pass/run-semantic-analysis)
 
 (defn- ^{:stratum 0} with-unreadable-repo
   "Call `f` with the path of a temp git repo that tracks one file and whose
