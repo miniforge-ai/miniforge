@@ -70,7 +70,11 @@ written that admission hashes.
    became `:warning`), and records that should only have been warned
    about were filtered out. `guarded-constructor` now sets the declared
    severity on the built rule; without one, the constructor's default
-   stays.
+   stays. A declared severity other than `:error` or `:warning` (the
+   string `"error"`, `:info`) makes the descriptor invalid: it stays data
+   with a `:rule/error` and no check fn, so preflight refuses it as
+   `:quality-rule/invalid` rather than letting a rule data-quality does
+   not filter on pass records through.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
 runner keeps its `resolve-pipeline` path.
@@ -89,13 +93,15 @@ runner keeps its `resolve-pipeline` path.
 2. `resolver-test`: a quality pack supplied only by the environment
    hydrates. Built-in rules keep a declared severity (`:warning` on a
    required rule, `:error` on a pattern rule) and otherwise get the
-   constructor's default. `env-test`: `read-env-config` keeps a
+   constructor's default. A severity of `"error"`, `:info` or `false`
+   leaves the rule invalid, with no check fn. `env-test`: `read-env-config` keeps a
    placeholder that `load-env-config` resolves.
 3. The existing `pipeline-config` tests and the ETL base tests pass.
 4. Mutation checks: no hash check, inputs unchecked, hashing after
    interpolation, no interpolation, a reader that interpolates, refs left
    unresolved, the old rule-resolution order, freshly minted stage ids, a
-   `:fault` anomaly and a dropped severity each fail a test.
+   `:fault` anomaly, a dropped severity and an unchecked severity each fail
+   a test.
 
 ## Deployment Plan
 
@@ -103,7 +109,8 @@ None. Nothing calls `bind-plan` or `read-env-config` yet. Pipelines
 resolved with `resolve-pipeline` change only when an environment supplies
 a quality pack for a stage that declares no config; those rules now
 resolve. A built-in rule that declares a severity now has that severity,
-in declared and environment-supplied packs alike.
+in declared and environment-supplied packs alike; one that declares a
+severity other than `:error` or `:warning` fails preflight.
 
 ## Related Issues/PRs
 

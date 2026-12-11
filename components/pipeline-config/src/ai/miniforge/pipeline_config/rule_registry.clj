@@ -1,6 +1,7 @@
 (ns ai.miniforge.pipeline-config.rule-registry
   "Atom-backed registry mapping rule type keywords to constructor functions."
-  (:require [ai.miniforge.data-quality.interface :as dq]))
+  (:require [ai.miniforge.data-quality.interface :as dq]
+            [ai.miniforge.pipeline-config.messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -22,6 +23,19 @@
   (assoc descriptor :rule/error {:error/kind    :rule/invalid-config
                                  :error/type    (.getName (class e))
                                  :error/message (ex-message e)}))
+
+(def ^{:stratum 0} ^:private severities
+  "The severities data-quality acts on: :error filters a failing record
+   out, :warning keeps it."
+  #{:error :warning})
+
+(defn- ^{:stratum 0} unsupported-severity
+  "The descriptor, kept as data with a :rule/error naming a declared
+   severity data-quality does not act on, and no check fn."
+  [{:rule/keys [severity] :as descriptor}]
+  (let [message (msg/system-t :rule/unsupported-severity {:severity (pr-str severity)})]
+    (assoc descriptor :rule/error {:error/kind    :rule/invalid-config
+                                   :error/message message})))
 
 (defn- ^{:stratum 0} with-declared-severity
   "The built rule with the descriptor's :rule/severity, when it declares
@@ -57,23 +71,26 @@
 
 (defn- ^{:stratum 1} guarded-constructor
   "Wrap a built-in constructor. A descriptor it cannot build (a missing
-   field, a pattern that does not compile) is configuration the caller got
-   wrong, not a crash: return it with a :rule/error and no check fn, so
-   preflight refuses it by name. Plain try: pipeline-config has no
-   slingshot dependency (rule 211)."
+   field, a pattern that does not compile, a declared severity other than
+   :error or :warning) is configuration the caller got wrong, not a crash:
+   return it with a :rule/error and no check fn, so preflight refuses it by
+   name. Plain try: pipeline-config has no slingshot dependency (rule 211)."
   [constructor]
-  (fn [descriptor]
-    (try
-      (with-declared-severity (constructor descriptor) descriptor)
-      (catch Exception e
-        (invalid-rule descriptor e)))))
+  (fn [{:rule/keys [severity] :as descriptor}]
+    (if (and (some? severity) (not (contains? severities severity)))
+      (unsupported-severity descriptor)
+      (try
+        (with-declared-severity (constructor descriptor) descriptor)
+        (catch Exception e
+          (invalid-rule descriptor e))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} create-rule-registry
   "Create a rule registry pre-loaded with built-in rule type resolvers.
    Built-in types: :required, :type-check, :range, :pattern. A built rule
-   keeps the descriptor's :rule/severity when it declares one. A descriptor a
+   keeps the descriptor's :rule/severity when it declares one; a severity
+   other than :error or :warning makes the descriptor invalid. A descriptor a
    built-in constructor cannot build resolves to itself with a :rule/error.
    Custom rules are registered separately by id."
   []

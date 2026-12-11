@@ -3,4 +3,5 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
 {:pipeline-config/messages
- {:anomaly/bind-hash-mismatch "The supplied {field} does not hash to the admitted plan's {field} hash."}}
+ {:anomaly/bind-hash-mismatch    "The supplied {field} does not hash to the admitted plan's {field} hash."
+  :rule/unsupported-severity     "Rule severity {severity} is neither :error nor :warning."}}

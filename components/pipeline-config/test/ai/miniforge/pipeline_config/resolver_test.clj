@@ -85,6 +85,14 @@
       (is (= [:warning :error :error :warning]
              (mapv :rule/severity [required-warning pattern-error required pattern]))))))
 
+(deftest ^{:stratum 2} test-unsupported-severities-are-invalid
+  (testing "given built-in rules declaring a severity other than :error or :warning → each stays data with a :rule/error and no check fn"
+    (doseq [rule (resolved-rules [{:rule/type :required :rule/field :name :rule/severity "error"}
+                                  {:rule/type :pattern :rule/field :code :rule/pattern "[A-Z]+" :rule/severity :info}
+                                  {:rule/type :range :rule/field :n :rule/min 0 :rule/max 9 :rule/severity false}])]
+      (is (nil? (:rule/check-fn rule)) (pr-str rule))
+      (is (= :rule/invalid-config (get-in rule [:rule/error :error/kind])) (pr-str rule)))))
+
 (deftest ^{:stratum 2} test-resolvable-rules-hydrate-beside-unresolvable
   (testing "given one built-in and one unknown rule → the built-in hydrates, the unknown stays data"
     (let [[required unknown] (resolved-rules [{:rule/type :required :rule/field :name}
