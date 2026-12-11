@@ -42,9 +42,7 @@
 (defn ^{:stratum 0} in-range? [start end [n]]
   (and (<= start n) (or (nil? end) (< n end))))
 
-(defn ^{:stratum 0} next-after
-  "The number after the last of the entries in `held`."
-  [held]
+(defn ^{:stratum 0} next-after [held]
   (inc (count @held)))
 
 (defn ^{:stratum 0} counter-from-1

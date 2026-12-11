@@ -54,6 +54,18 @@ itself.
 4. `interface.clj`: `run-conformance`, which calls the fixture.
 5. The hosting-target contract names the fixture under need 5.
 
+## Design
+
+1. The target supplies the tampering, as hooks in a map. The easier
+   option was a fixture that edits each kind of storage itself. It would
+   need a branch per adapter, and an owner's adapter could not qualify
+   without changing the fixture.
+2. Checks return plain maps. A check that throws becomes a failed result,
+   so one broken adapter call cannot hide the other checks.
+3. Imports point one way, with no cycle:
+   `interface` → `conformance` → `conformance.checks` → `anomaly.interface`,
+   and `conformance` → `interface.protocol`.
+
 ## Testing Plan
 
 1. `conformance_test.clj` runs the fixture against nine targets, defined

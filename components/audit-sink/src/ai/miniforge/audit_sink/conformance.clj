@@ -20,9 +20,8 @@
    [:check/deleted-newest-entries-detected :delete! c/delete-newest!]])
 
 (defn ^{:stratum 0} roundtrip
-  "Append `records`, restart and append `later-record`, restart again, and
-   read the whole chain and the middle entry alone. Returns
-   `[passed? detail]`."
+  "`[passed? detail]` for the append and read roundtrip across two
+   restarts."
   [{:keys [open]}]
   (let [sink (open)
         receipts (conj (mapv (partial protocol/append! sink) c/records)
@@ -39,9 +38,8 @@
       :middle (c/summary middle)}]))
 
 (defn ^{:stratum 0} tampered
-  "Append `records`, tamper with them by calling `tamper!` on the target's
-   `hook`, restart and read. Returns `[passed? detail]`: passed when the
-   read is a chain-broken anomaly."
+  "`[passed? detail]`: passed when, after `tamper!` on the target's `hook`
+   and a restart, the read is a chain-broken anomaly."
   [{:keys [open] :as target} hook tamper!]
   (let [sink (open)
         receipts (mapv (partial protocol/append! sink) c/records)
