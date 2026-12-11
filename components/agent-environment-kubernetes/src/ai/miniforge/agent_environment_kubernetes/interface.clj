@@ -82,7 +82,8 @@
    `invalid-settings` or `server-unresolved` anomaly. `runner` as for
    `create-provider`; every call goes to the API server the context named
    at the start. `pause` is called with the milliseconds to wait between
-   the check's rounds."
+   the check's rounds. An interrupt ends the install with its failure as
+   data, the interrupt still set."
   ([settings] (install-access! settings kubectl/run))
   ([settings runner] (install-access! settings runner #(Thread/sleep (long %))))
   ([settings runner pause]

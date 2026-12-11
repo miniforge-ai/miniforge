@@ -23,17 +23,19 @@
    refuse, and for a pod the pod policy must refuse naming the digest of
    the parameter just applied, in a namespace made for the check, until
    every one is refused so several rounds in a row. An API server that
-   reads an older parameter names another digest. kubectl cannot pick one API
-   server among several behind one address, so the rounds bound the time
-   a server may still lack a policy; they do not show that every server
-   has it."
+   reads an older parameter names another digest. An interrupt stops the
+   rounds, and the namespace is deleted whatever ended them. kubectl
+   cannot pick one API server among several behind one address, so the
+   rounds bound the time a server may still lack a policy; they do not
+   show that every server has it."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -96,6 +98,27 @@
                             :containers [{:name "probe" :image (:kubernetes/image settings)
                                           :securityContext manifests/container-security}]}}}])
 
+(defn ^{:stratum 0} paused!
+  "Call `pause` with `ms`: true once it returns; false when an interrupt
+   ended it, the interrupt then set again on the thread."
+  [pause ms]
+  (try+
+    (pause ms)
+    true
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      false)))
+
+(defn ^{:stratum 0} removed!
+  "Delete the check's namespace `ns` through `run` without waiting. A call
+   made with the thread's interrupt set is stopped at once, so the
+   interrupt is cleared for the call and set again after, even if it throws."
+  [run ns]
+  (let [interrupted? (Thread/interrupted)]
+    (try+
+      (run ["delete" "namespace" ns "--wait=false"] nil)
+      (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} unenforced
@@ -104,13 +127,19 @@
    in a row answer nil, calling `pause` with `pause-ms` between rounds.
    nil then; after `rounds` rounds without that, the `policy-unenforced`
    anomaly holding the last result that was not refused, its message
-   naming a stale parameter when that result shows one."
+   naming a stale parameter when that result shows one. An interrupt set
+   on the thread after a round, by one of its calls or by a pause it ended,
+   stops the rounds, still set: the `check-interrupted` anomaly then."
   [round pause {:probe/keys [required rounds pause-ms]}]
   (loop [n 1 in-a-row 0 last-unrefused nil]
     (let [unrefused (round)
           refused-rounds (if unrefused 0 (inc in-a-row))
-          latest (or unrefused last-unrefused)]
+          latest (or unrefused last-unrefused)
+          interrupted #(anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/check-interrupted
+                                            (msg/t :anomalies.agent-environment-kubernetes/check-interrupted {:round n})
+                                            {:probe/round n :probe/unrefused latest})]
       (cond
+        (.isInterrupted (Thread/currentThread)) (interrupted)
         (= refused-rounds required) nil
         (= n rounds) (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/policy-unenforced
                                           (msg/t (if (stale? latest)
@@ -118,8 +147,8 @@
                                                    :anomalies.agent-environment-kubernetes/policy-unenforced)
                                                  {:required required :rounds rounds})
                                           {:probe/required required :probe/rounds rounds :probe/unrefused latest})
-        :else (do (pause pause-ms)
-                  (recur (inc n) refused-rounds latest))))))
+        (paused! pause pause-ms) (recur (inc n) refused-rounds latest)
+        :else (interrupted)))))
 
 (defn ^{:stratum 1} with-parameter-probe
   "`requests` and, last, its pod labelled as the parameter probe, which the
@@ -171,17 +200,20 @@
    namespace for the check, bind the pod access role there to `account`,
    run rounds of `requests` and the parameter probe on `schedule`, calling
    `pause` with milliseconds between rounds, then delete the namespace
-   without waiting. nil when the policies refused as `schedule` requires; else the
-   failed call's result or the `policy-unenforced` anomaly."
+   without waiting, whatever ended the rounds. nil when the policies
+   refused as `schedule` requires; else the failed call's result or the
+   `policy-unenforced` or `check-interrupted` anomaly."
   [run settings digest pause]
   (let [made (cluster/create! run namespace-manifest)
         ns (get-in (cluster/parsed made) [:metadata :name])]
     (if-not ns
       made
       (let [as-probe (fn [args stdin] (run (conj args (str "--as=" username)) stdin))
-            bound (cluster/create! run (access-binding ns))
-            found (if (cluster/ok? bound)
-                    (unenforced #(round as-probe (with-parameter-probe (requests ns settings) digest)) pause schedule)
-                    bound)
-            removed (run ["delete" "namespace" ns "--wait=false"] nil)]
-        (or found (when-not (cluster/ok? removed) removed))))))
+            removed (delay (removed! run ns))
+            found (try+
+                    (let [bound (cluster/create! run (access-binding ns))]
+                      (if (cluster/ok? bound)
+                        (unenforced #(round as-probe (with-parameter-probe (requests ns settings) digest)) pause schedule)
+                        bound))
+                    (finally @removed))]
+        (or found (when-not (cluster/ok? @removed) @removed))))))

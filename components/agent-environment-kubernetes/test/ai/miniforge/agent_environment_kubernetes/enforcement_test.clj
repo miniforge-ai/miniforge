@@ -110,6 +110,15 @@
         (is (= :anomalies.agent-environment-kubernetes/policy-unenforced (anomaly/subtype failure)))
         (is (str/includes? (:anomaly/message failure) "restart the API server"))))))
 
+(deftest ^{:stratum 1} test-a-throw-in-the-rounds-still-deletes-the-namespace
+  (testing "given a pause that throws → the throw passed on, the namespace still deleted"
+    (let [calls (atom [])
+          run (fx/enforcing-runner calls [[["create" "-f" "-" "-o" "json"] made]])]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"pause failed"
+                            (enforcement/failure (partial run nil) (fx/settings) fx/applied-digest
+                                                 (fn [_] (throw (ex-info "pause failed" {}))))))
+      (is (= "delete" (first (:args (peek @calls))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-check-asks-as-the-probe-in-its-own-namespace

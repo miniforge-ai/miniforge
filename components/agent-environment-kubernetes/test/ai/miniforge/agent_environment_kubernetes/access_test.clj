@@ -70,9 +70,9 @@
   "What `install-access!` returns on a scripted cluster answering `answers` first, then healthily:
    the class read prints its scheduling as `kubectl get runtimeclass -o json` does, and each
    policy refuses what the enforcement check asks for, the pod policy reading the parameter applied or,
-   given `frozen`, a parameter with that digest."
-  ([calls answers] (installed calls answers nil))
-  ([calls answers frozen]
+   given `:frozen`, a parameter with that digest; the runner passed through `:wrap`, and `:pause` the check's."
+  ([calls answers] (installed calls answers {}))
+  ([calls answers {:keys [frozen wrap pause] :or {wrap identity pause (constantly nil)}}]
    (let [class-json (json/generate-string {:metadata {:name fx/kata} :scheduling kata-scheduling})
         probe-namespace (json/generate-string {:metadata {:name "miniforge-agent-environment-probe-x1"}})
         healthy [[["config" "view"] (fx/result 0 fx/server)]
@@ -80,7 +80,7 @@
                  [["get" "namespaces"] (fx/result 0 managed-listing)]
                  [["create" "-f" "-" "-o" "json"] (fx/result 0 probe-namespace)]
                  [["get" "runtimeclass"] (fx/result 0 class-json)]]]
-     (kubernetes/install-access! (fx/settings) (fx/enforcing-runner calls (into answers healthy) frozen) (constantly nil)))))
+     (kubernetes/install-access! (fx/settings) (wrap (fx/enforcing-runner calls (into answers healthy) frozen)) pause))))
 
 (deftest ^{:stratum 1} test-the-node-default-runtime-is-named-as-empty
   (let [settings (assoc (fx/settings) :kubernetes/runtimes (select-keys (:kubernetes/runtimes (fx/settings)) [:isolation/shared-kernel]))
@@ -177,7 +177,7 @@
       (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))
   (testing "given an API server reading an older parameter → stopped at the check, naming the fix, no backfill or grant"
     (let [calls (atom [])
-          install (installed calls [] "digest-older")]
+          install (installed calls [] {:frozen "digest-older"})]
       (is (= [:step/policy-enforced :outcome/failed] (peek (outcomes install))))
       (is (= :anomalies.agent-environment-kubernetes/policy-unenforced (anomaly/subtype (:install/failure install))))
       (is (str/includes? (:anomaly/message (:install/failure install)) "restart the API server"))
@@ -213,6 +213,21 @@
   (testing "given invalid settings → refused before any call"
     (is (= :anomalies.agent-environment-kubernetes/invalid-settings
            (anomaly/subtype (kubernetes/install-access! (kubernetes/default-settings) (fx/provider-runner (atom []) [])))))))
+
+(deftest ^{:stratum 2} test-an-interrupted-check-stops-the-install-and-deletes-its-namespace
+  (doseq [[given options] [["a dry run interrupted" {:wrap #(fx/interrupting % (fn [args] (some #{"--dry-run=server"} args)))}]
+                           ["the pause between rounds interrupted" {:wrap #(fx/interrupting % (constantly false))
+                                                                    :pause (fn [_] (throw (InterruptedException.)))}]]]
+    (testing (str "given " given " → check-interrupted in the first round, the namespace deleted, the interrupt still set, no backfill or grant")
+      (let [calls (atom [])
+            [install interrupted?] (fx/with-interrupt #(installed calls [] options))]
+        (is (= [:step/policy-enforced :outcome/failed] (peek (outcomes install))))
+        (is (= :anomalies.agent-environment-kubernetes/check-interrupted (anomaly/subtype (:install/failure install))))
+        (is (= 1 (get-in (:install/failure install) [:anomaly/data :probe/round])) "no round retried")
+        (is (= ["delete" "namespace" "miniforge-agent-environment-probe-x1" "--wait=false"] (:args (peek @calls))))
+        (is interrupted?)
+        (is (not-any? #(#{["get" "namespaces"] ["apply" "-n"]} (vec (take 2 (:args %)))) @calls))
+        (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))))
 
 (deftest ^{:stratum 2} test-the-install-refuses-a-server-older-than-the-minimum
   (testing "given Kubernetes 1.29 → refused before any other call, naming the version found"

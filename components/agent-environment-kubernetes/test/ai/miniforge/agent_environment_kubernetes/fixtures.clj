@@ -76,6 +76,15 @@
    its operation's deadline having passed: nothing reached the API server."
   (anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/operation-deadline-passed "deadline passed" {}))
 
+(def ^{:stratum 0} kubectl-interrupted
+  "What the boundary returns for a call the thread's interrupt stopped, the interrupt set again."
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted "interrupted" {}))
+
+(defn ^{:stratum 0} with-interrupt
+  "`(f)`'s value and whether it left the thread's interrupt set, which is then cleared."
+  [f]
+  (try [(f) (Thread/interrupted)] (finally (Thread/interrupted))))
+
 (defn ^{:stratum 0} result [exit out] {:kubectl/exit exit :kubectl/out out :kubectl/err ""})
 
 (defn ^{:stratum 0} remote-exit
@@ -149,6 +158,17 @@
     (swap! calls conj {:args args :stdin stdin})
     (or (some (fn [[prefix answer]] (when (= prefix (take (count prefix) args)) answer)) answers)
         (result 0 ""))))
+
+(defn ^{:stratum 1} interrupting
+  "The runner `run` as the boundary answers on an interrupted thread: a call
+   made with the interrupt set, or one `interrupts?` names by its arguments,
+   answers `kubectl-interrupted` with the interrupt set and never reaches `run`."
+  [run interrupts?]
+  (fn [settings args stdin]
+    (cond
+      (.isInterrupted (Thread/currentThread)) kubectl-interrupted
+      (interrupts? args) (do (.interrupt (Thread/currentThread)) kubectl-interrupted)
+      :else (run settings args stdin))))
 
 (def ^{:stratum 1} services
   "Two declared services: one probed by a command, with a command and
