@@ -97,7 +97,8 @@ mistake.
    The receipt carries the verdict's reason.
 7. `conformance/run-readiness` and `interface/run-readiness-conformance`: the port's suite, with
    `run-conformance`'s options and result shape, plus `:checks-run`, `(checks-run provider namespace)`:
-   the checks a provider has run in a namespace (`fake/checks` for the fake). A check whose setup fails
+   the checks a provider has run in a namespace (`fake/checks` for the fake), and `:clock-ms`, the clock
+   the bounded read is timed on (the JVM's monotonic clock unless given). A check whose setup fails
    fails; none passes on zero evidence:
    1. `judge-reads-state-and-runs-checks`: a ready environment is judged ready by a command check,
       and not ready, `check-failed`, by a TCP check on a Service it does not have;
@@ -108,8 +109,9 @@ mistake.
       counted, which proves the count sees runs; without `:checks-run`, or with one that sees none, the
       check fails, as it does for a failed acquire or a port that refuses every target;
    3. `readiness-observe-bounded`: a read of the acquired environment given 100 ms returns within it
-      and one second's slack; a failed acquire fails the check;
-   4. `readiness-interrupt-unseen`: a `sleep 20` command check interrupted after 200 ms returns within
+      and one second's slack, on `:clock-ms`; a failed acquire fails the check;
+   4. `readiness-interrupt-unseen`: a `sleep 20` command check is interrupted once `:checks-run` shows
+      it started, or after 200 ms at most, so the interrupt lands while it runs. It returns within
       5 s as the port promises: `check-interrupted`, marked as an end that was not seen, with the
       interrupt flag set. A report that it stopped, another anomaly, a cleared flag, a throw or no
       answer fails;
@@ -233,13 +235,15 @@ Open questions:
    names; one whose answer for another UID may still run; and one that refuses every target. A suite
    run without `:checks-run`, or with one that sees nothing, fails the UID check. A provider whose
    acquire fails fails all four port checks. An interrupted check reported stopped, answered with
-   another anomaly, or returned with the flag clear fails the interrupt check. A provider whose read
-   overruns a short budget fails the bounded-read check.
+   another anomaly, or returned with the flag clear fails the interrupt check. A provider that answers
+   an interrupt before its check starts as nothing run still passes it, since the suite interrupts
+   only once the check is counted. A provider whose read overruns a short budget, on a test clock the
+   fake's wait moves, fails the bounded-read check. No test sleeps.
 5. `lifecycle_test`: `uninterruptible` runs its work on another thread with the caller's bindings,
    returns its value, and passes on what it throws.
-6. The component's whole suite, run in one JVM: 233 tests, 994 assertions, no failures.
+6. The component's whole suite, run in one JVM: 234 tests, 995 assertions, no failures.
    The existing tests pass unchanged.
-7. Mutations, one at a time in one JVM, each reverted byte-identical: 70 mutants, each caught. In
+7. Mutations, one at a time in one JVM, each reverted byte-identical: 72 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -262,7 +266,8 @@ Open questions:
    that may still run as a refusal, passes the bounded read after a failed acquire, ignores a run
    under a refusal, takes the run count on trust, drops the target without a UID, without a
    namespace, or with keywords, passes an interrupted check reported stopped, with the flag clear,
-   or as any anomaly, or skips the interrupt check; and the fake ignores `sleep`.
+   or as any anomaly, or skips the interrupt check; and the fake ignores `sleep`. For Copilot's note on
+   test time, the suite interrupts without waiting to see the check start, and ignores `:clock-ms`.
 8. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -282,10 +287,10 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1009 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1042 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
 overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks,
-settling a leased call where no interrupt reaches it, the observed namespace check, and port checks that
-fail when they prove nothing, with their tests.
+settling a leased call where no interrupt reaches it, the observed namespace check, port checks that fail
+when they prove nothing, and a suite whose tests do not sleep, with their tests.

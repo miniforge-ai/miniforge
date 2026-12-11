@@ -332,6 +332,8 @@
    shape, plus `:checks-run`, `(checks-run provider namespace)` returning
    the checks the provider has run in `namespace` (`fake/checks` for the
    fake). Without it the UID check fails: nothing else shows that a
-   refused target ran nothing."
+   refused target ran nothing. `:clock-ms`, a no-argument function giving
+   milliseconds, times the bounded read; the JVM's monotonic clock unless
+   given."
   [opts]
   (conformance/run-readiness opts))

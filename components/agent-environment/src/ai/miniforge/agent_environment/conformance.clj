@@ -135,80 +135,27 @@
                     (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
                {:ready ready :absent absent})))
 
-(defn- ^{:stratum 0} readiness-port-fenced
-  "Both port operations refuse a target with another UID, or one missing
-   its UID or namespace or holding them as the wrong types, and run nothing
-   in the environment's namespace, as `(checks-run provider namespace)`
-   counts; an answer marked as one that may still run is no refusal. Then
-   the environment's own target reads as a state and its check is counted,
-   so a failed acquire, a port that refuses every target, or a missing or
-   blind `checks-run` fails the check."
-  [w checks-run]
-  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
-        own {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
-             :target/generation (get-in env [:environment/lease :lease/generation])}
-        wrong [(assoc own :target/uid "conformance-other-uid") (dissoc own :target/uid) (dissoc own :target/namespace)
-               (-> own (update :target/namespace keyword) (update :target/uid keyword))]
-        p (get-in w [:c :controller/provider])
-        ran #(count (when checks-run (checks-run p (:environment/namespace env))))
-        before (ran)
-        answers (into [] (mapcat #(vector (protocol/observe-state p % fx/exec-timeout-ms)
-                                          (protocol/run-check! p % fx/passing-check fx/exec-timeout-ms)))
-                      wrong)
-        after-wrong (ran)
-        state (protocol/observe-state p own fx/exec-timeout-ms)
-        checked-own (protocol/run-check! p own fx/passing-check fx/exec-timeout-ms)
-        after-own (ran)]
-    (fx/result :check/readiness-port-refuses-another-uid
-               (and (every? #(and (anomaly/anomaly? %) (not (get-in % [:anomaly/data :call/may-still-run?]))) answers)
-                    (= before after-wrong)
-                    (m/validate readiness/ObservedState state)
-                    (not (anomaly/anomaly? checked-own))
-                    (= (inc after-wrong) after-own))
-               {:answers answers :runs [before after-wrong after-own] :state state :checked-own checked-own})))
+(defn- ^{:stratum 0} runs-in
+  "How many checks `checks-run` says `p` has run in `env`'s namespace; 0 without it."
+  [checks-run p env]
+  (count (when checks-run (checks-run p (:environment/namespace env)))))
 
 (defn- ^{:stratum 0} observe-bounded
   "A read of the acquired environment given a short budget returns within
-   it, give or take the slack: a state or an anomaly. A failed acquire
-   proves nothing, so it fails."
-  [w]
+   it, give or take the slack, on `clock-ms`: a state or an anomaly. A
+   failed acquire proves nothing, so it fails."
+  [w clock-ms]
   (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
         target {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
                 :target/generation (get-in env [:environment/lease :lease/generation])}
-        started (System/nanoTime)
+        started (clock-ms)
         answer (protocol/observe-state (get-in w [:c :controller/provider]) target fx/observe-budget-ms)
-        ms (quot (- (System/nanoTime) started) 1000000)]
+        ms (- (clock-ms) started)]
     (fx/result :check/readiness-observe-bounded
                (and (some? (:environment/uid env))
                     (<= ms (+ fx/observe-budget-ms fx/observe-slack-ms))
                     (or (anomaly/anomaly? answer) (m/validate readiness/ObservedState answer)))
                {:ms ms :answer answer})))
-
-(defn- ^{:stratum 0} interrupt-unseen
-  "A check interrupted while it runs returns within the slack, as the port
-   promises: a `check-interrupted` anomaly marked as an end that was not
-   seen, with the thread's interrupt flag set. A report that it stopped, a
-   throw, a cleared flag or no answer fails; so does a failed acquire,
-   whose target no check runs in."
-  [w]
-  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
-        own {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
-             :target/generation (get-in env [:environment/lease :lease/generation])}
-        p (get-in w [:c :controller/provider])
-        answer (promise)
-        running (doto (Thread. #(deliver answer (try [(protocol/run-check! p own fx/sleeping-check fx/exec-timeout-ms)
-                                                      (.isInterrupted (Thread/currentThread))]
-                                                     (catch Throwable e [(str e) false]))))
-                  (.setDaemon true))]
-    (.start running)
-    (Thread/sleep (long fx/interrupt-after-ms))
-    (.interrupt running)
-    (let [[result flag] (deref answer fx/interrupt-answer-ms [:no-answer false])]
-      (fx/result :check/readiness-interrupt-unseen
-                 (and (= :anomalies.agent-environment/check-interrupted (anomaly/subtype result))
-                      (true? (get-in result [:anomaly/data :call/may-still-run?]))
-                      (true? flag))
-                 {:result result :interrupted? flag}))))
 
 (defn- ^{:stratum 0} receipts-unqualified [worlds]
   (let [all (mapcat (comp deref :receipts) worlds)
@@ -240,6 +187,69 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} readiness-port-fenced
+  "Both port operations refuse a target with another UID, or one missing
+   its UID or namespace or holding them as the wrong types, and run nothing
+   in the environment's namespace, as `(checks-run provider namespace)`
+   counts; an answer marked as one that may still run is no refusal. Then
+   the environment's own target reads as a state and its check is counted,
+   so a failed acquire, a port that refuses every target, or a missing or
+   blind `checks-run` fails the check."
+  [w checks-run]
+  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
+        own {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
+             :target/generation (get-in env [:environment/lease :lease/generation])}
+        wrong [(assoc own :target/uid "conformance-other-uid") (dissoc own :target/uid) (dissoc own :target/namespace)
+               (-> own (update :target/namespace keyword) (update :target/uid keyword))]
+        p (get-in w [:c :controller/provider])
+        ran #(runs-in checks-run p env)
+        before (ran)
+        answers (into [] (mapcat #(vector (protocol/observe-state p % fx/exec-timeout-ms)
+                                          (protocol/run-check! p % fx/passing-check fx/exec-timeout-ms)))
+                      wrong)
+        after-wrong (ran)
+        state (protocol/observe-state p own fx/exec-timeout-ms)
+        checked-own (protocol/run-check! p own fx/passing-check fx/exec-timeout-ms)
+        after-own (ran)]
+    (fx/result :check/readiness-port-refuses-another-uid
+               (and (every? #(and (anomaly/anomaly? %) (not (get-in % [:anomaly/data :call/may-still-run?]))) answers)
+                    (= before after-wrong)
+                    (m/validate readiness/ObservedState state)
+                    (not (anomaly/anomaly? checked-own))
+                    (= (inc after-wrong) after-own))
+               {:answers answers :runs [before after-wrong after-own] :state state :checked-own checked-own})))
+
+(defn- ^{:stratum 1} interrupt-unseen
+  "A check interrupted while it runs returns within the slack, as the port
+   promises: a `check-interrupted` anomaly marked as an end that was not
+   seen, with the thread's interrupt flag set. A report that it stopped, a
+   throw, a cleared flag or no answer fails; so does a failed acquire,
+   whose target no check runs in. The interrupt comes once `checks-run`
+   shows the check started, or after `interrupt-after-ms` at most."
+  [w checks-run]
+  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
+        own {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
+             :target/generation (get-in env [:environment/lease :lease/generation])}
+        p (get-in w [:c :controller/provider])
+        before (runs-in checks-run p env)
+        answer (promise)
+        running (doto (Thread. #(deliver answer (try [(protocol/run-check! p own fx/sleeping-check fx/exec-timeout-ms)
+                                                      (.isInterrupted (Thread/currentThread))]
+                                                     (catch Throwable e [(str e) false]))))
+                  (.setDaemon true))]
+    (.start running)
+    (loop [polls (quot fx/interrupt-after-ms fx/start-poll-ms)]
+      (when (and (pos? polls) (= before (runs-in checks-run p env)) (not (realized? answer)))
+        (deref answer fx/start-poll-ms nil)
+        (recur (dec polls))))
+    (.interrupt running)
+    (let [[result flag] (deref answer fx/interrupt-answer-ms [:no-answer false])]
+      (fx/result :check/readiness-interrupt-unseen
+                 (and (= :anomalies.agent-environment/check-interrupted (anomaly/subtype result))
+                      (true? (get-in result [:anomaly/data :call/may-still-run?]))
+                      (true? flag))
+                 {:result result :interrupted? flag}))))
+
 (defn ^{:stratum 1} run
   [{:keys [make-provider make-partial-provider] :as opts}]
   (let [isolation (get opts :isolation default-isolation)
@@ -260,14 +270,17 @@
         (conj (receipts-unqualified worlds))
         (conj (cleanup-confirmed (mapv second outcomes))))))
 
-(defn ^{:stratum 1} run-readiness
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-readiness
   "The readiness port's suite, apart from `run` until every provider has the port; `run`'s options and shape,
-   plus `:checks-run`, `(checks-run provider namespace)`: the checks the provider has run in `namespace`."
+   plus `:checks-run`, `(checks-run provider namespace)`: the checks the provider has run in `namespace`,
+   and `:clock-ms`, the clock a bounded read is timed on, the JVM's monotonic clock unless given."
   [{:keys [make-provider checks-run] :as opts}]
   (let [fresh #(fx/world (make-provider) (get opts :isolation default-isolation))
         runs [[:check/judge-reads-state-and-runs-checks #(judged % (get opts :await-ready call-once)) (fresh)]
               [:check/readiness-port-refuses-another-uid #(readiness-port-fenced % checks-run) (fresh)]
-              [:check/readiness-observe-bounded observe-bounded (fresh)]
-              [:check/readiness-interrupt-unseen interrupt-unseen (fresh)]]
+              [:check/readiness-observe-bounded #(observe-bounded % (get opts :clock-ms fx/monotonic-ms)) (fresh)]
+              [:check/readiness-interrupt-unseen #(interrupt-unseen % checks-run) (fresh)]]
         outcomes (mapv checked runs)]
     (conj (mapv first outcomes) (receipts-unqualified (mapv last runs)) (cleanup-confirmed (mapv second outcomes)))))

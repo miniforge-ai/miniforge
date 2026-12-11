@@ -23,15 +23,17 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} outcomes
-  "Each check's outcome for `make-provider`, its runs counted by `checks-run`, `fake/checks` unless given."
-  [make-provider & [checks-run]]
+  "Each check's outcome for `make-provider`, its runs counted by `checks-run`, `fake/checks` unless given,
+   with any other suite `options`."
+  [make-provider & [checks-run options]]
   (into {} (map (juxt :check/id :check/outcome))
-        (env/run-readiness-conformance {:make-provider make-provider :checks-run (or checks-run fake/checks)})))
+        (env/run-readiness-conformance (merge {:make-provider make-provider :checks-run (or checks-run fake/checks)}
+                                              options))))
 
 (defn- ^{:stratum 0} serving-the-absent-service
   "A fake whose environments have the Service the suite's failing check names."
@@ -119,6 +121,22 @@
     (with-redefs [world/interrupted interrupted]
       (is (= :check/failed (:check/readiness-interrupt-unseen (outcomes env/fake-provider))) label))))
 
+(deftest ^{:stratum 1} test-the-interrupt-waits-until-the-check-is-seen-running
+  (let [looks (atom {})
+        gates (atom {})
+        gate #(get (swap! gates update % (fn [g] (or g (promise)))) %)
+        counted (fn [p ns] (when (= 2 (get (swap! looks update (:state p) (fnil inc 0)) (:state p)))
+                             (deliver (gate (:state p)) true))
+                  (fake/checks p ns))
+        checking world/checking!]
+    (testing "given a provider that answers an interrupt before its check starts as nothing run → it passes"
+      (with-redefs [world/checking! (fn [state target observed-fn exec-fn check timeout-ms]
+                                      (if (and (= :conformance-sleep (:check/name check))
+                                               (not (try @(gate state) (catch InterruptedException _ false))))
+                                        (anomaly/anomaly :interrupted "not run" {})
+                                        (checking state target observed-fn exec-fn check timeout-ms)))]
+        (is (= :check/passed (:check/readiness-interrupt-unseen (outcomes env/fake-provider counted))))))))
+
 (deftest ^{:stratum 1} test-a-provider-whose-every-check-fails-fails-the-judge-check
   (with-redefs [controller/pause (constantly true)]
     (is (= :check/failed (:check/judge-reads-state-and-runs-checks
@@ -126,6 +144,6 @@
                                                                                     :exec/stderr ""})})))))))
 
 (deftest ^{:stratum 1} test-a-provider-whose-read-overruns-a-short-budget-fails
-  (let [overrunning #(env/fake-provider {:fake/observe-ms 1500
-                                         :fake/wait! (fn [ms] (when (< ms 1000) (Thread/sleep 1500)))})]
-    (is (= :check/failed (:check/readiness-observe-bounded (outcomes overrunning))))))
+  (let [now (atom 0)
+        overrunning #(env/fake-provider {:fake/observe-ms 1500 :fake/wait! (fn [_] (swap! now + 1500))})]
+    (is (= :check/failed (:check/readiness-observe-bounded (outcomes overrunning nil {:clock-ms #(deref now)}))))))
