@@ -57,6 +57,15 @@
       (do (io/make-parents file) (spit file content))
       (fs/delete file))))
 
+(defn- ^{:stratum 0} after
+  "`f`, then `(side-effect)`; returns what `f` returned. Stands in for a
+   fix-loop step, to change the worktree right after it."
+  [f side-effect]
+  (fn [& args]
+    (let [result (apply f args)]
+      (side-effect)
+      result)))
+
 (defn- ^{:stratum 0} push-fix!
   "One review fix for branch fix/x through the fix loop in `dir`, pushed
    to its origin. The session returns `artifact`; `redefs` (var to value)
@@ -269,6 +278,22 @@
           (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))
           (is (= head (git! remote "rev-parse" "fix/x^")))
           (is (= "1" (git! remote "rev-list" "--count" (str head "..fix/x")))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} commits-after-the-session-are-not-pushed-test
+  (testing "commits that land after the session check and before the fix commit: refused, naming them, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          added (atom [])]
+      (try
+        (let [intrude #(do (swap! added conj (commit! dir {"settings.txt" fake-credential}))
+                           (swap! added conj (commit! dir {"settings.txt" nil})))
+              result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'fix/apply-fix-to-worktree (after fix/apply-fix-to-worktree intrude)})]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= (conj @added (git! dir "rev-parse" "HEAD")) (:commits result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
 (deftest ^{:stratum 2} push-sends-the-checked-commit-not-the-branch-test

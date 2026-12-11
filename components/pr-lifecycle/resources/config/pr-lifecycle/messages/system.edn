@@ -120,4 +120,10 @@
   :fix/head-moved
   "Fix not committed or pushed: the fix session moved HEAD or the branch {branch} in {path}, so a push would carry commits the fix gates never read. Commits the session added: [{commits}]. They are left in place."
   :fix/head-unreadable
-  "Fix not started: git cannot read HEAD in {path}, so the commits a push would carry cannot be checked"}}
+  "Fix not started: git cannot read HEAD in {path}, so the commits a push would carry cannot be checked"
+  :fix/commit-moved
+  "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
+  :fix/commit-rejected
+  "Fix committed but not pushed: commit {sha} in {path} does not pass the fix gates as committed: {error}. It is left in place."
+  :fix/commit-unreadable
+  "git cannot read the files commit {sha} changes"}}

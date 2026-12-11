@@ -143,9 +143,10 @@
    artifact names are dropped: an agent could name a commit that already
    holds its credential, which would then read as unchanged. Git runs
    with GIT-ENV as its whole environment, so an inherited GIT_DIR or
-   GIT_WORK_TREE cannot point the gates at another checkout. Returns
-   dag/ok, or dag/err :fix-rejected with each failed gate's errors; the
-   secret gate names a file and line, never the match."
+   GIT_WORK_TREE cannot point the gates at another checkout. The fix
+   loop runs it again on the fix commit's own files before the push.
+   Returns dag/ok, or dag/err :fix-rejected with each failed gate's
+   errors; the secret gate names a file and line, never the match."
   [worktree-path base git-env fix-artifact logger]
   (let [fix-gates [:syntax :no-secrets]
         gate-ctx  {:execution/worktree-path  worktree-path
@@ -384,9 +385,13 @@
    never read, so the fix is refused as :fix-head-moved, naming the
    commits the session added, and no later attempt runs on top of them.
    When git cannot read HEAD, no session starts (:fix-head-unreadable).
-   The fix commit is pushed by its id (`push-fix`), so a ref moved after
-   the commit is not sent. The gates and these checks run git with
-   `release/local-git-env`, as the commit and push do.
+   A process the session left running can still change the worktree
+   before the commit, so the fix commit must be one commit whose only
+   parent is that head (else :fix-head-moved) and its files must pass
+   the gates again (else :fix-commit-rejected); only then is it pushed,
+   by its id. The gates and these checks run git with
+   `release/local-git-env`, as the commit and push do, and read objects
+   without replace refs, as the push sends them.
 
    Returns {:success? bool :commit-sha string :reply-posted? bool
             :attempts int :metrics {...}}. :reply-posted? is true when
@@ -482,11 +487,23 @@
                                  checked)]
 
               (if (dag/ok? apply-result)
-                ;; Commit, then push the commit by its id.
-                (let [commit-result (commit-fix worktree-path fix-context branch logger
+                ;; Commit, check that the commit is one commit on the
+                ;; recorded head whose files pass the gates, then push it
+                ;; by its id.
+                (let [base (:head before)
+                      commit-result (commit-fix worktree-path fix-context branch logger
                                                 (:code/files artifact))
                       commit-sha (get-in commit-result [:data :commit-sha])
-                      push-result (when commit-sha
+                      found (when commit-sha
+                              (fix-head/unpushable-commits worktree-path git-env base commit-sha))
+                      files (when (and commit-sha (nil? found))
+                              (fix-head/commit-files worktree-path git-env base commit-sha))
+                      recheck (cond
+                                files (check-fix worktree-path base git-env {:code/files files} logger)
+                                (and commit-sha (nil? found))
+                                (dag/err :fix-rejected (messages/system-t :fix/commit-unreadable
+                                                                          {:sha commit-sha})))
+                      push-result (when (dag/ok? recheck)
                                     (push-fix worktree-path commit-sha branch))]
                   (cond
                     (not (dag/ok? commit-result))
@@ -494,6 +511,22 @@
                            (conj previous-fixes {:attempt attempt
                                                  :error (:error commit-result)})
                            new-metrics)
+
+                    ;; The commit is left in place; a later attempt would
+                    ;; push it.
+                    found
+                    (refuse-fix logger :fix-head-moved :fix/commit-moved
+                                {:sha commit-sha :base base :path worktree-path
+                                 :commits (str/join ", " found)}
+                                {:commits found :unpushed-commit commit-sha :before before
+                                 :attempts attempt :metrics new-metrics})
+
+                    (not (dag/ok? recheck))
+                    (refuse-fix logger :fix-commit-rejected :fix/commit-rejected
+                                {:sha commit-sha :path worktree-path
+                                 :error (get-in recheck [:error :message])}
+                                {:unpushed-commit commit-sha :before before
+                                 :attempts attempt :metrics new-metrics})
 
                     (not (dag/ok? push-result))
                     (recur (inc attempt)
