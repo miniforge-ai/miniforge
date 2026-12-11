@@ -314,10 +314,30 @@ to Bedrock carries a generated signature in `Authorization`, and the proxy passe
 ### 5.4 Redaction
 
 On an intercepted connection the proxy MUST replace each credential value, and each `Basic` envelope it built,
-with the token, in response headers, bodies and trailers. Bodies MUST stream. The proxy holds back at most the
-length of the longest byte sequence it replaces, minus one byte. That sequence is the longest credential value
-or the longest `Basic` envelope the proxy built, whichever is longer. A value or envelope split across chunks
-is then caught, and server-sent events are not buffered.
+with the token, in response headers, bodies and trailers. It MUST also replace each encoded form of them listed
+below, with the token in the same encoding. Bodies MUST stream. The proxy holds back at most the length of the
+longest byte sequence it replaces, minus one byte. That sequence is the longest value, envelope or encoded form.
+A sequence split across chunks is then caught, and server-sent events are not buffered.
+
+An upstream can echo a credential inside an encoded string, such as a JSON error message. Byte-literal matching
+misses such an echo, so the proxy also matches these forms:
+
+1. JSON string escaping and percent-encoding, each as a standard encoder writes it. A JSON encoder may write `/`
+   as `\/`, and percent-encoding may use either case of hex digit, so each spelling counts.
+2. Base64, standard and URL-safe, each with and without padding. Inside a longer encoded string a value can start
+   at any of three byte offsets, and the proxy matches it at each.
+3. Hex, in upper and lower case.
+
+A credential the proxy substitutes MUST consist only of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`. JSON escaping
+and percent-encoding leave these characters unchanged, so a value's escaped forms are the value itself. Base64 and hex
+change every input, so the proxy still matches those forms. Any other credential fails the acquisition, or the exec that
+carries it, with `:egress/credential-charset`. The operator MAY instead list its name under `:miniforge/egress
+:escaped-credentials`. The proxy then matches its other characters in every spelling a standard JSON or percent encoder
+writes, such as `\"` or `\u0022` for `"`. A `Basic` envelope can hold `+`, `/`, `=` and a space, so the proxy always
+matches the escaped spellings of those characters in it.
+
+Other transformations are not covered, such as a reversed or encrypted echo. The credential host already holds
+the value, and it is trusted not to return it in another form.
 
 A token can differ in length from the value or envelope it replaces, so redaction can change a body's length. The
 proxy MUST therefore remove `Content-Length` from every intercepted response that has a body, and frame that body
@@ -610,12 +630,25 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
     counts that sysctl as safe and sets it per pod. Raw and packet sockets need `CAP_NET_RAW`, and the kernel
     applies the one range to IPv4 and IPv6 ping sockets. The sysctl leaves every other protocol to the plugin or
     another control.
+12. A policy applies to the pods it selects, so changing what it selects gets around item 9's writer restriction.
+    Removing the task pod's labels would lift its isolation, and a new pod with the proxy pod's labels would become its
+    peer. The substrate MUST therefore allow only the principals item 9 allows to create, update or patch pods in the
+    task's namespace. The same holds there for every kind whose controller creates pods: Deployments, ReplicaSets,
+    StatefulSets, DaemonSets, Jobs, CronJobs, PodTemplates, and any custom kind the configuration names. The proxy pod
+    runs in the task's namespace. The sentinel's and the task pod's policies select it by a podSelector alone, with no
+    namespaceSelector. The proxy pod's policy selects them the same way. Only a pod in the task's namespace can then
+    match, and only those principals can create or relabel one. This holds for the capsule's whole lifetime, while a
+    check that one pod matches would hold only when the executor reads. A policy peer that uses a namespaceSelector MUST
+    select by the label `kubernetes.io/metadata.name`. The control plane sets it to the namespace's name, and no writer
+    can change it, so no other namespace can come to match. The same restriction MUST hold in a namespace such a peer
+    selects, such as the DNS service's. Item 9's RBAC read covers these rights and the same escalation paths, with the
+    same refusal.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
-`:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
-where an item 3 or item 4 probe, from the sentinel or the task pod, does not count as blocked, whose plugin is
-not named under item 8, whose configuration does not state item 9's writer restriction, item 10's ingress
-isolation or item 11's protocol control, or where item 9 finds a widening policy or another writer. Selection then
+`:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster where
+an item 3 or item 4 probe, from the sentinel or the task pod, does not count as blocked, whose plugin is not named under
+item 8, whose configuration does not state item 9's writer restriction, item 10's ingress isolation or item 11's
+protocol control, or where item 9 finds a widening policy or item 9 or item 12 finds another writer. Selection then
 moves on to the next substrate (§2.4).
 
 ---
@@ -649,7 +682,7 @@ moves on to the next substrate (§2.4).
 | N11D2.EG.6 | MUST | Refuse non-public dialed addresses, including embedded IPv4 forms, and every host or node address even if public or private-allowed; fail closed on bad input (§4). |
 | N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule; an empty value or an executor-built `GIT_CONFIG_KEY_n` is not a credential by name (§5.1, §5.7). |
 | N11D2.EG.8 | MUST | Intercept TLS on every credential host from the sidecar's start and on no other host; add no credential for a host outside that set; bind each request to the CONNECT host; verify the upstream (§5.1, §5.3). |
-| N11D2.EG.9 | MUST | Redact credential values and built envelopes from response headers, bodies and trailers without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
+| N11D2.EG.9 | MUST | Redact credential values and built envelopes, raw and in each encoded form §5.4 lists, from response headers, bodies and trailers without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
 | N11D2.EG.10 | MUST | Refuse non-substitutable credentials unless the operator lists them; refuse self-refreshing ones always (§5.5, §5.6). |
 | N11D2.EG.11 | MUST | Use a per-capsule CA whose private key never leaves the sidecar (§6.1). |
 | N11D2.EG.12 | MUST | State the profile, allowed hosts, and refusal handling in the agent context (§7.2). |
@@ -666,6 +699,8 @@ moves on to the next substrate (§2.4).
 | N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state item 9's writer restriction, or when a principal other than the executor's account, the cluster's administrators, and the control plane's and network plugin's own components can write, or gain the right to write, a policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
 | N11D2.EG.24 | MUST | On Kubernetes, isolate the sentinel and the task pod for ingress in the acquisition's own policies, allowing none, and refuse connections from their node into them with the node-isolation control (§10). |
 | N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
+| N11D2.EG.26 | MUST | Substitute only a credential made of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`; fail any other with `:egress/credential-charset` unless the operator lists it under `:escaped-credentials` (§5.4). |
+| N11D2.EG.27 | MUST | On Kubernetes, allow only item 9's principals to create, update or patch pods, or write pod-creating objects, in the task's namespace; select pods in the task's namespace by podSelector alone and other namespaces only by `kubernetes.io/metadata.name`; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
 
 ### Test Obligations
 
@@ -741,7 +776,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     release, and the run's record states its egress was not confined. A configuration naming a cluster-scoped kind its
     plugin enforces, without the writer restriction for that kind, fails the acquisition the same way. So does a
     RoleBinding that gives an ordinary service account write on NetworkPolicies in the namespace. Admin access and the
-    default control-plane bindings stay in place and do not fail it.
+    default control-plane bindings stay in place and do not fail it. A service account granted `patch` on pods in the
+    task's namespace fails it the same way, and so does one granted `create` on Deployments there. A pod in another
+    namespace that carries the proxy pod's labels records no packet from the task pod.
 21. On Kubernetes, three pods try to connect to a listener in the task pod. One is an unrelated pod in the same
     namespace, one is in another namespace, and one is a host-network pod on the task pod's node. The listener records
     no packet from any of them, and records a control connection made from inside the task pod just before and after. A
@@ -753,6 +790,11 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     receiver records a control echo sent from the node's host network. The echoes count as refused only when it records
     no packet from the task pod. A missing reply alone does not count: an ingress filter can drop the reply after the
     request delivered its payload. The run's item 3 and item 4 probes still pass.
+23. A stub credential host echoes a credential listed under `:escaped-credentials` whose value holds `"` and `/`. It
+    echoes the value raw, JSON-escaped and percent-encoded, in each base64 variant at each offset inside a longer
+    encoded string, and in hex. The capsule receives none of these forms, also when one is split across two chunks. The
+    token appears in its place, in the same encoding. Without the listing, the same credential fails the acquisition
+    with `:egress/credential-charset`.
 
 ---
 

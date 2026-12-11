@@ -48,10 +48,14 @@ PAODO's design where it goes further than miniforge's.
    (query or body field names), and a request naming one is refused; GitHub's and Anthropic's hosts declare
    none. The proxy substitutes only in a credential's own auth headers and binds each request to its CONNECT
    host.
-   It redacts values and built `Basic` envelopes from response headers, bodies and trailers, holding back at
-   most the longest of them minus one byte. A token can differ in length from the value it replaces, so every
-   intercepted response with a body is sent chunked without `Content-Length`; a response with no body keeps its
-   headers. `N11D2.EG.9` and Test Obligation 13 cover this. The proxy also removes `Range` and `If-Range` from
+   It redacts values and built `Basic` envelopes from response headers, bodies and trailers, raw and
+   JSON-escaped, percent-encoded, base64-encoded or hex-encoded. It holds back at most the longest of those forms
+   minus one byte. A substituted credential may hold only `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`, which
+   JSON escaping and percent-encoding leave unchanged. Any other fails with `:egress/credential-charset` unless the
+   operator lists it under `:escaped-credentials` (`N11D2.EG.26`, Test Obligation 23).
+   A token can differ in length from the value it replaces, so every intercepted response with a body is sent chunked
+   without `Content-Length`; a response with no body keeps its headers. `N11D2.EG.9` and Test Obligation 13 cover this.
+   The proxy also removes `Range` and `If-Range` from
    intercepted requests, refuses a `206` that arrives anyway, and removes digest fields such as
    `Content-Digest` and `Repr-Digest` from responses, since redaction breaks byte offsets and digests. It
    refuses a request carrying `Upgrade`, and a `101`, because WebSocket frames after a `101` pass neither the
@@ -88,7 +92,10 @@ PAODO's design where it goes further than miniforge's.
    that isolates each new pod from its first container's start (`N11D2.EG.22`). Test Obligation 19 covers both.
    Only the executor's account, the cluster's administrators, and the control plane's and network plugin's own
    components may write a task's policy object (`N11D2.EG.23`). That is any object of a kind the plugin enforces that
-   selects the task's pods or their traffic.
+   selects the task's pods or their traffic. The same principals alone may create, update or patch pods and
+   pod-creating objects in the task's namespace. Pods there are selected by podSelector alone, and other
+   namespaces only by `kubernetes.io/metadata.name`, so no outside pod can claim the proxy's labels
+   (`N11D2.EG.27`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -160,6 +167,14 @@ also exempts the control plane's and the network plugin's own components. Kubern
 collector and the namespace controller delete every resource, so without that no real cluster could pass. The executor
 now reads the RBAC bindings. It refuses any other principal that can write, or gain the right to write, a task's policy
 object (`N11D2.EG.23`, Test Obligation 20).
+
+The tenth round found two more gaps. An upstream that echoed a substituted credential JSON-escaped could pass redaction,
+which matched raw bytes only. §5.4 now names the encoded forms the proxy matches and adds the character set a
+substituted credential must use (`N11D2.EG.9`, `N11D2.EG.26`, Test Obligation 23). The round also found that relabeling
+a pod, or creating one with the proxy's labels, changed what the policies select without touching a policy. §10 item 12
+restricts who may write pods and pod-creating objects in the task's namespace. The policies select the proxy by
+podSelector alone. That holds for the whole run, while a count of matching pods holds only when read (`N11D2.EG.27`,
+Test Obligation 20). The label claim was checked against the Kubernetes NetworkPolicy and well-known labels pages.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
