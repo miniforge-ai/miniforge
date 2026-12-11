@@ -45,7 +45,8 @@
 (defn ^{:stratum 0} process-ref [dir pid] (str dir "#" pid))
 
 (def ^{:stratum 0} cancel-mark
-  "The file a cancel writes in the turn directory before it signals."
+  "The name prefix of the marks a cancel makes in the turn directory before
+   it signals; the wrapper counts anything named with it."
   "cancel")
 
 (def ^{:stratum 0} launch-pid
@@ -141,16 +142,18 @@
    signal far more than the turn. Before signalling it marks the turn
    `cancel` in `dir`, which the wrapper checks after it forks the harness,
    so a TERM that reaches the wrapper before the harness exists still stops
-   it. The mark is a directory: `mkdir` follows no link, and anything at
-   that name counts as the mark, a dangling link included. Exits nonzero
-   when nothing was signalled, so the request reports false, and then
-   removes the mark it made, leaving nothing behind to stop a later start.
+   it. Each cancel makes its own mark, `cancel-<its shell pid>`, a
+   directory: `mkdir` follows no link, and anything named with the prefix
+   counts, a dangling link included. Exits nonzero when nothing was
+   signalled, so the request reports false, and then removes its own mark,
+   leaving nothing behind to stop a later start; a concurrent cancel that
+   did signal keeps its own.
    A mark it can neither make nor find still signals, but exits nonzero:
    a harness not started yet could then still start. Its flags are set
    before use, so none is inherited from the environment's shell."
   [dir pid]
   (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m=" (quote-arg (turn-file dir cancel-mark))
-       "; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; [ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null"
+       "-$$; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; [ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null"
        " || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit $k"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
@@ -204,8 +207,8 @@
         mark (quote-arg (turn-file dir cancel-mark))
         wrapper (str "c=0; trap \"\" TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
                      " " (quote-arg pid-file) " || { echo 1 > " (quote-arg (turn-file dir "exit")) "; exit 1; }; trap c=1 TERM; "
-                     "( { [ -e " mark " ] || [ -L " mark " ] || [ \"$c\" = 1 ]; } && exit " sigterm-exit
-                     "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
+                     "( for f in " mark "*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && exit " sigterm-exit "; done; "
+                     "[ \"$c\" = 1 ] && exit " sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; echo $? > " (quote-arg (turn-file dir "exit")))

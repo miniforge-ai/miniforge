@@ -43,15 +43,15 @@
         launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
     (is (str/includes? launch (str "'setsid' 'sh' '-c' 'c=0; trap \"\" TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
                                    dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || { echo 1 > '\\''" dir "/exit'\\''; exit 1; }; "
-                                   "trap c=1 TERM; ( { [ -e '\\''" dir "/cancel'\\'' ] || [ -L '\\''" dir "/cancel'\\'' ] || "
-                                   "[ \"$c\" = 1 ]; } && exit 143; exec \"$@\" ) <")))
+                                   "trap c=1 TERM; ( for f in '\\''" dir "/cancel'\\''*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && "
+                                   "exit 143; done; [ \"$c\" = 1 ] && exit 143; exec \"$@\" ) <")))
     (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\"; }"))
     (is (not (str/includes? launch "pgid")))
     (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then {")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
-    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m='" dir "/cancel'; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; "
+    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m='" dir "/cancel'-$$; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; "
                 "[ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; "
                 "exit $k")
            (shell/cancel-script dir "42")))))

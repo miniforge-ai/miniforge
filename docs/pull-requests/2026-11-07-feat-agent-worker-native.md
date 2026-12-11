@@ -69,10 +69,11 @@ expose real capability differences.
    starts the harness from a subshell that resets its handler and checks the mark before exec, so a
    TERM that reaches the wrapper before the harness exists still stops the turn (exit 143). In
    busybox, cancelling as soon as the pid appeared let the harness run on in 300 of 300 trials
-   before and none after. The mark is a directory made with `mkdir`, which follows no link, and
-   anything at that name counts as the mark, a dangling link included. A cancel whose signal fails
-   removes the mark it made, so a request reported false leaves nothing to stop a later start; one
-   that can neither make nor find the mark still signals but reports false. The wrapper ignores TERM
+   before and none after. Each cancel makes its own mark, `cancel-<its shell pid>`, a directory made
+   with `mkdir`, which follows no link; anything named with the prefix counts as a mark, a dangling
+   link included. A cancel whose signal fails removes only its own mark, so a request reported false
+   leaves nothing to stop a later start, and a concurrent cancel that did signal keeps its mark; one
+   that can neither make nor find its mark still signals but reports false. The wrapper ignores TERM
    while it records its pid, so a cancel cannot kill the rename half done, and writes exit 1 when it
    cannot record it; after that it notes a TERM in a variable the subshell also checks. In busybox,
    a dangling link at the mark, a cancel during a slow rename and a TERM with no mark each let the
