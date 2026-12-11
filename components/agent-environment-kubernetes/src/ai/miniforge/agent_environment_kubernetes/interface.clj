@@ -67,7 +67,8 @@
 
 (defn ^{:stratum 0} install-access!
   "Install the provider account's access on the cluster `settings` name:
-   check that its API server is Kubernetes 1.30 or later, apply the policy
+   check that its API server is Kubernetes 1.30 or later, refuse settings
+   whose node selector conflicts with a RuntimeClass's own, apply the policy
    step of `provider-rbac.yaml` and the placement parameter derived from
    `settings` and the scheduling of each RuntimeClass they name, look up
    every policy, binding and the parameter, check that the API server

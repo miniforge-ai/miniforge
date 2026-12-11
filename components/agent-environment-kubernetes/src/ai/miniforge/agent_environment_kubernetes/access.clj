@@ -92,8 +92,9 @@
    its tolerations, each once, as `key|operator|value|effect|seconds` lines
    with absent fields empty. `scheduling`, the class's own, is added to
    both. Between the exact tolerations the pod policy allows, dropping
-   duplicates is all the API server's merge does; a selector conflict is
-   left to the RuntimeClass admission plugin, which refuses the pod."
+   duplicates is all the API server's merge does. A selector key the class
+   gives another value never reaches here: `placement-conflict` stops the
+   install first."
   [isolation runtime scheduling]
   (let [level (name isolation)
         selector (merge (:runtime/node-selector runtime) (:nodeSelector scheduling))
@@ -102,6 +103,24 @@
     {(str level ".runtime-class") (str (:runtime/class runtime))
      (str level ".node-selector") (str/join "\n" (map (fn [[k v]] (str k "=" v)) (sort selector)))
      (str level ".tolerations") (str/join "\n" tolerations)}))
+
+(defn ^{:stratum 0} placement-conflict
+  "The `placement-conflict` anomaly for the first isolation level in
+   `settings` whose node selector gives a key another value than its
+   RuntimeClass's own scheduling in `by-class` does; nil when none does.
+   The RuntimeClass admission plugin refuses every pod of such a level, and
+   a parameter naming the class's value would let the provider place pods
+   outside the nodes the settings name."
+  [settings by-class]
+  (first (for [[isolation runtime] (sort-by key (:kubernetes/runtimes settings))
+               [k class-value] (sort (get-in by-class [(:runtime/class runtime) :nodeSelector]))
+               :let [value (get (:runtime/node-selector runtime) k)]
+               :when (and (some? value) (not= value class-value))
+               :let [found {:level (name isolation) :class (:runtime/class runtime) :key k :value value :class-value class-value}]]
+           (anomaly/sub-anomaly :conflict :anomalies.agent-environment-kubernetes/placement-conflict
+                                (msg/t :anomalies.agent-environment-kubernetes/placement-conflict found)
+                                {:runtime/isolation isolation :runtime/class (:runtime/class runtime)
+                                 :selector/key k :selector/value value :selector/class-value class-value}))))
 
 (defn ^{:stratum 0} schedulings
   "Each RuntimeClass `settings` name, by name, with its own scheduling as
@@ -189,13 +208,14 @@
 (defn ^{:stratum 2} install!
   "Install the provider's access through `run`, stopping at the first step
    that fails: check that the API server is `minimum-server` or later, read
-   each RuntimeClass `settings` name, apply the policy step, apply the
+   each RuntimeClass `settings` name, refuse a node selector conflicting
+   with a class's own, apply the policy step, apply the
    parameter, look up every policy, binding and the parameter, check that
    the API server enforces each policy and reads the parameter applied,
    calling `pause` between the check's rounds, bind the provider's pod access in each of its
    namespaces, then apply the grant step. `{:install/steps [...]}`, with
-   `:install/failure` holding the failed call's result or the check's
-   anomaly."
+   `:install/failure` holding the failed call's result, the conflict, or
+   the check's anomaly."
   [run settings pause]
   (let [found (delay (schedulings run settings))
         placement (delay (parameter settings @found))
@@ -204,6 +224,7 @@
     (performed
      [[:step/server-version-checked #(server-unsupported run)]
       [:step/runtime-classes-read #(when (anomaly/anomaly? @found) @found)]
+      [:step/placement-checked #(placement-conflict settings @found)]
       [:step/policy-applied #(applied "policy")]
       [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string @placement)))]
       [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]

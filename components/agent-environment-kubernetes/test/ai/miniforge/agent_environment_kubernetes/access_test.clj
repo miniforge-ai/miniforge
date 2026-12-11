@@ -39,8 +39,12 @@
   {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""})
 
 (def ^{:stratum 0} step-names
-  [:step/server-version-checked :step/runtime-classes-read :step/policy-applied :step/parameter-applied :step/policy-found
-   :step/policy-enforced :step/pod-access-backfilled :step/grant-applied])
+  [:step/server-version-checked :step/runtime-classes-read :step/placement-checked :step/policy-applied :step/parameter-applied
+   :step/policy-found :step/policy-enforced :step/pod-access-backfilled :step/grant-applied])
+
+(def ^{:stratum 0} conflicting-scheduling
+  "A class whose own selector gives the settings' dedicated-kernel key another value."
+  {:nodeSelector {"sandbox.example/kata" "false" "katacontainers.io/kata-runtime" "true"} :tolerations []})
 
 (def ^{:stratum 0} managed-listing
   "What the managed-namespace read prints: one environment's namespace, and one being deleted."
@@ -105,6 +109,19 @@
            (select-keys (:data (access/parameter (pool-settings) {}))
                         ["dedicated-kernel.runtime-class" "dedicated-kernel.node-selector" "dedicated-kernel.tolerations"])))))
 
+(deftest ^{:stratum 1} test-a-class-selector-conflicting-with-the-settings-is-found
+  (testing "given a class giving a settings key another value → placement-conflict naming the level, the key and both values"
+    (let [found (access/placement-conflict (fx/settings) {fx/kata conflicting-scheduling})]
+      (is (= :anomalies.agent-environment-kubernetes/placement-conflict (anomaly/subtype found)))
+      (is (= {:runtime/isolation :isolation/dedicated-kernel :runtime/class fx/kata
+              :selector/key "sandbox.example/kata" :selector/value "true" :selector/class-value "false"}
+             (:anomaly/data found)))
+      (is (str/includes? (:anomaly/message found) "sandbox.example/kata=true"))))
+  (testing "given a class adding its own keys, repeating a settings value, or not installed → no conflict"
+    (is (nil? (access/placement-conflict (fx/settings) {fx/kata kata-scheduling})))
+    (is (nil? (access/placement-conflict (fx/settings) {fx/kata {:nodeSelector fx/kata-nodes}})))
+    (is (nil? (access/placement-conflict (fx/settings) {})))))
+
 (deftest ^{:stratum 1} test-the-parameter-names-the-digest-of-its-placement
   (let [digest #(get-in (access/parameter % {}) [:data "digest"])]
     (testing "given the same placement → the same digest, a SHA-256 in hex"
@@ -147,7 +164,8 @@
   (testing "given the lookup failing → no grant applied, and the failed call kept"
     (let [calls (atom [])
           install (installed calls [[["get" "-n"] fx/not-found]])]
-      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed] (mapv second (outcomes install))))
+      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed]
+             (mapv second (outcomes install))))
       (is (= fx/not-found (:install/failure install)))
       (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))
   (testing "given a request the policies never refuse → neither backfill nor grant applied"
@@ -183,6 +201,15 @@
       (is (= [[:step/server-version-checked :outcome/applied] [:step/runtime-classes-read :outcome/failed]] (outcomes install)))
       (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (:install/failure install))))
       (is (not-any? #(= "apply" (first (:args %))) @calls))))
+  (testing "given a class selector conflicting with the settings → refused after the class read, nothing applied, checked or granted"
+    (let [calls (atom [])
+          class-json (json/generate-string {:metadata {:name fx/kata} :scheduling conflicting-scheduling})
+          install (installed calls [[["get" "runtimeclass"] (fx/result 0 class-json)]])]
+      (is (= [[:step/server-version-checked :outcome/applied] [:step/runtime-classes-read :outcome/applied]
+              [:step/placement-checked :outcome/failed]]
+             (outcomes install)))
+      (is (= :anomalies.agent-environment-kubernetes/placement-conflict (anomaly/subtype (:install/failure install))))
+      (is (= ["config" "version" "get"] (mapv (comp first :args) @calls)) "the endpoint, the version and the class read only")))
   (testing "given invalid settings → refused before any call"
     (is (= :anomalies.agent-environment-kubernetes/invalid-settings
            (anomaly/subtype (kubernetes/install-access! (kubernetes/default-settings) (fx/provider-runner (atom []) [])))))))
