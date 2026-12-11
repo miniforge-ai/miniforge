@@ -58,6 +58,11 @@ The runner, not the CLI, publishes the resume event, for three reasons:
 6. DAG sub-workflows build their options from a fixed key list
    (`dag_sub_workflow.clj`) and skip lifecycle events, so a child run is
    unaffected.
+7. `runner_events_test.clj` had layer headings but no stratum metadata. The
+   pre-commit autofix added `:stratum` to every form and grouped forms by
+   layer. The `publish-event!` websocket test moved to layer 0. Apart from
+   the three added forms, the old and new files read as the same top-level
+   forms.
 
 ## Consumers of the start event
 
