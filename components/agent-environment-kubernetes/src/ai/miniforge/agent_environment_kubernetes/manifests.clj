@@ -76,6 +76,12 @@
    :readOnlyRootFilesystem true
    :capabilities {:drop ["ALL"]}})
 
+(def ^{:stratum 0} termination-message-policy
+  "A container that fails with no termination message of its own gets its
+   log's tail as one, so the runtime's `exec format error` for an image
+   built for another architecture shows in the pod's status."
+  "FallbackToLogsOnError")
+
 (defn ^{:stratum 0} quantities
   [limits]
   {:cpu (str (:limits/cpu-millicores limits) "m")
@@ -162,6 +168,7 @@
      :workingDir (:volume/path work-volume)
      :resources {:requests resources :limits resources}
      :securityContext container-security
+     :terminationMessagePolicy termination-message-policy
      :volumeMounts mounts}))
 
 (defn ^{:stratum 1} service-container
@@ -176,6 +183,7 @@
              :image (:service/image service)
              :resources {:requests resources :limits resources}
              :securityContext container-security
+             :terminationMessagePolicy termination-message-policy
              :readinessProbe probe
              :volumeMounts [scratch]}
       (:service/command service) (assoc :command (:service/command service))

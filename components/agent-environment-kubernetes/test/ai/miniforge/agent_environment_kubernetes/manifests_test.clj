@@ -109,6 +109,7 @@
       (is (not (contains? cache :command))))
     (testing "given any service → hardened as the workload, with a /tmp no other container mounts"
       (is (= (:securityContext workload) (:securityContext db)))
+      (is (= ["FallbackToLogsOnError"] (distinct (map :terminationMessagePolicy [workload db cache]))))
       (is (= #{"tmp-db"} (tmp-of db)))
       (is (= #{"tmp-cache"} (tmp-of cache)))
       (is (not-any? #{"tmp-db" "tmp-cache"} (tmp-of workload)))

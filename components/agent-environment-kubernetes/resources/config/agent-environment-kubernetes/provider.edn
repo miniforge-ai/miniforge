@@ -34,4 +34,12 @@
   ;; last service is ready; raise the timeout for a probe that is slow
   ;; on a loaded node.
   :kubernetes/probe-period-seconds 2
-  :kubernetes/probe-timeout-seconds 5}}
+  :kubernetes/probe-timeout-seconds 5
+  ;; The DNS domain the cluster serves, which a ready environment's
+  ;; endpoints name. The API does not report it: set it for a cluster that
+  ;; changed it.
+  :kubernetes/cluster-domain "cluster.local"
+  ;; How long a readiness check's call may take past the check's own
+  ;; timeout, for the identity read, starting the exec and its answer. The
+  ;; check itself is stopped in the pod at its timeout.
+  :kubernetes/check-grace-ms 10000}}

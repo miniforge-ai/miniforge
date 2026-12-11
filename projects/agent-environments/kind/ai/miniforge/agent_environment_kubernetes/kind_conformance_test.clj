@@ -21,6 +21,7 @@
    its API server, as `cluster-target` selects. No cluster call is made
    before that selection; unconfigured, the suite fails rather than passing."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as cluster-target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment.interface :as env]
@@ -148,6 +149,96 @@
 
 (defn- ^{:stratum 0} named-settings [ctx config-file] (cluster-target/on-context {} ctx config-file))
 
+(def ^{:stratum 0} check-bound-ms "The bound the checks below run under." 1000)
+
+(def ^{:stratum 0} short-check-grace-ms
+  "A grace shorter than the 10 s a check's leftover child sleeps, so a check whose child held kubectl open would
+   outlive kubectl's deadline rather than end within it."
+  5000)
+
+(def ^{:stratum 0} leftover-check
+  "A check that exits at once and leaves a child holding its output streams."
+  {:check/name :leftover
+   :check/kind :check/command
+   :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "sleep 10 & exit 0"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} unterminated-check
+  "A check that writes stderr with no closing newline, then outlives its bound."
+  {:check/name :unterminated
+   :check/kind :check/command
+   :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "printf partial >&2; sleep 10"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} long-bound-ms
+  "A bound far longer than a check that exits at once. Its seconds, 29.517, mark the script's processes in `ps`."
+  29517)
+
+(def ^{:stratum 0} fast-check-runs
+  "How many fast checks run back to back, so cancels land at every point of the watchdog's start."
+  50)
+
+(def ^{:stratum 0} settle-ms
+  "How long after the last fast check the probe waits: longer than the one second a cancelled watchdog's sleep
+   may still run."
+  2000)
+
+(def ^{:stratum 0} slow-setsid-seconds
+  "How long the planted `setsid` waits before it runs the real one: past `check-bound-ms`, so the bound ends while
+   the check has no process group of its own."
+  3)
+
+(def ^{:stratum 0} slow-setsid-dir "Where the planted `setsid` lives, put first on the check's PATH." "/tmp/slow")
+
+(def ^{:stratum 0} tr-less-dir "A PATH holding every program the check script needs but `tr`." "/tmp/no-tr")
+
+(def ^{:stratum 0} zombie-probe
+  "Print how many processes in the container are zombies: exited and not reaped, as under the keep-alive, which
+   reaps none."
+  (str "n=0; for p in /proc/[0-9]*; do v=$(cat \"$p/stat\" 2>/dev/null) || continue; set -- ${v##*) }; "
+       "[ \"$1\" = Z ] && n=$((n+1)); done; echo $n"))
+
+(def ^{:stratum 0} slow-check-argv "The check behind the planted `setsid`, which outlives the bound." ["sleep" "10"])
+
+(def ^{:stratum 0} session-leaving-check
+  "A check whose child leaves the check's session and holds its streams, while the check waits for it."
+  {:check/name :session-leaving
+   :check/kind :check/command
+   :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "setsid sh -c 'sleep 30' & wait"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} double-fork-check
+  "A check that exits at once after a double fork whose grandchild leaves the session and holds the streams."
+  {:check/name :double-fork
+   :check/kind :check/command
+   :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "(setsid sleep 30 &) ; exit 0"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} dry-kills "Where the dry run writes each kill it would have sent." "/tmp/dry-kills")
+
+(def ^{:stratum 0} dry-check-argv
+  "The dry run's check: it exits at once and leaves a `sleep` with its streams closed."
+  ["sh" "-c" "sleep 3 >/dev/null 2>&1 & exit 0"])
+
+(def ^{:stratum 0} fast-check
+  "A check that exits at once."
+  {:check/name :fast
+   :check/kind :check/command
+   :check/timeout-seconds 30
+   :check/argv ["true"]
+   :check/expect-exit-code 0})
+
+(defn- ^{:stratum 0} timed
+  "Call `f`: its answer and the milliseconds it took."
+  [f]
+  (let [start (System/nanoTime)
+        answer (f)]
+    [answer (quot (- (System/nanoTime) start) 1000000)]))
+
 (defn- ^{:stratum 0} settings-passed
   "A kubectl stand-in that answers with the settings it was called with."
   [settings _args _stdin]
@@ -185,6 +276,16 @@
    :service/command command
    :service/ready {:probe/exec probe-argv}
    :service/limits limits})
+
+(def ^{:stratum 0} untagged-escape-check
+  "A check whose child leaves its session, clears the check's tag and closes its streams; the check exits a second
+   later, once the child has left."
+  (let [command (str "setsid env -u " checks/tag-variable " sleep 30 >/dev/null 2>&1 & sleep 1; exit 0")]
+    {:check/name :untagged-escape
+     :check/kind :check/command
+     :check/timeout-seconds 30
+     :check/argv ["sh" "-c" command]
+     :check/expect-exit-code 0}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -230,6 +331,79 @@
     admission-refusal
     (run settings args stdin)))
 
+(def ^{:stratum 1} sleeper-probe
+  "Print `alive` while a `sleep` or a process holding the long bound's seconds runs in the container, `stopped`
+   once none does. Busybox runs `sleep` inside a forked shell whose command line is the script's, with the bound;
+   a `sleep` binary shows its own name. A zombie shows only its name in brackets, so neither pattern matches it,
+   and the brackets in the patterns keep the probe's own command line from matching."
+  (str "if ps | grep -q -e '[2]9.517' -e '[s]leep '; then echo " alive-marker "; else echo " stopped-marker "; fi"))
+
+(def ^{:stratum 1} plant-slow-setsid
+  "An exec that writes a `setsid` which sleeps, then execs the real one with its arguments, so the check's own pid
+   makes its session late."
+  (let [path (str slow-setsid-dir "/setsid")
+        command (str "mkdir -p " slow-setsid-dir " && printf '#!/bin/sh\\nsleep " slow-setsid-seconds
+                     "\\nexec /bin/setsid \"$@\"\\n' > " path " && chmod +x " path)]
+    {:exec/argv ["sh" "-c" command]
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} late-session-check
+  "An exec of `bounded-script` with the planted `setsid` first on its PATH, running `slow-check-argv` under
+   `check-bound-ms`."
+  (let [script (str "PATH=" slow-setsid-dir ":$PATH; " checks/bounded-script)
+        argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] slow-check-argv)]
+    {:exec/argv argv
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} plant-tr-less-path
+  "An exec that links every program `bounded-script` needs but `tr` into `tr-less-dir`."
+  (let [command (str "mkdir -p " tr-less-dir " && for b in setsid grep cat sleep; do ln -sf /bin/busybox "
+                     tr-less-dir "/$b; done")]
+    {:exec/argv ["sh" "-c" command]
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} tr-less-check
+  "An exec of `bounded-script` with only `tr-less-dir` on its PATH, running `true` under `check-bound-ms`."
+  (let [script (str "PATH=" tr-less-dir "; " checks/bounded-script)
+        argv ["sh" "-c" script "sh" (checks/seconds check-bound-ms) "true"]]
+    {:exec/argv argv
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} late-session-probe
+  "Print `alive` while the slow check's `sleep`, the planted `setsid` whose arguments carry it, or the planted
+   `setsid`'s own `sleep` runs in the container, `stopped` once none does."
+  (str "if ps | grep -q -e '[s]leep " (second slow-check-argv) "' -e '[s]leep " slow-setsid-seconds "'; "
+       "then echo " alive-marker "; else echo " stopped-marker "; fi"))
+
+(def ^{:stratum 1} escape-probe
+  "Print `alive` while a process the escape checks started, whose command line holds `sleep 30`, runs, `stopped`
+   once none does."
+  (str "if ps | grep -q '[s]leep 30'; then echo " alive-marker "; else echo " stopped-marker "; fi"))
+
+(defn- ^{:stratum 1} dry-run-guarded?
+  "Run `bounded-script` with `kill` replaced by a function that writes its arguments to `dry-kills` and sends
+   nothing, after a line naming the shell's pid. The sweep finds the tagged `sleep` the check leaves, which, with
+   nothing sent, still runs. True only when every kill it would have sent named a positive pid other than 1 and the
+   shell's own, the sweep named the tagged process, and the script reported it escaped. Nothing is signalled."
+  [provider leased]
+  (let [script (str "echo self $$ > " dry-kills "; kill() { echo \"$@\" >> " dry-kills "; }; " checks/bounded-script)
+        argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] dry-check-argv)
+        dry-run {:exec/argv argv
+                 :exec/timeout-ms probe-timeout-ms}
+        reading {:exec/argv ["cat" dry-kills]
+                 :exec/timeout-ms probe-timeout-ms}
+        ran (protocol/exec! provider leased dry-run)
+        record (protocol/exec! provider leased reading)
+        [self & kills] (str/split-lines (str (:exec/stdout record)))
+        pid (second (str/split (str self) #" "))
+        targets (for [line kills word (str/split line #" ") :when (not= "-KILL" word)] (str/replace word #"^-" ""))]
+    (every? true? [(is (= checks/escaped-exit (:exec/exit ran)))
+                   (is (= checks/escaped-marker (last (str/split-lines (str (:exec/stderr ran))))))
+                   (is (some? pid))
+                   (is (every? #(re-matches #"[1-9][0-9]*" %) targets) (str targets))
+                   (is (not-any? #{"1" pid} targets) (str targets))
+                   (is (boolean (some #(re-matches #"-KILL [1-9][0-9]*" %) kills)) (str kills))])))
+
 (defn- ^{:stratum 1} await-ready
   "Poll a readiness thunk until ready or out of attempts."
   [poll]
@@ -273,6 +447,13 @@
   (let [probe (protocol/exec! provider leased {:exec/argv ["sh" "-c" probe-command]
                                                :exec/timeout-ms probe-timeout-ms})]
     (when (= 0 (:exec/exit probe)) (str/trim (str (:exec/stdout probe))))))
+
+(defn- ^{:stratum 1} zombies
+  "How many zombies `zombie-probe` counted, or nil when the probe itself failed."
+  [provider leased]
+  (let [probe (protocol/exec! provider leased {:exec/argv ["sh" "-c" zombie-probe]
+                                               :exec/timeout-ms probe-timeout-ms})]
+    (when (= 0 (:exec/exit probe)) (parse-long (str/trim (str (:exec/stdout probe)))))))
 
 (deftest ^{:stratum 1} test-only-a-loopback-api-server-counts-as-local
   (testing "given an API server URL → local only when its host is on loopback"
@@ -370,6 +551,19 @@
       (doseq [{:check/keys [id outcome detail]} results]
         (is (= :check/passed outcome) (str id " " detail))))))
 
+(deftest ^{:stratum 2} test-provider-passes-the-readiness-suite-on-the-cluster
+  (when target-cluster
+    (let [execs (atom {})
+          counting (fn [run-settings args stdin]
+                     (when (= "exec" (first args)) (swap! execs update (nth args 3) (fnil conj []) args))
+                     (pinned-kubectl run-settings args stdin))
+          results (env/run-readiness-conformance {:make-provider #(kubernetes/create-provider (settings) counting)
+                                                  :checks-run (fn [_provider namespace] (get @execs namespace []))
+                                                  :await-ready await-ready})]
+      (is (some #(= :check/cleanup-confirmed (:check/id %)) results) "the suite reports a cleanup verdict")
+      (doseq [{:check/keys [id outcome detail]} results]
+        (is (= :check/passed outcome) (str id " " detail))))))
+
 (deftest ^{:stratum 2} test-dedicated-kernel-never-falls-back-to-the-node-default
   (when target-cluster
     (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
@@ -416,6 +610,75 @@
         (testing "given an orphan reparented to PID 1 and processes named `w) Z x`, one with a newline after it → all stopped, cancel applied"
           (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
           (doseq [f pid-files] (is (= stopped-marker (process-state provider leased (live-command f))) f)))
+        (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
+
+(deftest ^{:stratum 2} test-a-check-ends-with-its-leader-and-reports-a-timeout-on-its-own-line
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (assoc (settings) :kubernetes/check-grace-ms short-check-grace-ms)
+                                               pinned-kubectl)
+          target (forced-target)
+          uid (:provision/uid (protocol/provision! provider target (shared-request)))
+          leased (assoc target :target/uid uid)]
+      (try
+        (await-observed provider leased)
+        (testing "given a check that leaves a child running → its exit, within the bound and grace"
+          (let [[answer elapsed-ms] (timed #(protocol/run-check! provider leased leftover-check check-bound-ms))]
+            (is (= {:result/check :leftover :result/exit-code 0} answer))
+            (is (< elapsed-ms (+ check-bound-ms short-check-grace-ms)))))
+        (testing "given stderr with no closing newline, then the bound → timed out"
+          (is (= {:result/check :unterminated :result/timed-out? true}
+                 (protocol/run-check! provider leased unterminated-check check-bound-ms))))
+        (testing "given fast checks under a long bound, back to back → no watchdog sleep is left, not even a zombie"
+          (let [passed {:result/check :fast :result/exit-code 0}
+                before (zombies provider leased)
+                results (doall (repeatedly fast-check-runs #(protocol/run-check! provider leased fast-check long-bound-ms)))]
+            (is (= (repeat fast-check-runs passed) results))
+            (Thread/sleep (long settle-ms))
+            (is (= stopped-marker (process-state provider leased sleeper-probe)))
+            (is (some? before))
+            (is (= before (zombies provider leased)) "the watchdog reaps its own sleep")))
+        (testing "given a check with no process group yet when its bound ends → a timeout at the bound, nothing left"
+          (is (= 0 (:exec/exit (protocol/exec! provider leased plant-slow-setsid))))
+          (let [[ran elapsed-ms] (timed #(protocol/exec! provider leased late-session-check))]
+            (is (= checks/timed-out-exit (:exec/exit ran)))
+            (is (= checks/timed-out-marker (last (str/split-lines (str (:exec/stderr ran))))))
+            (is (< elapsed-ms (* 1000 slow-setsid-seconds)) "before the planted setsid makes the group"))
+          (Thread/sleep (long settle-ms))
+          (is (= stopped-marker (process-state provider leased late-session-probe))))
+        (testing "given a PATH without `tr` → nothing runs, and the script says so on its own line"
+          (is (= 0 (:exec/exit (protocol/exec! provider leased plant-tr-less-path))))
+          (let [ran (protocol/exec! provider leased tr-less-check)]
+            (is (= checks/unsupported-exit (:exec/exit ran)))
+            (is (= checks/unsupported-marker (last (str/split-lines (str (:exec/stderr ran))))))))
+        (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
+
+(deftest ^{:stratum 2} test-a-process-that-leaves-the-check-session-is-swept-by-its-tag
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (assoc (settings) :kubernetes/check-grace-ms short-check-grace-ms)
+                                               pinned-kubectl)
+          target (forced-target)
+          uid (:provision/uid (protocol/provision! provider target (shared-request)))
+          leased (assoc target :target/uid uid)
+          escaped-later #(do (Thread/sleep (long settle-ms)) (process-state provider leased escape-probe))]
+      (try
+        (await-observed provider leased)
+        (if-not (testing "given kill replaced by a recorder → the sweep names the tagged process, never 0, 1 or the
+                          shell, and the script reports it escaped"
+                  (dry-run-guarded? provider leased))
+          (is false "the dry run failed, so no check ran with real signals")
+          (do
+            (testing "given a child that leaves the session and holds the streams → a timeout, the child gone"
+              (is (= {:result/check :session-leaving :result/timed-out? true}
+                     (protocol/run-check! provider leased session-leaving-check check-bound-ms)))
+              (is (= stopped-marker (escaped-later))))
+            (testing "given a check that exits at once after a double fork → its exit, the grandchild gone"
+              (is (= {:result/check :double-fork :result/exit-code 0}
+                     (protocol/run-check! provider leased double-fork-check check-bound-ms)))
+              (is (= stopped-marker (escaped-later))))
+            (testing "given a child that leaves the session and clears the tag → not found, the known limit"
+              (is (= {:result/check :untagged-escape :result/exit-code 0}
+                     (protocol/run-check! provider leased untagged-escape-check long-bound-ms)))
+              (is (= alive-marker (escaped-later))))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes

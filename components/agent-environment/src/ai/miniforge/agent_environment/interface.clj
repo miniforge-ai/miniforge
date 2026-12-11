@@ -29,6 +29,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
+   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]
    [ai.miniforge.ledger-store.interface :as ledger-store]))
@@ -344,3 +345,10 @@
    given."
   [opts]
   (conformance/run-readiness opts))
+
+(defn ^{:stratum 0} port-anomaly
+  "The anomaly a provider returns from a readiness port call for `reason`,
+   such as `:anomalies.agent-environment/observe-timeout`, with `data`:
+   typed and worded as the controller's own anomalies for that reason."
+  [reason data]
+  (refusal/reason-anomaly reason data))

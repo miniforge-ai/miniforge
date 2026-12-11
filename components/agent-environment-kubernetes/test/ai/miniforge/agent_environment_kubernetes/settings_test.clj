@@ -106,6 +106,12 @@
     (doseq [k [:kubernetes/ready-timeout-seconds :kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]
       (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason (dissoc (fx/settings) k))) (str k)))))
 
+(deftest ^{:stratum 1} test-readiness-settings-are-required-and-checked
+  (doseq [bad [(dissoc (fx/settings) :kubernetes/cluster-domain) (assoc (fx/settings) :kubernetes/cluster-domain "Cluster.Local")
+               (dissoc (fx/settings) :kubernetes/check-grace-ms) (assoc (fx/settings) :kubernetes/check-grace-ms 0)]]
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason bad))))
+  (is (nil? (reason (fx/settings)))))
+
 (deftest ^{:stratum 1} test-declared-services-are-pinned-probed-and-distinct
   (let [with-services #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/services %))
         db (first fx/services)]
