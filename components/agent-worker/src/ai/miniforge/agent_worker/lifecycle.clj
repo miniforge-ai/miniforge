@@ -42,6 +42,19 @@
    :session/process-ref (:native/process-ref native)
    :session/turn turn})
 
+(defn- ^{:stratum 0} uncertain-start?
+  "Whether `record`'s start failed after it may have reached the
+   environment (`:call/may-still-run?`), so the worker may have launched."
+  [record]
+  (true? (get-in record [:record/result :anomaly/data :call/may-still-run?])))
+
+(defn- ^{:stratum 0} unless-started
+  "`record` with `result` as its start result, unless a session is already recorded."
+  [result record]
+  (if (or (nil? (:record/result record)) (anomaly/anomaly? (:record/result record)))
+    (assoc record :record/result result)
+    record))
+
 (defn- ^{:stratum 0} session-refusal
   [acting session record]
   (cond
@@ -107,14 +120,16 @@
       spend (refusal/reason-anomaly spend {}))))
 
 (defn- ^{:stratum 1} launch
+  "Start the attempt and record the outcome. A session already recorded, by
+   a concurrent retry of an uncertain start, is kept and returned instead."
   [wc worker handle submission]
   (let [binding (:submission/binding submission)
         native (protocol/start! worker handle submission)
         result (if (anomaly/anomaly? native)
                  native
                  (session-for binding (get-in submission [:submission/config :config/worker]) native 1))]
-    (controller/settle! wc binding #(assoc % :record/result result))
-    result))
+    (controller/settle! wc binding (partial unless-started result))
+    (:record/result (controller/record wc binding))))
 
 (defn- ^{:stratum 1} with-session
   "Run `(f worker handle)` for a recorded session. `check` is `:check/ready`
@@ -158,23 +173,26 @@
 
 (defn ^{:stratum 2} start!
   "A recorded attempt reconciles on identity, binding and config alone; a
-   new one launches only once `launch-refusal` passes. A failed launch check
-   re-reads the record, so an identical start that recorded meanwhile is
-   reconciled rather than reported as that failure."
+   new one launches only once `launch-refusal` passes, and so does a retry
+   of a start whose failure may still have launched, where the worker
+   returns what it launched. A failed launch check re-reads the record, so
+   an identical start that recorded meanwhile is reconciled rather than
+   reported as that failure."
   [wc acting grant lease submission]
   (let [binding (:submission/binding submission)
         refused (or (admission/binding-refusal acting lease binding)
                     (admission/config-refusal binding (:submission/config submission)))
         first-seen (when-not refused (session/submission-decision (controller/record wc binding) submission))
+        retry? (and (= :duplicate (:decision/kind first-seen)) (uncertain-start? (controller/record wc binding)))
         handle (controller/env-handle wc acting binding)
-        checked (when (= :new (:decision/kind first-seen)) (launch-refusal wc acting grant handle submission))
-        seen (if checked (session/submission-decision (controller/record wc binding) submission) first-seen)
-        blocked (when (= :new (:decision/kind seen)) checked)
+        checked (when (or retry? (= :new (:decision/kind first-seen))) (launch-refusal wc acting grant handle submission))
+        seen (if (and checked (not retry?)) (session/submission-decision (controller/record wc binding) submission) first-seen)
+        blocked (when (or retry? (= :new (:decision/kind seen))) checked)
         decision (if (and (= :new (:decision/kind seen)) (nil? blocked)) (controller/claim! wc submission) seen)]
     (cond
       refused (refusal/reason-anomaly refused {})
       blocked blocked
-      (= :new (:decision/kind decision)) (launch wc (worker-for wc (:submission/config submission)) handle submission)
+      (or retry? (= :new (:decision/kind decision))) (launch wc (worker-for wc (:submission/config submission)) handle submission)
       (= :duplicate (:decision/kind decision)) (or (:record/result (controller/record wc binding))
                                                    (refusal/reason-anomaly :anomalies.agent-worker/start-in-flight {}))
       :else (refusal/reason-anomaly (:decision/reason decision) {}))))

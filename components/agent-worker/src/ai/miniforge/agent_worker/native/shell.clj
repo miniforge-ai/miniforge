@@ -86,10 +86,16 @@
 (defn ^{:stratum 1} command-line [argv] (str/join " " (map quote-arg argv)))
 
 (defn ^{:stratum 1} status-script
-  "Running while the wrapper lives and is no zombie (a PID 1 that never reaps leaves one), since the harness may write the exit file early."
+  "Running while the wrapper lives and is no zombie (a PID 1 that never
+   reaps leaves one), since the harness may write the exit file early; and
+   while a live member of the turn's process group does, since a tool that
+   ignores TERM can outlive the harness and the exit the wrapper recorded.
+   Group membership is read from each `/proc/<pid>/stat` after its command name."
   [dir pid]
-  (str "s=$(cut -d' ' -f3 /proc/" (quote-arg pid) "/stat 2>/dev/null); if [ -n \"$s\" ] && [ \"$s\" != Z ]; then echo running; elif [ -f "
-       (quote-arg (turn-file dir "exit")) " ]; then cat " (quote-arg (turn-file dir "exit")) "; else echo gone; fi"))
+  (str "s=$(cut -d' ' -f3 /proc/" (quote-arg pid) "/stat 2>/dev/null); if [ -n \"$s\" ] && [ \"$s\" != Z ]; then echo running; exit 0; fi; "
+       "g=$(cat " (quote-arg (turn-file dir "pgid")) " 2>/dev/null); for f in /proc/[0-9]*/stat; do t=$(cat \"$f\" 2>/dev/null) || continue; "
+       "set -- ${t##*) }; if [ -n \"$g\" ] && [ \"$3\" = \"$g\" ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
+       "if [ -f " (quote-arg (turn-file dir "exit")) " ]; then cat " (quote-arg (turn-file dir "exit")) "; else echo gone; fi"))
 
 (defn ^{:stratum 1} cancel-script
   "Signal the harness's whole process group (the id `launch-script` wrote to

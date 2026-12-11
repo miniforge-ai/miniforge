@@ -64,12 +64,18 @@ expose real capability differences.
    that, since the harness can write files and could write that one early. The state comes from
    `/proc/<pid>/stat`, not `kill -0`, because an orphaned wrapper under a PID 1 that never reaps
    (such as `tail -f /dev/null`) stays a zombie that `kill -0` still answers.
+   A turn also stays running while a live member of its process group does: a tool that ignores
+   TERM can outlive the harness and the exit the wrapper recorded, and must not be left writing to
+   the workspace while the next turn starts.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
    written yet (`:not-found`) reads as empty.
    A turn launches once. The launch line claims the turn by making `launch/` and records the
    wrapper's pid in it; a retry after a lost reply returns that pid and writes and starts nothing,
    so it cannot overwrite a running turn's stream, exit or `pgid` files.
+   This covers the first turn too: when a start fails with `:call/may-still-run?`, the lifecycle
+   (this PR changes it) re-runs the launch checks on an identical start and calls the worker again,
+   which returns the recorded pid. A recorded session is never replaced by a later failure.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
@@ -99,7 +105,10 @@ refused with the key named, and so are Codex settings that claim a budget or ste
 Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. A timed-out
 status line and a failed stream read reach the
 caller as those failures. A steer whose launch reply is lost is
-retried without a second launch: the retry returns the pid the first recorded. In the pinned
+retried without a second launch: the retry returns the pid the first recorded. A start whose
+first launch reply is lost is recovered the same way through the public API. In the pinned busybox
+image, a decoy group ignoring TERM kept the status `running` after the wrapper's exit was recorded,
+and it read the recorded exit once the group was killed; a unit test repeats this where `/proc` exists. In the pinned
 busybox image, an unreaped
 wrapper read `running` under `kill -0` and its recorded exit under the `/proc` state. The llm parser
 test checks the

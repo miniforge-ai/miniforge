@@ -30,7 +30,10 @@
     "Failure reasons inside `env`, empty when the worker can run there.")
   (start! [worker env submission]
     "Launch the attempt without waiting for it to end. Returns
-     `{:native/id s-or-nil :native/process-ref s}` or an anomaly.")
+     `{:native/id s-or-nil :native/process-ref s}` or an anomaly. After a
+     failure marked `:call/may-still-run?`, the same submission is started
+     again, and must return what the first call launched, if it did, rather
+     than launch twice.")
   (inspect [worker env session]
     "The session's `Status`.")
   (send-input! [worker env submission session text]

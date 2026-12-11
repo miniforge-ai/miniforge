@@ -20,7 +20,7 @@
    credentials present unless a check is named missing (`:cli`,
    `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
    and a turn whose status script reports a clean exit unless `:status` is, when it times out.
-   `:launch-reply` loses the reply to the second turn's launch after dispatch."
+   `:start-reply` and `:launch-reply` lose the reply to the first or second turn's launch after dispatch."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.fixtures :as fx]
@@ -56,7 +56,7 @@
   [missing command]
   (let [script (script-of command)]
     (cond
-      (and (= :launch-reply missing) (str/includes? script (str second-turn-dir "/launch")))
+      (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir} missing)] (str/includes? script (str dir "/launch")))
       (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true})
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)

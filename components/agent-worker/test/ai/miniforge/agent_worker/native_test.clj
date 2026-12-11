@@ -183,6 +183,15 @@
           (is (= :anomalies.agent-worker/spend-unknown (reason steered)))
           (is (= 1 (count scripts))))))))
 
+(deftest ^{:stratum 1} test-a-start-whose-launch-reply-was-lost-is-recovered-by-retrying
+  (testing "given a first launch whose reply is lost after dispatch → the same start again returns the recorded pid's session and launches nothing"
+    (let [w (nf/native-world :worker/claude :start-reply)
+          start (partial fx/start! w (fx/config :worker/claude) 1 prompt)]
+      (is (anomaly/anomaly? (start)))
+      (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
+      (is (= (str nf/turn-dir "#4343") (:session/process-ref (start))))
+      (is (= 1 (count (nf/launched-scripts w)))))))
+
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed
          (reason (fx/start! (nf/native-world :worker/claude :pid) (fx/config :worker/claude) 1 prompt)))))

@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-worker.shell-test
   (:require
    [ai.miniforge.agent-worker.native.shell :as shell]
+   [clojure.java.io :as io]
    [clojure.java.shell :as sh]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
@@ -94,3 +95,19 @@
           (testing (str "given " (first argv) " and no group id → nothing is signalled and the line fails")
             (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script (str dir "/absent"))))))))
           (finally (.destroyForcibly decoy)))))))
+
+(deftest ^{:stratum 1} test-status-stays-running-while-a-group-member-lives
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [dir (str (Files/createTempDirectory "status" (make-array FileAttribute 0)))
+          gone (str (.pid (doto (.start (ProcessBuilder. ["true"])) (.waitFor))))
+          [decoy group] (decoy-group)
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir gone))))]
+      (try
+        (spit (str dir "/pgid") group)
+        (spit (str dir "/exit") "143\n")
+        (testing "given the wrapper gone and its exit recorded, but a member of the turn's group alive → running"
+          (is (= "running" (status))))
+        (.waitFor (.destroyForcibly decoy))
+        (testing "given the group gone → the recorded exit"
+          (is (= "143" (status))))
+        (finally (.destroyForcibly decoy))))))
