@@ -12,4 +12,6 @@
   :anomalies.caller-identity/unknown-caller "No calling service with this id is in the reference directory"
   :anomalies.caller-identity/not-delegated "This calling service may not act for this principal"
   :anomalies.caller-identity/unreadable-signing-config "The signed-request config is missing or is not EDN"
-  :anomalies.caller-identity/invalid-signing-config "The signed-request config failed validation"}}
+  :anomalies.caller-identity/invalid-signing-config "The signed-request config failed validation"
+  :anomalies.caller-identity/bad-signature "The request's signature is not its caller's signature of this request"
+  :anomalies.caller-identity/stale-request "The request's timestamp is further from the service's clock than the allowed skew"}}

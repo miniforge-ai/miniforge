@@ -20,8 +20,9 @@
    caller is calling and which principal, in which tenant, it acts for; and whether an
    acting context may take a run action. An identity adapter supplies the identity model,
    and `check-adapter` checks one against the conformance scenario; the reference
-   adapter, for local use and tests, reads a static directory. Functions return a value
-   or an anomaly; none throws."
+   adapter, for local use and tests, reads a static directory, and the signed reference
+   adapter also checks that each request is signed by its caller. Functions return a
+   value or an anomaly; none throws."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.conformance :as conformance]
@@ -30,6 +31,7 @@
    [ai.miniforge.caller-identity.reference.adapter :as adapter]
    [ai.miniforge.caller-identity.reference.directory :as directory]
    [ai.miniforge.caller-identity.reference.request :as request]
+   [ai.miniforge.caller-identity.reference.signed :as signed]
    [ai.miniforge.caller-identity.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -83,6 +85,21 @@
    the caller id as given."
   [directory]
   (adapter/reference-adapter directory))
+
+(defn ^{:stratum 0} signed-reference-adapter
+  "The reference adapter behind signed requests, over a static `directory` that holds a
+   `:directory/signing-keys` key for every caller; or an anomaly naming each problem.
+   Each request's material is `:material/caller-id`, `:material/principal-id`,
+   `:material/timestamp` (Unix seconds, as sent), `:material/signature` (lowercase hex)
+   and `:material/request`, the request as the server received it: `:request/method`,
+   `:request/target` (path and query), `:request/idempotency-key` and
+   `:request/content-type` when those headers came, and `:request/body-sha256`. A
+   signature that is not `request-signature` of that material under the caller's key, or
+   a timestamp further from the clock than `config/caller-identity/signed-requests.edn`
+   allows, is refused; then the directory decides as `reference-adapter` does. `options`
+   may hold `:now`, a function of no arguments answering the current `Instant`."
+  ([directory] (signed-reference-adapter directory {}))
+  ([directory options] (signed/signed-adapter directory options)))
 
 (defn ^{:stratum 0} request-signature
   "What a caller sends as its signature: lowercase hex HMAC-SHA256 of the canonical form
