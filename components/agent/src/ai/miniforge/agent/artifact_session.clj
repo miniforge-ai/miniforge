@@ -93,7 +93,10 @@
                                          (catch Exception _ nil))]
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
-                                snap))})))
+                                snap))
+      ;; The role files already in an explicit worktree, so `run-session`
+      ;; takes only the ones this session writes.
+      :pre-session-role-files (when workdir (readers/role-file-stamps workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
   "Write context cache EDN to the session directory.
@@ -194,9 +197,12 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase - stale artifacts from previous phases
-   will appear in :worktree-artifacts but are ignored by callers that key
-   on a specific role.
+   regardless of the current phase, except role files that were there
+   when the session started and that it did not rewrite
+   (`readers/stale-roles`): an earlier session's, such as the previous
+   fix in a PR worktree the monitor reuses. Artifacts other roles wrote
+   in this session appear in :worktree-artifacts but are ignored by
+   callers that key on a specific role.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -221,8 +227,10 @@
     (let [result              (body-fn session)
           workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
+          stale-roles         (readers/stale-roles workdir (:pre-session-role-files session))
           worktree-artifacts  (if (:explicit-workdir? session)
-                                (readers/collect-worktree-artifacts read-role-artifact workdir)
+                                (readers/collect-worktree-artifacts read-role-artifact workdir
+                                                                    stale-roles)
                                 {})
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (read-outputs-fn session)
@@ -237,7 +245,7 @@
           ;; iteration to avoid extra executor round-trips per role.
           any-file-existed?   (and (:explicit-workdir? session)
                                    (= mode :host)
-                                   (readers/any-worktree-files-exist? workdir))]
+                                   (readers/any-worktree-files-exist? workdir stale-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
       ;; worktree-promotion channel succeeded. Suppresses alarm for the normal
       ;; Write-based submission pattern while still being visible for diagnostics.

@@ -165,3 +165,10 @@
       (is (= [] (fix! worktree {})))
       (is (= configs (into {} (for [path (keys configs)] [path (slurp (io/file worktree path))]))))
       (is (= "" (:out (git! worktree "status" "--porcelain")))))))
+
+(deftest ^{:stratum 2} earlier-fix-role-file-is-not-the-next-fix-test
+  (testing "the previous fix's .miniforge/implement.edn, ignored by git, is not read as the next fix's result"
+    (let [worktree (repo! {".gitignore" ".miniforge/\n"})]
+      (fix! worktree {".miniforge/implement.edn" (pr-str {:status :already-implemented
+                                                          :summary "Nothing to change"})})
+      (is (= ["fix.txt"] (fix! worktree {"fix.txt" "fixed"}))))))

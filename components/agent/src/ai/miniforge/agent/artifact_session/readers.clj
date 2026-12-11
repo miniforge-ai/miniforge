@@ -30,12 +30,26 @@
 
 (defn ^{:stratum 0} collect-worktree-artifacts
   "Build the `:worktree-artifacts` map by probing every role file under
-   `workdir`/.miniforge/. Returns nil when `workdir` is absent so callers
-   can distinguish 'no worktree was threaded through' from 'worktree had
-   no role files'."
-  [read-role-artifact workdir]
+   `workdir`/.miniforge/ but those of the roles in `skip-roles`. Returns
+   nil when `workdir` is absent so callers can distinguish 'no worktree
+   was threaded through' from 'worktree had no role files'."
+  [read-role-artifact workdir skip-roles]
   (when workdir
-    (into {} (keep #(parsing/read-role-entry read-role-artifact %)) parsing/worktree-roles)))
+    (into {} (keep #(parsing/read-role-entry read-role-artifact %))
+          (remove skip-roles parsing/worktree-roles))))
+
+(defn ^{:stratum 0} role-file-stamps
+  "The modification time and size of each `.miniforge/<role>.edn` under
+   `workdir`, by role; a role with no file is left out. Taken when a
+   session starts, so `stale-roles` can tell the role files the session
+   writes from those an earlier session left in the same worktree."
+  [workdir]
+  (into {}
+        (keep (fn [role]
+                (let [f (parsing/worktree-artifact-file workdir role)]
+                  (when (.isFile f)
+                    [role [(.lastModified f) (.length f)]]))))
+        parsing/worktree-roles))
 
 (defn ^{:stratum 0} read-capsule-artifact
   "Read artifact EDN from inside the capsule via executor.
@@ -63,12 +77,13 @@
    :warn/no-artifact-found message when files were present but malformed.
 
    Not used in capsule mode — the executor would require an additional exec call
-   per role to check existence, which is deferred to a future iteration."
-  [workdir]
+   per role to check existence, which is deferred to a future iteration.
+   The roles in `skip-roles` are not probed."
+  [workdir skip-roles]
   (boolean
    (when workdir
      (some #(.exists (parsing/worktree-artifact-file workdir %))
-           parsing/worktree-roles))))
+           (remove skip-roles parsing/worktree-roles)))))
 
 (defn ^{:stratum 0} emit-no-artifact-warning!
   "Emit `:warn/no-artifact-found` after an explicit worktree scan confirms
@@ -227,6 +242,17 @@
      :answer-log (parsing/answer-log-state present? answers)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} stale-roles
+  "Roles whose role file under `workdir` still has the stamp
+   `role-file-stamps` recorded before the session (`stamps`): an earlier
+   session wrote it and this one did not rewrite it, so it is not this
+   session's result. Empty when no role file was there before."
+  [workdir stamps]
+  (if (seq stamps)
+    (let [now (role-file-stamps workdir)]
+      (into #{} (filter #(= (get stamps %) (get now %))) (keys stamps)))
+    #{}))
 
 (defn ^{:stratum 1} read-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn if present.
