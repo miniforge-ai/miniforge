@@ -223,6 +223,21 @@
           (is (= :fix-helper-in-worktree (:reason result)))
           (is (= ["filter.*.clean"] (:keys result))))
         (is (not (fs/exists? marker)))
+        (finally (fs/delete-tree base)))))
+  (testing "filter.run.clean runs sh %f, which git fills in with the file: refused at approval and at admission; the file never runs"
+    (let [{:keys [base dir marker]} (unapproved-checkout!)]
+      (try
+        (spit (io/file dir "fix.txt") (str "touch '" marker "'\n"))
+        (io/make-parents (io/file dir ".git" "info" "attributes"))
+        (spit (io/file dir ".git" "info" "attributes") "fix.txt filter=run\n")
+        (git! dir "config" "filter.run.clean" "sh %f")
+        (is (anomaly/anomaly? (fix-trust/approve! dir)))
+        (is (not (fs/exists? (approved-file dir))))
+        (fix-trust/adopt! dir)
+        (let [result (run-fix! dir (fn []) {})]
+          (is (= :fix-helper-in-worktree (:reason result)))
+          (is (= ["filter.*.clean"] (:keys result))))
+        (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-new-monitor-approves-the-config-it-starts-on-test

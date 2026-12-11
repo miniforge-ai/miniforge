@@ -116,6 +116,22 @@
         (is (not-any? #{"PATH"} (:worktree-helpers (fix-config/snapshot dir env))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} a-helper-in-the-environment-is-checked-test
+  (testing "GIT_SSH_COMMAND naming a worktree file, or GIT_EXEC_PATH in the worktree: the snapshot names the variable; an ssh command outside is accepted"
+    (let [{:keys [base dir]} (checkout!)
+          env (release/local-git-env)
+          tools (str (fs/path dir "tools"))
+          wrapper (str (fs/path tools "ssh-wrapper"))
+          outside (str (fs/path base "ssh-outside"))
+          helpers #(:worktree-helpers (fix-config/snapshot dir (merge env %)))]
+      (try
+        (fs/create-dirs tools)
+        (run! #(spit % "") [wrapper outside])
+        (is (some #{"GIT_SSH_COMMAND"} (helpers {"GIT_SSH_COMMAND" wrapper})))
+        (is (not-any? #{"GIT_SSH_COMMAND"} (helpers {"GIT_SSH_COMMAND" outside})))
+        (is (some #{"GIT_EXEC_PATH"} (helpers {"GIT_EXEC_PATH" tools})))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 0} a-session-that-leaves-the-config-alone-is-pushed-test
   (testing "the session changes no config: its fix reaches origin as one commit on the base"
     (let [{:keys [base dir remote head]} (checkout!)]

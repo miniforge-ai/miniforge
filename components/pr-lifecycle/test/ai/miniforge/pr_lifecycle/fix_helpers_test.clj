@@ -33,18 +33,23 @@
 (defn- ^{:stratum 0} layout!
   "A temp directory, returned as a string, holding the worktree repo/
    (git dir repo/.git, scripts/x, scripts/key, x.js), a git dir outside
-   it (gitdir/hooks/x), PATH programs bin/{git-lfs,sh,ssh,node}, an exec
-   path exec/git-credential-osxkeychain, opt/gh, .ssh/id_ed25519, a
-   sibling repo-other/x, and link, a symbolic link to repo/scripts/x."
+   it (gitdir/hooks/x), PATH programs bin/{git-lfs,sh,ssh,node,python3,
+   perl,env,stdbuf,xargs} and bin/py, a link to bin/python3, an exec path
+   exec/git-credential-osxkeychain, opt/gh, opt/tools/helper.py,
+   .ssh/id_ed25519, a sibling repo-other/x, and link, a symbolic link to
+   repo/scripts/x."
   []
   (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-"}))]
     (doseq [rel ["repo/.git/HEAD" "repo/scripts/x" "repo/scripts/key" "repo/x.js" "gitdir/hooks/x"
-                 "bin/git-lfs" "bin/sh" "bin/ssh" "bin/node" "exec/git-credential-osxkeychain"
-                 "opt/gh" ".ssh/id_ed25519" "repo-other/x"]
+                 "bin/git-lfs" "bin/sh" "bin/ssh" "bin/node" "bin/python3" "bin/perl" "bin/env"
+                 "bin/stdbuf" "bin/xargs"
+                 "exec/git-credential-osxkeychain" "opt/gh" "opt/tools/helper.py" ".ssh/id_ed25519"
+                 "repo-other/x"]
             :let [f (io/file base rel)]]
       (io/make-parents f)
       (spit f ""))
     (fs/create-sym-link (fs/path base "link") (fs/path base "repo" "scripts" "x"))
+    (fs/create-sym-link (fs/path base "bin" "py") (fs/path base "bin" "python3"))
     base))
 
 (defn- ^{:stratum 0} ctx
@@ -57,14 +62,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} each-bypass-is-refused-test
-  (testing "shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::"
+  (testing "shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list"
     (let [base (layout!)
           c (ctx base (str base "/bin"))]
       (try
         (doseq [[k v] [["filter.x.clean" "$PWD/scripts/x"]
                        ["filter.x.clean" "git-lfs filter-process $PWD/x"]
                        ["filter.x.clean" "git-lfs `scripts/x`"]
-                       ["filter.x.clean" "sh ~/repo/scripts/x"]
+                       ["filter.x.clean" "git-lfs ~/repo/scripts/x"]
                        ["filter.x.clean" "node x.js"]
                        ["filter.x.clean" (str/replace (str base "/repo/scripts/x") "/repo/" "/REPO/")]
                        ["filter.x.clean" (str base "/link")]
@@ -82,7 +87,26 @@
                        ["interactive.difffilter" "node x.js"]
                        ["uploadpack.packobjectshook" "scripts/x"]
                        ["remote.origin.url" "ext::sh -c x"]
-                       ["url.ext::sh -c x.insteadof" "https://example.invalid/"]]]
+                       ["url.ext::sh -c x.insteadof" "https://example.invalid/"]
+                       ["credential.helper" "git-lfs"]
+                       ["alias.credential-x" "!sh ./x"]
+                       ["alias.credential-x" "status"]
+                       ["alias.x" "!sh ./scripts/x"]
+                       ["filter.x.clean" "python3 -m mod"]
+                       ["filter.x.clean" "node x"]
+                       ["filter.x.clean" "perl -Ilib x.pl"]
+                       ["filter.x.clean" "sh -c '. ./x'"]
+                       ["filter.x.clean" (str "python3 -m " base "/opt/gh")]
+                       ["filter.x.clean" (str "sh -ec " base "/opt/gh")]
+                       ["filter.x.clean" (str "node --require=" base "/opt/gh " base "/opt/tools/helper.py")]
+                       ["filter.x.clean" "py -m mod"]
+                       ["filter.x.clean" "env python3 -m mod"]
+                       ["filter.run.clean" "sh %f"]
+                       ["filter.x.clean" "sh"]
+                       ["diff.x.textconv" "python3"]
+                       ["filter.x.clean" "stdbuf -o0 python3 -m mod"]
+                       ["filter.x.clean" "stdbuf py -m mod"]
+                       ["filter.x.clean" "xargs -I% %"]]]
           (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
@@ -101,7 +125,11 @@
                        ["core.fsmonitor" "true"]
                        ["pager.log" "off"]
                        ["filter.lfs.required" "true"]
-                       ["remote.origin.url" "https://example.invalid/repo.git"]]]
+                       ["remote.origin.url" "https://example.invalid/repo.git"]
+                       ["filter.x.clean" (str base "/bin/python3 " base "/opt/tools/helper.py")]
+                       ["alias.co" "checkout"]
+                       ["alias.x" (str "!" base "/opt/gh pr status")]
+                       ["filter.x.clean" (str base "/bin/stdbuf -o0 " base "/bin/python3 " base "/opt/tools/helper.py")]]]
           (is (not (sut/refused? c k v)) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 

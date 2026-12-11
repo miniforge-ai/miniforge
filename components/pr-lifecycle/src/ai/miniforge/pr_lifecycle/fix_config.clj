@@ -90,15 +90,21 @@
 
 (defn ^{:stratum 1} worktree-helpers
   "The key names (`key-name`) of the entries of config `entries` the fix
-   loop may not run with in context `ctx` (`fix-helpers/refused?`), and
-   PATH when the PATH git runs with is unsafe (`fix-helpers/context`),
-   sorted; nil when `entries` is."
+   loop may not run with in context `ctx` (`fix-helpers/refused?`); PATH
+   or GIT_EXEC_PATH when the PATH or exec path git runs with is unsafe
+   (`fix-helpers/context`); and each environment variable naming a
+   command git runs (`:env-programs`) whose value its config key would
+   refuse, sorted; nil when `entries` is."
   [entries ctx]
   (when entries
     (->> entries
          (filter (fn [[k values]] (some #(fix-helpers/refused? ctx k %) values)))
          (map (comp key-name key))
-         (concat (when (:unsafe-path? ctx) ["PATH"]))
+         (concat (when (:unsafe-path? ctx) ["PATH"])
+                 (when (:unsafe-exec-path? ctx) ["GIT_EXEC_PATH"])
+                 (for [[var value] (:env ctx)
+                       :when (fix-helpers/refused? ctx (get-in ctx [:env-programs var]) value)]
+                   var))
          distinct
          sort
          vec)))
