@@ -270,6 +270,22 @@
       (is (zero? @calls))
       (is (= "{}\n" (slurp out))))))
 
+(deftest ^{:stratum 1} the-releaser-never-runs-cursor-through-a-linked-allowlist-test
+  (testing "the releaser's session, whose cli.json links outside: the refusal for both of its LLM calls, none made, the outside file unchanged"
+    (let [wt (temp-dir "release-wt-")
+          out (str (fs/path (temp-dir "release-out-") "cli.json"))
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc))
+          s (session/create-session! {:workdir wt})
+          cursor (llm/create-client {:backend :cursor})]
+      (spit out "{}\n")
+      (link! (str (cli-config/cursor-permissions-file wt)) out)
+      (with-redefs [llm/chat call! llm/chat-stream call!]
+        (doseq [on-chunk [nil (fn [_])]]
+          (is (= :linked (refusal-reason (#'releaser/invoke-releaser-session s cursor "p" "s" {} {} on-chunk))))))
+      (is (zero? @calls))
+      (is (= "{}\n" (slurp out))))))
+
 (deftest ^{:stratum 1} calls-outside-a-session-never-run-cursor-test
   (testing "the enumeration retries and the curator's report return no Cursor result and never call the LLM"
     (let [calls (atom 0)
