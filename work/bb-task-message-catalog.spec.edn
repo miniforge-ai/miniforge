@@ -1,0 +1,160 @@
+{:spec/title "Route every bb task's prose through the bb-task system catalog"
+
+ :spec/description
+ "Rule 050 (standards/miniforge/foundations/localization.mdc) sends every emitted prose string through a catalog; developer-facing prose goes to the system locale. It has no exemption for bb tasks. Finding 97 of the Linux dogfood loop was an agent inventing one, and docs/pull-requests/2026-12-04-fix-llm-probe-tls-trust.md left a dogfood warning out because no bb task had a catalog.
+
+The catalog now exists: tasks/config/bb-tasks/messages/system.edn, read by tasks/task_messages.clj. tasks/ is already on the bb classpath (bb.edn :paths) and the test classpath (deps.edn :test). tasks/stratum.clj is migrated and is the example to follow. This spec migrates the rest, one file per PR.
+
+HOW, per file:
+1. Require `[task-messages :as msg]`. Print `(msg/t :key)` or `(msg/t :key {:param value})`. Pass msg/t a literal key, or keys chosen inline as in `(msg/t (if warn? :severity/warning :severity/error))`, so the test's source scan sees them.
+2. Add the keys to the catalog first, as `:<task-ns>/<condition>`. Reuse the shared keys `:severity/error`, `:severity/warning` and `:list/separator`.
+3. Do not copy an emoji or status glyph into the catalog. Rule 060 (ui-restraint, UI-012) forbids emoji as icons, and the catalog matches its `**/messages/*.edn` glob. A glyph that marks severity becomes the matching `:severity/*` key; drop a decorative glyph.
+4. Exempt only rule 050's \"Not localizable\" cases: dispatch tags (stratum.clj's \"warn\" env value), programmer-error assertions, and rendered runtime values (subprocess output, paths, counts, exit codes).
+5. Prose that a function builds with str or format and a caller prints is still prose. Route it at the point it is built.
+6. A test that pins a printed line reads the expected text through msg/t, not a copy of the old literal.
+7. Add the file's name to `migrated-tasks` in development/test/task_messages_test.clj.
+
+SPLIT FIRST: the pre-commit hook runs stratum-lint --fix on a staged file and then fails the commit on SL003. After --fix, commit_budget.clj, dogfood.clj and harvest.clj infer to 6 layers, work.clj to 5, and gh.clj and pr_budget.clj to 4. Each of these gets a behavior-neutral namespace split PR before its migration.
+
+NO WORK NEEDED: bench_git.clj, catalog_test_runner.clj, fmt_wrap.clj, jar_slim.clj, oss_experiment.clj, oss_operations.clj and storage_peer_runtime.clj print no authored prose. A task file added later is migrated in the PR that adds it.
+
+OUT OF SCOPE: scripts/*.bb and the root build.clj."
+
+ :spec/intent {:type :refactor
+               :scope ["tasks/*.clj"
+                       "tasks/config/bb-tasks/messages/system.edn"
+                       "bb.edn"
+                       "development/test/task_messages_test.clj"]}
+
+ :spec/constraints
+ ["One task file per PR; a namespace split is its own PR and lands before that file's migration"
+  "Each commit stays under 200 reportable lines (bb commit-budget) and each PR under 600 (bb pr-budget)"
+  "No emoji or status glyph in the catalog; a severity glyph becomes :severity/error or :severity/warning"
+  "Exempt only rule 050's Not localizable cases: dispatch tags, programmer-error assertions, rendered runtime values"
+  "Keep each task's exit codes and printed runtime values unchanged"]
+
+ :spec/acceptance-criteria
+ ["`bb test:dev` passes task-messages-test with every tasks/*.clj file that prints prose in `migrated-tasks`"
+  "stratum-lint --fix then the plain check report no SL003 for tasks/commit_budget.clj, dogfood.clj, gh.clj, harvest.clj, pr_budget.clj or work.clj"
+  "No value in tasks/config/bb-tasks/messages/system.edn contains an emoji"
+  "No task body in bb.edn passes a string literal to println, print or printf"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness :dogfood-enabler}
+  :theme :policy-enforcement
+  :rationale "Rule 050 is a hard-halt rule, and until a task is migrated an agent that edits it must either invent an exemption or leave its fix out."
+  :blocks []
+  :blocked-by []}
+
+ :normative-refs
+ ["standards/miniforge/foundations/localization.mdc (dewey 050) — system-locale catalog for developer-facing prose"
+  "standards/miniforge/foundations/ui-restraint.mdc (dewey 060) UI-012 — no emoji as icons in CLI output"]
+
+ :spec/workflow-type :canonical-sdlc
+
+ :plan/tasks
+ [{:task/id :split-commit-budget
+   :task/description "Split tasks/commit_budget.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral: commit_budget_test and lint_test pass unchanged."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :split-pr-budget
+   :task/description "Split tasks/pr_budget.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :split-dogfood
+   :task/description "Split tasks/dogfood.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral: dogfood_test passes unchanged."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :split-harvest
+   :task/description "Split tasks/harvest.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :split-work
+   :task/description "Split tasks/work.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :split-gh
+   :task/description "Split tasks/gh.clj so stratum-lint --fix leaves no namespace above 3 layers. Behavior-neutral."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-commit-budget
+   :task/description "Migrate tasks/commit_budget.clj (and any namespace split out of it) to the catalog, including its budget report and override lines."
+   :task/type :implement
+   :task/dependencies [:split-commit-budget]}
+  {:task/id :migrate-pr-budget
+   :task/description "Migrate tasks/pr_budget.clj (and any namespace split out of it) to the catalog."
+   :task/type :implement
+   :task/dependencies [:split-pr-budget]}
+  {:task/id :migrate-dogfood
+   :task/description "Migrate tasks/dogfood.clj (and any namespace split out of it) to the catalog."
+   :task/type :implement
+   :task/dependencies [:split-dogfood]}
+  {:task/id :migrate-harvest
+   :task/description "Migrate tasks/harvest.clj (and any namespace split out of it) to the catalog."
+   :task/type :implement
+   :task/dependencies [:split-harvest]}
+  {:task/id :migrate-work
+   :task/description "Migrate tasks/work.clj (and any namespace split out of it) to the catalog."
+   :task/type :implement
+   :task/dependencies [:split-work]}
+  {:task/id :migrate-gh
+   :task/description "Migrate tasks/gh.clj (and any namespace split out of it) to the catalog."
+   :task/type :implement
+   :task/dependencies [:split-gh]}
+  {:task/id :migrate-test-runner
+   :task/description "Migrate tasks/test_runner.clj to the catalog. Its format strings such as the development-test count become {placeholder} templates."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-build
+   :task/description "Migrate tasks/build.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-bench
+   :task/description "Migrate tasks/bench.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-release
+   :task/description "Migrate tasks/release.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-lint
+   :task/description "Migrate tasks/lint.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-install
+   :task/description "Migrate tasks/install.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-standards
+   :task/description "Migrate tasks/standards.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-bootstrap
+   :task/description "Migrate tasks/bootstrap.clj to the catalog, including the prose in the :lines vectors its checks return."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-release-gate
+   :task/description "Migrate tasks/release_gate.clj to the catalog, including the reasons `verdict-blocker` builds with str and returns."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-darwin-storage-test
+   :task/description "Migrate tasks/darwin_storage_test.clj to the catalog. Its ex-info messages tell the operator about the host, not a programmer error, so they are prose."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-resource-collisions
+   :task/description "Migrate tasks/resource_collisions.clj to the catalog, including the report lines `finding-line` builds."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-fmt
+   :task/description "Migrate tasks/fmt.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-version-stamp
+   :task/description "Migrate tasks/version_stamp.clj to the catalog."
+   :task/type :implement
+   :task/dependencies []}
+  {:task/id :migrate-bb-edn-task-bodies
+   :task/description "Route the prose that inline task bodies in bb.edn print through the catalog: add task-messages to the root :requires and replace each printed literal with msg/t."
+   :task/type :implement
+   :task/dependencies []}]}
