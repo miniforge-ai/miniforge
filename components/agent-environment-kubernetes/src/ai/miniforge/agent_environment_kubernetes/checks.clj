@@ -201,22 +201,17 @@
       :else (assoc named :result/exit-code exit))))
 
 (def ^{:stratum 1} http-script
-  "Send one HTTP/1.0 GET for path $4 with Host $5 to address $2 port $3,
-   and write how it went to the termination log: the status code once the
-   first response line is an HTTP/1.0 or 1.1 status line; else
-   `timed-out-marker` when nothing came back within $1 whole seconds; else
-   `unanswered-marker`, the connection refused or closed, or answered with
-   no status line. Without `nc`, `mkfifo`, `sleep` or `head` it sends
-   nothing and writes `unsupported-marker`. `nc` writes into a FIFO in
-   /tmp, `head` reads its first line, and `nc` is killed as soon as `head`
-   returns, so a server holding its connection open after the status line
-   does not hold the check; a watchdog kills `nc` after $1 seconds. The
-   FIFO is opened and read only in the command substitution that runs
-   `head`: the shell's own open or `read` of it ends early whenever a
-   background process exits. It exits 0 once it has written, and 1, having
-   written nothing, when it cannot make the FIFO; any other end is the
-   pod's. No argument is part of the script, and nothing follows a
-   redirect: one request to one address."
+  "Send one HTTP/1.0 GET for path $4 with Host $5 to address $2 port $3 and
+   write to the termination log the status code of a first line that is an
+   HTTP/1.0 or 1.1 status line; `timed-out-marker` when no line came within
+   $1 whole seconds; else `unanswered-marker`. Without `nc`, `mkfifo`,
+   `sleep` or `head` it sends nothing and writes `unsupported-marker`. `nc`
+   writes into a FIFO, `head` reads the first line, then `nc` is killed, so
+   a held-open connection does not hold the check; a watchdog kills `nc` at
+   $1 seconds. Only `head`'s command substitution opens the FIFO: ash's own
+   open or `read` of it fails whenever a background process exits. Exits 0
+   once it has written, 1 when it cannot make the FIFO. No argument is part
+   of the script, and nothing follows a redirect."
   (str "m=/dev/termination-log; f=/tmp/response; for b in nc mkfifo sleep head; do command -v \"$b\" >/dev/null || "
        "{ printf %s " unsupported-marker " > $m; exit 0; }; done; mkfifo \"$f\" || exit 1; "
        "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$4\" \"$5\" | "

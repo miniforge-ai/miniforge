@@ -74,9 +74,8 @@
       false)))
 
 (defn ^{:stratum 0} cleared!
-  "Delete every check pod in `namespace` through `run`, each found by its
-   label, and wait until each is gone, so no check still runs. kubectl's
-   result, or the runner's anomaly."
+  "Delete every check pod in `namespace` through `run`, by its label, and
+   wait until each is gone. kubectl's result, or the runner's anomaly."
   [run namespace]
   (run ["delete" "pods" "-n" namespace "-l" (str manifests/check-label "=true") "--ignore-not-found=true"
         "--grace-period=1" "--wait=true"] nil))
@@ -96,8 +95,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} system-clock
-  "The clock a check pod's wait runs on: the JVM's nanosecond clock, and a
-   pause that sleeps, answering false when an interrupt ended it."
+  "The JVM's nanosecond clock, and a sleep that answers false once an interrupt ended it."
   {:clock/now-ns now-ns
    :clock/pause! paused!})
 

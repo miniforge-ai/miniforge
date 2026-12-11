@@ -21,10 +21,9 @@
    service are ready, or fails at the bound. Every later call first checks
    the cluster and namespace UID the handle names, and the profile for exec,
    file and check calls; an unreadable namespace is an anomaly, never absent.
-   For the readiness judge it reads the namespace's objects in one list,
-   runs command and TCP checks in the workload container and HTTP checks in
-   check pods of their own. A cancel stops the workload's processes and
-   deletes the check pods."
+   For the readiness judge it reads the namespace's objects in one list and
+   runs HTTP checks in check pods, other checks in the workload container;
+   a cancel also deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
@@ -197,10 +196,9 @@
     result))
 
 (defn- ^{:stratum 0} check-pods-outcome
-  "Applied once every check pod was deleted and gone. Failed when the cancel
-   was refused before the delete, `cleared` then nil, or the API refused the
-   delete or it never started, so none was deleted. Uncertain otherwise, as
-   when the wait for the pods to go timed out, since one may still run."
+  "Applied once the check pods are gone. Failed when none was deleted: the
+   cancel refused first, `cleared` then nil, or the delete refused or never
+   started. Uncertain otherwise, as when the wait timed out with one left."
   [cleared]
   (if (nil? cleared) :outcome/failed (cluster/created-outcome cleared)))
 
@@ -232,8 +230,7 @@
    something still runs after the signal, or when the call was sent but its
    answer lost (a timeout or interrupt) or its exit unreported, since the
    signal may have gone out. Failed when the call was refused before
-   dispatch, `result` then nil, or never started, or the script itself
-   exited with another status."
+   dispatch (nil) or never started, or the script exited another way."
   [result]
   (cond
     (or (nil? result) (cluster/unsent? result)) :outcome/failed
@@ -243,9 +240,8 @@
     :else :outcome/failed))
 
 (defn- ^{:stratum 1} stopped
-  "Stop the work in `placed`'s namespace through `run`: run `argv`, which
-   signals the workload container's processes, then delete every check pod
-   and wait until each is gone. Each call's result."
+  "Run `argv`, which signals the workload container's processes, through
+   `run`, then delete `placed`'s check pods and wait. Each call's result."
   [argv run placed]
   (let [workload (workload-exec run placed argv nil)
         check-pods (check-pod/cleared! run (:target/namespace placed))]
