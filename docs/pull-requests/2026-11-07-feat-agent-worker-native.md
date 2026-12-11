@@ -72,8 +72,10 @@ expose real capability differences.
    exits zero, so a nonzero exit is returned as `status-failed` with its stderr, not read as an
    unsettled turn. A launch whose inputs fail to move started nothing, so it removes its claim and
    staged inputs and exits 1, and a retry can launch. A read the provider reports as `:not-found`
-   counts as absent only once `[ ! -e ]` in the environment finds nothing there, since a provider
-   can report other read failures that way; any other answer returns the read failure. A process that leaves the group itself
+   counts as absent only once a probe in the environment finds nothing there and finds the nearest
+   existing ancestor a directory it can search (a path under an unsearchable directory also tests
+   as missing), since a provider can report other read failures that way; any other answer returns
+   the read failure. A process that leaves the group itself
    (its own `setsid`) is not
    tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not

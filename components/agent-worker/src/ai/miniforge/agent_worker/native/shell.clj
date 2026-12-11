@@ -126,9 +126,13 @@
     (str "test -n \"" (str/join (map #(str "${" % ":-}") safe)) "\"")))
 
 (defn ^{:stratum 1} absent-script
-  "Exits zero only when nothing, not even a dangling link, is at `path`."
+  "Exits zero only when nothing, not even a dangling link, is at `path`. A
+   path under a directory that cannot be searched also tests as missing, so
+   absence counts only when the nearest existing ancestor is a directory
+   this user can search."
   [path]
-  (str "[ ! -e " (quote-arg path) " ] && [ ! -L " (quote-arg path) " ]"))
+  (str "p=" (quote-arg path) "; [ -L \"$p\" ] && exit 1; while [ ! -e \"$p\" ]; do q=\"${p%/*}\"; "
+       "[ \"$q\" = \"$p\" ] && exit 1; p=\"${q:-/}\"; done; [ \"$p\" != " (quote-arg path) " ] && [ -d \"$p\" ] && [ -x \"$p\" ]"))
 
 ;------------------------------------------------------------------------------ Layer 2
 

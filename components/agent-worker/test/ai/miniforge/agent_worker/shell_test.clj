@@ -63,8 +63,19 @@
   (let [root (str (Files/createTempDirectory "absent" (make-array FileAttribute 0)))
         probe #(:exit (sh/sh "sh" "-c" (shell/absent-script (str root "/out.jsonl"))))]
     (is (zero? (probe)) "nothing there")
+    (is (zero? (:exit (sh/sh "sh" "-c" (shell/absent-script (str root "/1-1/launch/pid")))))
+        "nothing there, nor at its parent")
     (.mkdirs (io/file root "out.jsonl"))
-    (is (= 1 (probe)) "a directory where the stream should be")))
+    (is (= 1 (probe)) "a directory where the stream should be")
+    (let [locked (io/file root "locked")]
+      (.mkdirs locked)
+      (spit (io/file locked "out.jsonl") "{}")
+      (try
+        (.setExecutable locked false false)
+        (.setReadable locked false false)
+        (is (not (zero? (:exit (sh/sh "sh" "-c" (shell/absent-script (str locked "/out.jsonl"))))))
+            "a file under a directory this user cannot search")
+        (finally (.setReadable locked true false) (.setExecutable locked true false))))))
 
 (defn- ^{:stratum 0} decoy-group
   "A `sleep` that leads its own process group, as a launched harness does, and the group id `ps` reports for it."

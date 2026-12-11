@@ -72,7 +72,7 @@
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
-      (str/starts-with? script "[ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
+      (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
       (str/includes? script "& p=$!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
       (str/starts-with? script "for f in /proc") (case missing
                                                    :status (anomaly/anomaly :timeout "status exec timed out" {})
