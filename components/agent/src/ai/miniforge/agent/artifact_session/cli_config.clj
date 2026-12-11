@@ -21,6 +21,7 @@
    block, and the Cursor MCP config and permission allowlist, with their
    cleanup."
   (:require
+   [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
@@ -86,6 +87,12 @@
    working directory)."
   [config-root]
   (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "mcp.json"))
+
+(defn ^{:stratum 0} cursor-permissions-file
+  "The Cursor permission allowlist under `config-root` (default: the
+   process's working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "cli.json"))
 
 (defn ^{:stratum 0} file-bytes
   "The bytes of the file at `path`, or nil when there is no such file."
@@ -441,7 +448,7 @@
    clobber the original). Returns the backup path or nil."
   [config-root]
   (let [root        (or config-root (System/getProperty "user.dir"))
-        config-file (io/file root ".cursor" "cli.json")
+        config-file (cursor-permissions-file root)
         backup-file (io/file root ".cursor" (str "cli.json" cursor-permissions-backup-suffix))]
     (when (and (.exists config-file) (not (.exists backup-file)))
       (io/copy config-file backup-file)
@@ -452,14 +459,16 @@
    session: its pre-session bytes (`original`), or no file when there was
    none. Only while the file still holds exactly the bytes the session
    wrote (`written`): a file the agent changed since is left to the
-   cleanup that removes just the session's entry. Returns true when it
-   restored the file, false otherwise (also when the restore failed)."
+   cleanup that removes just the session's entry. The bytes go to a temp
+   file moved over `path` (`readers/replace-file!`), never through a
+   link there. Returns true when it restored the file, false otherwise
+   (also when the restore failed)."
   [path {:keys [original written]}]
   (try+
    (let [current (file-bytes path)]
      (if (and written current (java.util.Arrays/equals ^bytes written ^bytes current))
        (do (if original
-             (fs/write-bytes path original)
+             (readers/replace-file! path original)
              (fs/delete-if-exists path))
            true)
        false))

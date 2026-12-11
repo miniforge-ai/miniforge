@@ -1,0 +1,110 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.artifact-session-link-test
+  "An agent CLI config file reached through a symbolic link in the
+   worktree is not written when the session starts, and is not restored,
+   rewritten or deleted when it ends: each would follow the link out of
+   the worktree. A restore replaces the file, never writing through it."
+  (:require
+   [ai.miniforge.agent.artifact-session :as session]
+   [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [babashka.fs :as fs]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.nio.file Files)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} written
+  "What the session wrote into .codex/config.toml."
+  "[mcp_servers.artifact]\ncommand = \"mf\"\n")
+
+(def ^{:stratum 0} rewritten
+  "What the agent left there instead: it still holds the session's
+   block, so the fallback cleanup would rewrite it."
+  "model = \"x\"\n\n[mcp_servers.artifact]\ncommand = \"mf\"\n")
+
+(defn- ^{:stratum 0} temp-dir
+  "A new temp directory, as a string."
+  [prefix]
+  (str (fs/create-temp-dir {:prefix prefix})))
+
+(defn- ^{:stratum 0} link!
+  "Make `from` a symbolic link to `to`."
+  [from to]
+  (fs/create-dirs (fs/parent from))
+  (fs/create-sym-link from to))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} cleanup-through!
+  "Clean up a session that wrote .codex/config.toml in a temp worktree
+   (pre-session bytes `original`) after the agent pointed it at a file
+   outside holding `content`: by a link at the file (`:final`) or at
+   .codex (`:parent`). Returns {:outside (that file now) :link? (the
+   linked entry is still a link)}."
+  [where original content]
+  (let [wt (temp-dir "link-wt-")
+        out (temp-dir "link-out-")
+        target (str (fs/path out "config.toml"))
+        path (str (cli-config/codex-config-file wt))
+        entry (if (= :final where) path (str (fs/path wt ".codex")))]
+    (spit target content)
+    (link! entry (if (= :final where) target out))
+    (session/cleanup-session! {:dir (temp-dir "link-session-") :config-root wt
+                               :mcp-cleanup-files [path]
+                               :mcp-config-restore {path {:original (some-> original .getBytes)
+                                                          :written (.getBytes written)}}})
+    {:outside (slurp target) :link? (Files/isSymbolicLink (fs/path entry))}))
+
+(deftest ^{:stratum 1} restore-replaces-a-link-test
+  (testing "restore-config! puts the bytes in a new file in place of a link, never through it"
+    (let [out (str (fs/path (temp-dir "link-out-") "config.toml"))
+          path (str (cli-config/codex-config-file (temp-dir "link-wt-")))]
+      (spit out written)
+      (link! path out)
+      (is (true? (cli-config/restore-config! path {:original (.getBytes "model = \"y\"\n")
+                                                   :written (.getBytes written)})))
+      (is (= written (slurp out)))
+      (is (= "model = \"y\"\n" (slurp path)))
+      (is (not (Files/isSymbolicLink (fs/path path)))))))
+
+(deftest ^{:stratum 1} session-start-skips-linked-configs-test
+  (testing "linked .codex and .cursor: none of their files is written, at the start or by a role's allowlist"
+    (let [wt (temp-dir "link-wt-")
+          out (temp-dir "link-out-")
+          files {"config.toml" "model = \"x\"\n" "mcp.json" "{}\n" "cli.json" "{}\n"}]
+      (doseq [[f content] files]
+        (spit (str (fs/path out f)) content))
+      (link! (str (fs/path wt ".codex")) out)
+      (link! (str (fs/path wt ".cursor")) out)
+      (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+        (session/write-cursor-permissions-for-session! s [:Write])
+        (is (= [] (:mcp-cleanup-files s)))
+        (session/cleanup-session! s))
+      (is (= files (into {} (map (fn [f] [f (slurp (str (fs/path out f)))])) (keys files)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} cleanup-leaves-linked-configs-test
+  (doseq [where [:final :parent]]
+    (testing (str "a link at the " (name where) " entry: the outside file keeps its bytes and the link stays")
+      (testing "where the restore would run"
+        (is (= {:outside written :link? true} (cleanup-through! where "model = \"y\"\n" written))))
+      (testing "where the fallback cleanup would run"
+        (is (= {:outside rewritten :link? true} (cleanup-through! where nil rewritten)))))))
