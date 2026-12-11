@@ -55,6 +55,11 @@
    :requires ([lint])
    :task (lint/clj-all)}
 
+  lint:kondo-files
+  {:doc  "clj-kondo over the given files against a fresh cache of the workspace's sources, failing on errors only: the :lint gate's command (.miniforge/config.edn)"
+   :requires ([lint])
+   :task (System/exit (lint/kondo-files *command-line-args*))}
+
   lint:stratum
   {:doc  "Stratified-design autofix (stratum-lint --fix) over staged Clojure files"
    :requires ([lint])

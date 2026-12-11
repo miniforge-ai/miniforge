@@ -15,9 +15,9 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.workflow.repo-lint-wiring-test
+(ns ai.miniforge.workflow.lint-wiring-test
   "The canonical SDLC workflow, which dogfood runs, declares its own implement
-   gates, replacing the phase default's. It must keep :repo-lint, the gate
+   gates, replacing the phase default's. It must keep :lint, the gate
    that runs a repository's declared pre-commit lint on hook-free task
    commits, so an over-budget file is denied before verify (dogfood
    finding 56)."
@@ -26,8 +26,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} canonical-sdlc-implement-runs-repo-lint-test
+(deftest ^{:stratum 0} canonical-sdlc-implement-runs-lint-test
   (testing "the canonical SDLC implement phase gates on the repo's declared linters"
     (let [pipeline  (:workflow/pipeline (loader/load-from-resource :canonical-sdlc "2.0.0"))
           implement (first (filter #(= :implement (:phase %)) pipeline))]
-      (is (some #{:repo-lint} (:gates implement))))))
+      (is (some #{:lint} (:gates implement))))))

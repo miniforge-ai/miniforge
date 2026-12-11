@@ -15,8 +15,8 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint.finding
-  "What one declared linter's run means for the :repo-lint gate: nothing
+(ns ai.miniforge.gate.lint.finding
+  "What one declared linter's run means for the :lint gate: nothing
    when it exited 0, else one gate error naming the linter, the files it
    was given, and its output verbatim, which the implementer's next prompt
    renders as the repair instruction.
@@ -37,11 +37,11 @@
 
 (def ^{:stratum 0} outcome-message-key
   "The denial message for each way a run can end other than exit 0."
-  {:exited      :repo-lint/failed
-   :overflowed  :repo-lint/failed
-   :timed-out   :repo-lint/timed-out
-   :interrupted :repo-lint/interrupted
-   :not-started :repo-lint/not-started})
+  {:exited      :lint/failed
+   :overflowed  :lint/failed
+   :timed-out   :lint/timed-out
+   :interrupted :lint/interrupted
+   :not-started :lint/not-started})
 
 (defn ^{:stratum 0} passed?
   "True when RUN exited 0."
@@ -55,7 +55,7 @@
   [run]
   (let [text (str/trim (str/join "\n" (remove str/blank? [(get run :out) (get run :err)])))]
     (if (> (count text) max-output-chars)
-      (str (subs text 0 max-output-chars) "\n" (messages/t :repo-lint/output-cut {:chars max-output-chars}))
+      (str (subs text 0 max-output-chars) "\n" (messages/t :lint/output-cut {:chars max-output-chars}))
       text)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -71,7 +71,7 @@
                    :timeout-ms (get run :timeout-ms)
                    :output     (output-text run)}
           message (messages/t (get outcome-message-key (get run :outcome)) params)]
-      {:type    :repo-lint-failed
+      {:type    :lint-failed
        :linter  (get linter :id)
        :files   paths
        :exit    (get run :exit)

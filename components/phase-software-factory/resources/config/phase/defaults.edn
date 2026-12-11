@@ -4,9 +4,9 @@
   {:agent :implementer
    ;; :no-secrets blocks a credential the implementer writes into a
    ;; file before it is committed and pushed.
-   ;; :repo-lint runs the linters the repo declares in .miniforge/config.edn
+   ;; :lint runs the linters the repo declares in .miniforge/config.edn
    ;; (its pre-commit lint, which hook-free task commits skip) before verify.
-   :gates [:syntax :format :lint :repo-lint :no-secrets :codex-consultation :stale-references]
+   :gates [:syntax :format :lint :no-secrets :codex-consultation :stale-references]
    ;; :iterations caps in-place retries; keep it <= the runner's max-consecutive-phase-retries.
    :budget {:tokens 30000
             :iterations 3

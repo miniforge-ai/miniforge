@@ -15,11 +15,11 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint.declaration
-  "What a repository declares for the :repo-lint gate, and which changed
+(ns ai.miniforge.gate.lint.declaration
+  "What a repository declares for the :lint gate, and which changed
    files each declared linter is given.
 
-   The declaration is `:repo-lint/linters` in the repo-local config,
+   The declaration is `:lint/linters` in the repo-local config,
    `.miniforge/config.edn` (N9 §4.1), read at the task's base commit and
    never from the worktree. The agent under the gate writes the worktree,
    and a declaration it could rewrite is a check it could switch off, the
@@ -67,7 +67,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Linters
-  "The `:repo-lint/linters` value."
+  "The `:lint/linters` value."
   [:vector Linter])
 
 (defn ^{:stratum 1} changed-paths
@@ -92,7 +92,7 @@
 (defn ^{:stratum 2} declaration
   "What the config at BASE declares: `{:status :unlisted}` when git cannot
    list BASE, `{:status :absent}` when there is no file, the file is blank
-   or comment-only, or it declares no `:repo-lint/linters`, `{:status
+   or comment-only, or it declares no `:lint/linters`, `{:status
    :unreadable}` when the file is there but git cannot read it or it is
    not one EDN map (`config-file/parse-config`), `{:status :invalid :errors e}`
    when the linters fail `Linters`, else `{:status :declared :linters
@@ -103,7 +103,7 @@
         listed? (not (str/blank? listing))
         text    (when listed? (git-change/base-text ctx base config-path))
         data    (some->> text (config-file/parse-config config-path))
-        linters (when (map? data) (get data :repo-lint/linters))
+        linters (when (map? data) (get data :lint/linters))
         errors  (when (some? linters) (schema/explain Linters linters))]
     (cond
       (nil? listing)                           {:status :unlisted}

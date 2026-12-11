@@ -51,53 +51,49 @@
   :stale-references/no-content
   "Changed files carried no readable after-content — stale-references check skipped"
 
-  ;; Repo-lint gate — registry description
-  :repo-lint/description
-  "Runs the lint commands the repository declares in .miniforge/config.edn over the files a change touches"
-
-  ;; Repo-lint gate — a declared linter exited non-zero; its output is the repair instruction
-  :repo-lint/failed
+  ;; Lint gate — a declared linter exited non-zero; its output is the repair instruction
+  :lint/failed
   "The repository's {linter} check (`{command}`) failed on files this change touches. Fix every finding in its output:\n{output}"
 
-  ;; Repo-lint gate — a declared linter outlived its deadline
-  :repo-lint/timed-out
+  ;; Lint gate — a declared linter outlived its deadline
+  :lint/timed-out
   "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped. Output before the stop:\n{output}"
 
-  ;; Repo-lint gate — the run was interrupted (the phase is stopping)
-  :repo-lint/interrupted
+  ;; Lint gate — the run was interrupted (the phase is stopping)
+  :lint/interrupted
   "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
 
-  ;; Repo-lint gate — the declared command could not start where the checkout is
-  :repo-lint/not-started
+  ;; Lint gate — the declared command could not start where the checkout is
+  :lint/not-started
   "The repository's {linter} check (`{command}`) could not start in this environment.\n{output}"
 
-  ;; Repo-lint gate — output past the per-denial limit was dropped
-  :repo-lint/output-cut
+  ;; Lint gate — output past the per-denial limit was dropped
+  :lint/output-cut
   "[output cut at {chars} characters]"
 
-  ;; Repo-lint gate — the declaration at the base commit is not one EDN map
-  :repo-lint/unreadable
+  ;; Lint gate — the declaration at the base commit is not one EDN map
+  :lint/unreadable
   "{path} at the task's base commit does not read as one EDN map, so the repository's declared linters cannot run. Fix the file on the base branch; edits in this worktree do not change the check."
 
-  ;; Repo-lint gate — :repo-lint/linters at the base commit fails its schema
-  :repo-lint/invalid
-  "{path} at the task's base commit declares :repo-lint/linters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
+  ;; Lint gate — :lint/linters at the base commit fails its schema
+  :lint/invalid
+  "{path} at the task's base commit declares :lint/linters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
 
-  ;; Repo-lint gate — git could not list the files the change touches
-  :repo-lint/no-changes
+  ;; Lint gate — git could not list the files the change touches
+  :lint/no-changes
   "Git could not list the files this change touches, so the repository's declared linters cannot run on them."
 
-  ;; Repo-lint gate — git could not list the base commit's tree
-  :repo-lint/no-listing
-  "Git could not list the task's base commit, so whether the repository declares linters is unknown — repo-lint check skipped"
+  ;; Lint gate — git could not list the base commit's tree
+  :lint/no-listing
+  "Git could not list the task's base commit, so whether the repository declares linters is unknown — lint check skipped"
 
-  ;; Repo-lint gate — nowhere to run (no worktree path, no executor)
-  :repo-lint/no-worktree
-  "No worktree path or executor on the execution context — repo-lint check skipped"
+  ;; Lint gate — nowhere to run (no worktree path, no executor)
+  :lint/no-worktree
+  "No worktree path or executor on the execution context — lint check skipped"
 
-  ;; Repo-lint gate — the declaration is read only at the base commit
-  :repo-lint/no-base
-  "The task's base commit cannot be resolved, and the lint declaration is read only from it — repo-lint check skipped"
+  ;; Lint gate — the declaration is read only at the base commit
+  :lint/no-base
+  "The task's base commit cannot be resolved, and the lint declaration is read only from it — lint check skipped"
 
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
@@ -221,7 +217,7 @@
 
   ;; Mechanical capability — lint registry description
   :capability/lint-description
-  "Lint Clojure code via the clj-kondo gate"
+  "Run the :lint gate: the linters the repository declares in .miniforge/config.edn"
 
   ;; Mechanical capability — format registry description
   :capability/format-description
@@ -255,17 +251,9 @@
   :gate/no-repair-fn
   "No repair function for gate"
 
-  ;; Lint gate — repair is not mechanical
-  :lint/repair-requires-llm
-  "Lint repair requires LLM agent"
-
-  ;; Lint gate — policy-pack check returned nothing although packs are configured (fail closed)
-  :lint/policy-check-nil
-  "Policy-pack check returned nil with packs configured"
-
   ;; Lint gate — registry description
   :lint/description
-  "Validates code passes linting rules (clj-kondo)"
+  "Runs the lint commands the repository declares in .miniforge/config.edn over the files a change touches"
 
   ;; Plan gate — no plan in the artifact
   :plan/no-plan

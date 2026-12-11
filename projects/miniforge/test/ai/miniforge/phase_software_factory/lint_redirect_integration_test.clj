@@ -15,13 +15,13 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.phase-software-factory.repo-lint-redirect-integration-test
+(ns ai.miniforge.phase-software-factory.lint-redirect-integration-test
   "Dogfood finding 56: an over-budget namespace (stratum-lint SL003) must be
    denied by the implement gates, before verify, and the linter's own output
    must reach the implementer's redirect prompt. Task commits are hook-free,
    so the repo's pre-commit stratum-lint never runs on them. That the
-   implement gates include :repo-lint is pinned by implement-test's
-   default-config-test and workflow's repo-lint-wiring-test."
+   implement gates include :lint is pinned by implement-test's
+   default-config-test and workflow's lint-wiring-test."
   (:require [ai.miniforge.agent.interface :as agent]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.phase-software-factory.implement :as implement]
@@ -67,7 +67,7 @@
 (defn ^{:stratum 1} task-worktree
   "A git repo with `files` ({path content}) committed. Returns [dir base-sha]."
   [files]
-  (let [dir (str (Files/createTempDirectory "repo-lint-redirect" (make-array FileAttribute 0)))]
+  (let [dir (str (Files/createTempDirectory "lint-redirect" (make-array FileAttribute 0)))]
     (git! dir "init" "-q")
     (git! dir "config" "user.email" "test@test")
     (git! dir "config" "user.name" "test")
@@ -81,9 +81,9 @@
   "The task's base commit: a repo declaring a stratum-lint stand-in that
    prints `sl003-line` and exits 1, as stratum-lint does on a finding."
   {".miniforge/config.edn"
-   (pr-str {:repo-lint/linters [{:id         :stratum-lint
-                                 :extensions ["clj"]
-                                 :command    ["sh" "-c" (str "echo '" sl003-line "'; exit 1") "stratum-lint"]}]})
+   (pr-str {:lint/linters [{:id         :stratum-lint
+                            :extensions ["clj"]
+                            :command    ["sh" "-c" (str "echo '" sl003-line "'; exit 1") "stratum-lint"]}]})
    "src/narrow.clj" "(ns narrow)\n"})
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -94,16 +94,16 @@
         ctx        {:execution/id (random-uuid)
                     :execution/worktree-path dir
                     :execution/input {:title "Add privacy filter" :description "N08" :intent "testing"}}
-        result     (gate/check-gates [:repo-lint] {:code/base-refs [base]} ctx)
+        result     (gate/check-gates [:lint] {:code/base-refs [base]} ctx)
         failures   (gate-failures result)
         {:keys [task]} (implement/build-implement-task
                         (assoc-in ctx [:execution/phase-results :implement :phase/gate-failures] failures))
         text       (agent/implementer-task->text task)]
     (testing "given an attempt that adds an over-budget namespace → the gate denies it"
       (is (false? (:passed? result)))
-      (is (= [:repo-lint] (mapv :gate failures))))
+      (is (= [:lint] (mapv :gate failures))))
     (testing "the redirect prompt carries the linter's output and the file to fix"
-      (is (str/includes? text "[repo-lint]"))
+      (is (str/includes? text "[lint]"))
       (is (str/includes? text sl003-line))
       ;; sl003-line names the path too, so match the structured :files line.
       (is (str/includes? text "\n  files to fix: src/privacy_filter.clj")))))
