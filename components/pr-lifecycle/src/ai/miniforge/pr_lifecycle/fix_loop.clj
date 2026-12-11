@@ -433,7 +433,10 @@
    Every session must leave HEAD and the PR branch where they were,
    else :fix-head-moved, and the repository's git config as it was
    (`fix-config/snapshot`), else :fix-git-config-changed naming the
-   changed keys: the commit and push would run what it names. A process
+   changed keys: the commit and push would run what it names. The
+   config is compared after each session, before the implementer's own
+   git commands read the worktree: generate-fn's context carries the
+   check as :execution/session-check-fn. A process
    the session left running can still change the worktree before the
    commit, so the config is compared again just before staging and just
    before the commit (`config-guard`), the fix commit must be one commit
@@ -466,6 +469,9 @@
         snapshot (delay (fix-config/snapshot worktree-path git-env))
         admission (fix-trust/admission-refusal! worktree-path snapshot)
         config (when-not admission @snapshot)
+        ;; Run after each session, before the implementer's own git
+        ;; commands read the worktree.
+        session-check (partial config-guard worktree-path git-env config :fix/git-config-changed)
         ;; Pinned once: every attempt measures from and commits onto the
         ;; PR branch's tip on origin, never the HEAD of the moment.
         tip (when-not admission (fix-head/remote-tip worktree-path branch))
@@ -474,7 +480,7 @@
         ;; :execution/worktree-path; without it the session's context tools,
         ;; hook root and snapshot are the process's cwd, not the worktree
         ;; this loop applies and commits the fix in.
-        agent-context (cond-> context
+        agent-context (cond-> (assoc context :execution/session-check-fn session-check)
                         worktree-path (assoc :execution/worktree-path worktree-path))]
 
     (when logger
@@ -518,10 +524,11 @@
 
               ;; Generate fix
               fix-result (when ready? (generate-fix fix-context generate-fn agent-context))
-              after (when ready? (fix-head/state worktree-path git-env branch))
-              ;; Read after HEAD: nothing that can run a program the
-              ;; configuration names runs between this read and check-fix.
+              ;; Read first after the session, and HEAD only when the
+              ;; configuration is unchanged.
               config-after (when ready? (fix-config/snapshot worktree-path git-env))
+              after (when (and ready? (= config config-after))
+                      (fix-head/state worktree-path git-env branch))
 
               ;; Update metrics
               new-metrics (merge-with + total-metrics

@@ -16,17 +16,20 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-trust-test
-  "A fix loop starts only in a worktree that is not quarantined and whose
-   git configuration is the approved one, before any git command that can
-   run a program the configuration names. A refusal the operator must
-   inspect quarantines the worktree until they approve it. The config a
-   PR monitor is created on is the approved one. A change after
-   the session check stops the fix before staging and before the commit,
-   and the user's attributes file is part of the configuration. Real git
+  "A fix loop starts only in a worktree that is not quarantined, checked
+   before any git command, and whose git configuration is the approved
+   one, checked before any git command that can run a program the
+   configuration names. A refusal the operator must inspect quarantines
+   the worktree until they approve it. The config a PR monitor is created
+   on is the approved one. A change in a session is found before HEAD is
+   read again; a change after the session check stops the fix before
+   staging and before the commit; and the user's attributes file is part
+   of the configuration. Real git
    repositories with a bare origin; the session is stubbed; the miniforge
    home is a temp dir."
   (:require
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! git-commands run-fix! with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
@@ -143,6 +146,17 @@
         (start!)
         (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {}))))
         (is (not (fs/exists? marker)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} the-config-is-compared-before-head-is-read-test
+  (testing "a session changes the config: refused without reading HEAD again"
+    (let [{:keys [base dir]} (checkout!)
+          reads (atom 0)]
+      (try
+        (is (= :fix-git-config-changed
+               (:reason (run-fix! dir #(git! dir "config" "core.sshCommand" "fake")
+                                  {#'fix-head/state (counting fix-head/state reads)}))))
+        (is (= 1 @reads))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-config-change-before-staging-stops-the-fix-test
