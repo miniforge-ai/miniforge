@@ -1,0 +1,43 @@
+name: Save dependencies
+description: >-
+  On a push to main, saves ~/.m2/repository and ~/.gitlibs under the key
+  deps-restore chose, when the job added files to them since the restore.
+  Pull requests only restore, so they never write a cache of their own.
+inputs:
+  key:
+    description: deps-restore's key output.
+    required: true
+  files:
+    description: deps-restore's files output.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Saved only on growth: a run that fetched nothing writes nothing, and a
+    # run that stopped part-way still keeps what it fetched for the next.
+    - id: count
+      shell: bash
+      env:
+        RESTORED: ${{ inputs.files }}
+      run: |
+        set -o pipefail
+        if [ -z "${RESTORED}" ]; then
+          echo "No restore ran in this job; nothing to save."
+          exit 0
+        fi
+        files=$(find ~/.m2/repository ~/.gitlibs -type f | wc -l)
+        echo "Dependency files: ${RESTORED} after the restore, $((files)) now."
+        if [ "$((files))" -gt "${RESTORED}" ]; then
+          echo "grew=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - if: >-
+        steps.count.outputs.grew == 'true'
+        && github.event_name == 'push'
+        && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.gitlibs
+        key: ${{ inputs.key }}
