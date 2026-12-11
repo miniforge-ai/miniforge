@@ -44,8 +44,9 @@
 (def ^{:stratum 0} nanos-per-ms 1000000)
 
 (def ^{:stratum 0} listing-timeout-ms
-  "How long `process-groups` waits for ps."
-  10000)
+  "How long `process-groups` and `process-sessions` wait for ps, from
+   config/subprocess/termination.edn (`config/listing-timeout-ms`)."
+  config/listing-timeout-ms)
 
 (def ^{:stratum 0} session-reads
   "How many times `group-leader` lists a starting leader's session id

@@ -43,7 +43,17 @@
     (testing "given a margin below 1000 ms, or one that is not an integer → throws at load"
       (doseq [bad [999 0 "2s"]]
         (is (thrown? clojure.lang.ExceptionInfo (load-with {:subprocess/ownership-margin-ms bad}))
-            (pr-str bad))))))
+            (pr-str bad))))
+    (testing "given a file without the listing timeout → the default; given one → that timeout"
+      (is (= sut/default-listing-timeout-ms (:subprocess/listing-timeout-ms (load-with {}))))
+      (is (= 1 (:subprocess/listing-timeout-ms (load-with {:subprocess/listing-timeout-ms 1})))))
+    (testing "given a listing timeout of 0 or less, or one that is not an integer → throws at load"
+      (doseq [bad [0 -1 "10s"]]
+        (is (thrown? clojure.lang.ExceptionInfo (load-with {:subprocess/listing-timeout-ms bad}))
+            (pr-str bad))))
+    (testing "the shipped file → the margin and timeout its comments describe"
+      (is (= {:subprocess/ownership-margin-ms 2000 :subprocess/listing-timeout-ms 10000}
+             (#'sut/load-termination-config))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
