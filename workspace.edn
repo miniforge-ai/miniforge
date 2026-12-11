@@ -32,7 +32,7 @@
                                               "agent-environment-readiness" "agent-worker"
                                               "anomaly" "content-hash"
                                               "execution-grant" "file-durability"
-                                              "kubernetes-target" "messages" "subprocess" "tenancy"]}
+                                              "kubernetes-target" "latency" "messages" "subprocess" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
