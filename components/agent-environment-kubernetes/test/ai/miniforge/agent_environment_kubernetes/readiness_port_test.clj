@@ -78,6 +78,8 @@
   (testing "a read that failed once the budget passed → observe-timeout; before it → the read's own anomaly"
     (is (= :anomalies.agent-environment/observe-timeout
            (anomaly/subtype (protocol/observe-state (provider (atom []) [[["get" observation/listed-kinds] lost]]) fx/target 0))))
+    (is (= :anomalies.agent-environment/observe-timeout (anomaly/subtype (protocol/observe-state (provider (atom []) []) fx/target 0)))
+        "every read succeeded, but the state was built past the budget")
     (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout
            (anomaly/subtype (protocol/observe-state (provider (atom []) [[["get" observation/listed-kinds] lost]]) fx/target ample-ms)))))
   (testing "an interrupt during the read → observe-interrupted, the flag left set"

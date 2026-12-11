@@ -175,12 +175,12 @@
 (defn- ^{:stratum 0} observe-answer
   "A namespace read's `state` as the port promises: `observe-interrupted`
    while the thread's interrupt is set, which stays set; `observe-timeout`
-   for an anomaly once `deadline` has passed; else as it is."
+   once `deadline` has passed, for a state built late as for a failed read;
+   else as it is."
   [state timeout-ms deadline]
   (cond
     (.isInterrupted (Thread/currentThread)) (env/port-anomaly :anomalies.agent-environment/observe-interrupted {})
-    (and (anomaly/anomaly? state) (<= deadline (System/nanoTime)))
-    (env/port-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms timeout-ms})
+    (<= deadline (System/nanoTime)) (env/port-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms timeout-ms})
     :else state))
 
 (defn- ^{:stratum 0} check-answer
