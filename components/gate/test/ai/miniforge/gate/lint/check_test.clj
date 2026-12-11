@@ -23,6 +23,7 @@
    miniforge project's lint-integration-test: it takes real time."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.interface :as gate]
+            [clojure.edn :as edn]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -70,6 +71,16 @@
    (gate/check-gate :lint (merge {:code/base-refs [base]} artifact)
                     (merge {:execution/worktree-path dir} ctx))))
 
+(defn ^{:stratum 0} required
+  "FILES with its config marked `:lint/required? true`."
+  [files]
+  (update files ".miniforge/config.edn" #(pr-str (assoc (edn/read-string %) :lint/required? true))))
+
+(defn ^{:stratum 0} outcome
+  "RESULT as [passed? first-error-type first-warning-type]."
+  [result]
+  [(:passed? result) (-> result :errors first :type) (-> result :warnings first :type)])
+
 (defn ^{:stratum 0} host-executor
   "An :execution/execute-fn that runs each command line with sh in its
    :workdir (else DIR), recording [command opts] into CALLS."
@@ -96,10 +107,24 @@
         (run executor env-id command opts)))))
 
 (deftest ^{:stratum 1} test-a-repo-without-a-declaration-passes-silently
-  (let [dir  (git-fixture/temp-git-repo {"src/narrow.clj" "(ns narrow)\n"})
-        base (git-fixture/head-of dir)]
-    (write! dir {"src/wide.clj" wide-src})
-    (is (= {:passed? true} (select-keys (check dir base) [:passed? :warnings])))))
+  (doseq [files [{"src/narrow.clj" "(ns narrow)\n"}
+                 {".miniforge/config.edn" (pr-str {:lint/required? false :lint/linters []})}]]
+    (testing (str "given base files " (pr-str (keys files)) " → passes with no warning")
+      (let [dir  (git-fixture/temp-git-repo files)
+            base (git-fixture/head-of dir)]
+        (write! dir {"src/wide.clj" wide-src})
+        (is (= {:passed? true} (select-keys (check dir base) [:passed? :warnings])))))))
+
+(deftest ^{:stratum 1} test-required-lint-with-no-linter-denies
+  (doseq [config [{:lint/required? true} {:lint/required? true :lint/linters []}]]
+    (testing (str "given " (pr-str config) " → denied: the required lint cannot run")
+      (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" (pr-str config)})
+            base (git-fixture/head-of dir)]
+        (write! dir {"src/wide.clj" wide-src})
+        (is (= [false :lint-undeclared nil] (outcome (check dir base)))))))
+  (testing "given :lint/required? that is not a boolean → the declaration is unusable"
+    (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" (pr-str {:lint/required? "yes"})})]
+      (is (= :lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type))))))
 
 (deftest ^{:stratum 1} test-an-unusable-declaration-denies
   (testing "given linters missing their :command → denied, naming the config"
@@ -109,6 +134,9 @@
       (is (false? (:passed? result)))
       (is (= :lint-declaration (-> result :errors first :type)))
       (is (str/includes? (-> result :errors first :message) ".miniforge/config.edn"))))
+  (testing "given :lint/linters that is a number, not a vector → denied, not thrown"
+    (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" (pr-str {:lint/linters 5})})]
+      (is (= :lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type)))))
   (testing "given a config that is not EDN → denied"
     (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:lint/linters"})]
       (is (false? (:passed? (check dir (git-fixture/head-of dir)))))))
@@ -220,6 +248,21 @@
                  ".miniforge/config.edn" (declaration-edn ["true"])})
     (testing "given the worktree rewrites the declaration to a no-op → the base's linter still denies"
       (is (false? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 2} test-required-lint-denies-files-no-linter-covers
+  (let [dir  (git-fixture/temp-git-repo (required declared-base))
+        base (git-fixture/head-of dir)]
+    (testing "given only files a declared linter covers, and they pass → passes"
+      (write! dir {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
+      (is (= [true nil nil] (outcome (check dir base)))))
+    (testing "given a changed file with no declared linter → denied, naming it"
+      (write! dir {"README.md" "notes\n" "Makefile" "all:\n"})
+      (let [result (check dir base)]
+        (is (= [false :lint-uncovered nil] (outcome result)))
+        (is (= ["Makefile" "README.md"] (-> result :errors first :files)))))
+    (testing "given the worktree turns the requirement off → the base still requires it"
+      (write! dir {".miniforge/config.edn" (declaration-edn ["sh" "lint.sh"])})
+      (is (= :lint-uncovered (-> (check dir base) :errors last :type))))))
 
 (deftest ^{:stratum 2} test-a-governed-run-lints-through-the-executor
   (let [dir   (git-fixture/temp-git-repo declared-base)

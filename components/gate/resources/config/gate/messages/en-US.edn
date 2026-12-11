@@ -99,6 +99,14 @@
   :lint/no-base
   "The task's base commit cannot be resolved, and the lint declaration is read only from it — lint check skipped"
 
+  ;; Lint gate — the base requires lint but declares no linter
+  :lint/required-undeclared
+  "{path} at the task's base commit sets :lint/required? true but declares no :lint/linters, so the required lint cannot run. Declare the linters on the base branch; edits in this worktree do not change the check."
+
+  ;; Lint gate — required lint, and changed files no declared linter covers
+  :lint/uncovered
+  "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
+
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
   "Review not approved (decision={decision})"
