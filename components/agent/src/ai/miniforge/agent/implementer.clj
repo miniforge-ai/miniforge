@@ -169,6 +169,9 @@
           #(impl-session/invoke-implementer-session % llm-client user-prompt effective-system-prompt
                                        config context on-chunk existing-files working-dir))
         response llm-result
+        ;; Checked before any git command reads what the session wrote;
+        ;; a stopped turn collects nothing and runs no recovery session.
+        stopped (impl-collect/session-stop context)
         ;; The LLM client cut the run at its `:max-total-ms` ceiling. The
         ;; files on disk are whatever the agent had written when the clock
         ;; ran out — mid-write on the 2026-09-04 trap-bench series 9 run,
@@ -265,7 +268,8 @@
           ;; No recovery turn after a ceiling or max-turns cut: the turn was
           ;; still working, not narrating; the phase-level retry resumes the
           ;; session instead.
-          recovered (when (and (not cut-by-ceiling?)
+          recovered (when (and (not stopped)
+                               (not cut-by-ceiling?)
                                (not cut-by-max-turns?)
                                (submission-recovery/submission-retry?
                                 response submitted parsed (:content normalized)))
@@ -318,6 +322,10 @@
           ;; successful stream of edits; the old path discarded a real
           ;; artifact because the LLM response was classified as failure.
           result    (cond
+                      stopped
+                      (result-boundary/error-response final (messages/t :error/session-stopped)
+                                                      {:data {:session-check stopped}})
+
                       recovery-threw
                       ;; The error the agent boundary built from the throw
                       ;; before, now carrying the primary turn's spend.
