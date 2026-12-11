@@ -158,11 +158,12 @@
   (testing "kubectl never started → the runner's anomaly; no read, no delete"
     (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [fx/unsent]]])]
       (is (= [:anomalies.agent-environment-kubernetes/operation-deadline-passed 1] [(anomaly/subtype answer) (count calls)]))))
-  (testing "a create whose answer was lost, or that failed otherwise → deleted, then its anomaly, unmarked once deleted"
+  (testing "a create whose answer was lost, or that failed otherwise, then a delete that found no pod → its anomaly,
+            marked, since the create may still commit"
     (doseq [[created subtype] [[lost :anomalies.agent-environment-kubernetes/kubectl-timeout]
                                [fx/unreachable :anomalies.agent-environment-kubernetes/check-pod-refused]]]
       (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [created]]])]
-        (is (= [subtype false [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)]))))))
+        (is (= [subtype true [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)]))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-stops-the-wait-and-deletes-without-waiting
   (let [calls (atom [])
