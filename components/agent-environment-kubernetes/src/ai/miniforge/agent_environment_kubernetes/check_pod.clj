@@ -43,6 +43,8 @@
 
 (def ^{:stratum 0} nanos-per-ms 1000000)
 
+(defn- ^{:stratum 0} now-ns [] (System/nanoTime))
+
 (defn- ^{:stratum 0} container-state
   "The check container's current state in `pod`, nil before it has one."
   [pod]
@@ -93,6 +95,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} system-clock
+  "The clock a check pod's wait runs on: the JVM's nanosecond clock, and a
+   pause that sleeps, answering false when an interrupt ended it."
+  {:clock/now-ns now-ns
+   :clock/pause! paused!})
+
 (defn- ^{:stratum 1} refusal
   "The API's refusal of the check pod, on quota, admission or any other
    reason, or its failure to create it, with kubectl's error; the runner's
@@ -120,19 +128,19 @@
       :else (unseen (failed :anomalies.agent-environment-kubernetes/check-pod-undeleted (kubectl-error removed))))))
 
 (defn- ^{:stratum 1} awaited
-  "Read `pod` every `poll-ms` until a read shows an answer or `until`, on
-   the nanosecond clock, has passed. The answer: `{:pod/timed-out? true}`
-   once the pod's deadline or `until` passed; its container's end;
-   `check-pod-unstarted` while the container waits on an image error; a
-   failed read's anomaly; or `check-pod-interrupted` once an interrupt
-   ended a pause."
-  [run namespace pod poll-ms until]
+  "Read `pod` every `poll-ms` until a read shows an answer or `until`, in
+   nanoseconds on `clock`, has passed, pausing through `clock`. The answer:
+   `{:pod/timed-out? true}` once the pod's deadline or `until` passed; its
+   container's end; `check-pod-unstarted` while the container waits on an
+   image error; a failed read's anomaly; or `check-pod-interrupted` once an
+   interrupt ended a pause."
+  [run namespace pod poll-ms until {:clock/keys [now-ns pause!]}]
   (loop []
     (let [read (run ["get" "pod" pod "-n" namespace "-o" "json"] nil)
           read-pod (cluster/parsed read)
           {:keys [terminated waiting]} (container-state read-pod)
           message (str (:message terminated))
-          left-ms (quot (- until (System/nanoTime)) nanos-per-ms)]
+          left-ms (quot (- until (now-ns)) nanos-per-ms)]
       (cond
         (not (cluster/ok? read)) (cluster/unreadable read)
         (= deadline-reason (get-in read-pod [:status :reason])) {:pod/timed-out? true}
@@ -142,7 +150,7 @@
         (contains? image-errors (:reason waiting)) (failed :anomalies.agent-environment-kubernetes/check-pod-unstarted
                                                            {:pod/waiting-reason (:reason waiting)})
         (not (pos? left-ms)) {:pod/timed-out? true}
-        (paused! (min poll-ms left-ms)) (recur)
+        (pause! (min poll-ms left-ms)) (recur)
         :else (failed :anomalies.agent-environment-kubernetes/check-pod-interrupted {})))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -155,12 +163,13 @@
    API refused the pod, and nothing ran; `check-pod-unstarted`; or a read's
    anomaly. A create whose answer was lost, or that failed in another way,
    is deleted too, and its anomaly given. `placed` is the target with its
-   namespace UID and the isolation level its namespace records."
-  [run settings placed spec timeout-ms]
+   namespace UID and the isolation level its namespace records; `clock`,
+   as `system-clock` is, times the wait."
+  [run settings placed spec timeout-ms clock]
   (let [namespace (:target/namespace placed)
         pod (str manifests/check-pod-prefix (random-uuid))
         window-ms (+ timeout-ms (:kubernetes/check-start-ms settings))
-        until (+ (System/nanoTime) (* nanos-per-ms window-ms))
+        until (+ ((:clock/now-ns clock)) (* nanos-per-ms window-ms))
         deadline-seconds (quot (+ window-ms 999) 1000)
         runtime (get-in settings [:kubernetes/runtimes (keyword "isolation" (str (:target/isolation placed)))])
         manifest (manifests/check-pod-manifest settings runtime placed pod spec deadline-seconds)
@@ -169,7 +178,7 @@
     (if (= :outcome/failed outcome)
       (refusal created)
       (settled (if (= :outcome/applied outcome)
-                 (awaited run namespace pod (:kubernetes/check-poll-ms settings) until)
+                 (awaited run namespace pod (:kubernetes/check-poll-ms settings) until clock)
                  (refusal created))
                (removed! run namespace pod)))))
 

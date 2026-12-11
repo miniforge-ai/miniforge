@@ -62,6 +62,15 @@
 
 (defn- ^{:stratum 0} marked? [answer] (true? (get-in answer [:anomaly/data :call/may-still-run?])))
 
+(defn- ^{:stratum 0} fake-clock
+  "A clock that starts at 0 and moves on only when paused, by the time paused."
+  []
+  (let [now (atom 0)
+        now-ns #(deref now)
+        pause! (fn [ms] (swap! now + (* ms check-pod/nanos-per-ms)) true)]
+    {:clock/now-ns now-ns
+     :clock/pause! pause!}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} pending (pod-read {:phase "Pending" :containerStatuses (in-state {:waiting {:reason "ContainerCreating"}})}))
@@ -77,7 +86,7 @@
   "Run `spec` for `timeout-ms` under `settings` over `answers`: the answer and every call made."
   [settings timeout-ms answers]
   (let [calls (atom [])]
-    [(check-pod/ran (sequenced calls answers) settings placed spec timeout-ms) @calls]))
+    [(check-pod/ran (sequenced calls answers) settings placed spec timeout-ms check-pod/system-clock) @calls]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -110,10 +119,11 @@
     (is (= [{:pod/timed-out? true} ["delete" "pod"]]
            (let [[answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [expired]]])] [answer (peek (verbs calls))]))))
   (testing "the provider's time passed while the pod still ran → timed out, after the delete"
-    (let [[answer calls] (ran (quick) 20 [[["get" "pod"] [pending]]])]
+    (let [calls (atom [])
+          answer (check-pod/ran (sequenced calls [[["get" "pod"] [pending]]]) (quick) placed spec 20 (fake-clock))]
       (is (= {:pod/timed-out? true} answer))
-      (is (= ["delete" "pod"] (peek (verbs calls))))
-      (is (< 2 (count (filter #(= ["get" "pod"] %) (verbs calls)))) "read until the time passed")))
+      (is (= ["delete" "pod"] (peek (verbs @calls))))
+      (is (= 22 (count (filter #(= ["get" "pod"] %) (verbs @calls)))) "a read each millisecond of the 21 ms window, and at its end")))
   (testing "a timeout whose delete failed → not reported; the delete's anomaly or check-pod-undeleted, marked"
     (let [[by-runner] (ran (quick) 20 [[["get" "pod"] [pending]] [["delete"] [lost]]])
           [by-api] (ran (quick) 20 [[["get" "pod"] [pending]] [["delete"] [(fx/refusal "Forbidden")]]])]
@@ -154,7 +164,7 @@
   (let [calls (atom [])
         run (sequenced calls [[["get" "pod"] [pending]]])
         [answer flag] (fx/with-interrupt #(do (.interrupt (Thread/currentThread))
-                                              (check-pod/ran run (quick) placed spec budget-ms)))]
+                                              (check-pod/ran run (quick) placed spec budget-ms check-pod/system-clock)))]
     (is (= [:anomalies.agent-environment-kubernetes/check-pod-interrupted true true]
            [(anomaly/subtype answer) (marked? answer) flag]))
     (is (= [["create" "-f"] ["get" "pod"] ["delete" "pod"]] (verbs @calls)) "one read: the interrupt ends the wait at once")

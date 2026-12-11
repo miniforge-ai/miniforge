@@ -266,7 +266,7 @@
                 (let [argv ["sh" "-c" http-script "sh" wait ip port (:check/path check) host]
                       spec {:pod/image image
                             :pod/argv argv}]
-                  (check-pod/ran run settings placed spec timeout-ms)))]
+                  (check-pod/ran run settings placed spec timeout-ms check-pod/system-clock)))]
     (case (:check/kind check)
       :check/command (bounded (:check/argv check))
       :check/tcp (reached run placed check #(bounded ["nc" "-z" "-n" "-w" wait % port]))
