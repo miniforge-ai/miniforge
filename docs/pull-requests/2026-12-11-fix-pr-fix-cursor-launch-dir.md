@@ -75,7 +75,10 @@ a single-session review, the releaser, which never checked, and the curator's re
    4. `calls-outside-a-session-never-run-cursor-test`: each enumeration retry and the curator's report, with a
       Cursor client, return no result and never call the LLM; the stubbed LLM returns a valid review, so a call
       that ran would show.
-   5. `every-session-returns-the-refusal-test` covers the releaser as well.
+   5. `every-session-returns-the-refusal-test` covers the releaser as well, and
+      `the-releaser-never-runs-cursor-through-a-linked-allowlist-test` covers both of its LLM calls, streamed and
+      not, with a linked `cli.json`: the refusal, no LLM call, and the linked file unchanged (PR #2824 review thread
+      4893231468).
    6. `cursor-is-refused-without-its-allowlist-test` covers the `:linked` reason with the new options and checks that
       the refusal names the linked file.
 2. `reviewer-test`:
@@ -85,15 +88,16 @@ a single-session review, the releaser, which never checked, and the curator's re
       a session, so no retry ran. The stub refuses every check after the first, which relies on split sessions
       running one after another, as `invoke-reviewer-sessions` does with `mapv`.
 3. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016
-   tests, 5172 assertions, 0 failures.
-4. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 14
-   mutants, all killed: `:elsewhere` never refused, by the no-worktree reviewer test and by the unit test (B1, B1b);
-   the directories compared without resolving links, so the same directory through a link is refused (B2);
-   `:missing` never returned (B3); the allowlist installed with no config root (B4); a refused split hidden by an
-   unparseable one, by the combine test and by the split review (B5, B5b); the split and the single enumeration
-   retries and the curator's report calling the LLM without the check (B6 to B8); the releaser unchecked (B9);
-   `llm/client-backend` throwing on a non-client (B10); and the reviewer and the implementer checking other options
-   than they call the LLM with (B11, B12).
+   tests, 5172 assertions, 0 failures. After the releaser test was added and PR 1's merge of main came in,
+   `artifact-session-link-test` again: 15 tests, 82 assertions, 0 failures.
+4. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 15 mutants,
+   all killed: `:elsewhere` never refused, by the no-worktree reviewer test and by the unit test (B1, B1b); the
+   directories compared without resolving links, so the same directory through a link is refused (B2); `:missing`
+   never returned (B3); the allowlist installed with no config root (B4); a refused split hidden by an unparseable
+   one, by the combine test and by the split review (B5, B5b); the split and the single enumeration retries and the
+   curator's report calling the LLM without the check (B6 to B8); the releaser unchecked, by the every-session test
+   and by the linked-allowlist test (B9, B9b); `llm/client-backend` throwing on a non-client (B10); and the reviewer
+   and the implementer checking other options than they call the LLM with (B11, B12).
 
 ## Deployment Plan
 
