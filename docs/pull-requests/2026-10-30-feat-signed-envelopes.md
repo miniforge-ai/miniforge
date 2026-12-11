@@ -88,6 +88,16 @@ never looked at the envelope, so the record did not show that the runtime ever d
   (`too-deep` or `too-large`), so a proposal past a bound is refused by `bind` exactly as the store would refuse it.
   The depth check item 12 first added to runtime-signing, `within-depth?`, walked an infinite sequence nested under
   the bound forever, and is removed: runtime-signing is unchanged from main.
+14. Review fix: `wire-text/past-bound` also returns `:name` for a symbol or keyword whose printed text does not read
+  back as itself. The printer writes a name's text unescaped. A symbol spelled as 100,000 brackets passed the depth
+  bound as one part, but printed as 100,000 nested vectors. The round-trip read in `lossless` then overflowed the
+  stack, and `propose!` threw StackOverflowError. A lifecycle write stored such a name, and each later read of the
+  record overflowed. Text that starts with whitespace or an EDN reader macro character is refused unread. Any other
+  text reads as one token without recursing, so a name holding more than one token reads back as another value.
+  `bound-refusal` returns `:invalid-input` with subtype `:anomalies.effect-transaction/unreadable-name` and the catalog
+  message `:store/unreadable-name`. `persist!` and `bind` run this check first, so creates, lifecycle writes and
+  binding all refuse such a name. A string prints quoted, so the same brackets in a string are still stored. The
+  helpers `proposal-holding` and `propose-in-new-store!` move from `depth_bound_test` to the shared `fixtures`.
 
 ## Testing Plan
 
@@ -129,6 +139,17 @@ never looked at the envelope, so the record did not show that the runtime ever d
   previous head); the component namespaces listed in item 3 plus release-executor: 1134 tests, 0 failures; the miniforge
   project integration namespaces that use effect-transaction: 174 tests, 0 failures. A propose and read-back under
   Babashka with the `bb miniforge` classpath behaves the same.
+7. `unreadable_name_test`: `past-bound` returns `:name` for five names, each as a map value and as a key. They are a
+  symbol of 100,000 nested brackets, the keyword `k` followed by those brackets, and a symbol of 100,000 chained `#_`
+  discards. The last two are a symbol led by a control character Java counts as whitespace, and the symbol `nil`. Each
+  one proposed returns `:invalid-input` with subtype `unreadable-name` and records nothing. A lifecycle write of the
+  bracket symbol or keyword gets the same refusal, and the stored record is unchanged. A namespaced symbol, a
+  namespaced keyword and a string of the same brackets are recorded and read back equal. On the previous head the new
+  tests gave 12 failures and 3 errors, each error a StackOverflowError. With the new `past-bound` clause removed: the
+  same 12 failures and 3 errors, all in this namespace. Ran locally after the fix: effect-transaction 118 tests, 495
+  assertions, 0 failures. Every test namespace in opsv-actuation, opsv-provider-github, phase-deployment, phase-opsv,
+  pr-lifecycle and release-executor: 1462 tests, 0 failures. event-stream reads only `effect/states`; its component
+  classpath lacks `phase`, which its tests load, so CI's run covers it.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
@@ -141,7 +162,12 @@ Note for review: the round-trip check runs on new records only. Before #2753, ru
 failed `phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test`: its effect
 reports an anomaly, whose `:anomaly/at` is an Instant, as `:effect/observed`, which printed as `#object[...]`. That
 Instant now reads back. Refusing a lifecycle write for any other such value would still leave a fired effect's
-outcome unrecorded, so that change is left for a separate decision.
+outcome unrecorded, so that change is left for a separate decision. Since item 14, lifecycle writes refuse one kind
+of such value. That is a symbol or keyword whose printed text does not read back as itself, `nil`, `true` and `1`
+included. Values the depth walk treats as one part are not covered: an atom, an exception's data and a tagged
+literal's tag print as nested forms. A bad name inside one still overflows the reader, on a proposal with no envelope
+and on any read after a lifecycle write. With an envelope, `bind` refuses them, since the signer refuses those types.
+That gap is left for the same separate decision.
 
 ## Deployment Plan
 
