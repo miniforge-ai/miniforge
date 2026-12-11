@@ -101,11 +101,14 @@ PAODO's design where it goes further than miniforge's.
    (`N11D2.EG.27`). They alone may delete the task's Namespace, which removes its policies in no set order, and the
    acquisition's policies carry no owner reference the garbage collector could act on (`N11D2.EG.29`). They alone
    hold any verb on exec, attach, port-forward, the proxy subresources and ephemeral containers in the task's
-   namespace, and on `nodes/proxy` on any node. Only they may read pods, their logs or their status there, which
-   carry a task's output. Every kubelet must authorize through the API server (`N11D2.EG.30`). Only they may run a
-   pod that the Baseline Pod Security level forbids on the task's nodes, and the configuration states how the
-   substrate enforces that. Pod Security Admission leaves running pods in place, so the executor binds the proxy pod
-   and the sentinel to nodes it chose and refuses one that runs such a pod (`N11D2.EG.31`).
+   namespace. Only they may read pods, their logs or their status there, which carry a task's output. On any node
+   they alone hold a node subresource that returns pod objects or container output, runs a command or saves a
+   container's state: `nodes/proxy`, `nodes/log`, `nodes/pods` and `nodes/checkpoint`. Every kubelet must authorize
+   through the API server and keep its read-only port off (`N11D2.EG.30`). Only they may run a pod that the Baseline
+   Pod Security level forbids on the task's nodes, and the configuration states how the substrate enforces that. Pod
+   Security Admission leaves running pods in place and skips scheduling, so the executor binds the proxy pod and the
+   sentinel to nodes it chose. It refuses the acquisition when such a pod runs there or waits anywhere unscheduled
+   (`N11D2.EG.31`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -234,6 +237,20 @@ that Baseline forbids, outside a namespace the configuration leaves out (`N11D2.
 claims were checked against the Kubernetes authorization, Pod API reference, pod failure, and namespace-label
 enforcement pages. §0.1 now names covert channels through shared resources, such as usage in node stats or timing,
 as out of scope: they carry little data per second, and closing them needs dedicated nodes.
+
+The fourteenth round found four more ways to read task output or reach a pod through the kubelet. The kubelet's
+read-only port serves `/pods` with no authentication, so the configuration must state `readOnlyPort: 0`. In
+`Webhook` mode `/logs/` is authorized as `nodes/log` and serves the node's `/var/log`, container logs included.
+With `KubeletFineGrainedAuthz`, `/pods` is authorized as `nodes/pods`. Item 14 now restricts every node subresource
+that returns pod objects or container output, runs a command or saves a container's state, naming `nodes/proxy`,
+`nodes/log`, `nodes/pods` and `nodes/checkpoint`, and covers a later one of that kind (`N11D2.EG.30`, Test
+Obligation 25). Pod Security Admission skips a pod's `binding` subresource, so a privileged pod admitted before
+enforcement and still unscheduled could land on the proxy's node later. Item 15 now also refuses the acquisition
+when any pod in the cluster with no assigned node has a field Baseline forbids, outside the namespaces the
+configuration leaves out (`N11D2.EG.31`, Test Obligation 26). The same pass corrected item 14's kubelet default:
+`AlwaysAllow` and port 10255 are the flag defaults, while the configuration file defaults to `Webhook` and 0. These
+claims were checked against the kubelet's `server.go`, `auth.go` and `kubelet.go`, Pod Security Admission's
+`admission.go`, the kubelet flag and configuration references, and the checkpoint API page.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
