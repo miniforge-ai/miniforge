@@ -73,9 +73,11 @@
                  (dissoc (f/queue :approve) :event/decision) (f/queue :cancel :event/decision :approve)
                  (f/event :execution :running :event/at "2026-12-11T09:00:00Z")]]
       (is (= :invalid-input (:anomaly/type (job-run/transition (job-run/admit f/admission) bad))) (pr-str bad))))
-  (testing "given a run missing its revision, or in a state its dimension lacks → invalid"
+  (testing "given a run missing its revision, in a state its dimension lacks, or with a control not queued → invalid"
     (doseq [bad [(dissoc (job-run/admit f/admission) :run/revision)
-                 (assoc-in (job-run/admit f/admission) [:run/dimensions :execution :state] :queued)]]
+                 (assoc-in (job-run/admit f/admission) [:run/dimensions :execution :state] :queued)
+                 (assoc-in (f/run-through [(f/queue :approve)])
+                           [:run/controls (get-in f/controls [:approve :event/control-id]) :entered-at] {})]]
       (is (= :invalid-input (:anomaly/type (job-run/transition bad (f/queue :cancel)))))))
   (testing "given an approval control without its decision, or a cancel with one → invalid, naming the mismatch"
     (let [{:keys [approve cancel]} (update-vals f/controls :event/control-id)

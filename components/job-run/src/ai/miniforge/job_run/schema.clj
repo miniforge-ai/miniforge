@@ -83,7 +83,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Run
-  "A run as `admit` makes it and `transition` keeps it."
+  "A run as `admit` makes it and `transition` keeps it. Every control has
+   the time it was queued, which its status reports as requested."
   (into Admission
         [[:run/revision [:int {:min 0}]]
          [:run/attempt [:int {:min 0}]]
@@ -96,6 +97,7 @@
                                         (conj (instance (:control contract/run-states))
                                               [:kind contract/ControlKind]
                                               [:decision {:optional true} contract/Decision])
+                                        [:map [:entered-at [:map [:queued contract/Timestamp]]]]
                                         [:fn {:error/message (refusal/t :schema.job-run/control-decision)}
                                          decision-fits-the-kind?]]]]]))
 

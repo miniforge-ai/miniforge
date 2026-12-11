@@ -87,7 +87,8 @@ held the state values open until that definition existed.
 5. A run holds one instance per dimension and one per control, keyed by control id. Queueing fixes a control's kind
    and, for the approval and acceptance decisions, its decision. `Run` requires that decision exactly for those
    kinds, so a stored control cannot lose its decision and slip past the effect invariants. Each instance keeps the
-   first time it entered each state, for the projection.
+   first time it entered each state, for the projection; `Run` requires a control's queued time, which its status
+   reports as requested.
 6. Each recorded event raises `:run/revision` by one and chains `:run/history-hash`, the content hash of the
    previous hash and the event. Entering `running` counts an attempt; entering `candidate` stores the candidate
    hash. The hashes do not depend on the caller's `*print-namespace-maps*`: `content-hash` pins it since #2757,
@@ -98,8 +99,9 @@ held the state values open until that definition existed.
    `:invariants`).
 8. The projection onto `job-contract`'s `Job` record is the next PR, stacked on this one. With it this PR measured
    about 700 reportable lines, over the 600-line PR budget; without it, 581 at open and 591 after the first Copilot
-   round. Later rounds add the `Run` schema, its check at the interface and its decision rule for controls, which
-   take the PR to 638 reportable lines. The PR body carries `MINIFORGE_PR_BUDGET_OVERRIDE` with that reason.
+   round. Later rounds add the `Run` schema, its check at the interface and its decision and queued-time rules for
+   controls, which take the PR to 642 reportable lines. The PR body carries `MINIFORGE_PR_BUDGET_OVERRIDE` with that
+   reason.
 
 ## Not settled here
 
@@ -117,11 +119,11 @@ held the state values open until that definition existed.
    kind or its decision.
 2. `transition_test`: every ordered pair of states in each machine, 129 pairs, is taken exactly when a hand-written
    table lists it, and a refusal names the state it left. Admission, runs and events are checked at the interface:
-   a run missing its revision, in a state its dimension lacks, with an approval control that lost its decision, or
-   with a cancel control that carries one, is invalid; the last two name the mismatch. A control the run lacks is
-   not found; a control id cannot be queued twice; revision, attempt, candidate hash and history hash move as
-   described; a model fault reaches the caller. The admission and a replayed history hash the same with
-   `*print-namespace-maps*` bound true and bound false.
+   a run missing its revision, in a state its dimension lacks, with a control that has no queued time, with an
+   approval control that lost its decision, or with a cancel control that carries one, is invalid; the last two
+   name the mismatch. A control the run lacks is not found; a control id cannot be queued twice; revision, attempt,
+   candidate hash and history hash move as described; a model fault reaches the caller. The admission and a
+   replayed history hash the same with `*print-namespace-maps*` bound true and bound false.
 3. `invariant_test`: each of the nine invariants refuses the event that would break it and names itself, and the
    orders they ask for are taken: approval, delivery and publication; cancel after the execution is cancelled. A
    candidate is refused after admission, and after a run failed or was cancelled without starting.
@@ -129,7 +131,7 @@ held the state values open until that definition existed.
    accepted run. No run reached breaks an invariant, checked by an oracle written apart from the model, nor
    accepts without validating or verifies without applying. The oracle reads a start from the entered states.
    The walks reach every state of every machine, and every run they reach is a valid `Run`.
-5. Mutant checks, 25 of 25 caught, each run in its own JVM with the file restored byte-identical after:
+5. Mutant checks, 26 of 26 caught, each run in its own JVM with the file restored byte-identical after:
    1. Removing any one of the nine invariants from `model.edn` fails `test-each-invariant-refuses-its-breach` and
       the walk test.
    2. Adding a `candidate` to `accepted` edge, or a `queued` to `verified` edge, fails `test-every-transition` and
@@ -144,9 +146,9 @@ held the state values open until that definition existed.
    7. Removing the run check from `interface/transition` (an error and a failure), or letting an instance's state be
       any keyword, fails `test-events-are-checked`. Letting `transition` lower `:run/attempt` fails the walk test,
       `test-recorded-events` and the invariant tests.
-   8. Dropping the rule that a control carries a decision exactly for a decision kind fails
-      `test-events-are-checked`.
-6. `job-run`: 11 tests and 197 assertions pass, with the `job-contract` tests, the new `decision-kind?` assertion
+   8. Dropping the rule that a control carries a decision exactly for a decision kind, or the rule that it has a
+      queued time, fails `test-events-are-checked`.
+6. `job-run`: 11 tests and 198 assertions pass, with the `job-contract` tests, the new `decision-kind?` assertion
    among them. clj-kondo and stratum-lint are clean, and the stratum autofix leaves every file unchanged.
 
 ## Deployment Plan
