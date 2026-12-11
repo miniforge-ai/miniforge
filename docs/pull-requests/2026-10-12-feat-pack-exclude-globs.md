@@ -256,6 +256,14 @@ the repo, bundled and fixture, passes the check. A pack with no rules runs no po
 so after its banner: `Pack <name> has no rules, so the policy scan runs none`, naming the pack's `:pack/id`, the
 `--pack` given, or the packs the repo config lists.
 
+The review commands check the pack and a named `--standards` path before any checkout, but `pr review <url>` then
+checks out the PR, and the PR can change either: it can replace the pack file with nil or delete the named
+directory. `run-pr-review!` now checks both again, against the tree it reviews, with `resolve-pack` and the same
+directory check. Its own pack reader is removed: it returned nil for an unknown name, so the standards ran in its
+place, and threw on a file that did not parse. A refusal is printed and returned before any scan or post, and `pr
+review`, by URL or by path, exits 1 on it. A pack file that does not parse is refused the same way, naming the file.
+`pr review-monitor` prints the refusal and posts nothing for that PR, so the next pass reviews it again.
+
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
 selector resolution, `scan.semantic` the semantic pass, and `pr-review.render` the table layout and the posted
@@ -547,6 +555,14 @@ effect for every file under it.
     before any scan or review. Mutants that accept any value, accept any map, print the refusal as an EDN parse
     error, or let the review check ignore it are each killed. The cli suites (`scan-test`, the exit-code, pr review,
     pr list, parse-error, execution-mode and policy tests): 56 tests, 316 assertions, all passing.
+26. `pr-review-test` calls `run-pr-review!` with a pack file holding nil, a pack file that does not parse, and a
+    named standards path that does not exist: each is printed and returned as the refusal, with the file named for
+    the parse error, and none is scanned. A usable pack is scanned. `pr review` by path with a pack file that does
+    not parse exits 1 with no scan. By URL, with a pack file that is valid at the first check and holds nil after
+    the stubbed checkout, it exits 1 with no scan. Seven mutants were killed: the review without its check, without
+    the standards half, and without the pack half; each flow ignoring the review's refusal; a parse error not
+    counted as a refusal; and a parse error printed without its file. The cli suites of item 25 with `main-test`,
+    `pr-monitor-test` and `typed-defaults-test`: 86 tests, 433 assertions, all passing.
 
 ## Deployment Plan
 
@@ -601,4 +617,5 @@ on those rules upstream.
 - [x] An explicit pack is the only rule source; standards are not scanned in its place
 - [x] A pack that cannot be found, or is not a pack, is refused by `scan`, `pr review` and `pr review-monitor`
 - [x] A pack with no rules is kept as the rule source, and `scan` says it has no rules
+- [x] `pr review` checks its pack and a named `--standards` path again after checking out the PR
 - [x] Suites of touched components and callers green on the merged tree
