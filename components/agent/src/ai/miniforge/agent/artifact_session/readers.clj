@@ -300,14 +300,20 @@
    (catch Exception _ nil)))
 
 (defn ^{:stratum 1} stale-roles
-  "Roles whose role file under `workdir` still has the stamp
-   `role-file-stamps` recorded before the session (`stamps`): an earlier
+  "Roles whose role file under `workdir` is as it was before the session:
+   the stamp `role-file-stamps` recorded (`stamps`) and the bytes
+   `role-file-bytes` recorded (`originals`) both unchanged. An earlier
    session wrote it and this one did not rewrite it, so it is not this
-   session's result. Empty when no role file was there before."
-  [workdir stamps]
+   session's result; a rewrite that keeps the size and the time but not
+   the bytes is. Empty when no role file was there before."
+  [workdir stamps originals]
   (if (seq stamps)
-    (let [now (role-file-stamps workdir)]
-      (into #{} (filter #(= (get stamps %) (get now %))) (keys stamps)))
+    (let [now (role-file-stamps workdir)
+          now-bytes (role-file-bytes workdir)]
+      (into #{}
+            (filter #(and (= (get stamps %) (get now %))
+                          (java.util.Arrays/equals ^bytes (get originals %) ^bytes (get now-bytes %))))
+            (keys stamps)))
     #{}))
 
 (defn ^{:stratum 1} read-worktree-artifact

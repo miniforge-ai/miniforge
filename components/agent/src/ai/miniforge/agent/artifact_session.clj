@@ -230,7 +230,8 @@
     (let [result              (body-fn session)
           workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          stale-roles         (readers/stale-roles workdir (:pre-session-role-files session))
+          stale-roles         (readers/stale-roles workdir (:pre-session-role-files session)
+                                                   (:pre-session-role-bytes session))
           worktree-artifacts  (if (:explicit-workdir? session)
                                 (readers/collect-worktree-artifacts read-role-artifact workdir
                                                                     stale-roles)
