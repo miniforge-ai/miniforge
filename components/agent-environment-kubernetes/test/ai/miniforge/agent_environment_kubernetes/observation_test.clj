@@ -159,6 +159,17 @@
   (let [verdict (verdict-for {:observed/workloads [(named :workload/name "fresh" (:observed/workloads state))]})]
     (is (= :reason/dependency-unready (:readiness/reason verdict)) "the command check passes")))
 
+(deftest ^{:stratum 2} test-a-daemonset-without-its-template-generation-names-why-it-is-not-ready
+  (let [stripped (map #(if (= "a1" (objects/uid-of %)) (update % :metadata dissoc :annotations) %) fx/namespace-items)
+        observed (observation/observed-state "cluster-1/ns-1" "mf-env-a" "cluster.local" {} {:items stripped})
+        agent (named :workload/name "agent" (:observed/workloads observed))
+        verdict (verdict-for {:observed/workloads [agent]})]
+    (is (= [0 [] #{observation/revision-unknown}] ((juxt :workload/ready :workload/pods :workload/causes) agent)))
+    (is (= #{observation/revision-unknown}
+           (some #(when (= :workload-ready/daemonset.agent (:step/name %)) (:step/causes %))
+                 (:readiness/steps verdict))))
+    (is (not-any? :workload/causes (:observed/workloads state)) "every workload whose revision can be read")))
+
 (deftest ^{:stratum 2} test-a-refused-pod-behind-an-old-ready-daemonset-pod-is-policy-refused
   (let [verdict (verdict-for {:observed/workloads [(named :workload/name "edge" (:observed/workloads state))]
                               :observed/refusals (filterv #{fx/surge-refusal} (:observed/refusals state))})]

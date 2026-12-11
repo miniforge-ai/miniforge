@@ -344,7 +344,7 @@
     :status {}}
    {:kind "Pod" :metadata {:name "agent-b" :labels {:pod-template-generation "2"} :ownerReferences (controlled-by "DaemonSet" "a1")}
     :status {:conditions ready-conditions}}
-   {:kind "DaemonSet" :metadata {:name "fresh" :uid "a3" :generation 1}
+   {:kind "DaemonSet" :metadata {:name "fresh" :uid "a3" :generation 1 :annotations {:deprecated.daemonset.template.generation "1"}}
     :status {:currentNumberScheduled 0 :desiredNumberScheduled 0 :numberMisscheduled 0 :numberReady 0}}
    {:kind "DaemonSet" :metadata {:name "edge" :uid "a2" :generation 2 :annotations {:deprecated.daemonset.template.generation "2"}}
     :status {:observedGeneration 2 :desiredNumberScheduled 1 :currentNumberScheduled 1 :numberReady 1}}

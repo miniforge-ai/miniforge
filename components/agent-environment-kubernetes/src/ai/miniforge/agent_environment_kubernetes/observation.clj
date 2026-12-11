@@ -40,6 +40,11 @@
 
 (def ^{:stratum 0} workload-kinds #{"Deployment" "StatefulSet" "DaemonSet"})
 
+(def ^{:stratum 0} revision-unknown
+  "The cause a DaemonSet gives without its template generation annotation, which the API server writes on every
+   apps/v1 read: no pod can then be shown to be at its current template, so none counts and it is never ready."
+  "daemonset/revision-unknown")
+
 (defn- ^{:stratum 0} desired
   "How many pods a workload wants: a DaemonSet one on each node it should run on."
   [{:keys [kind spec status]}]
@@ -145,19 +150,22 @@
   "A workload with the pods that decide whether it is ready: those at the current revision, a Deployment's through
    its current ReplicaSet, and not being deleted. An old or terminating pod's reasons and errors are no evidence
    now. Ready counts those pods whose Ready condition is true. Until the controller has seen the latest spec, none
-   are ready and at least one is wanted, so a workload whose controller has done nothing yet is not satisfied."
+   are ready and at least one is wanted, so a workload whose controller has done nothing yet is not satisfied. A
+   DaemonSet without its template generation gives `revision-unknown` as its cause."
   [architectures items {:keys [kind metadata status] :as workload}]
   (let [owners (pod-owners items workload)
         current? #(and (objects/controlled-by? owners %) (at-revision? workload %) (not (objects/deleting? %)))
         pods (filter current? (objects/of-kind "Pod" items))
         seen? (<= (get metadata :generation 0) (get status :observedGeneration 0))
         wanted (if seen? (desired workload) (max 1 (desired workload)))
-        ready (if seen? (count (filter #(objects/condition? % "Ready") pods)) 0)]
-    {:workload/name (:name metadata)
-     :workload/kind (str/lower-case kind)
-     :workload/desired wanted
-     :workload/ready ready
-     :workload/pods (mapv #(pod-of architectures %) pods)}))
+        ready (if seen? (count (filter #(objects/condition? % "Ready") pods)) 0)
+        unknown? (and (= "DaemonSet" kind) (nil? (objects/annotation workload objects/template-generation-annotation)))]
+    (cond-> {:workload/name (:name metadata)
+             :workload/kind (str/lower-case kind)
+             :workload/desired wanted
+             :workload/ready ready
+             :workload/pods (mapv #(pod-of architectures %) pods)}
+      unknown? (assoc :workload/causes #{revision-unknown}))))
 
 (defn- ^{:stratum 1} pod-workload
   "A pod no controller owns, the provider's own among them, as a workload of one pod: ready once its Ready condition
