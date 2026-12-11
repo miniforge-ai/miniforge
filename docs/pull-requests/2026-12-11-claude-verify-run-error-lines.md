@@ -127,8 +127,8 @@ line 156 to line 196 and then to line 189.
    error, and `dag_resilience/rate-limit-error?` scans that message again
    without verify's judgement. That path predates this change and applies
    to the counted-failure summary too. Both shipped workflows send a
-   failed verify back to implement. It is left for a separate change to
-   the workflow component.
+   failed verify back to implement. #2806 fixes it in the workflow
+   component.
 
 ## Testing Plan
 
@@ -156,6 +156,8 @@ No configuration change. Takes effect on the next verify run.
 ## Related Issues/PRs
 
 1. #2628 added the uncounted-exit message this extends.
+2. #2806 carries verify's rate-limit judgement to the DAG, which reads a
+   failed task's message again.
 
 ## Checklist
 
