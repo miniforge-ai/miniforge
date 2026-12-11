@@ -28,7 +28,8 @@
    [ai.miniforge.job-run.refusal :as refusal]
    [ai.miniforge.job-run.transition :as transition]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -92,7 +93,10 @@
       (doseq [[run event] [[approval (f/control :approve :applied)] [cancelled (f/control :cancel :refused)]]]
         (let [refused (job-run/transition run event)]
           (is (= :invalid-input (:anomaly/type refused)))
-          (is (str/includes? (pr-str (:anomaly/data refused)) (refusal/t :schema.job-run/control-decision))))))))
+          (is (str/includes? (pr-str (:anomaly/data refused)) (refusal/t :schema.job-run/control-decision)))))))
+  (testing "given the exported Event schema → it refuses events transition refuses and accepts fitting ones"
+    (is (not-any? #(m/validate job-run/Event %) [(f/event :domain :candidate) (f/event :control :applied) (f/event :tenant :running)]))
+    (is (every? #(m/validate job-run/Event %) [f/candidate (f/queue :cancel) (f/event :execution :running)]))))
 
 (deftest ^{:stratum 0} test-controls-are-addressed-by-id
   (let [queued (f/run-through [(f/queue :cancel)])]

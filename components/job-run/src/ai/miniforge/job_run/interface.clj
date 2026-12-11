@@ -29,6 +29,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} Event
+  "The Malli schema of an event, the shape `transition` checks before it
+   applies one: the dimension, the state it enters and when, and the
+   fields a control or a candidate carries."
+  schema/Event)
+
 (defn ^{:stratum 0} admit
   "A new run from `admission`, `{:run/id :run/workflow :run/created-at
    :run/policy-revision}`: every dimension in its initial state, no
