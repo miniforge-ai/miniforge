@@ -168,7 +168,9 @@
    with nothing posted: a refusal there, a pack file that does not parse,
    a scan that refused a rule, an `--out` format it cannot emit, or, by
    path, a repo that does not exist, a missing `--base`, or a review that
-   threw."
+   threw. So do a URL that does not parse, a checkout or base-ref lookup
+   that fails, and a call with neither a URL nor both `--repo` and
+   `--base`, which prints the usage."
   [opts]
   (let [{:keys [url repo base]} opts
         refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
@@ -187,7 +189,8 @@
       (let [{:keys [number]} (pr-lifecycle/parse-pr-url url)]
         (cond
           (not number)
-          (display/print-error (messages/t :pr/respond-bad-url))
+          (do (display/print-error (messages/t :pr/respond-bad-url))
+              (shared/exit! 1))
 
           :else
           (do
@@ -196,11 +199,12 @@
                   branch   (checkout-pr! number)]
               (cond
                 (not branch)
-                (display/print-error (messages/t :pr/respond-checkout-failed))
+                (do (display/print-error (messages/t :pr/respond-checkout-failed))
+                    (shared/exit! 1))
 
                 (not base-ref)
-                (display/print-error
-                 (messages/t :pr/review-base-ref-failed))
+                (do (display/print-error (messages/t :pr/review-base-ref-failed))
+                    (shared/exit! 1))
 
                 :else
                 (let [cwd (System/getProperty "user.dir")]
@@ -218,9 +222,10 @@
                     (shared/exit! 1))))))))
 
       :else
-      (display/print-error
-       (messages/t :pr/review-usage
-                   {:command (app-config/command-string "pr review <pr-url>")})))))
+      (do (display/print-error
+           (messages/t :pr/review-usage
+                       {:command (app-config/command-string "pr review <pr-url>")}))
+          (shared/exit! 1)))))
 
 (defn ^{:stratum 2} pr-respond-cmd
   "Check out the PR at `url`, fix its review comments in this checkout, and

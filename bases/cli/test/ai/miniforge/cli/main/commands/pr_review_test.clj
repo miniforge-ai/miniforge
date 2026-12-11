@@ -22,7 +22,7 @@
    named path that is not a directory, and a pack that cannot be found or
    read or is not a pack, checked before checkout and again by the review;
    and the exit code of a review whose scan refused a rule, and of each
-   failure of the by-path flow."
+   failure of the by-path and URL flows."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -209,6 +209,38 @@
           (is (anomaly/anomaly? result) (pr-str opts))
           (is (re-find pattern output) (pr-str opts))))
       (is (zero? @scanned)))))
+
+(deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-start-a-review-test
+  (let [run (fn [opts & {:keys [parsed base branch]}]
+              (let [exits (atom []) reviews (atom 0)
+                    output (with-out-str
+                             (binding [*err* *out*]
+                               (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
+                                                #'sut/run-pr-review!        (fn [& _] (swap! reviews inc) {})
+                                                #'pr-lifecycle/parse-pr-url (fn [_] parsed)
+                                                #'pr/gh-pr-base-ref         (fn [_] base)
+                                                #'pr/checkout-pr!           (fn [_] branch)}
+                                 #(pr/pr-review-cmd opts))))]
+                {:exits @exits :reviews @reviews :output output}))
+        url "https://github.com/o/r/pull/7"]
+    (testing "--repo without --base, and no arguments at all, print the usage and exit 1"
+      (doseq [opts [{:repo (System/getProperty "java.io.tmpdir")} {}]]
+        (let [{:keys [exits reviews output]} (run opts)]
+          (is (= [1] exits) (pr-str opts))
+          (is (re-find #"Usage: " output) (pr-str opts))
+          (is (zero? reviews) (pr-str opts)))))
+    (testing "a URL that does not parse, a failed checkout, and a failed base-ref lookup each exit 1"
+      (doseq [[stubs pattern] [[{:parsed {}} #"Could not parse PR number"]
+                               [{:parsed {:number 7} :base "origin/main"} #"Failed to checkout PR branch"]
+                               [{:parsed {:number 7} :branch "pr-7"} #"failed to resolve base ref"]]]
+        (let [{:keys [exits reviews output]} (apply run {:url url} (mapcat identity stubs))]
+          (is (= [1] exits) (pr-str stubs))
+          (is (re-find pattern output) (pr-str stubs))
+          (is (zero? reviews) (pr-str stubs)))))
+    (testing "a URL whose checkout and base ref resolve runs the review and exits 0"
+      (is (= {:exits [] :reviews 1}
+             (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :branch "pr-7")
+                          [:exits :reviews]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
