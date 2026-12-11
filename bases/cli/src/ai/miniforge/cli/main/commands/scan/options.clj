@@ -23,7 +23,8 @@
    directory, comes back as an anomaly for the command to report.
 
    Layer 0: EDN reading, the pack shape check, the rules selector, the
-            `--standards` check, the name of a pack with no rules
+            `--standards` check, the name of a pack with no rules, the
+            rule-source refusals and their text
    Layer 1: one pack by name or path, the repo config
    Layer 2: the packs a repo config declares, the `--pack` check"
   (:require
@@ -99,7 +100,28 @@
         (get opts :pack)
         (str/join ", " (get repo-config :repo/packs)))))
 
+(def ^{:stratum 0} ^:private source-refusal-subtypes
+  #{:anomalies.scan/standards-not-found :anomalies.scan/pack-not-found
+    :anomalies.scan/pack-invalid :anomalies.scan/edn-parse-error})
+
+(defn ^{:stratum 0} refusal-message
+  "The line to print for `refusal`, a rule-source anomaly from this
+   namespace: its message, with the file named for a pack that does not
+   parse, whose message is the reader's alone."
+  [refusal]
+  (if (= :anomalies.scan/edn-parse-error (get refusal :anomaly/subtype))
+    (messages/t :scan/edn-parse-error {:source  (get-in refusal [:anomaly/data :source])
+                                       :message (get refusal :anomaly/message)})
+    (get refusal :anomaly/message)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} source-refusal?
+  "True when `x` is the anomaly this namespace returns for a rule source
+   that cannot be used: a `--standards` path that is not a directory, or a
+   pack that cannot be found, is not a pack, or does not parse."
+  [x]
+  (contains? source-refusal-subtypes (get x :anomaly/subtype)))
 
 (defn ^{:stratum 1} resolve-pack
   "Resolve a pack by name or path. Returns the loaded pack map, a

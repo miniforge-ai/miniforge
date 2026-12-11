@@ -253,11 +253,7 @@
           (when (anomaly/anomaly? result)
             (case (:anomaly/subtype result)
               (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found) nil
-              (:anomalies.scan/pack-not-found :anomalies.scan/pack-invalid)
-              (display/print-error (:anomaly/message result))
-              (display/print-error (messages/t :scan/edn-parse-error
-                                               {:source  (get-in result [:anomaly/data :source])
-                                                :message (:anomaly/message result)})))
+              (display/print-error (options/refusal-message result)))
             (shared/exit! 1)))
         (catch Exception e
           (display/print-error (messages/t :scan/scan-failed
