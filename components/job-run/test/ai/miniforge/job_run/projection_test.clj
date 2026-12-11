@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-run.projection-test
   "A run projects onto job-contract's `Job` record, which the contract
-   writes as JSON. Cancellation follows the cancel control that took or
-   last tried effect; cleanup follows the environment's release."
+   writes as JSON. Controls are listed in queue order; cancellation follows
+   the cancel control that took or last tried effect; cleanup follows the
+   environment's release."
   (:require
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-run.fixtures :as f]
@@ -34,6 +35,21 @@
 (defn ^{:stratum 0} cancel-at
   [state seconds]
   (f/control :cancel state :event/at (f/at seconds)))
+
+(def ^{:stratum 0} ids
+  "Three control ids, in ascending order."
+  [#uuid "00000000-0000-0000-0000-000000000001"
+   #uuid "00000000-0000-0000-0000-000000000002"
+   #uuid "00000000-0000-0000-0000-000000000003"])
+
+(defn ^{:stratum 0} queue-at
+  "An event queueing cancel `id` `seconds` after t0."
+  [id seconds]
+  (f/queue :cancel :event/control-id id :event/at (f/at seconds)))
+
+(defn ^{:stratum 0} refuse-at
+  [id seconds]
+  (f/event :control :refused :event/control-id id :event/at (f/at seconds)))
 
 (defn ^{:stratum 0} environment-at
   "The environment entering `state` `index` + 1 seconds after t0."
@@ -79,6 +95,22 @@
                     (f/event :control :applied :event/control-id later :event/at (f/at 4))]]
         (is (= {:requested-at (f/at 2) :applied-at (f/at 4) :outcome :applied}
                (:cancellation (job-after events))))))))
+
+(deftest ^{:stratum 1} test-controls-in-queue-order
+  (let [[a b c] ids]
+    (testing "given controls queued at different times and sent out of that order → listed by queue time"
+      (is (= [c a b] (map :control-id (:controls (job-after [(queue-at b 3) (queue-at c 1) (queue-at a 2)]))))))
+    (testing "given two controls queued at the same time, the higher id sent first → listed by id"
+      (is (= [a b] (map :control-id (:controls (job-after [(queue-at b 1) (queue-at a 1)]))))))))
+
+(deftest ^{:stratum 1} test-cancellation-among-cancels
+  (let [[a b] ids
+        later-sent-first [(queue-at a 2) (queue-at b 1)]]
+    (testing "given two cancels still queued, the later one sent first → the first queued"
+      (is (= {:requested-at (f/at 1)} (:cancellation (job-after later-sent-first)))))
+    (testing "given two cancels both refused, the later one sent first → the last queued, failed"
+      (is (= {:requested-at (f/at 2) :outcome :failed}
+             (:cancellation (job-after (conj later-sent-first (refuse-at a 3) (refuse-at b 4)))))))))
 
 (deftest ^{:stratum 1} test-cleanup-timeline
   (testing "given a release that went uncertain, then released on retry → first request, released time, applied"

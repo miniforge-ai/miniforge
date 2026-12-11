@@ -55,11 +55,16 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    approval control. The cancellation timeline keeps each time, reports `failed` for a refused cancel, and follows
    an applied cancel over an earlier one still queued. Cleanup after an uncertain release and a retry keeps the
    first request time.
-2. `property_test`: every run the seeded walks reach validates as a `Job`.
-3. Mutant checks, 3 of 3 caught, each in its own JVM with the file restored byte-identical after: preferring a
-   still-queued cancel over an applied one, reporting a release time without a release request, and dropping the
-   `failed` outcome of a refused cancel.
-4. `job-run`: 15 tests and 204 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
+2. Order among several controls, each case sent in an order that differs from both queue time and id order:
+   1. Controls queued at different times are listed by queue time; two queued at the same time are listed by id.
+   2. Of two cancels still queued, the first queued is followed; of two cancels both refused, the last queued.
+   3. An applied cancel is followed over one queued earlier (the case above).
+3. `property_test`: every run the seeded walks reach validates as a `Job`.
+4. Mutant checks, 6 of 6 caught, each in its own JVM with the file restored byte-identical after: preferring a
+   still-queued cancel over an applied one, reporting a release time without a release request, dropping the
+   `failed` outcome of a refused cancel, ordering controls by id alone, ordering them without the id tie-break,
+   and following the last queued cancel instead of the first.
+5. `job-run`: 17 tests and 211 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
    leaves every file unchanged.
 
 ## Deployment Plan
