@@ -16,6 +16,13 @@
 ;; :code-options are refused outright after an interpreter: a one-dash
 ;; option whose letters include one of :short (clusters such as -ec
 ;; included), or a two-dash option named in :long, with or without =value.
+;; -s (sh reads commands from stdin) and -i (an interactive interpreter
+;; reads them after the script) count, since a filter's stdin is the file;
+;; so does a lone `-`, the stdin script operand.
+;;
+;; :stdin-roots are directories where an absolute script path can name the
+;; process's own stdin (/dev/stdin, /dev/fd/0, /proc/self/fd/0); a script
+;; there is refused.
 ;;
 ;; :env-programs maps the environment variables that name a command git
 ;; runs to the config key whose rules apply to them: the monitor's git
@@ -28,9 +35,11 @@
   "nawk" "sed" "gsed" "make" "gmake" "expect" "osascript"]
 
  :fix-helpers/code-options
- {:short "cemrIMp"
+ {:short "cemrIMpsi"
   :long  ["eval" "require" "import" "loader" "experimental-loader" "print"
-          "rcfile" "init-file"]}
+          "rcfile" "init-file" "interactive"]}
+
+ :fix-helpers/stdin-roots ["/dev" "/proc"]
 
  :fix-helpers/env-programs
  {"GIT_SSH_COMMAND"     "core.sshcommand"

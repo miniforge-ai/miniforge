@@ -62,7 +62,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} each-bypass-is-refused-test
-  (testing "shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list"
+  (testing "shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin"
     (let [base (layout!)
           c (ctx base (str base "/bin"))]
       (try
@@ -106,7 +106,13 @@
                        ["diff.x.textconv" "python3"]
                        ["filter.x.clean" "stdbuf -o0 python3 -m mod"]
                        ["filter.x.clean" "stdbuf py -m mod"]
-                       ["filter.x.clean" "xargs -I% %"]]]
+                       ["filter.x.clean" "xargs -I% %"]
+                       ["filter.x.clean" "sh -s /dev/null"]
+                       ["filter.x.clean" (str "sh -s " base "/opt/tools/helper.py")]
+                       ["filter.x.clean" (str "python3 -i " base "/opt/tools/helper.py")]
+                       ["filter.x.clean" (str "python3 - " base "/opt/tools/helper.py")]
+                       ["filter.x.clean" (str "node --interactive " base "/opt/tools/helper.py")]
+                       ["filter.x.clean" "sh /dev/stdin"]]]
           (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 

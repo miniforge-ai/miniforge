@@ -162,6 +162,7 @@
         path  (str/split (str (get git-env "PATH")) #":" -1)]
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
      :code-options (:fix-helpers/code-options @helper-rules)
+     :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
      :env-programs (:fix-helpers/env-programs @helper-rules)
      :env          (select-keys git-env (keys (:fix-helpers/env-programs @helper-rules)))
      :unsafe-exec-path? (boolean (and exec-path (under? roots (real-path exec-path))))
@@ -205,15 +206,17 @@
    launcher of `ctx` (`context`), by its name or by its resolved path in
    `paths` (in the same order, nil where a word resolves to nothing),
    and the words after the first such word could load worktree code: one
-   is a code option (`code-option?`), none names a script, so it reads
-   code from stdin (a filter's stdin is the file), or one that is not an
-   option is not an absolute path resolving outside the worktree and its
-   git dirs, such as %f, which git fills in with a worktree file. Git
+   is a code option (`code-option?`) or `-`, the stdin script operand;
+   none names a script, so it reads code from stdin (a filter's stdin is
+   the file); or one that is not an option is not an absolute path
+   resolving outside the worktree and its git dirs, such as %f, which git
+   fills in with a worktree file, or is one under the stdin roots, such
+   as /dev/stdin. Git
    runs helpers in the worktree, so `node x` can load x.js and `python -m
    mod` a module from there without naming an existing path. Every word
    is searched, not only the first, so a launcher not on the list, such
    as `stdbuf -o0 python3 -m mod`, is no way around it."
-  [{:keys [interpreters code-options roots home]} words paths]
+  [{:keys [interpreters code-options stdin-roots roots home]} words paths]
   (let [at (first (keep-indexed (fn [i [w p]] (when (interpreter? interpreters w p) i))
                                 (map vector words paths)))
         args (drop (inc (or at 0)) words)
@@ -221,11 +224,13 @@
     (boolean
      (and at
           (or (some (partial code-option? code-options) args)
+              (some #{"-"} args)
               (empty? plain)
               (some (fn [arg]
                       (let [w (expand-home home arg)
                             p (when (and w (str/starts-with? w "/")) (real-path w))]
-                        (or (nil? p) (under? roots p))))
+                        (or (nil? p) (under? roots p)
+                            (under? stdin-roots w) (under? stdin-roots p))))
                     plain))))))
 
 (defn ^{:stratum 1} inside-word?
