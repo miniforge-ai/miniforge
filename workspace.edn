@@ -43,7 +43,7 @@
                              :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
-                              :necessary ["dataset" "pipeline-pack" "qualification"]}
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
