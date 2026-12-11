@@ -15,16 +15,17 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.interface.ledger
-  "API surface class 1: where a controller keeps its lease ledger, one entry
-   per tenant/run/task key under a store-assigned revision. Controllers
-   sharing a store rely on three guarantees: (1) a write succeeds only while
+(ns ai.miniforge.ledger-store.interface.protocol
+  "API surface class 1: where a caller keeps its ledger, one entry per key
+   under a store-assigned revision. Callers sharing a store rely on three
+   guarantees: (1) a write succeeds only while
    the revision it names (nil: no entry) is still the key's, so two writes
    naming one revision cannot both succeed; (2) a read returns the latest
    acknowledged write, and a durable store acknowledges only what survives
    its own restart; (3) a key's revisions only grow. Operations return data:
    a lost race is a `:anomalies.agent-environment/ledger-conflict` anomaly,
-   a store that cannot answer `:anomalies.agent-environment/ledger-unavailable`.")
+   a store that cannot answer `:anomalies.agent-environment/ledger-unavailable`.
+   The anomaly keywords keep the names they had in agent-environment.")
 
 ;------------------------------------------------------------------------------ Layer 0
 

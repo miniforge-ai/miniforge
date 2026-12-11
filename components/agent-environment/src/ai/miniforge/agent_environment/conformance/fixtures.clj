@@ -22,11 +22,11 @@
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface :as stores]
    [ai.miniforge.tenancy.interface :as tenancy])
   (:import
    [java.time Instant]))
@@ -192,7 +192,7 @@
   (let [now (Instant/now)
         receipts (atom [])
         grants (atom {})
-        store (or ledger-store (memory-ledger/create))
+        store (or ledger-store (stores/memory-ledger))
         c (controller/create {:provider provider
                               :clock #(Instant/now)
                               :emit! #(swap! receipts conj %)

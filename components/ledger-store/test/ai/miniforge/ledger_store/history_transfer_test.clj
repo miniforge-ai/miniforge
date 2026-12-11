@@ -15,18 +15,16 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.history-transfer-test
+(ns ai.miniforge.ledger-store.history-transfer-test
   (:require
-   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
-   [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
-   [ai.miniforge.agent-environment.ledger-faults :as faults]
-   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.chain-files :as chain-files]
+   [ai.miniforge.ledger-store.codec :as codec]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.fixtures :as env]
+   [ai.miniforge.ledger-store.history-transfer :as history-transfer]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
@@ -44,6 +42,9 @@
   (str (.toFile (Files/createTempDirectory "history-transfer-test" (into-array FileAttribute [])))))
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+(def ^{:stratum 0} down
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment/ledger-unavailable "down" {}))
 
 (defn- ^{:stratum 0} refused-at
   "The detail, key and revision a restore refusal names."
@@ -108,13 +109,6 @@
   [dir k]
   (doto (io/file dir (str (disk/key-name k) disk/lock-suffix)) .mkdirs))
 
-(defn- ^{:stratum 0} linked-then-refused
-  "`publish`, reporting each file it places unconfirmed, as a sync failing after the link."
-  [publish]
-  (fn [file bytes place!]
-    (publish file bytes place!)
-    faults/down))
-
 (def ^{:stratum 0} unnameable-key
   "A key the content hash cannot name a directory for."
   [Instant/MAX :run :task])
@@ -147,13 +141,6 @@
       (when (compare-and-set! appended? false true) (append!))
       (with-lock dir k thunk))))
 
-(defn- ^{:stratum 0} journal-world
-  "A world over a counted fake provider with a journal ledger under `dir`."
-  [dir]
-  (let [calls (atom {})]
-    (assoc (fx/world (faults/counting (env/fake-provider) calls (atom {})) :isolation/shared-kernel (env/journal-ledger dir))
-           :calls calls)))
-
 (defn- ^{:stratum 0} hand-made-export!
   "Write to `file` a digested export of `chains`, as no journal could."
   [file chains]
@@ -162,6 +149,13 @@
                                           :ledger-history/digest (history-transfer/digest-of chains)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} linked-then-refused
+  "`publish`, reporting each file it places unconfirmed, as a sync failing after the link."
+  [publish]
+  (fn [file bytes place!]
+    (publish file bytes place!)
+    down))
 
 (def ^{:stratum 1} first-key (first keys-in-export-order))
 
@@ -226,22 +220,6 @@
     (testing "given the same export restored again → every chain unchanged"
       (is (= {:ledger-history/written [] :ledger-history/unchanged keys-in-export-order}
              (env/restore-ledger-history! target file))))))
-
-(deftest ^{:stratum 2} test-a-controller-over-a-restored-history-serves-the-same-lease
-  (let [source (temp-dir)
-        w (journal-world source)
-        req (fx/request w (:a w))
-        acquired (fx/acquire w (:a w) req)
-        lease (:environment/lease acquired)
-        file (export-path)
-        target (temp-dir)]
-    (env/export-ledger-history! source file)
-    (env/restore-ledger-history! target file)
-    (let [c (faults/controller-over w (env/journal-ledger target))]
-      (is (zero? (:exec/exit (env/exec! c (:a w) lease fx/probe-command))))
-      (is (= :anomalies.agent-environment/forged-tenant (reason (env/exec! c (:b w) lease fx/probe-command))))
-      (is (= acquired (faults/reacquire w c req)))
-      (is (= 1 (:provision! @(:calls w)))))))
 
 (deftest ^{:stratum 2} test-a-restore-appends-only-the-records-the-destination-lacks
   (let [source (journal-holding)
@@ -343,7 +321,7 @@
       (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/restore-ledger-history! target file)))))
     (is (.exists (chain-files/chain-file target first-key 1)) "the record stays linked")
     (testing "given its sync still failing → the rerun is refused, not reported restored"
-      (with-redefs [durability/confirm! (constantly faults/down)]
+      (with-redefs [durability/confirm! (constantly down)]
         (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/restore-ledger-history! target file))))))
     (testing "given the sync working again → the rerun confirms it and finishes"
       (is (= {:ledger-history/written keys-in-export-order :ledger-history/unchanged []}

@@ -15,13 +15,13 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.codec
+(ns ai.miniforge.ledger-store.codec
   "The EDN codec the durable ledger's files share, record files and
    ledger exports alike. It writes Instants under `#mf/instant` and reads
    that tag back as an Instant: `#inst` reads back as a Date, which would
    make every stored request look changed after a restart."
   (:require
-   [ai.miniforge.agent-environment.ledger.printing :as printing]
+   [ai.miniforge.ledger-store.printing :as printing]
    [clojure.edn :as edn]
    [clojure.walk :as walk])
   (:import

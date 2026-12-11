@@ -15,18 +15,15 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.journal-ledger-test
+(ns ai.miniforge.ledger-store.journal-ledger-test
   (:require
-   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
-   [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
-   [ai.miniforge.agent-environment.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.chain :as chain]
-   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.chain :as chain]
+   [ai.miniforge.ledger-store.chain-files :as chain-files]
+   [ai.miniforge.ledger-store.codec :as codec]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.interface :as env]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -62,10 +59,6 @@
   "How long either side of a paused read waits, so a broken pause fails rather than hangs."
   5000)
 
-(def ^{:stratum 0} bumps
-  "Changes each of two racing stores makes to one key."
-  20)
-
 (defn- ^{:stratum 0} entry-at [n] {:entry/state :state/provisioning :entry/generation n})
 
 (defn- ^{:stratum 0} temp-dir
@@ -83,8 +76,6 @@
    with an unequal one: an Instant with its Date, a float with a double, a
    keyword printed with a space with two keywords, an unpaired surrogate with `?`."
   [[1N] [(Date. 0)] [Instant/EPOCH] [(float 0.1)] [(keyword "a :b")] [(str (char 0xD800))]])
-
-(defn- ^{:stratum 0} bump [existing] (update existing :count (fnil inc 0)))
 
 (defn- ^{:stratum 0} without-name [file-name files] (remove #(= file-name (.getName ^File %)) files))
 
@@ -122,11 +113,6 @@
   (let [file (chain-files/chain-file dir k revision)]
     (Files/write (.toPath file) ^bytes (codec/encode (f (disk/read-document file))) (into-array OpenOption []))))
 
-(defn- ^{:stratum 1} bumped!
-  "`bumps` changes of `k` through `s`, each the change or `ledger/change!`'s conflict."
-  [s]
-  (vec (repeatedly bumps #(ledger/change! s k bump))))
-
 (defn- ^{:stratum 1} written-chain
   "A fresh journal directory with `k` written once per entry, by default `revisions` times."
   ([] (written-chain (mapv entry-at (range 1 (inc revisions)))))
@@ -136,25 +122,6 @@
      (doseq [[n entry] (map vector (iterate inc 1) entries)]
        (store/write-entry! s k (when (< 1 n) (dec n)) entry))
      dir)))
-
-(deftest ^{:stratum 1} test-a-controller-over-the-journal-keeps-each-decision
-  (let [dir (temp-dir)
-        w (fx/world (env/fake-provider) :isolation/shared-kernel (env/journal-ledger dir))
-        lease (:environment/lease (fx/acquire w (:a w) (fx/request w (:a w))))
-        _ (env/exec! (:c w) (:a w) lease fx/probe-command)
-        _ (env/release! (:c w) (:a w) lease)
-        [{lease-key :ledger/key current :ledger/entry}] (store/entries (env/journal-ledger dir))
-        records (env/ledger-history dir lease-key)
-        states (mapv (comp :entry/state :ledger/entry) records)]
-    (is (= (range 1 (inc (count records))) (map :ledger/revision records)))
-    (is (= [:state/provisioning :state/released] ((juxt first peek) states)))
-    (is (= current (:ledger/entry (peek records))))
-    (testing "given the exec → its admission was recorded, and cleared by the end"
-      (is (some (comp seq :entry/admissions :ledger/entry) records))
-      (is (empty? (:entry/admissions current))))
-    (testing "given a restart → a fresh controller reads the same released lease"
-      (is (= :anomalies.agent-environment/environment-released
-             (reason (env/readiness (faults/controller-over w (env/journal-ledger dir)) (:a w) lease)))))))
 
 (deftest ^{:stratum 1} test-a-write-no-reader-would-accept-writes-nothing
   (let [dir (temp-dir)
@@ -228,15 +195,6 @@
     (.mkdirs (io/file dir "no-records-yet"))
     (is (= {:ledger/entry (entry-at revisions) :ledger/revision revisions} (store/read-entry restarted k)))
     (is (= [{:ledger/key k :ledger/entry (entry-at revisions) :ledger/revision revisions}] (store/entries restarted)))))
-
-(deftest ^{:stratum 2} test-racing-stores-lose-no-write
-  (let [dir (temp-dir)
-        stores (mapv env/journal-ledger [dir (str dir "/.")])
-        results (into [] (mapcat deref) (mapv #(future (bumped! %)) stores))
-        landed (count (remove anomaly/anomaly? results))]
-    (is (every? #{:anomalies.agent-environment/ledger-conflict} (keep reason results)))
-    (is (= {:ledger/entry {:count landed} :ledger/revision landed} (store/read-entry (env/journal-ledger dir) k)))
-    (is (= (range 1 (inc landed)) (map :ledger/revision (env/ledger-history dir k))))))
 
 (deftest ^{:stratum 2} test-a-rewritten-record-makes-the-key-unavailable
   (testing "given an entry changed → its successor no longer links to it"

@@ -21,9 +21,9 @@
   (:require
    [ai.miniforge.agent-environment.file-ledger-processes :as processes]
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.journal-ledger-writer :as writer]
-   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
+   [ai.miniforge.ledger-store.interface.faults :as ledger-faults]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.io File]))
@@ -53,7 +53,7 @@
   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
     (loop [revision from]
       (cond
-        (not (.exists (chain-files/chain-file dir processes/k revision))) revision
+        (not (.exists (ledger-faults/journal-record-file dir processes/k revision))) revision
         (< deadline (System/currentTimeMillis)) nil
         :else (recur (inc revision))))))
 
@@ -118,11 +118,11 @@
     (try
       (is (= {:ready true} (processes/next-value (processes/reader-of p))))
       (processes/release! p)
-      (is (appeared? (chain-files/chain-file dir processes/k records-before-kill) processes/step-timeout-ms))
+      (is (appeared? (ledger-faults/journal-record-file dir processes/k records-before-kill) processes/step-timeout-ms))
       (let [awaited (first-absent dir records-before-kill advance-timeout-ms)]
         (is (some? awaited) "the writer's next revision is found in time")
         (when awaited
-          (is (appeared? (chain-files/chain-file dir processes/k awaited) advance-timeout-ms)
+          (is (appeared? (ledger-faults/journal-record-file dir processes/k awaited) advance-timeout-ms)
               "the writer is still publishing records just before it is killed")
           (is (.isAlive p))
           (processes/destroy! p)

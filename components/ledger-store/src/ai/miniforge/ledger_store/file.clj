@@ -15,16 +15,16 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.file
+(ns ai.miniforge.ledger-store.file
   "A durable ledger store: one record file per key under a directory. A
    write holds the key's lock, checks the stored revision, and returns only
    once the new record is on stable storage, so a controller started later,
    in this process or another, reads every acknowledged write."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0

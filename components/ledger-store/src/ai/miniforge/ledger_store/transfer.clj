@@ -15,21 +15,19 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.transfer
+(ns ai.miniforge.ledger-store.transfer
   "API surface class 1: only this component's restore reads an export.
    Export writes every entry to one file with a digest; restore writes it
    into a store, overwriting nothing. Revisions are the source store's and
    are not exported. The digest finds a damaged or edited file, not a
    forger who recomputes it, so guard an export as you guard the ledger."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as store]
-   [ai.miniforge.agent-environment.lease :as lease]
-   [ai.miniforge.agent-environment.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger.printing :as printing]
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.codec :as codec]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.ledger-store.printing :as printing]
+   [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io]
    [clojure.walk :as walk]
    [malli.core :as m])
@@ -103,19 +101,10 @@
     (first (codec/read-values (String. ^bytes (codec/encode records) StandardCharsets/UTF_8)))
     (catch Exception _ nil)))
 
-(defn ^{:stratum 0} misplaced?
-  "True when a controller would not read `record`'s entry under its key:
-   the entry's request, or its environment's lease, names another tenant,
-   run or task."
-  [{:ledger/keys [key entry]}]
-  (let [current (lease/current-lease entry)]
-    (or (not= key (lease/request-key (:entry/request entry)))
-        (and (some? current) (not= key (lease/lease-key current))))))
-
 (defn- ^{:stratum 0} listing
   [s]
   (let [listed (store/entries s)]
-    (if (anomaly/anomaly? listed) (ledger/store-failure listed nil) listed)))
+    (if (anomaly/anomaly? listed) (refusal/store-failure listed nil) listed)))
 
 (defn- ^{:stratum 0} export-summary
   [doc]
@@ -133,7 +122,7 @@
   (let [stored (store/read-entry s key)
         revision (:ledger/revision stored)]
     (cond
-      (anomaly/anomaly? stored) (ledger/store-failure stored key)
+      (anomaly/anomaly? stored) (refusal/store-failure stored key)
       (nil? (:ledger/entry stored)) (assoc record :restore/action :write :ledger/revision revision)
       (= entry (:ledger/entry stored)) (assoc record :restore/action :unchanged :ledger/revision revision)
       :else (assoc record :restore/action :conflict))))
@@ -149,7 +138,7 @@
   (let [result (store/write-entry! s key revision entry)
         reported (case action :write :ledger-restore/written :unchanged :ledger-restore/unchanged)]
     (if (anomaly/anomaly? result)
-      (reduced (update (ledger/store-failure result key) :anomaly/data merge restored))
+      (reduced (update (refusal/store-failure result key) :anomaly/data merge restored))
       (update restored reported conj key))))
 
 (defn- ^{:stratum 0} conflict-failure
@@ -161,7 +150,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} document
-  [listed]
+  [misplaced? listed]
   (let [records (->> listed (filter :ledger/entry) (map exported) (map (partial walk/postwalk plain-date)) (sort-by key-order) vec)
         misplaced (first (filter misplaced? records))
         digest (some-> records as-restored digest-of)
@@ -193,7 +182,7 @@
       explained (invalid :ledger-export/malformed {:ledger-export/errors errors}))))
 
 (defn- ^{:stratum 1} content-failure
-  [{:ledger-export/keys [records digest]}]
+  [misplaced? {:ledger-export/keys [records digest]}]
   (let [computed (digest-of records)
         misplaced (first (filter misplaced? records))
         distinct-keys (count (set (map :ledger/key records)))]
@@ -215,17 +204,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} export!
-  [s file]
+  [s file misplaced?]
   (anomaly/let-ok [listed (listing s)
-                   doc (document listed)
+                   doc (document misplaced? listed)
                    _ (disk/write-document! (io/file file) doc)]
     (export-summary doc)))
 
 (defn ^{:stratum 2} restore!
-  [s file]
+  [s file misplaced?]
   (anomaly/let-ok [doc (read-export file)
                    _ (shape-failure doc)
-                   _ (content-failure doc)
+                   _ (content-failure misplaced? doc)
                    plan (plan-for s (:ledger-export/records doc))
                    _ (conflict-failure plan)]
     (write-plan! s plan)))

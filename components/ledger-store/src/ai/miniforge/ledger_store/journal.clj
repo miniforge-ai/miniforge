@@ -15,20 +15,20 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.journal
+(ns ai.miniforge.ledger-store.journal
   "A durable ledger store that keeps every revision as a chain of record
-   files per key (`ledger.chain`). A write appends the key's next record
+   files per key (`ledger-store.chain`). A write appends the key's next record
    and never replaces one, so a read returns the last record's entry and
    every earlier revision stays on disk. A record changed, missing or out
    of place makes the key's ledger unavailable rather than reading as
    another history. `history` verifies a whole chain again."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.chain :as chain]
-   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.chain :as chain]
+   [ai.miniforge.ledger-store.chain-files :as chain-files]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0

@@ -3,8 +3,6 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.audit-sink.interface-test
   (:require
-   [ai.miniforge.agent-environment.interface :as agent-environment]
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.audit-sink.checkpoint :as checkpoint]
    [ai.miniforge.audit-sink.entry :as entry]
@@ -12,6 +10,8 @@
    [ai.miniforge.audit-sink.interface.protocol :as audit]
    [ai.miniforge.audit-sink.sink :as sink]
    [ai.miniforge.audit-sink.store :as entry-store]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -116,7 +116,7 @@
 (deftest ^{:stratum 1} an-append-that-finds-the-next-entry-stored-starts-again-test
   (testing "given another append storing the next entry after this one read the checkpoint → this one is stored after it"
     (let [entries (sut/memory-entries)
-          store (agent-environment/memory-ledger)
+          store (ledger-store/memory-ledger)
           other (sut/chained-sink entries store sink-id)
           raced? (atom false)
           racing (reify entry-store/EntryStore
@@ -139,7 +139,7 @@
                     (store-new! [_ sequence text]
                       (entry-store/store-new! entries sequence forged)
                       (entry-store/store-new! entries sequence text)))
-          sink (sut/chained-sink forging (agent-environment/memory-ledger) sink-id)]
+          sink (sut/chained-sink forging (ledger-store/memory-ledger) sink-id)]
       (is (= [1 :chain/unclaimed] (fault (audit/append! sink {:event/n 1}))))
       (is (= forged (entry-store/entry-text entries 1))))))
 
@@ -149,13 +149,13 @@
           failing (reify entry-store/EntryStore
                     (entry-text [_ _] down)
                     (store-new! [_ _ _] true))
-          sink (sut/chained-sink failing (agent-environment/memory-ledger) sink-id)]
+          sink (sut/chained-sink failing (ledger-store/memory-ledger) sink-id)]
       (is (= down (audit/append! sink {:event/n 1}))))))
 
 (deftest ^{:stratum 1} a-ledger-that-fails-the-second-read-stops-the-append-test
   (testing "given an entry stored past an absent checkpoint and a ledger whose next read fails → the append returns the ledger's anomaly"
     (let [down (anomaly/anomaly :unavailable "ledger down" {})
-          store (agent-environment/memory-ledger)
+          store (ledger-store/memory-ledger)
           reads (atom 0)
           failing (reify ledger/LedgerStore
                     (read-entry [_ k] (if (= 1 (swap! reads inc)) (ledger/read-entry store k) down))
@@ -168,7 +168,7 @@
 (deftest ^{:stratum 1} a-pending-entry-is-stored-by-the-next-append-test
   (testing "given an append that stopped after naming its entry → the next append stores it"
     (let [entries (sut/memory-entries)
-          store (agent-environment/memory-ledger)
+          store (ledger-store/memory-ledger)
           sink (sut/chained-sink entries store sink-id)
           k (sink/ledger-key sink-id)
           _ (audit/append! sink {:event/n 1})
@@ -183,7 +183,7 @@
   (testing "given a checkpoint of the wrong shape → reads and appends refuse it"
     (doseq [checkpoint ["x" '(1) {:audit/sequence "3" :audit/digest "d"} {:audit/pending 7}
                         {:audit/sequence nil :audit/digest nil} {:audit/pending nil}]]
-      (let [store (agent-environment/memory-ledger)
+      (let [store (ledger-store/memory-ledger)
             sink (sut/chained-sink (sut/memory-entries) store sink-id)]
         (ledger/write-entry! store (sink/ledger-key sink-id) nil checkpoint)
         (is (= :anomalies.audit-sink/checkpoint-unreadable (fault (audit/read-range sink 1 nil)))

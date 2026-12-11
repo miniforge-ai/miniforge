@@ -15,16 +15,16 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.chain-files
+(ns ai.miniforge.ledger-store.chain-files
   "Where the journal store keeps each key's chain: a directory per key
    under the store's directory, holding one record file per revision,
    named by the revision. Each read returns its result or the store's
-   refusal, as `ledger.disk` does."
+   refusal, as `ledger-store.disk` does."
   (:require
-   [ai.miniforge.agent-environment.ledger.chain :as chain]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.chain :as chain]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io])
   (:import
    [java.io File]))
