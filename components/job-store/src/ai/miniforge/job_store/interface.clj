@@ -18,24 +18,31 @@
 (ns ai.miniforge.job-store.interface
   "API surface class 1 (internal EDN). Where the hosted job service keeps
    runs and their histories, behind the `JobStore` port
-   (`interface.protocol`), with an in-memory adapter for tests.
+   (`interface.protocol`): an in-memory adapter for tests, and an adapter
+   on any `LedgerStore`, durable on a file or journal ledger.
    `check-adapter` runs the conformance checks against an adapter. The
    store does no authorization: it answers for whatever scope or run it is
    named. Functions return a value or an anomaly; none throws."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-run.interface :as job-run]
-   [ai.miniforge.job-store.conformance :as conformance]
+   [ai.miniforge.job-store.conformance-faults :as faults]
    [ai.miniforge.job-store.interface.protocol :as protocol]
+   [ai.miniforge.job-store.ledger :as ledger]
    [ai.miniforge.job-store.limits :as limits]
    [ai.miniforge.job-store.memory :as memory]
-   [ai.miniforge.job-store.refusal :as refusal]))
+   [ai.miniforge.job-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} job-store?
   [x]
   (satisfies? protocol/JobStore x))
+
+(defn- ^{:stratum 0} ledger-store?
+  [x]
+  (satisfies? ledger-store/LedgerStore x))
 
 (defn ^{:stratum 0} memory-store
   "An empty job store in memory. It does not survive its process."
@@ -46,11 +53,23 @@
   "Every conformance check against the adapter `harness` builds, as a vector
    of `{:check/id kw :check/passed? b :check/expected x :check/actual y}`;
    the adapter conforms when every check passed. `harness` is `{:build f}`,
-   `(f)` returning an empty store."
+   `(f)` returning an empty store. A harness that can cause a fault adds
+   its check: `:crash!`, `(h store run event)` writing `event`'s record for
+   `run` as an append does and stopping before the run changes;
+   `:cut-off-at`, `(c n)` returning an empty store whose `n`th write fails;
+   and for a durable adapter `:reopen`, `(g store)` returning the store
+   reopened."
   [harness]
-  (conformance/check-adapter harness))
+  (faults/check-adapter harness))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ledger-backed-store
+  "A job store on ledger store `ledger`, which it shares with no other
+   user: durable when `ledger` is."
+  [ledger]
+  (or (refusal/invalid [:fn ledger-store?] ledger)
+      (ledger/->LedgerJobStore ledger)))
 
 (defn- ^{:stratum 1} refusal-for
   "Nil when `values` are a store and values of the schemas `(f shapes)`

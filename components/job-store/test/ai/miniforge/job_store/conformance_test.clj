@@ -16,12 +16,21 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-store.conformance-test
-  "The memory adapter passes the conformance checks, and the checks catch
+  "Both adapters pass the conformance checks: the memory adapter, and the
+   ledger adapter on a memory, a file and a journal ledger. The checks catch
    an adapter that breaks the port's guarantees."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.interface :as job-store]
    [ai.miniforge.job-store.interface.protocol :as protocol]
-   [clojure.test :refer [deftest is testing]]))
+   [ai.miniforge.job-store.ledger.entries :as entries]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,6 +41,34 @@
     :read/run-and-scope :read/unknown-run :update/applies :update/stale-revision :update/model-refusal-changes-nothing
     :update/one-of-two-racing-writers :history/replays-to-the-hash
     :history/refusals-leave-nothing-uncommitted :list/scoped})
+
+(def ^{:stratum 0} crash-checks
+  #{:crash/run-unchanged-and-event-uncommitted :crash/orphan-does-not-block-the-winner
+    :crash/history-still-replays :crash/create-cut-off-at-each-write})
+
+(defn ^{:stratum 0} temp-dir []
+  (str (Files/createTempDirectory "job-store" (make-array FileAttribute 0))))
+
+(defn ^{:stratum 0} crash!
+  "Write `event`'s record for `run`, as an append does, and stop there."
+  [s run event]
+  (let [k (entries/event-key (:run/id run) (:run/history-hash (job-run/transition run event)))]
+    (ledger/write-entry! (:store s) k nil {:job-store/previous (:run/history-hash run) :job-store/event event})))
+
+(defn ^{:stratum 0} failing-nth
+  "Ledger `inner`, except that its `n`th write fails as unavailable."
+  [inner n]
+  (let [writes (atom 0)
+        down (anomaly/sub-anomaly :unavailable :anomalies.agent-environment/ledger-unavailable "down" {})]
+    (reify ledger/LedgerStore
+      (read-entry [_ k] (ledger/read-entry inner k))
+      (write-entry! [_ k revision entry] (if (= n (swap! writes inc)) down (ledger/write-entry! inner k revision entry)))
+      (entries [_] (ledger/entries inner)))))
+
+(defn ^{:stratum 0} cut-off-windows
+  "The outcomes the create cut-off check saw, one per write it cut off."
+  [checks]
+  (:check/actual (first (filter #(= :crash/create-cut-off-at-each-write (:check/id %)) checks))))
 
 (defn ^{:stratum 0} failed [checks]
   (set (map :check/id (remove :check/passed? checks))))
@@ -52,6 +89,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} harness
+  "Build a ledger adapter on `(open-ledger dir)` with every fault the
+   conformance checks can cause; `dir` is a temp directory, ignored by a
+   memory ledger. With `reopen?`, also reopen it over the same directory."
+  [open-ledger reopen?]
+  (let [dir (temp-dir)
+        open #(job-store/ledger-backed-store (open-ledger dir))
+        cut-off-at #(job-store/ledger-backed-store (failing-nth (open-ledger (temp-dir)) %))]
+    (cond-> {:build open :crash! crash! :cut-off-at cut-off-at}
+      reopen? (assoc :reopen (fn [_] (open))))))
+
 (deftest ^{:stratum 1} memory-adapter-conforms-test
   (let [checks (job-store/check-adapter {:build job-store/memory-store})]
     (is (= core-checks (set (map :check/id checks))))
@@ -61,3 +109,16 @@
   (testing "a store that loses history and widens scopes fails those checks"
     (is (= #{:history/replays-to-the-hash :read/unknown-run :list/scoped}
            (failed (job-store/check-adapter {:build forgetful}))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} ledger-adapter-conforms-test
+  (doseq [[label open-ledger reopen?] [["memory" (fn [_] (ledger-store/memory-ledger)) false]
+                                       ["file" ledger-store/file-ledger true]
+                                       ["journal" ledger-store/journal-ledger true]]
+          :let [checks (job-store/check-adapter (harness open-ledger reopen?))]]
+    (testing (str "on a " label " ledger")
+      (is (= (cond-> (into core-checks crash-checks) reopen? (conj :durable/survives-a-reopen))
+             (set (map :check/id checks))))
+      (is (empty? (failed checks)))
+      (is (= 4 (count (cut-off-windows checks))) "claim, two scope lists, run"))))

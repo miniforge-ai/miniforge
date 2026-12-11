@@ -26,7 +26,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} appended
+(defn ^{:stratum 0} appended
   "The run after each of `events`, appended in turn from revision `from`."
   [s run-id from events]
   (mapv #(sc/outcome :job-store/run (store/append-event! s run-id %1 %2)) (iterate inc from) events))
@@ -61,7 +61,7 @@
         [(store/read-run s run-id) (store/run-history s run-id) (store/uncommitted-events s run-id)
          (store/append-event! s run-id 0 sc/cancel)]))
 
-(defn- ^{:stratum 0} listed-ids
+(defn ^{:stratum 0} listed-ids
   [s scopes]
   (mapv #(mapv :run/id (store/list-runs s %)) scopes))
 
