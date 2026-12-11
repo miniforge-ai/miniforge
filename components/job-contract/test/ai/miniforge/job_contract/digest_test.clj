@@ -94,7 +94,7 @@
   (testing "given prompts that differ only by a lone surrogate versus ? → the first is refused, the second hashes"
     ;; content-hash encodes strings as UTF-8, which turns a lone surrogate
     ;; into ?, so only the refusal on read keeps the two hashes apart.
-    (is (= [:invalid-input :anomalies.job-contract/unpaired-surrogate]
+    (is (= [:invalid-input :anomalies.job-contract/forbidden-code-point]
            ((juxt :anomaly/type :anomaly/subtype) (contract/read-submit (prompt-submit "\\ud800")))))
     (is (re-matches #"[0-9a-f]{64}" (submit-hash (prompt-submit "?"))))))
 
