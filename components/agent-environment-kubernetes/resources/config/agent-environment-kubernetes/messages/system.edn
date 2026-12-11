@@ -24,4 +24,9 @@
   :anomalies.agent-environment-kubernetes/parameter-stale "The pod policy still read a placement parameter other than the one applied after {rounds} rounds; nothing was granted. An API server can keep a stale parameter until it restarts: restart the API server, then install again"
   :anomalies.agent-environment-kubernetes/placement-conflict "Isolation level {level} selects nodes with {key}={value}, but its RuntimeClass {class} sets {key}={class-value}, so the API server would refuse each of its pods; nothing was installed. Make the two agree, then install again"
   :anomalies.agent-environment-kubernetes/check-interrupted "The enforcement check was interrupted in round {round}; nothing was granted"
-  :anomalies.agent-environment-kubernetes/check-unsupported "The provider does not run HTTP or image checks yet, TCP checks on a headless or ExternalName Service, or any check in a workload image lacking setsid, tr, grep, cat, sleep or a readable /proc"}}
+  :anomalies.agent-environment-kubernetes/check-unsupported "The provider does not run image checks yet, TCP or HTTP checks on a headless or ExternalName Service, a command or TCP check in a workload image lacking setsid, tr, grep, cat, sleep or a readable /proc, or an HTTP check on a check image lacking nc, mkfifo, sleep or head"
+  :anomalies.agent-environment-kubernetes/check-pod-refused "The API server refused the check pod, or failed to create it; the check did not run"
+  :anomalies.agent-environment-kubernetes/check-pod-unstarted "The check pod's container cannot start from its image or configuration; the check did not run"
+  :anomalies.agent-environment-kubernetes/check-pod-interrupted "The calling thread was interrupted while the check pod ran"
+  :anomalies.agent-environment-kubernetes/check-pod-undeleted "The check pod could not be deleted after its time ran out; the check may still run"
+  :anomalies.agent-environment-kubernetes/check-probe-failed "The HTTP check's pod ended without the probe's answer, as when it ran out of memory"}}

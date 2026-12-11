@@ -256,21 +256,35 @@
       (is (empty? @calls)))))
 
 (deftest ^{:stratum 1} test-cancel-is-applied-only-when-nothing-is-left-running
-  (let [cancel-with #(protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target)]
+  (let [cancel-with #(first (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target))))]
     (testing "given nothing left, something left, or the script failing"
-      (is (= [:outcome/applied] (outcomes (:cancel/steps (cancel-with (fx/result 0 ""))))))
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with (fx/remote-exit 3 ""))))))
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with (fx/remote-exit 1 "")))))))
+      (is (= [:outcome/applied :outcome/uncertain :outcome/failed]
+             (mapv cancel-with [(fx/result 0 "") (fx/remote-exit 3 "") (fx/remote-exit 1 "")]))))
     (testing "given kubectl ending without reporting the script's exit → uncertain, the signal may have gone out"
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with dropped-stream))))))
+      (is (= :outcome/uncertain (cancel-with dropped-stream))))
     (testing "given the call sent but its answer lost → uncertain, the signal may have gone out"
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with lost))))))
+      (is (= :outcome/uncertain (cancel-with lost))))
     (testing "given the call never started → failed, nothing was sent"
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with fx/unsent))))))
-    (testing "given a refusal before dispatch → failed, nothing was sent"
-      (is (= [:outcome/failed]
+      (is (= :outcome/failed (cancel-with fx/unsent))))
+    (testing "given a refusal before dispatch → both steps failed, nothing was sent"
+      (is (= [:outcome/failed :outcome/failed]
              (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/namespace-read fx/other-uid)]] healthy))
                                                         fx/target))))))))
+
+(deftest ^{:stratum 1} test-cancel-deletes-every-check-pod-and-waits-until-each-is-gone
+  (let [calls (atom [])
+        cancelled #(outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["delete" "pods"] %]] healthy)) fx/target)))]
+    (testing "given the check pods deleted and gone → applied, after the workload's stop, found by the check label"
+      (is (= [:outcome/applied :outcome/applied] (cancelled (fx/result 0 ""))))
+      (is (= ["delete" "pods" "-n" fx/namespace-name "-l" "miniforge.ai/readiness-check=true" "--ignore-not-found=true"
+              "--grace-period=1" "--wait=true"]
+             (:args (peek @calls))))
+      (is (= "exec" (first (:args (peek (pop @calls)))))))
+    (testing "given the delete refused, or never started → failed: none was deleted"
+      (is (= [[:outcome/applied :outcome/failed] [:outcome/applied :outcome/failed]] (mapv cancelled [(fx/refusal "Forbidden") fx/unsent]))))
+    (testing "given its answer lost, or its wait ending before the pods were gone → uncertain: one may still run"
+      (is (= [[:outcome/applied :outcome/uncertain] [:outcome/applied :outcome/uncertain]]
+             (mapv cancelled [lost (fx/failed-with "error: timed out waiting for the condition on pods/check-x")]))))))
 
 (deftest ^{:stratum 1} test-calls-reach-only-the-pod-bound-to-the-target-uid
   (let [calls (atom [])]
@@ -401,7 +415,7 @@
       (doseq [answer [elsewhere same-uid-elsewhere]
               result (file-calls (provider calls (into [[["get" "namespace"] answer]] healthy)))]
         (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype result))))
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["get" "namespace"] elsewhere]] healthy)) fx/target)))))
+      (is (= [:outcome/failed :outcome/failed] (outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["get" "namespace"] elsewhere]] healthy)) fx/target)))))
       (is (not (contains? (verbs calls) "exec")))))
   (testing "given a UID naming no cluster → refused, nothing runs"
     (let [calls (atom [])]
@@ -415,7 +429,7 @@
         (is (= :anomalies.agent-environment-kubernetes/profile-changed (anomaly/subtype result))))
       (is (not (contains? (verbs calls) "exec")))))
   (testing "given the namespace made under another profile → a cancel still stops its work"
-    (is (= [:outcome/applied]
+    (is (= [:outcome/applied :outcome/applied]
            (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/profiled-read fx/uid fx/stale-profile)]] healthy))
                                                       fx/target)))))))
 
