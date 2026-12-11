@@ -68,11 +68,12 @@
 
 (defn- ^{:stratum 0} compile-errors
   "Each distinct compile error in `output`, once, with the cause printed
-   beside it. A copy without a cause, as a stack trace prints it, gives way
-   to a copy of the same error with one."
+   beside it, less poly's trailing form. A copy without a cause, as a stack
+   trace prints it, gives way to a copy of the same error with one."
   [output]
   (let [found (distinct (for [[_ header cause] (re-seq config/compile-error-pattern (str output))]
-                          [header (some-> cause str/trim not-empty)]))
+                          [header (some-> cause (str/replace config/form-trailer-pattern "")
+                                          str/trim not-empty)]))
         caused (set (keep (fn [[header cause]] (when cause header)) found))]
     (into []
           (comp (remove (fn [[header cause]] (and (nil? cause) (caused header))))

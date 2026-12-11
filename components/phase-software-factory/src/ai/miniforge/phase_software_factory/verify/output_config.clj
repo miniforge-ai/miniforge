@@ -62,10 +62,18 @@
 
 (def ^{:stratum 0} compile-error-pattern
   "Clojure's compile error, `Syntax error compiling at (f.clj:3:1).`, as
-   group 1, and as group 2 the cause a runner such as `poly test` prints
-   after it on the same line, up to poly's ` {:form ...}` trailer, a color
-   code or the line's end."
-  #"(?m)(Syntax error [^\n]*? at \([^()\n]+:\d+(?::\d+)?\)\.)(?:(?! \{:form );? ?([^\n\u001b]+?))?(?= \{:form |\u001b|$)")
+   group 1, and as group 2 the rest of its line up to a color code, where a
+   runner such as `poly test` prints the cause. The text before the
+   location (200 characters) and the location (1,000) are bounded, so a
+   long line that repeats `Syntax error` with no location costs linear
+   work."
+  #"(?m)(Syntax error [^\n]{0,200}? at \([^()\n]{1,1000}:\d+(?::\d+)?\)\.)(?:;? ?([^\n\u001b]+))?")
+
+(def ^{:stratum 0} form-trailer-pattern
+  "The ` {:form (do ...)}` map `poly test` ends its error line with: the
+   statement it ran, not part of the cause. Only a trailing map with no
+   other such map inside it matches, so a `:form` map within a cause stays."
+  #"(?:^| )\{:form \(do (?:(?! \{:form ).)*\}$")
 
 (def ^{:stratum 0} max-compile-errors
   "Distinct compile errors named when a run fails outside any test. A

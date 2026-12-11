@@ -49,12 +49,17 @@ line 156 to line 196 and then to line 189.
 1. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output_config.clj`:
    `compile-error-pattern` matches Clojure's `Syntax error ... at (f.clj:L:C).`
    (the location is required) as one group, and as a second the cause
-   printed after it on the same line, up to poly's `{:form ...}` trailer,
-   a color code or the line's end. `max-compile-errors` caps the list at 5.
+   printed after it on the same line, up to a color code or the line's end.
+   The text before the location (200 characters) and the location (1,000)
+   are bounded, so a long line that repeats `Syntax error` with no location
+   costs linear work. `form-trailer-pattern` matches the `{:form (do ...)}`
+   map poly ends the line with: the statement it ran, not part of the
+   cause. `max-compile-errors` caps the list at 5.
 2. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output.clj`:
    - `compile-errors` returns each distinct error once, rendered as the
-     error and its cause. A copy without a cause, as a stack trace prints
-     it, is dropped when a copy of the same error has one.
+     error and its cause, with poly's trailing form removed. A `:form` map
+     inside the cause is kept. A copy without a cause, as a stack trace
+     prints it, is dropped when a copy of the same error has one.
    - `parse-clojure` and `parse-no-tests` pass those errors to
      `uncounted-exit-result`, which records them as `:compile-errors`.
    - `uncounted-exit-message` appends them to the exit message under a
@@ -78,9 +83,12 @@ line 156 to line 196 and then to line 189.
      a run with the error line twice, a stack-trace copy and the roll-up
      line; the summary names the file, line and cause once.
    - text with no compiler location lists nothing; a cause holding braces
-     and semicolons is kept whole; two causes at one location, one a prefix
-     of the other, are both listed; a long cause is cut at the preview
-     limit.
+     and semicolons is kept whole; a cause holding its own `{:form ...}`
+     map is kept whole, with no trailer, with poly's trailer, and with a
+     trailer longer than the preview limit; a 72,000-character
+     line repeating `Syntax error here` lists nothing; two causes at one
+     location, one a prefix of the other, are both listed; a long cause is
+     cut at the preview limit.
    - an error at line 429 and a cause that says "timed out" redirect to
      implement; a timed-out run with a compile error in its output is still
      a timeout.
@@ -97,18 +105,29 @@ line 156 to line 196 and then to line 189.
    cause printed on the next line) are not matched; the location of a
    two-line compile error is still named.
 4. A run that timed out still ends with the `:verify/timeout` verdict.
+5. When a failed run records no execution error, the DAG task executor's
+   `extract-sub-workflow-error` can take verify's message as the task's
+   error, and `dag_resilience/rate-limit-error?` scans that message again
+   without verify's judgement. That path predates this change and applies
+   to the counted-failure summary too. Both shipped workflows send a
+   failed verify back to implement. It is left for a separate change to
+   the workflow component.
 
 ## Testing Plan
 
 1. `clojure -M:dev:test` on `verify-failure-modes-test`,
    `verify-gate-validation-test`, `verify-test` and
-   `verify-output-limit-test`: 48 tests, 188 assertions, 0 failures,
-   0 errors. Against the source without this change, 7 assertions fail:
-   the four listing cases, the two redirect verdicts, and the names test,
-   whose rendering changed. The timed-out case passes both ways.
+   `verify-output-limit-test`: 48 tests, 192 assertions, 0 failures,
+   0 errors. Against the source without this change, 10 assertions fail:
+   the four listing cases, the three `:form` cases, the two redirect
+   verdicts, and the names test, whose rendering changed. The timed-out
+   case and the long-line case pass both ways.
 2. The pattern on run 60's recorded verify output (502k characters) finds
    the error three times, two with its cause and one without, in about 5 ms
-   under babashka; `compile-errors` keeps the one with its cause.
+   under babashka; `compile-errors` keeps the one with its cause. On a line
+   repeating `Syntax error here` with no location, the earlier unbounded
+   pattern took about 170 ms at 18k characters and 3 s at 72k; the bounded
+   one takes under 25 ms at 72k.
 3. clj-kondo and stratum-lint on the changed files: clean.
 
 ## Deployment Plan

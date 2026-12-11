@@ -574,6 +574,18 @@
                   "clojure.lang.ExceptionInfo: Invalid configuration {:mode :bad}; see docs")
              (summary (str "Syntax error macroexpanding at (demo/config.clj:3:1).; "
                            "clojure.lang.ExceptionInfo: Invalid configuration {:mode :bad}; see docs\n")))))
+    (testing "given a :form map inside a cause → it stays, with or without poly's trailing form"
+      (let [cause "Invalid expansion {:form (demo/call)}; expected a binding vector"
+            listed (str exited "Syntax error compiling at (demo/a_test.clj:3:1). " cause)]
+        (is (= listed (summary (poly-compile-error "demo/a_test.clj:3:1" cause))))
+        (is (= listed (summary (str "Syntax error compiling at (demo/a_test.clj:3:1).; " cause "\n"))))
+        (testing "and a trailing form longer than the preview limit"
+          (is (= listed (summary (str "Syntax error compiling at (demo/a_test.clj:3:1).; " cause
+                                      " {:form (do " (str/join " " (repeat 200 "(clojure.core/require (quote demo.a-long-test))"))
+                                      ")}\u001b[0m\n")))))))
+    (testing "given a long line that repeats the error's opening with no location → nothing is listed"
+      (is (= (messages/t :verify/exited-without-failure {:exit-code 1})
+             (summary (str (str/join (repeat 4000 "Syntax error here ")) "\n")))))
     (testing "given two causes at one location, one a prefix of the other → both are listed"
       (is (= (str exited "Syntax error compiling at (demo/a_test.clj:3:1). No such var: demo/foo\n"
                   "Syntax error compiling at (demo/a_test.clj:3:1). No such var: demo/foo-bar")
