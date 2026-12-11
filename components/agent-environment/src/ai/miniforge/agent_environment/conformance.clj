@@ -164,17 +164,36 @@
       (if (= fx/no-answer result) (fx/result id false {:no-answer-ms ms}) result))))
 
 (defn- ^{:stratum 0} checked
-  "Run check `id` on `w`, then release everything it acquired; returns the
-   result and whether cleanup was confirmed. A check that throws, such as a
-   readiness hook timing out, is that check failed, and the rest still run."
-  [[id check w]]
+  "Run check `id` on `w`, then release everything it acquired with `clean!`,
+   `fx/release-all!` unless given; returns the result and whether cleanup
+   was confirmed. A check that throws, such as a readiness hook timing out,
+   is that check failed, and the rest still run."
+  [[id check w] & [clean!]]
   (let [cleaned (volatile! false)
         result (try (check w)
                     (catch Exception e (fx/result id false {:thrown (str e)}))
-                    (finally (vreset! cleaned (fx/release-all! w))))]
+                    (finally (vreset! cleaned ((or clean! fx/release-all!) w))))]
     [result @cleaned]))
 
+(defn- ^{:stratum 0} released-in-time
+  "`fx/release-all!` for `w`, or `fx/no-answer` when it has not returned within `fx/cleanup-budget-ms` and
+   the slack: a deprovision or confirm-gone read that never returns is interrupted, and the suite moves on."
+  [w]
+  (fx/on-time (fx/within (+ fx/cleanup-budget-ms fx/slack-ms) #(fx/release-all! w))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} checked-in-time
+  "`checked` with its cleanup bounded by `released-in-time`. A cleanup that did not answer is unconfirmed
+   and fails the check, its detail naming the bound as `:cleanup/no-answer-ms`."
+  [run]
+  (let [[result cleaned] (checked run released-in-time)]
+    (if (= fx/no-answer cleaned)
+      [(-> result
+           (assoc :check/outcome :check/failed)
+           (assoc-in [:check/detail :cleanup/no-answer-ms] (+ fx/cleanup-budget-ms fx/slack-ms)))
+       false]
+      [result cleaned])))
 
 (defn- ^{:stratum 1} judged
   "A ready environment is judged ready, and not ready by a check on a Service it lacks. Each judge call
@@ -325,7 +344,8 @@
    and `:clock-ms`, the clock a bounded read or check is timed on, the JVM's monotonic clock unless given.
    Each port and judge call must return on its own within its budget and `fx/slack-ms`; one the suite
    had to interrupt fails its check. Each check that has not answered after `fx/check-answer-ms` fails,
-   so a port that never returns fails the suite instead of holding it."
+   and so does each whose cleanup has not answered after `fx/cleanup-budget-ms` and the slack, so a port
+   that never returns fails the suite instead of holding it."
   [{:keys [make-provider checks-run] :as opts}]
   (let [fresh #(fx/world (make-provider) (get opts :isolation default-isolation))
         runs [[:check/judge-reads-state-and-runs-checks #(judged % (get opts :await-ready call-once)) (fresh)]
@@ -333,5 +353,5 @@
               [:check/readiness-observe-bounded #(observe-bounded % (get opts :clock-ms fx/monotonic-ms)) (fresh)]
               [:check/readiness-check-bounded #(check-bounded % (get opts :clock-ms fx/monotonic-ms)) (fresh)]
               [:check/readiness-interrupt-unseen #(interrupt-unseen % checks-run) (fresh)]]
-        outcomes (mapv (fn [[id check w]] (checked [id (answered-in id fx/check-answer-ms check) w])) runs)]
+        outcomes (mapv (fn [[id check w]] (checked-in-time [id (answered-in id fx/check-answer-ms check) w])) runs)]
     (conj (mapv first outcomes) (receipts-unqualified (mapv last runs)) (cleanup-confirmed (mapv second outcomes)))))

@@ -138,8 +138,11 @@ mistake.
    it fails its check whatever it returns after (`fixtures/on-time`): the controller sends no interrupt
    in production, so a port that only stops when interrupted would run past every limit there. The
    interrupt check is the exception, since there the suite's interrupt is the point. Each readiness
-   check also runs within `fixtures/check-answer-ms` (10 minutes), which covers its setup and cleanup,
-   so a port that never returns fails the suite instead of holding it, and the cleanup still runs.
+   check also runs within `fixtures/check-answer-ms` (10 minutes), which covers its setup, and its
+   cleanup within `fixtures/cleanup-budget-ms` (60 s) and the slack, since the port declares no cleanup
+   budget. A check whose cleanup has not answered by then, a deprovision or confirm-gone read that never
+   returns, fails with `:cleanup/no-answer-ms` and counts as unconfirmed. So a port that never returns
+   fails the suite instead of holding it.
 
 ## Design Notes
 
@@ -200,6 +203,8 @@ Limits of this change:
 3. The verdict reports only the last snapshot; earlier snapshots leave no record but the checks the
    provider ran.
 4. Checks run in declaration order, one at a time.
+5. The provider suite `run`, on main, still releases each check's environments without a bound, so a
+   deprovision that never returns holds it. Only `run-readiness` bounds its cleanup here.
 
 Open questions:
 
@@ -293,16 +298,18 @@ Open questions:
    another anomaly, or returned with the flag clear fails the interrupt check. A provider that answers
    an interrupt before its check starts as nothing run still passes it, since the suite interrupts
    only once the check is counted. A provider whose read overruns a short budget, on a test clock the
-   fake's wait moves, fails the bounded-read check. No test sleeps.
+   fake's wait moves, fails the bounded-read check. A fake whose deprovision never returns, even when
+   interrupted, fails each readiness check at the cleanup bound, keeps the bounded check's timed-out
+   answer beside it, and confirms no cleanup; the suite finishes. No test sleeps.
 5. `lifecycle_test`: `uninterruptible` runs its work on another thread with the caller's bindings,
    returns its value, and passes on what it throws.
 6. `work_test`: an exec whose provider throws a plain exception, or an `InterruptedException`, returns
    `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
    marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
    The next exec and the release then succeed.
-7. The component's whole suite, run in one JVM: 247 tests, 1052 assertions, no failures.
+7. The component's whole suite, run in one JVM: 248 tests, 1055 assertions, no failures.
    The existing tests pass unchanged.
-8. Mutations, one at a time in one JVM, each reverted byte-identical: 106 mutants, each caught. In
+8. Mutations, one at a time in one JVM, each reverted byte-identical: 110 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -338,7 +345,9 @@ Open questions:
    any answer, is untimed or is not run; the judge, fenced reads or fenced checks run unbounded; the
    fenced check takes any answer for its own check; the bound on a check takes a late answer; the
    declaration's timeout is fixed; the interrupt check drops its acquired, running or unanswered
-   guard, or all three; and it stops waiting for the check to start after 200 ms again.
+   guard, or all three; and it stops waiting for the check to start after 200 ms again. For Copilot's
+   note on cleanup the suite releases without its bound, either way, passes a check whose cleanup did
+   not answer, or counts that cleanup confirmed.
 9. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -358,7 +367,7 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1360 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1407 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
@@ -366,5 +375,5 @@ overflow-safe conversions, the read budget, the fake's interrupt handling and in
 settling a leased call where no interrupt reaches it, the observed namespace check, port checks that fail
 when they prove nothing, a suite whose tests do not sleep, a fake whose `sleep` keeps to its budget,
 a provider throw settled in `leased`, a suite that cannot hang on a port that never returns, one that
-fails a port that keeps its budget only when interrupted, and an interrupt check that proves the check was
-in flight, with their tests.
+fails a port that keeps its budget only when interrupted, an interrupt check that proves the check was
+in flight, and a bound on the suite's cleanup, with their tests.

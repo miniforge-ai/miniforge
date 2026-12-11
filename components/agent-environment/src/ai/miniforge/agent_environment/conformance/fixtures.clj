@@ -81,6 +81,11 @@
 
 (def ^{:stratum 0} interrupt-answer-ms "How long an interrupted check may take to return." 5000)
 
+(def ^{:stratum 0} cleanup-budget-ms
+  "How long a readiness check's cleanup may take, each release's deprovision and confirm-gone read
+   included, before the suite fails the check: the port declares no cleanup budget."
+  60000)
+
 (def ^{:stratum 0} check-answer-ms
   "How long one readiness check may run, acquire and await included, before the suite fails it and
    interrupts it: far past every budget the check gives the port, so only a port that never answers
