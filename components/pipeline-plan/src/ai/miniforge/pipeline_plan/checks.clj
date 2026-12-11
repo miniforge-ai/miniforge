@@ -35,20 +35,73 @@
   (and (map? x) (some coll? (keys x))))
 
 (defn- ^{:stratum 0} unordered-numbers?
-  "True for a map whose keys, or a set whose elements, hold both a ratio
-   and a decimal at any depth. Content hashing sorts keys and elements
-   with `compare`, which throws between a ratio and a decimal it cannot
-   write exactly (1/3 and 0.4M); it then compares printed text instead,
-   so such keys can sort in a cycle, by insertion order, and equal maps
-   hash apart."
+  "True for a map whose keys, or a set whose elements, hold at any depth
+   numbers content hashing cannot order consistently. It sorts keys and
+   elements with `compare`, which throws between a ratio and a decimal it
+   cannot write exactly (1/3 and 0.4M), and finds equal numbers of
+   different types (1 and 1.0, 1 and 1M, 1/2 and 0.5) the same. Members
+   it cannot tell apart that way are compared by printed text instead, so
+   `#{[1 :a] [1.0 \"s\"] [1 \"t\"]}` sorts in a cycle, by insertion
+   order, and equal values can hash apart.
+
+   The numbers are grouped by double value, then by exact value, so the
+   check is one pass however often a number repeats. Within one double
+   value, a double beside any other type is equal but not `=`; two exact
+   numbers are when their decimals, trailing zeros dropped, match. A ratio
+   keys itself: it never equals an integer, and a ratio beside a decimal
+   is refused by the first clause."
   [x]
   (let [members (cond
                   (map? x) (keys x)
                   (set? x) (seq x))
-        leaves  (tree-seq coll? seq members)]
+        numbers (filter number? (tree-seq coll? seq members))
+        exact   (fn [n] (if (ratio? n) n (.stripTrailingZeros ^BigDecimal (bigdec n))))
+        apart?  (fn [same-double]
+                  (let [values (distinct same-double)
+                        exacts (remove float? values)]
+                    (and (next values)
+                         (or (and (some float? values) (seq exacts))
+                             (some next (vals (group-by exact exacts)))))))]
     (boolean (and members
-                  (some ratio? leaves)
-                  (some decimal? leaves)))))
+                  (or (and (some ratio? numbers) (some decimal? numbers))
+                      (some apart? (vals (group-by double numbers))))))))
+
+(defn- ^{:stratum 0} mixed-columns?
+  "True for a set whose sequential members of one length hold, in one
+   position, non-nil elements of two kinds, or nested sequential elements
+   that do. Content hashing sorts set elements with `compare`, which
+   orders two vectors of one length element by element and throws at the
+   first position whose elements differ in kind (`z` and `true`); it then
+   compares their printed text instead. Text and `compare` disagree on
+   some kinds: symbols sort namespace first, `z` before `a/b`, while
+   `a/b` prints before `z`. So `#{[z 1] [a/b 2] [true 3]}` sorts in a
+   cycle, by insertion order, and equal sets hash apart. With one kind
+   per position, two vectors either compare or, past an equal prefix,
+   both fall back to text, and the order is total either way.
+
+   Some sets refused here sort the same in any order: `#{[:a 1] [:b \"s\"]}`
+   never compares 1 with \"s\". One kind per position is the rule that
+   holds without comparing members pairwise."
+  [x]
+  (letfn [(kind [e]
+            (cond
+              (nil? e)        nil
+              (boolean? e)    :boolean
+              (number? e)     :number
+              (sequential? e) :sequential
+              (map? e)        :map
+              (set? e)        :set
+              :else           (class e)))
+          (mixed? [members]
+            (some (fn [same-length]
+                    (some (fn [column]
+                            (let [kinds (set (keep kind column))]
+                              (or (next kinds)
+                                  (and (= kinds #{:sequential})
+                                       (mixed? (distinct column))))))
+                          (apply map vector same-length)))
+                  (vals (group-by count (filter sequential? members)))))]
+    (boolean (and (set? x) (mixed? (seq x))))))
 
 (defn- ^{:stratum 0} spelled-apart?
   "True for a number that equals another number written differently, so
@@ -126,8 +179,9 @@
    and those after it), joined, or nil when every stage has an order."
   [stages]
   (let [sorted (dag/topological-sort (into {} (map dependency-entry) stages))]
-    (when-not (:ok? sorted)
-      (str/join ", " (sort (get-in sorted [:error :data :cycle-nodes]))))))
+    (when-not (dag/ok? sorted)
+      (let [failure (dag/unwrap-anomaly sorted)]
+        (str/join ", " (sort (get-in failure [:anomaly/data :error-data :cycle-nodes])))))))
 
 (defn- ^{:stratum 1} plain-data? [x]
   (every? plain-node? (tree-seq coll? seq x)))
@@ -137,6 +191,9 @@
 
 (defn- ^{:stratum 1} numbers-unordered? [x]
   (some unordered-numbers? (tree-seq coll? seq x)))
+
+(defn- ^{:stratum 1} columns-mixed? [x]
+  (some mixed-columns? (tree-seq coll? seq x)))
 
 (defn- ^{:stratum 1} collection-keyed?
   "True when a map anywhere in `x` has a collection as a key. Content hashing
@@ -159,6 +216,7 @@
         keyed?  (and valid? (collection-keyed? request))
         apart?  (and valid? (numbers-spelled-apart? request))
         mixed?  (and valid? (numbers-unordered? request))
+        columns (and valid? (columns-mixed? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
@@ -169,6 +227,7 @@
       keyed?       [:admit/collection-key {}]
       apart?       [:admit/number-spelling {}]
       mixed?       [:admit/unordered-numbers {}]
+      columns      [:admit/mixed-columns {}]
       dup          [:admit/duplicate-stage {:name dup}]
       unknown      [:admit/unknown-dependency unknown]
       cycle        [:admit/dependency-cycle {:names cycle}])))
@@ -177,7 +236,7 @@
   "True when `plan` as a whole passes the value checks a request passes:
    plain data that reads back from its canonical EDN, no collection map
    keys, numbers in their one spelling, no keys or set elements mixing a
-   ratio and a decimal. A record, a mutable number or
+   ratio and a decimal or equal numbers of two types. A record, a mutable number or
    another spelling anywhere in it, its hashes and version included,
    fails. Equality with a rebuilt plan does not catch these: a record of
    hashes equals itself, and an AtomicLong of 1 equals 1."
