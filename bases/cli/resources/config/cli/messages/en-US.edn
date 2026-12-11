@@ -616,6 +616,7 @@
   :pr/monitor-stopping "Stopping monitor..."
   :pr/monitor-stopped "Monitor stopped. Evidence: {evidence}"
   :pr/monitor-config-approved "Approved the git configuration of {dir} for the monitor's fixes ({count} keys; subsections shown as *):"
+  :pr/monitor-config-programs "Programs it runs, with their values:"
   :pr/monitor-quarantine-cleared "Cleared the quarantine left by a {reason} refusal."
   :pr/monitor-approve-failed "Could not approve the git configuration: {error}"
   :pr/monitor-interval-bounds "Poll interval must be {min}-{max} seconds, got {value}. Using default."

@@ -27,7 +27,7 @@
      (f) nil-author path                   → shared/exit! 1
      (g) fresh --author path               → run-monitor!, no work-list load
      (h) relative --repo                   → the monitor gets the canonical path
-     (i) --approve-config                  → key names printed, no monitor
+     (i) --approve-config                  → key names and program values printed, no monitor
    Both paths that start a monitor hand it a generate-fn, the
    --trusted-authors set and the operator logger; the LLM client is a
    mock, never the host's config."
@@ -207,7 +207,7 @@
 
 ;; (i) --approve-config
 (deftest ^{:stratum 1} approve-config-prints-the-key-names-test
-  (testing "(i) --approve-config: the checkout's git config is approved, each key printed with subsections as *, and no monitor starts"
+  (testing "(i) --approve-config: the checkout's git config is approved, each key printed with subsections as *, each program key with its value, and no monitor starts"
     (let [home    (fs/create-temp-dir {:prefix "pr-monitor-home-"})
           dir     (fs/create-temp-dir {:prefix "pr-monitor-repo-"})
           git-env (into {} (remove #(str/starts-with? (key %) "GIT_")) (System/getenv))
@@ -216,6 +216,7 @@
       (try
         (process/sh {:dir (str dir) :env git-env} "git" "init" "-q")
         (process/sh {:dir (str dir) :env git-env} "git" "config" "url.https://u:fake-pass@host/.insteadOf" "fake")
+        (process/sh {:dir (str dir) :env git-env} "git" "config" "filter.x.process" "/usr/bin/git-lfs filter-process")
         (with-redefs [mf-config/miniforge-home       (constantly (str home))
                       pr-lifecycle/create-pr-monitor (fn [_] (reset! started true) (fake-monitor))
                       app-config/pr-monitor-config   (constantly cli-cfg)
@@ -225,6 +226,7 @@
                       messages/t                     noop-t]
           (is (nil? (run-cmd {:approve-config true :repo (str dir)}))))
         (is (some #{"  url.*.insteadof"} @msgs))
+        (is (some #{"  filter.x.process = /usr/bin/git-lfs filter-process"} @msgs))
         (is (not-any? #(str/includes? % "fake-pass") @msgs))
         (is (not @started))
         (finally

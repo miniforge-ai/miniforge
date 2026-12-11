@@ -23,13 +23,15 @@
    the fix path approves one. A refusal the operator must inspect
    quarantines the worktree until they approve it. The config a new PR
    monitor is created on is the approved one; a restarted monitor
-   approves nothing. A change in a session is found before HEAD is
+   approves nothing. A program key that runs a file in the checkout is
+   refused at approval and at admission. A change in a session is found before HEAD is
    read again; a change after the session check stops the fix before
    staging and before the commit; and the user's attributes file is part
    of the configuration. Real git
    repositories with a bare origin; the session is stubbed; the miniforge
    home is a temp dir."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! git-commands run-fix! unapproved-checkout!
@@ -138,6 +140,18 @@
           (is (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} a-helper-outside-the-checkout-is-accepted-test
+  (testing "filter.lfs.process runs /usr/bin/git-lfs filter-process: approved and listed with its value, and the fix is pushed"
+    (let [{:keys [base dir remote]} (unapproved-checkout!)]
+      (try
+        (git! dir "config" "filter.lfs.process" "/usr/bin/git-lfs filter-process")
+        (is (= ["/usr/bin/git-lfs filter-process"]
+               (get-in (fix-trust/approve! dir) [:helpers "filter.lfs.process"])))
+        (let [result (run-fix! dir (fn []) {})]
+          (is (:success? result))
+          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-poisoned-config-stops-the-next-loop-before-ls-remote-test
@@ -170,6 +184,27 @@
           (is (str/includes? (str (:error result)) (str "mf pr monitor --approve-config --repo " dir))))
         (is (zero? @sessions))
         (is (not (fs/exists? (approved-file dir))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-helper-running-a-checkout-file-is-refused-test
+  (testing "filter.x.clean runs sh scripts/filter.sh: refused at approval and at admission, naming the key and not the value; the script never runs"
+    (let [{:keys [base dir marker]} (unapproved-checkout!)]
+      (try
+        (io/make-parents (io/file dir "scripts" "filter.sh"))
+        (spit (io/file dir "scripts" "filter.sh") (str "touch '" marker "'\ncat\n"))
+        (io/make-parents (io/file dir ".git" "info" "attributes"))
+        (spit (io/file dir ".git" "info" "attributes") "fix.txt filter=x\n")
+        (git! dir "config" "filter.x.clean" "sh scripts/filter.sh")
+        (let [refused (fix-trust/approve! dir)]
+          (is (anomaly/anomaly? refused))
+          (is (str/includes? (str (:anomaly/message refused)) "filter.*.clean"))
+          (is (not (str/includes? (str (:anomaly/message refused)) "scripts/filter.sh"))))
+        (is (not (fs/exists? (approved-file dir))))
+        (fix-trust/adopt! dir)
+        (let [result (run-fix! dir (fn []) {})]
+          (is (= :fix-helper-in-worktree (:reason result)))
+          (is (= ["filter.*.clean"] (:keys result))))
+        (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-new-monitor-approves-the-config-it-starts-on-test

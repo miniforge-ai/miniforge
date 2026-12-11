@@ -88,8 +88,8 @@
 (defn- ^{:stratum 0} approve-config!
   "Approve the git configuration of the checkout at `repo-path` as the
    one the monitor's fixes may run with, and clear its quarantine,
-   printing the key names approved so the operator sees what they
-   accept. Exits 1 when it cannot."
+   printing the key names approved and each program key with its value,
+   so the operator sees what they accept. Exits 1 when it cannot."
   [repo-path]
   (let [path   (.getCanonicalPath (io/file repo-path))
         result (pr-lifecycle/approve-fix-config! path)]
@@ -99,6 +99,11 @@
       (do (display/print-info (messages/t :pr/monitor-config-approved
                                           {:dir path :count (count (:keys result))}))
           (run! #(display/print-info (str "  " %)) (:keys result))
+          (when (seq (:helpers result))
+            (display/print-info (messages/t :pr/monitor-config-programs))
+            (doseq [[k values] (:helpers result)
+                    v values]
+              (display/print-info (str "  " k " = " v))))
           (when-let [cleared (:cleared result)]
             (display/print-info (messages/t :pr/monitor-quarantine-cleared
                                             {:reason (name (:reason cleared))})))))))

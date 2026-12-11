@@ -168,17 +168,28 @@
   "The operator's approval of `worktree-path` as it is now: record its
    configuration as approved and clear its quarantine. Returns {:keys
    (the config key names approved, subsections shown as *) :cleared (the
-   quarantine record, or nil)}, or an anomaly when git cannot read the
-   configuration or the record cannot be written. An unreadable
-   quarantine record is deleted too, and reported as nothing cleared."
+   quarantine record, or nil) :helpers (each program key with its
+   values, for the operator to read; not recorded)}, or an anomaly when
+   git cannot read the configuration, when a program key in it runs a
+   file in the worktree or its git dirs (`fix-config/worktree-helpers`),
+   or when the record cannot be written. An unreadable quarantine record
+   is deleted too, and reported as nothing cleared."
   [worktree-path]
   (let [canonical (canonical-path worktree-path)
-        snapshot  (fix-config/snapshot worktree-path (release/local-git-env))
+        git-env   (release/local-git-env)
+        snapshot  (fix-config/snapshot worktree-path git-env)
+        helpers   (:worktree-helpers snapshot)
         cleared   (quarantine worktree-path)
-        written   (when (readable? snapshot)
+        written   (when (and (readable? snapshot) (empty? helpers))
                     (store/update-file! (state-file canonical approved-file-name)
                                         (constantly {:worktree canonical :config snapshot})))]
     (cond
+      (seq helpers)
+      (anomaly/anomaly :invalid-input
+                       (messages/system-t :fix/approve-helper-in-worktree
+                                          {:path worktree-path :keys (str/join ", " helpers)})
+                       {:worktree worktree-path :keys helpers})
+
       (nil? written)
       (anomaly/anomaly :unavailable (messages/system-t :fix/approve-config-unreadable {:path worktree-path})
                        {:worktree worktree-path})
@@ -188,7 +199,8 @@
       :else
       (do (io/delete-file (state-file canonical quarantine-file-name) true)
           {:keys (vec (sort (keys (:config snapshot))))
-           :cleared (when-not (anomaly/anomaly? cleared) cleared)}))))
+           :cleared (when-not (anomaly/anomaly? cleared) cleared)
+           :helpers (fix-config/helper-values worktree-path git-env)}))))
 
 (defn ^{:stratum 2} record-refusal
   "Why no fix may start in `worktree-path` by its stored records alone
@@ -204,8 +216,10 @@
    approved configuration or one that cannot be read; nothing here
    records one. `snapshot` is a delay of its configuration now, forced
    only when those allow a fix, so no git runs otherwise. Refused too
-   when git cannot read the configuration, and when it is not the
-   approved one, which also quarantines the worktree."
+   when git cannot read the configuration, when it is not the approved
+   one, which also quarantines the worktree, and when a program key in
+   it runs a file in the worktree or its git dirs
+   (`fix-config/worktree-helpers`), which a session can rewrite."
   [worktree-path snapshot]
   (let [held (quarantine worktree-path)
         approved (when-not held (approved-record worktree-path))
@@ -221,7 +235,12 @@
           (let [data {:changed (fix-config/changed (:config approved) snapshot)}]
             (quarantine! worktree-path :fix-git-config-changed data)
             (refusal :fix-git-config-changed :fix/git-config-not-approved
-                     (assoc path :keys (str/join ", " (:changed data))) data))))))
+                     (assoc path :keys (str/join ", " (:changed data))) data))
+
+          (seq (:worktree-helpers snapshot))
+          (refusal :fix-helper-in-worktree :fix/helper-in-worktree
+                   (assoc path :keys (str/join ", " (:worktree-helpers snapshot)))
+                   {:keys (:worktree-helpers snapshot)})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
