@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 2 of 13 that replace PR #2263. Based on PR 1 (`fix/pr-fix-agent-config-files`). A host session with an explicit
+PR 2 of 14 that replace PR #2263. Based on PR 1 (`fix/pr-fix-agent-config-files`). A host session with an explicit
 worktree now reads only the `.miniforge/<role>.edn` files it wrote, and its cleanup puts them back as they were,
 never through a link. The implementer leaves its session checkpoint out of the files it collects, and stops a turn
 when the caller's check after the session (`:execution/session-check-fn`) returns a value. These change the
@@ -110,9 +110,10 @@ role files.
 
 ## Related Issues/PRs
 
-Part of a stack of 13 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
+Part of a stack of 14 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
 budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14. This is PR 2.
 
+0. `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone.
 1. `fix/pr-fix-agent-config-files`: agent CLI config files restored byte for byte, never through a link.
 2. `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session (this PR).
 3. `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused.
