@@ -36,7 +36,9 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
-   (java.nio.file LinkOption)))
+   (java.io File)
+   (java.nio.file Files LinkOption)
+   (java.nio.file.attribute PosixFilePermission)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -143,6 +145,18 @@
   [roots p]
   (boolean (and p (some #(or (= p %) (str/starts-with? p (str % "/"))) roots))))
 
+(defn ^{:stratum 0} owner-executable?
+  "True when file `f` has its owner execute bit, the test git's own PATH
+   lookup makes; the shell's asks instead whether this process may
+   execute it, which is the answer on a file system without POSIX
+   permissions. False when `f` cannot be read."
+  [f]
+  (try+
+   (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
+              PosixFilePermission/OWNER_EXECUTE)
+   (catch UnsupportedOperationException _ (.canExecute (io/file f)))
+   (catch Exception _ false)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} context
@@ -156,7 +170,8 @@
    the worktree they run in, or lies in the worktree or a git dir: a
    program found there, git's default ssh and gpg included, is one a
    session can write; and :unsafe-exec-path?, true when the exec path
-   lies there, since git runs its own programs from it."
+   is relative, which git also resolves in the worktree, or lies there,
+   since git runs its own programs from it."
   [worktree-path git-dirs git-env exec-path]
   (let [roots (vec (keep real-path (remove nil? (cons worktree-path git-dirs))))
         path  (str/split (str (get git-env "PATH")) #":" -1)]
@@ -165,7 +180,8 @@
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
      :env-programs (:fix-helpers/env-programs @helper-rules)
      :env          (select-keys git-env (keys (:fix-helpers/env-programs @helper-rules)))
-     :unsafe-exec-path? (boolean (and exec-path (under? roots (real-path exec-path))))
+     :unsafe-exec-path? (boolean (and exec-path (or (not (str/starts-with? exec-path "/"))
+                                                    (under? roots (real-path exec-path)))))
      :worktree     (or (real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
      :roots        roots
      :home         (or (get git-env "HOME") (System/getProperty "user.home"))
@@ -185,14 +201,21 @@
    `git-credential-<word>`, never `<word>` itself; otherwise `~`
    expanded, an absolute path as it is, a path with a `/` from the
    worktree, which is the directory git runs helpers in, and a bare name.
-   A name is looked up on git's exec path, then PATH. Nil when it
-   resolves to no file, and for a name when PATH is unsafe (`context`),
-   since a session could put the program there."
+   A name is looked up on git's exec path, then PATH, as the first
+   regular file this process may execute, which the shell runs, when it
+   is also the first with its owner execute bit, which git's own lookup
+   runs (`owner-executable?`): a file either skips does not hide the one
+   that runs. Nil when it resolves to no file, when the two lookups pick
+   different files, and for a name when PATH is unsafe (`context`), since
+   a session could put the program there."
   [{:keys [worktree home path exec-path unsafe-path?]} credential? word]
   (let [on-path (fn [n]
                   (when-not unsafe-path?
-                    (some #(let [f (io/file % n)] (when (.isFile f) (real-path f)))
-                          (remove nil? (cons exec-path path)))))]
+                    (let [files (filter #(.isFile ^File %)
+                                        (map #(io/file % n) (remove nil? (cons exec-path path))))
+                          run (first (filter #(.canExecute ^File %) files))]
+                      (when (= run (first (filter owner-executable? files)))
+                        (some-> run real-path)))))]
     (if (and credential? (not (str/starts-with? word "/")))
       (on-path (str "git-credential-" word))
       (when-let [w (expand-home home word)]

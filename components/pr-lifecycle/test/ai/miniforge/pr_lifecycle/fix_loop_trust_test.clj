@@ -148,6 +148,7 @@
       (try
         (fs/create-dirs bin)
         (spit (str (fs/path bin "git-lfs")) "#!/bin/sh\nexit 1\n")
+        (.setExecutable (io/file bin "git-lfs") true)
         (git! dir "config" "filter.lfs.process" "git-lfs filter-process")
         (with-redefs [release/local-git-env (constantly env)]
           (is (= ["git-lfs filter-process"]

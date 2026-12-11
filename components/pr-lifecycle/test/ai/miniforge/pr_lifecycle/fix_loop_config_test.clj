@@ -117,7 +117,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} a-helper-in-the-environment-is-checked-test
-  (testing "GIT_SSH_COMMAND naming a worktree file, or GIT_EXEC_PATH in the worktree: the snapshot names the variable; an ssh command outside is accepted"
+  (testing "GIT_SSH_COMMAND naming a worktree file, or GIT_EXEC_PATH in the worktree, as an absolute path or a relative one git resolves there: the snapshot names the variable; an ssh command outside is accepted"
     (let [{:keys [base dir]} (checkout!)
           env (release/local-git-env)
           tools (str (fs/path dir "tools"))
@@ -130,6 +130,7 @@
         (is (some #{"GIT_SSH_COMMAND"} (helpers {"GIT_SSH_COMMAND" wrapper})))
         (is (not-any? #{"GIT_SSH_COMMAND"} (helpers {"GIT_SSH_COMMAND" outside})))
         (is (some #{"GIT_EXEC_PATH"} (helpers {"GIT_EXEC_PATH" tools})))
+        (is (some #{"GIT_EXEC_PATH"} (helpers {"GIT_EXEC_PATH" "tools"})))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} a-session-that-leaves-the-config-alone-is-pushed-test

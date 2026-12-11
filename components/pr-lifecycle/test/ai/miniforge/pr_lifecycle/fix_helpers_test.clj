@@ -18,7 +18,8 @@
 (ns ai.miniforge.pr-lifecycle.fix-helpers-test
   "Which helper commands the fix loop refuses: shell syntax, a program
    that does not resolve outside the worktree and its git dirs, a word
-   naming a file inside them, an unsafe PATH, an ext:: transport. Files
+   naming a file inside them, an unsafe PATH, an ext:: transport, a
+   PATH file the shell or git skips that hides the one they run. Files
    in a temp layout stand in for PATH, git's exec path and the home
    directory."
   (:require
@@ -37,7 +38,8 @@
    perl,env,stdbuf,xargs} and bin/py, a link to bin/python3, an exec path
    exec/git-credential-osxkeychain, opt/gh, opt/tools/helper.py,
    .ssh/id_ed25519, a sibling repo-other/x, and link, a symbolic link to
-   repo/scripts/x."
+   repo/scripts/x. Every file is executable by its owner, as programs on
+   PATH must be."
   []
   (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-"}))]
     (doseq [rel ["repo/.git/HEAD" "repo/scripts/x" "repo/scripts/key" "repo/x.js" "gitdir/hooks/x"
@@ -47,7 +49,8 @@
                  "repo-other/x"]
             :let [f (io/file base rel)]]
       (io/make-parents f)
-      (spit f ""))
+      (spit f "")
+      (.setExecutable f true))
     (fs/create-sym-link (fs/path base "link") (fs/path base "repo" "scripts" "x"))
     (fs/create-sym-link (fs/path base "bin" "py") (fs/path base "bin" "python3"))
     base))
@@ -146,4 +149,35 @@
         (doseq [path [(str base "/bin:") (str "bin:" base "/bin") (str base "/repo/scripts:" base "/bin")]]
           (is (sut/refused? (ctx base path) "filter.lfs.process" "git-lfs filter-process") path))
         (is (not (sut/refused? (ctx base (str base "/bin:")) "filter.x.clean" (str base "/opt/gh"))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-file-the-path-lookup-skips-hides-nothing-test
+  (testing "a file without execute permission, which the shell and git skip, hides neither a later link into the worktree nor a later program; when the shell's lookup and git's pick different files, the name resolves to none"
+    (let [base (layout!)
+          dir #(str base "/" %)
+          on #(ctx base (str/join ":" (map dir %)))]
+      (try
+        (run! #(fs/create-dirs (dir %)) ["skipped" "linked" "first"])
+        (run! #(spit (dir %) "") ["skipped/helper" "skipped/git-lfs"])
+        (fs/create-sym-link (fs/path base "linked" "helper") (fs/path base "repo" "scripts" "x"))
+        (is (sut/refused? (on ["skipped" "linked"]) "filter.x.clean" "helper"))
+        (is (nil? (sut/program-path (on ["skipped"]) false "helper")))
+        (is (= (sut/real-path (dir "bin/git-lfs")) (sut/program-path (on ["skipped" "bin"]) false "git-lfs")))
+        (spit (dir "first/git-lfs") "")
+        (.setExecutable (io/file (dir "first/git-lfs")) true)
+        (is (= (sut/real-path (dir "first/git-lfs")) (sut/program-path (on ["first" "bin"]) false "git-lfs")))
+        (with-redefs [sut/owner-executable? #(not (str/starts-with? (str %) (dir "first")))]
+          (is (nil? (sut/program-path (on ["first" "bin"]) false "git-lfs"))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} git-checks-the-owner-execute-bit-test
+  (testing "a file is owner-executable only with its owner execute bit; a missing file is not"
+    (let [base (layout!)
+          f (io/file base "plain")]
+      (try
+        (spit f "")
+        (is (not (sut/owner-executable? f)))
+        (.setExecutable f true)
+        (is (sut/owner-executable? f))
+        (is (not (sut/owner-executable? (io/file base "missing"))))
         (finally (fs/delete-tree base))))))
