@@ -86,10 +86,12 @@ metadata:
 # The account the installer impersonates to see the policies refuse before
 # it grants the provider anything. Every policy matches it as it matches
 # the provider. It holds only what its requests need to reach admission:
-# namespace and RoleBinding creation and bind on the pod access role, and
-# pod access only through the installer's binding in the namespace made for
-# the check. It has no token, so only an account that may impersonate it or
-# request its token can act as it. It stays between installs, which reuse it.
+# namespace and RoleBinding creation, and pod access only through the
+# installer's binding in the namespace made for the check. Holding that
+# role's rules there is what lets RBAC pass its binding of the role, so it
+# needs no bind right. It has no token, so only an account that may
+# impersonate it or request its token can act as it. It stays between
+# installs, which reuse it.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -112,10 +114,6 @@ rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["create"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["clusterroles"]
-    resourceNames: ["miniforge-agent-environment-provider-pods"]
-    verbs: ["bind"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
