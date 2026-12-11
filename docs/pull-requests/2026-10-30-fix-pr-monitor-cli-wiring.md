@@ -149,8 +149,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        `GIT_DIR` and `GIT_WORK_TREE`: they could read another checkout, where a credential already committed at the
        same path reads as unchanged, while the commit and push used the fix worktree. The guard, the gates and the
        commit now all run git in the one worktree path without the repository variables.
-    2. The gates measure from the commit HEAD named before the session (`:execution/task-base-refs`), so a commit
-       made after item 19's check is still read. The artifact's own `:code/base-refs` are dropped: the implementer
+    2. The gates measure from the base change 23 pins (`:execution/task-base-refs`), so a commit made after item
+       19's check is still read. The artifact's own `:code/base-refs` are dropped: the implementer
        keeps the keys of a role-file submission, so an agent could name a commit that already holds its credential
        as the base.
 19. A fix session must leave HEAD (its commit and the ref it names) and the PR branch where they were
@@ -166,8 +166,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     could still commit, rewrite a fix file, or move the branch between item 19's check and the push, and a clean
     filter in the checkout's config could turn the fix's text into other blobs as it was staged; the push then
     carried content the gates never read. `commit-fix` now only commits, and `run-fix-loop` then:
-    1. refuses the fix as `:fix-head-moved` unless the commit is one commit whose only parent is the recorded head
-       (`fix-head/unpushable-commits`: `git rev-list --parents <head>..<commit>`), naming the commits found;
+    1. refuses the fix as `:fix-head-moved` unless the commit is one commit whose only parent is the base
+       (`fix-head/unpushable-commits`: `git rev-list --parents <base>..<commit>`), naming the commits found;
     2. runs the fix gates again on the commit's own files (`fix-head/commit-files`, the blobs as committed, so after
        any clean filter) and refuses as `:fix-commit-rejected` when one fails;
     3. pushes that commit by its id (`release/push-commit!`, `git push origin <commit>:refs/heads/<branch>`), a plain
@@ -187,6 +187,25 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     worktree is a link (`readers/linked-entry`, read without following links) and returns those links; it writes
     through a temp file in the same directory moved over the role file (`readers/replace-file!`), which replaces a
     link rather than writing through it.
+23. Every attempt measures from one base, pinned when the fix loop starts: the PR branch's tip on origin
+    (`fix-head/remote-tip`, `git ls-remote` through `release/remote-branch-sha!`). Each attempt read HEAD afresh, so
+    when a commit step failed after it committed, the next attempt took that commit as its base: its content was
+    never gated and the next push sent it. Now HEAD and the PR branch must be at the base before every attempt,
+    the first included, or the loop stops as `:fix-head-moved`, naming the commits they hold beyond it; nothing is
+    reset. The gates, the range check and the commit-file check all measure from the base. When origin cannot be
+    asked, or has no such branch, no session starts (`:fix-head-unreadable`). After a failed push, a next attempt
+    stops the same way, since HEAD holds the unpushed commit.
+24. A session must leave the git configuration as it was (`fix-config/snapshot`, read before the first session, after
+    each session, and just before the push). A session that set `core.sshCommand`, a credential helper or a filter
+    driver had git run it, with the monitor's credentials, when the fix loop staged, gated or pushed. The snapshot
+    holds every entry `git config --list --includes` reads, `info/attributes` and the git dir's location. It reads
+    the user's and the system's config as well as the repository's: the session keeps `HOME`, so its
+    `git config --global` reaches the file the push reads. A difference refuses the fix as
+    `:fix-git-config-changed`, naming the changed keys with any subsection shown as `*` and no values, since a
+    credential helper line or a URL can hold a secret. After the session nothing is committed; before the push the
+    commit stays unpushed. The config stays as the session left it, for the operator. The push already ran with
+    `-c core.hooksPath=/dev/null` (`push-fix`), so no pre-push hook runs; `commit-fix-runs-git-with-hooks-disabled-test`
+    covers it.
 
 ## Testing Plan
 
@@ -298,6 +317,20 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     Each guard fails a test with it removed, one mutant at a time: the range check, the parent check, the push by
     branch name, the second gate run (both the rewrite and the filter test), `--no-replace-objects` in `fix-head`,
     the gate's hook setting, the restore's link check, and the restore's write through a link.
+15. Changes 23 and 24, with a real bare origin:
+    1. `fix-loop-head-test/a-commit-a-failed-attempt-left-is-not-built-on-test`: the commit step fails after it
+       commits. With two attempts allowed, the second does not run, the loop stops as `:fix-head-moved` naming the
+       commit, and the origin is unchanged.
+    2. `fix-loop-config-test`: a session that adds `core.sshCommand`, that writes it to the user's config
+       (`GIT_CONFIG_GLOBAL` stands in for `~/.gitconfig`), that adds an include of a worktree file and writes the key
+       there, that edits a worktree file an earlier include names, that adds a filter driver, or that only assigns an
+       existing driver in `info/attributes`: each is refused before the commit, the origin is unchanged, and no filter
+       runs. A key set after the session stops the push. A session that changes no config is pushed.
+
+    Each guard fails a test with it removed, one mutant at a time: the base read from the attempt's HEAD, the check
+    before an attempt, the config compare after the session (three tests) and before the push, the config read
+    without includes or from the repository only, `info/attributes` left out, a subsection shown in a key name, and
+    the push's hook setting.
 
 ## Deployment Plan
 
@@ -307,7 +340,21 @@ still do, because the model policy has no default for them. Change-request fixes
 run in a clean checkout of the PR's head. Only one monitor fixes in a checkout at a time; while it does, another
 monitor's change requests for that checkout are refused and not retried. After a fix refused as `:fix-head-moved`
 or `:fix-commit-rejected`, the checkout stays as it was left, unpushed commits included, and the guard refuses later
-fixes until the operator restores it.
+fixes until the operator restores it. After `:fix-git-config-changed`, the configuration stays as the session left
+it. The fix loop asks origin for the PR branch's tip when it starts, so origin must be reachable then.
+
+## Security Considerations
+
+A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through
+`agent-processes`), but when it exits normally nothing in miniforge stops what it started. Its process tree is
+killed only when the call fails (timeout, stream anomaly, network drop, cancellation, interrupt, an exception, or a
+CLI that does not exit after closing its output) and at miniforge's exit, and then only the processes still listed as
+its descendants. A command the agent's Bash tool starts in the background and detaches keeps running. Such a
+process can rewrite files, move refs, or change the git config after the checks above. The commit check, the second
+gate run and the config compare before the push keep its changes out of what is pushed, but a filter,
+`core.fsmonitor` or `gpg.program` it sets between the session check and the commit runs during the gates or the
+commit, and it can swap a role file for a link between the restore's check and its move. Stopping such processes is
+not in this PR.
 
 ## Related Issues/PRs
 
@@ -322,9 +369,8 @@ fixes until the operator restores it.
   `.cursor/mcp.json.unparseable.bak` copy the session makes of a non-JSON `mcp.json` stays in the worktree;
   capsule sessions do not yet restore their role files; the inner loop's built-in gates still read only
   `:artifact/content`; strip push credentials from the session's environment: changes 19 and 20 cover what the
-  fix loop pushes, not a push the agent's own tools make during the session; run sessions without write access to
-  the git dir: a session that writes its config can name a filter or credential helper that git runs when the fix
-  loop stages, gates or pushes.
+  fix loop pushes, not a push the agent's own tools make during the session; stop what a session leaves running
+  (see Security Considerations).
 
 ## Checklist
 
