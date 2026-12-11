@@ -97,6 +97,25 @@
         (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} a-credential-helper-on-the-exec-path-is-accepted-test
+  (testing "credential.helper store runs git-credential-store from git's exec path: not a helper the fix loop refuses"
+    (let [{:keys [base dir]} (checkout!)]
+      (try
+        (git! dir "config" "credential.helper" "store")
+        (let [helpers (:worktree-helpers (fix-config/snapshot dir (release/local-git-env)))]
+          (is (some? helpers))
+          (is (not-any? #{"credential.helper"} helpers)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 0} a-path-entry-in-the-worktree-refuses-the-configuration-test
+  (testing "PATH with an empty entry, which git resolves in the worktree it runs in: the snapshot names PATH"
+    (let [{:keys [base dir]} (checkout!)
+          env (release/local-git-env)]
+      (try
+        (is (some #{"PATH"} (:worktree-helpers (fix-config/snapshot dir (update env "PATH" str ":")))))
+        (is (not-any? #{"PATH"} (:worktree-helpers (fix-config/snapshot dir env))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 0} a-session-that-leaves-the-config-alone-is-pushed-test
   (testing "the session changes no config: its fix reaches origin as one commit on the base"
     (let [{:keys [base dir remote head]} (checkout!)]
