@@ -42,9 +42,13 @@
 
 (defn- ^{:stratum 0} native-id
   "The session a turn ran in: the reported one, else (a first turn cut
-   before its result) the one the harness announced at start."
+   before its result) the one the harness announced at start. An id that
+   is not a `schema/NonBlank` string is skipped: the stream is written
+   inside the environment, and the next turn's session carries the id."
   [chunks]
-  (or (some #(or (:session-id %) (:invocation-id %)) chunks) (some :announced-session-id chunks)))
+  (let [valid #(when (m/validate schema/NonBlank %) %)]
+    (or (some #(or (valid (:session-id %)) (valid (:invocation-id %))) chunks)
+        (some #(valid (:announced-session-id %)) chunks))))
 
 (defn- ^{:stratum 0} total
   "The sum of token `counts`, nil when there are none. The stream is written

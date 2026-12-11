@@ -51,7 +51,8 @@ expose real capability differences.
    read, so the default product's resume and tool-call events are unchanged. A complete line the
    parser cannot read makes the usage a `stream-unparseable` anomaly naming the line, so a
    malformed result frame is not read as a partial count; the session id still comes from the
-   lines that parse, and a last line with no newline yet is skipped as still being written.
+   lines that parse, and a last line with no newline yet is skipped as still being written. A
+   session id that is not a non-blank string is skipped, since the next turn's session carries it.
 4. Capabilities differ: Claude steers between turns (`--resume`) and observes a budget; Codex does
    neither, so a spend grant with a cost ceiling refuses it.
    `--max-budget-usd` bounds one run, so a resumed Claude turn gets the configured budget less

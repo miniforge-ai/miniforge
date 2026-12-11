@@ -341,6 +341,20 @@
       (is (= :anomalies.agent-worker/worker-preflight-failed (reason refused)))
       (is (empty? (nf/launched-scripts w))))))
 
+(deftest ^{:stratum 1} test-a-session-id-that-is-not-a-non-blank-string-is-skipped
+  (let [steered (fn [stream]
+                  (let [w (nf/native-world :worker/claude nil)
+                        session (fx/start! w (fx/config :worker/claude) 1 prompt)]
+                    (nf/write-stream! w stream)
+                    (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on.")))]
+    (doseq [bad ["\"\"" "\"  \"" "7"]]
+      (testing (str "given a result frame whose session id is " bad " → the next turn resumes the one the init frame named")
+        (is (= "native-9" (:session/native-id (steered (str claude-init "\n" (str/replace claude-result "\"native-7\"" bad) "\n")))))))
+    (testing "given no valid id on any frame → no session to resume, rather than one that fails its schema"
+      (is (= :anomalies.agent-worker/native-session-unknown
+             (reason (steered (str (str/replace claude-init "\"native-9\"" "\"\"") "\n"
+                                   (str/replace claude-result "\"native-7\"" "7") "\n"))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-cache-tokens-count-as-input-once
