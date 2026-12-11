@@ -86,12 +86,15 @@ written that admission hashes.
    edit armed stratum-lint's autofix on `rules.clj`, which had no layer
    headings: it added them and `:stratum` metadata, and moved
    `type-check-rule` below `type-predicates`. No rule changes behavior.
-8. `resolve-quality-pack` returns a pack that is not a map, or whose
-   `:pack/rules` is a map or a scalar, as it is. Hydration threw on these
-   (or turned a map into its entries); preflight already refuses them as
-   `:quality-pack/empty` or `:quality-pack/malformed`. Environment-only
-   packs now reach hydration, so this keeps a malformed one from throwing
-   out of `bind-plan` or `resolve-pipeline`.
+8. `resolve-quality-pack` hydrates only a map pack whose `:pack/rules` is
+   sequential, the shape preflight accepts, and returns any other pack as
+   it is. Hydration threw on a pack that is not a map or whose rules are a
+   scalar, turned a map of rules into its entries, and turned a set into
+   a vector, which then passed preflight's sequential check. Preflight
+   now sees the pack as written and refuses it as `:quality-pack/empty`
+   or `:quality-pack/malformed`. Environment-only packs now reach
+   hydration, so this also keeps a malformed one from throwing out of
+   `bind-plan` or `resolve-pipeline`.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
 runner keeps its `resolve-pipeline` path.
@@ -125,10 +128,9 @@ runner keeps its `resolve-pipeline` path.
    `:fault` anomaly, a dropped severity, an unchecked severity and an
    unchecked type-check type each fail a test.
 5. `resolver-test`: an environment-only pack that is not a map, or whose
-   `:pack/rules` is a map or a number, comes back from resolution as
-   given, for preflight to refuse as `:quality-pack/empty` or
-   `:quality-pack/malformed`, instead of hydration throwing. Hydrating
-   them fails the test.
+   `:pack/rules` is a map, a set or a number, comes back from resolution
+   as given, for preflight to refuse as `:quality-pack/empty` or
+   `:quality-pack/malformed`. Hydrating them fails the test.
 
 ## Deployment Plan
 
@@ -141,7 +143,9 @@ severity other than `:error` or `:warning`, or a type-check for a type
 data-quality does not check, fails preflight. Before, such a type-check
 in a declared pack hydrated and passed every value. A malformed pack,
 declared or from the environment, now fails preflight by name instead of
-throwing during resolution.
+throwing during resolution. A pack whose rules are a set now fails
+preflight as `:quality-pack/malformed`; before, hydration turned the set
+into a vector and it passed. No pack in this repo uses a set.
 
 ## Related Issues/PRs
 
