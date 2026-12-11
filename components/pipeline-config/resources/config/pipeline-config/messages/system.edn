@@ -5,5 +5,6 @@
 {:pipeline-config/messages
  {:anomaly/bind-hash-mismatch    "The supplied {field} does not hash to the admitted plan's {field} hash."
   :anomaly/bind-not-plain-data   "The supplied {field} is not plain data that reads back as written, so its hash cannot stand for it."
+  :rule/range-bounds             "Range bounds {min} and {max} must be numbers with the minimum no greater than the maximum."
   :rule/unsupported-severity     "Rule severity {severity} is neither :error nor :warning."
   :rule/unchecked-type           "Type-check type {type} is not one data-quality checks; use one of {types}."}}

@@ -21,8 +21,18 @@
                                                          :types types-text})]
       (throw (ex-info message {:rule/expected-type expected-type})))))
 
-(defn- ^{:stratum 0} range-rule [{:rule/keys [field min max]}]
-  (dq/range-rule field min max))
+(defn- ^{:stratum 0} range-rule
+  "A range rule with numeric bounds, min no greater than max. Without them
+   the built rule's check throws on the first numeric value, after earlier
+   stages have run, so it throws here and the descriptor stays invalid
+   data that preflight refuses."
+  [{:rule/keys [field min max]}]
+  (if (and (number? min) (number? max) (<= min max))
+    (dq/range-rule field min max)
+    (let [message (msg/system-t :rule/range-bounds {:min (pr-str min)
+                                                    :max (pr-str max)})]
+      (throw (ex-info message {:rule/min min
+                               :rule/max max})))))
 
 (defn- ^{:stratum 0} pattern-rule [{:rule/keys [field pattern]}]
   (dq/pattern-rule field (re-pattern pattern)))

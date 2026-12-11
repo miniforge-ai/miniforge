@@ -53,6 +53,18 @@
         resolved (pc/resolve-pipeline (validate-pipeline-edn rules) ctx)]
     (get-in resolved [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])))
 
+(defn- ^{:stratum 1} environment-only-rules
+  "Resolve `rules` supplied only by the environment's config for a stage
+   that declares no quality pack; return the hydrated rules."
+  [rules]
+  (let [env-only (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)
+        ctx      (pc/create-resolution-context
+                  {:rule-registry (pc/resolve-rules (pc/create-rule-registry))
+                   :stage-configs {"Validate" {:stage/quality-pack {:pack/id    :environment-pack
+                                                                     :pack/rules rules}}}})]
+    (get-in (pc/resolve-pipeline env-only ctx)
+            [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])))
+
 (deftest ^{:stratum 1} test-environment-quality-pack-hydrates
   (testing "given a stage with no config whose environment supplies a quality pack → the pack's rules hydrate"
     (let [pipeline (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)
@@ -114,19 +126,28 @@
 (deftest ^{:stratum 2} test-unchecked-types-are-invalid
   (testing "given a type-check for a type data-quality does not check, declared or supplied only by the environment → it stays data with a :rule/error and no check fn"
     (let [date-check  {:rule/type :type-check :rule/field :d :rule/expected-type :date}
-          env-only    (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)
-          ctx         (pc/create-resolution-context
-                       {:rule-registry (pc/resolve-rules (pc/create-rule-registry))
-                        :stage-configs {"Validate" {:stage/quality-pack {:pack/id    :environment-pack
-                                                                          :pack/rules [date-check]}}}})
-          [env-rule]  (get-in (pc/resolve-pipeline env-only ctx)
-                              [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])
+          [env-rule]  (environment-only-rules [date-check])
           [declared string-check] (resolved-rules [date-check
                                                    {:rule/type :type-check :rule/field :s :rule/expected-type :string}])]
       (doseq [rule [env-rule declared]]
         (is (nil? (:rule/check-fn rule)) (pr-str rule))
         (is (= :rule/invalid-config (get-in rule [:rule/error :error/kind])) (pr-str rule)))
       (is (fn? (:rule/check-fn string-check))))))
+
+(deftest ^{:stratum 2} test-range-rules-without-numeric-bounds-are-invalid
+  (testing "given a range rule without numeric bounds, or with min above max, declared or supplied only by the environment → it stays data with a :rule/error and no check fn"
+    (let [unbounded {:rule/type :range :rule/field :n}
+          bounded   {:rule/type :range :rule/field :n :rule/min 0 :rule/max 9}
+          [env-rule] (environment-only-rules [unbounded])
+          [missing-max text-bounds reversed valid]
+          (resolved-rules [{:rule/type :range :rule/field :n :rule/min 0}
+                           {:rule/type :range :rule/field :n :rule/min "0" :rule/max "9"}
+                           {:rule/type :range :rule/field :n :rule/min 9 :rule/max 0}
+                           bounded])]
+      (doseq [rule [env-rule missing-max text-bounds reversed]]
+        (is (nil? (:rule/check-fn rule)) (pr-str rule))
+        (is (= :rule/invalid-config (get-in rule [:rule/error :error/kind])) (pr-str rule)))
+      (is (= {:valid? true} ((:rule/check-fn valid) {:n 5}))))))
 
 (deftest ^{:stratum 2} test-resolvable-rules-hydrate-beside-unresolvable
   (testing "given one built-in and one unknown rule → the built-in hydrates, the unknown stays data"

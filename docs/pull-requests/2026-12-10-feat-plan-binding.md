@@ -93,6 +93,10 @@ written that admission hashes.
    edit armed stratum-lint's autofix on `rules.clj`, which had no layer
    headings: it added them and `:stratum` metadata, and moved
    `type-check-rule` below `type-predicates`. No rule changes behavior.
+   A range rule is invalid the same way unless `:rule/min` and
+   `:rule/max` are numbers with min no greater than max. Without numeric
+   bounds data-quality builds a rule whose check throws on the first
+   numeric value, after earlier stages have run.
 8. `resolve-quality-pack` hydrates only a map pack whose `:pack/rules` is
    sequential, the shape preflight accepts, and returns any other pack as
    it is. Hydration threw on a pack that is not a map or whose rules are a
@@ -135,15 +139,17 @@ runner keeps its `resolve-pipeline` path.
    constructor's default. A severity of `"error"`, `:info` or `false`
    leaves the rule invalid, with no check fn, and so does a `:date`
    type-check, declared or supplied only by the environment; a `:string`
-   type-check still hydrates. `env-test`: `read-env-config` keeps a
+   type-check still hydrates. A range rule with no bounds (supplied only
+   by the environment), no max, string bounds or min above max is invalid
+   too; a range of 0 to 9 hydrates and passes 5. `env-test`: `read-env-config` keeps a
    placeholder that `load-env-config` resolves.
 3. The existing `pipeline-config` tests and the ETL base tests pass.
 4. Mutation checks: no hash check, inputs unchecked, hashing after
    interpolation, no interpolation, a reader that interpolates, refs left
    unresolved, the old rule-resolution order, freshly minted stage ids, a
    `:fault` anomaly, a dropped severity, an unchecked severity, an
-   unchecked type-check type and unchecked supplied values each fail a
-   test.
+   unchecked type-check type, unchecked range bounds and unchecked
+   supplied values each fail a test.
 5. `resolver-test`: an environment-only pack that is not a map, whose
    `:pack/rules` is a map, a set or a number, or whose rule entries are
    lists of odd and even length, a vector and a string, comes back from
@@ -157,8 +163,9 @@ resolved with `resolve-pipeline` change only when an environment supplies
 a quality pack for a stage that declares no config; those rules now
 resolve. A built-in rule that declares a severity now has that severity,
 in declared and environment-supplied packs alike; one that declares a
-severity other than `:error` or `:warning`, or a type-check for a type
-data-quality does not check, fails preflight. Before, such a type-check
+severity other than `:error` or `:warning`, a type-check for a type
+data-quality does not check, or a range rule without numeric bounds
+(min no greater than max), fails preflight. Before, such a type-check
 in a declared pack hydrated and passed every value. A malformed pack,
 declared or from the environment, now fails preflight by name instead of
 throwing during resolution. A pack whose rules are a set now fails
