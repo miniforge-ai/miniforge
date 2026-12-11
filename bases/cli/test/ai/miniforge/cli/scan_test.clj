@@ -9,6 +9,7 @@
    [ai.miniforge.compliance-scanner.interface :as compliance-scanner]
    [ai.miniforge.cli.main.commands.scan :as sut]
    [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.commands.scan.semantic :as semantic-pass]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.llm.interface :as llm]
@@ -149,6 +150,14 @@
         (finally
           (.delete bad-pack)
           (doseq [f (reverse (file-seq tmp-dir))] (.delete f)))))))
+
+(deftest ^{:stratum 0} print-refusals-without-rule-id-test
+  (testing "a refusal for a pack rule with no id prints as unknown instead of throwing"
+    (let [output (with-out-str
+                   (binding [*err* *out*]
+                     (refusals/print-refusals!
+                      [(anomaly/anomaly :invalid-input "bad glob" {:rule/id nil})])))]
+      (is (re-find #"unknown: refused — bad glob" output)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -31,12 +31,13 @@
 
 (defn ^{:stratum 0} print-refusals!
   "Print one error line per refusal in `refused`: the rule's name and the
-   refusal's message, which gives the reason."
+   refusal's message, which gives the reason. A `--pack` rule read without
+   the schema may have no id; its refusal carries a nil `:rule/id`."
   [refused]
   (doseq [refusal refused]
     (display/print-error
      (messages/t :scan/rule-refused
-                 {:rule   (name (get-in refusal [:anomaly/data :rule/id] :unknown))
+                 {:rule   (name (or (get-in refusal [:anomaly/data :rule/id]) :unknown))
                   :reason (:anomaly/message refusal)}))))
 
 (defn ^{:stratum 0} distinct-refusals
