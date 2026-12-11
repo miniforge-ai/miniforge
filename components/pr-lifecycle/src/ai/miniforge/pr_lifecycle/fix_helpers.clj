@@ -78,6 +78,26 @@
                     (re-find #"(?i)^\s*ext::" (str value)))
                (re-matches #"(?i)url\.ext::.*\.(insteadof|pushinsteadof)" (str k)))))
 
+(defn ^{:stratum 0} remote-helper
+  "The remote helper, `git-remote-<name>`, git runs for config key `k`
+   with `value`, or nil: a remote's vcs, or the URL a remote's URL or push
+   URL or an insteadOf rule's base gives, when it is
+   `<transport>::<address>` or `<scheme>://...` with a scheme git does not
+   handle itself (`native-schemes`, lower case)."
+  [native-schemes k value]
+  (let [k (str k)
+        v (str/trim (str value))
+        url (cond
+              (re-matches #"remote\..+\.(url|pushurl)" k) v
+              :else (second (re-matches #"(?i)url\.(.+)\.(?:insteadof|pushinsteadof)" k)))
+        transport (when url
+                    (or (second (re-matches #"([A-Za-z0-9][A-Za-z0-9+.-]*)::.*" url))
+                        (let [scheme (second (re-matches #"([A-Za-z][A-Za-z0-9+.-]*)://.*" url))]
+                          (when-not (contains? native-schemes (some-> scheme str/lower-case)) scheme))))]
+    (cond
+      (re-matches #"remote\..+\.vcs" k) (when-not (str/blank? v) (str "git-remote-" v))
+      transport                          (str "git-remote-" transport))))
+
 (defn ^{:stratum 0} switch-value?
   "True when `value` of `k` is a git boolean where git reads one instead
    of a command: core.fsmonitor and pager.<cmd> take true or false."
@@ -223,7 +243,8 @@
    `helper-rules`, the configuration files ssh and gpg read
    (:ssh-configs, each with the directory a relative Include is taken
    from, :ssh-include-depth and :gnupg-home, GNUPGHOME when `git-env`
-   sets it), the values in `git-env` of its :env-programs (:env),
+   sets it), the URL schemes git handles without a remote helper
+   (:native-schemes), the values in `git-env` of its :env-programs (:env),
    :unsafe-path?, true when a
    PATH entry is empty or relative, which git and its helpers resolve in
    the worktree they run in, or lies in the worktree or a git dir: a
@@ -239,6 +260,7 @@
      :ssh-configs  (into {} (map (fn [[f base]] [(expand-home home f) (expand-home home base)]))
                          (:fix-helpers/ssh-configs @helper-rules))
      :ssh-include-depth (:fix-helpers/ssh-include-depth @helper-rules)
+     :native-schemes (set (:fix-helpers/native-schemes @helper-rules))
      :gnupg-home   (or (get git-env "GNUPGHOME") (expand-home home (:fix-helpers/gnupg-home @helper-rules)))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
@@ -258,6 +280,17 @@
   "The entries of config `entries` whose key is a `program-key?`, by key."
   [entries]
   (into (sorted-map) (filter (comp program-key? key)) entries))
+
+(defn ^{:stratum 1} remote-helpers
+  "The remote helpers (`remote-helper`) config `entries` select in
+   context `ctx`, sorted: git runs each by name, as it runs the
+   :implicit-programs."
+  [ctx entries]
+  (into (sorted-set) (for [[k values] entries
+                           value values
+                           :let [helper (remote-helper (:native-schemes ctx) k value)]
+                           :when helper]
+                       helper)))
 
 (defn ^{:stratum 1} program-path
   "The real path of the program `word` names, the first word of a helper

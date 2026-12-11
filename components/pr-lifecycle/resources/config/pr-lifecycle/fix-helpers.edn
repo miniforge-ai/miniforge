@@ -40,6 +40,13 @@
 ;; :ssh-configs maps the configuration files ssh reads to the directory a
 ;; relative Include in them, or in a file they include, is taken from;
 ;; Includes are followed :ssh-include-depth levels deep, ssh's own limit.
+;; :native-schemes are the URL schemes git handles without a remote helper;
+;; a remote's vcs, a `<transport>::` URL or another scheme makes git run
+;; `git-remote-<name>`, checked and digested as the :implicit-programs are.
+;;
+;; :max-digest-bytes bounds what a file digest reads; a larger file, or one
+;; that is not a regular file, refuses the fix instead of being read.
+;;
 ;; :gnupg-home is where gpg, gpgsm and gpg-agent read their .conf files
 ;; when GNUPGHOME is not set. The snapshot digests these files, so a
 ;; session that adds a ProxyCommand or a program option to them is refused.
@@ -64,6 +71,8 @@
  {"~/.ssh/config"      "~/.ssh"
   "/etc/ssh/ssh_config" "/etc/ssh"}
  :fix-helpers/ssh-include-depth 16
+ :fix-helpers/native-schemes ["ssh" "git" "file" "ssh+git" "git+ssh"]
+ :fix-helpers/max-digest-bytes 268435456
  :fix-helpers/gnupg-home "~/.gnupg"
  :fix-helpers/env-programs
  {"GIT_SSH_COMMAND"     "core.sshcommand"

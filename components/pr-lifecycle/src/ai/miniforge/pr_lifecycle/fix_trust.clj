@@ -79,11 +79,14 @@
            file-name))
 
 (defn ^{:stratum 0} readable?
-  "True when git read `snapshot` in a repository: outside one, git still
-   reads the user's and the system's configuration, but there is nothing
-   to approve."
+  "True when git read `snapshot` in a repository, and both attributes
+   files could be read: outside a repository, git still reads the user's
+   and the system's configuration, but there is nothing to approve, and
+   an attributes file that is a FIFO, a device or too large
+   (`fix-config/file-digest`'s :unreadable) is no digest to compare."
   [snapshot]
-  (boolean (and (:git-dir snapshot) (:config snapshot))))
+  (boolean (and (:git-dir snapshot) (:config snapshot)
+                (not-any? #{:unreadable} [(:attributes snapshot) (:attributes-file snapshot)]))))
 
 (defn ^{:stratum 0} refusal
   "A fix refusal as data: `reason`, the message key and its params, and

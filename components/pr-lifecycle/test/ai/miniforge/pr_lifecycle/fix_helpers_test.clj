@@ -241,6 +241,30 @@
                          (real "gnupg-other/gpg.conf"))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} remote-helper-test
+  (let [helper (partial sut/remote-helper #{"ssh" "git" "file" "ssh+git" "git+ssh"})]
+    (testing "a remote's vcs, a transport:: URL, an insteadOf base and a scheme git does not handle name a remote helper"
+      (is (= "git-remote-custom" (helper "remote.other.vcs" "custom")))
+      (is (= "git-remote-custom" (helper "remote.origin.url" "custom::x")))
+      (is (= "git-remote-s3" (helper "remote.origin.pushurl" "s3://bucket/repo")))
+      (is (= "git-remote-https" (helper "remote.origin.url" "https://example.com/r.git")))
+      (is (= "git-remote-custom" (helper "url.custom::x.insteadof" "short:"))))
+    (testing "ssh, git and file URLs in any case, scp-like and local paths, a blank vcs and other keys name none"
+      (is (nil? (helper "remote.origin.url" "ssh://git@example.com/r.git")))
+      (is (nil? (helper "remote.origin.url" "SSH://git@example.com/r.git")))
+      (is (nil? (helper "remote.origin.url" "git@example.com:r.git")))
+      (is (nil? (helper "remote.origin.url" "/srv/r.git")))
+      (is (nil? (helper "remote.other.vcs" " ")))
+      (is (nil? (helper "core.sshcommand" "custom::x"))))
+    (testing "remote-helpers collects them from a configuration, sorted and once each"
+      (let [base (layout!)]
+        (try
+          (is (= ["git-remote-custom" "git-remote-s3"]
+                 (vec (sut/remote-helpers (ctx base (str base "/bin"))
+                                          {"remote.a.vcs" ["custom"] "remote.b.url" ["s3://x" "custom::y"]
+                                           "remote.c.url" ["ssh://h/r"]}))))
+          (finally (fs/delete-tree base)))))))
+
 (deftest ^{:stratum 1} git-checks-the-owner-execute-bit-test
   (testing "a file is owner-executable only with its owner execute bit; a missing file is not"
     (let [base (layout!)

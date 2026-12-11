@@ -43,6 +43,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.io InputStream)
+   (java.nio.file Files LinkOption)
    (java.security MessageDigest)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -67,23 +68,32 @@
   "command")
 
 (defn ^{:stratum 0} file-digest
-  "The SHA-256 of the bytes of the file at `path`, as hex, or nil when
-   there is no readable file there. The bytes are streamed into the
-   digest, never decoded or held whole: a helper program can be megabytes
-   of machine code."
+  "The SHA-256 of the bytes of the file at `path`, as hex; nil when
+   nothing is there; :unreadable when, links followed, it is not a regular
+   file (a FIFO, a device, a directory), cannot be read, or holds more
+   than :fix-helpers/max-digest-bytes, since reading one could block or
+   not end. The bytes are streamed into the digest, never decoded or held
+   whole: a helper program can be megabytes of machine code."
   [path]
-  (try+
-   (let [digest (MessageDigest/getInstance "SHA-256")
-         buffer (byte-array 65536)]
-     (with-open [^InputStream in (io/input-stream (io/file path))]
-       (loop []
-         (let [n (.read in buffer)]
-           (when (pos? n)
-             (.update digest buffer 0 n)
-             (recur)))))
-     ;; Not java.util.HexFormat, which Babashka does not have.
-     (apply str (map #(format "%02x" %) (.digest digest))))
-   (catch Exception _ nil)))
+  (let [p (.toPath (io/file path))
+        limit (:fix-helpers/max-digest-bytes @fix-helpers/helper-rules)]
+    (cond
+      (not (Files/exists p (make-array LinkOption 0)))          nil
+      (or (not (Files/isRegularFile p (make-array LinkOption 0)))
+          (> (Files/size p) limit))                             :unreadable
+      :else
+      (try+
+       (let [digest (MessageDigest/getInstance "SHA-256")
+             buffer (byte-array 65536)]
+         (with-open [^InputStream in (io/input-stream (io/file path))]
+           (loop [total 0]
+             (let [n (.read in buffer)]
+               (cond
+                 (> total limit) :unreadable
+                 (pos? n) (do (.update digest buffer 0 n) (recur (+ total n)))
+                 ;; Not java.util.HexFormat, which Babashka does not have.
+                 :else (apply str (map #(format "%02x" %) (.digest digest))))))))
+       (catch Exception _ :unreadable)))))
 
 (defn ^{:stratum 0} worktree-file
   "File `path` as git reads it in `worktree-path`: a relative path is
@@ -110,9 +120,11 @@
    or GIT_EXEC_PATH when the PATH or exec path git runs with is unsafe
    (`fix-helpers/context`); each environment variable naming a
    command git runs (`:env-programs`) whose value its config key would
-   refuse; and each program git runs by name when the config names none
-   (`:implicit-programs`) that resolves into the worktree or a git dir
-   (`fix-helpers/implicit-inside?`), sorted; nil when `entries` is."
+   refuse; and each program git runs by name, when the config names none
+   (`:implicit-programs`) or as a remote helper it selects
+   (`fix-helpers/remote-helpers`), that resolves into the worktree or a
+   git dir (`fix-helpers/implicit-inside?`), sorted; nil when `entries`
+   is."
   [entries ctx]
   (when entries
     (->> entries
@@ -123,7 +135,8 @@
                  (for [[var value] (:env ctx)
                        :when (fix-helpers/refused? ctx (get-in ctx [:env-programs var]) value)]
                    var)
-                 (filter (partial fix-helpers/implicit-inside? ctx) (:implicit-programs ctx)))
+                 (filter (partial fix-helpers/implicit-inside? ctx)
+                         (concat (:implicit-programs ctx) (fix-helpers/remote-helpers ctx entries))))
          distinct
          sort
          vec)))
@@ -132,7 +145,8 @@
   "One digest of the files the helpers of config `entries` run or name
    (`fix-helpers/named-files`), with those of the environment's helper
    commands (`:env-programs`), the programs git runs by name
-   (`:implicit-programs`) and the configuration files those read
+   (`:implicit-programs`, `fix-helpers/remote-helpers`) and the
+   configuration files those read
    (`fix-helpers/config-files`), in context `ctx`: each file's real path
    and the digest of its bytes, sorted, joined by NUL. A session that
    rewrites one of them, through a hard link or by its path, adds or
@@ -148,7 +162,8 @@
                               (for [[var value] (:env ctx)
                                     path (fix-helpers/named-files ctx (get-in ctx [:env-programs var]) value)]
                                 path)
-                              (keep #(fix-helpers/program-path ctx false %) (:implicit-programs ctx))
+                              (keep #(fix-helpers/program-path ctx false %)
+                                    (concat (:implicit-programs ctx) (fix-helpers/remote-helpers ctx entries)))
                               (fix-helpers/config-files ctx)))]
       (when (seq paths)
         (mf-config/sha256-hex (str/join "\u0000" (mapcat (fn [p] [p (str (file-digest p))]) paths)))))))
@@ -225,7 +240,8 @@
    is the digest of the files the helpers run or name (`helper-files`),
    both read with git's exec path and `git-env`'s HOME and PATH. None of
    these git commands runs a program the config names. A part git cannot
-   read is nil."
+   read is nil; an attributes file that is not a regular file, or too
+   large to read, is :unreadable (`file-digest`)."
   [worktree-path git-env]
   (let [[git-dir common-dir attributes]
         (some-> (fix-head/git-output worktree-path git-env "rev-parse" "--path-format=absolute"
