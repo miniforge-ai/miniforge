@@ -77,19 +77,24 @@
    as the one in the OPSV proposal's copy of its envelope, would not verify
    at commit. A binding that cannot be normalized (a Date and an Instant of
    one moment as two keys) or encoded losslessly (a char, a path, a lone
-   surrogate, nesting past its depth bound) is an `:invalid-input` anomaly."
+   surrogate, nesting past its depth bound) is an `:invalid-input` anomaly.
+   The depth is checked first, so a deeper value cannot overflow the stack
+   while it is normalized."
   [t]
-  (let [key-bytes (signing/load-or-create-key!)]
+  (let [key-bytes (signing/load-or-create-key!)
+        unencodable #(anomaly/anomaly :invalid-input (msg/t :record/unencodable)
+                                      {:effect/id (:effect/id t) :error %})]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (let [t (cond-> (wire-text/normalize-instants t)
-                (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
-        (if (anomaly/anomaly? key-bytes)
-          t
-          (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys)))))
+      (if-not (signing/within-depth? t)
+        (unencodable "nested past the signing depth bound")
+        (let [t (cond-> (wire-text/normalize-instants t)
+                  (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
+          (if (anomaly/anomaly? key-bytes)
+            t
+            (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys))))))
       (catch Exception e
-        (anomaly/anomaly :invalid-input (msg/t :record/unencodable)
-                         {:effect/id (:effect/id t) :error (ex-message e)})))))
+        (unencodable (ex-message e))))))
 
 (defn ^{:stratum 1} binding-signed?
   "True only when `t` carries this runtime's signature over its binding."

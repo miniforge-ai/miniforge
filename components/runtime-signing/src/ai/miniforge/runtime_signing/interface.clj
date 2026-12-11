@@ -13,6 +13,7 @@
    agents are not contained by this alone."
   (:require
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.runtime-signing.canonical :as canonical]
    [ai.miniforge.runtime-signing.hmac :as hmac]
    [ai.miniforge.runtime-signing.key-file :as key-file]
    [clojure.java.io :as io]))
@@ -33,6 +34,11 @@
   "True only when a signature matches a value: (signed? key-bytes value sig).
    Never throws."
   hmac/signed?)
+
+(def ^{:stratum 0} within-depth?
+  "True when a value nests no deeper than `sign` accepts: (within-depth? value).
+   The walk stops at that bound, so a deeper value cannot overflow the stack."
+  canonical/within-depth?)
 
 ;------------------------------------------------------------------------------ Layer 1
 

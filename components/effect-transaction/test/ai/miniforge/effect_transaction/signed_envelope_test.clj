@@ -129,7 +129,8 @@
     (is (= 1 calls))))
 
 (deftest ^{:stratum 1} a-proposal-that-cannot-be-signed-is-refused-test
-  (doseq [[label value] [[:char \x] [:lone-surrogate (str (char 0xD800))]]]
+  (doseq [[label value] [[:char \x] [:lone-surrogate (str (char 0xD800))]
+                         [:nested-past-the-stack (reduce (fn [v _] {:n v}) {} (range 100000))]]]
     (testing (name label)
       (let [dir (fixture/tmp-dir)
             g (fixture/merge-grant)
