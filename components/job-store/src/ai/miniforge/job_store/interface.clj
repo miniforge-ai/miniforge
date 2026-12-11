@@ -32,12 +32,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Store [:fn #(satisfies? protocol/JobStore %)])
+(defn- ^{:stratum 0} job-store?
+  [x]
+  (satisfies? protocol/JobStore x))
 
 (defn ^{:stratum 0} memory-store
   "An empty job store in memory. It does not survive its process."
   []
-  (memory/create))
+  (memory/->MemoryJobStore (atom {})))
 
 (defn ^{:stratum 0} check-adapter
   "Every conformance check against the adapter `harness` builds, as a vector
@@ -55,7 +57,7 @@
    invalid-input refusal, or the limits' load fault."
   [f values]
   (anomaly/let-ok [shapes limits/shipped]
-    (refusal/invalid (into [:tuple Store] (f shapes)) values)))
+    (refusal/invalid (into [:tuple [:fn job-store?]] (f shapes)) values)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -53,6 +53,16 @@
   [run-id detail]
   (refusal/refusal :fault :anomalies.job-store/history-broken {:run/id run-id :job-store/detail detail}))
 
+(defn- ^{:stratum 0} admission-of
+  [run]
+  (select-keys run [:run/id :run/workflow :run/created-at :run/policy-revision]))
+
+(defn- ^{:stratum 0} step
+  "`run` after `event`, or the refusal that ends a replay."
+  [run event]
+  (let [next-run (job-run/transition run event)]
+    (if (anomaly/anomaly? next-run) (reduced next-run) next-run)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} unless-at
@@ -66,10 +76,8 @@
    `run`'s admission through `job-run/transition` to `run` exactly, history
    hash included; else `history-broken`."
   [run events]
-  (let [admission (select-keys run [:run/id :run/workflow :run/created-at :run/policy-revision])
-        replayed (reduce (fn [r e] (let [next-run (job-run/transition r e)]
-                                     (if (anomaly/anomaly? next-run) (reduced next-run) next-run)))
-                         (job-run/admit admission) events)]
+  (let [admission (admission-of run)
+        replayed (reduce step (job-run/admit admission) events)]
     (if (= run replayed)
       {:job-store/admission admission :job-store/events (vec events)}
       (broken (:run/id run) :job-store/replay-mismatch))))
