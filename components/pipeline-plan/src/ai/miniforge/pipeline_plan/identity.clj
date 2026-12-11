@@ -16,9 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-plan.identity
-  "Stable ids. A run id derives from the request key and a stage id from the
-   run id and the stage's name, as name-based UUIDs, so admitting the same
-   request again, in any process, gives the same ids."
+  "Stable ids. A run id derives from the request key, a stage id from the
+   run id and the stage's name, and a spawned child's id from its parent's
+   id and the child's name, as name-based UUIDs, so admitting the same
+   request again, or spawning the same child name under the same parent,
+   gives the same ids in any process."
   (:require
    [clojure.string :as str])
   (:import
@@ -42,5 +44,12 @@
   [run-id stage-name]
   (name-uuid "miniforge.pipeline-plan/stage" (str run-id) stage-name))
 
+(defn ^{:stratum 1} child-stage-id
+  "The id of the child named `child-name` that the stage with id
+   `parent-id` spawns."
+  [parent-id child-name]
+  (name-uuid "miniforge.pipeline-plan/child-stage" (str parent-id) child-name))
+
 (comment
-  (stage-id (run-id "nightly/2026-12-10") "Ingest PRs"))
+  (stage-id (run-id "nightly/2026-12-10") "Ingest PRs")
+  (child-stage-id (stage-id (run-id "nightly/2026-12-10") "Ingest PRs") "Notes #1"))

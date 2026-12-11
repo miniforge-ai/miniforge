@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.pipeline-plan.admit :as admit]
    [ai.miniforge.pipeline-plan.checks :as checks]
+   [ai.miniforge.pipeline-plan.identity :as identity]
    [ai.miniforge.pipeline-plan.schema :as schema]
    [ai.miniforge.pipeline-plan.wire :as wire]))
 
@@ -49,6 +50,15 @@
    the hash collapses some distinct values, such as 1 and 1.0 in one set."
   [x]
   (checks/plain-plan? x))
+
+(defn ^{:stratum 0} child-stage-id
+  "The id of the child named `child-name` that the stage with id `parent-id`
+   spawns at run time. The same parent id and name give the same id in any
+   process, so a stage whose spawn fn names the same children again gets
+   the same child ids; a child's own children derive from its id the same
+   way."
+  [parent-id child-name]
+  (identity/child-stage-id parent-id child-name))
 
 (defn ^{:stratum 0} encode
   "The JSON text of an admitted plan."
