@@ -22,7 +22,8 @@
    carries what the check returned. Any non-nil result stops it, `false`
    included; the check runs once per session; a recovery session it
    stops ends the turn with that error, whatever the recovery submitted.
-   After a failed call, the error's message is still the stop's."
+   After a failed call, the error's message is still the stop's, and no
+   timeout of the call is left for the phase to retry as one."
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
@@ -132,15 +133,18 @@
 
 (deftest ^{:stratum 2} a-stop-after-a-failed-call-reports-the-stop-test
   (doseq [[label results steps] [["the primary session" [{:changed ["d"]}] []]
-                                 ["the recovery session" [nil {:changed ["d"]}] [:recovery]]]]
-    (testing (str "the call fails with a recoverable cli_error, then the check stops " label
-                  ": the error is the stop, and the failure stays in :data")
+                                 ["the recovery session" [nil {:changed ["d"]}] [:recovery]]]
+          [type timeout] [["cli_error" nil] ["adaptive_timeout" {:type :stream-idle}]]]
+    (testing (str "the call fails with a recoverable " type ", then the check stops " label
+                  ": the error is the stop, the failure stays in :data, and no timeout")
       (let [[check calls] (apply checks! results)
             failed {:success false :content "I would rename foo." :tokens 1 :cost-usd 0.0
-                    :error {:type "cli_error" :message "the CLI exited 1" :stdout "I would rename foo."}}
+                    :error (cond-> {:type type :message "the CLI exited 1" :stdout "I would rename foo."}
+                             timeout (assoc :timeout timeout))}
             [result ran] (turn! check nil failed)]
         (is (= (count results) @calls))
         (is (= steps (filterv #{:recovery} ran)))
         (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
         (is (= {:changed ["d"]} (get-in result [:error :data :session-check])))
-        (is (= "cli_error" (get-in result [:error :data :type])))))))
+        (is (= type (get-in result [:error :data :type])))
+        (is (nil? (get-in result [:error :data :timeout])))))))

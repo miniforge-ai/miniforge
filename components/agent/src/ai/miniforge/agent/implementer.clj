@@ -346,10 +346,12 @@
                       ;; `:implementer/stopped-by` keeps the phase's curator
                       ;; from reading or promoting what the session left.
                       ;; The stop is the headline, as for a max-turns cut: a
-                      ;; failed call's own message stays out of it, and the
-                      ;; rest of its llm-error stays in :data.
+                      ;; failed call's own message stays out of it, and so
+                      ;; does its timeout, which the phase would retry as a
+                      ;; backend timeout past a denying gate. The rest of its
+                      ;; llm-error stays in :data.
                       stopped?
-                      (result-boundary/error-response (update final :llm-error dissoc :message)
+                      (result-boundary/error-response (update final :llm-error dissoc :message :timeout)
                                                       (messages/t :error/session-stopped)
                                                       {:data {:session-check session-check
                                                               :implementer/stopped-by :session-check}})
