@@ -26,7 +26,8 @@
    [ai.miniforge.llm.protocols.impl.llm-client.process-registry :as process-registry]
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.subprocess.interface :as subprocess]
-   [babashka.fs :as fs]))
+   [babashka.fs :as fs]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -60,11 +61,23 @@
 
 (defn- ^{:stratum 1} stop-group-on-exit!
   "When `process`, started in a session of its own, exits, stop what is
-   left of its group (`group-stops/start!`)."
-  [^Process process]
+   left of its group (`group-stops/start!`), finishing `stop`, the group
+   stop enrolled at its launch."
+  [^Process process stop]
   (let [leader (subprocess/group-leader process)
         grace  (exit-stop-grace-ms)]
-    (.thenRun (.onExit process) ^Runnable #(group-stops/start! leader grace))))
+    (.thenRun (.onExit process) ^Runnable #(group-stops/start! stop leader grace))))
+
+(defn- ^{:stratum 1} launch!
+  "`process-registry/start!` for `builder`, with group stop `stop`, when
+   there is one, finished if the start throws: no agent is left for it to
+   stop."
+  ^Process [builder stop]
+  (try+
+   (process-registry/start! registry builder)
+   (catch Object _
+     (some-> stop group-stops/finish!)
+     (throw+))))
 
 (defonce ^{:stratum 1 :private true} exit-hook
   (delay
@@ -85,13 +98,18 @@
    when it exits, normally or not, what is left in that group is stopped
    (`group-stops/start!`): once it has exited, its children are no longer
    listed as its descendants, so the failure paths' tree stop does not
-   reach them. A child that started a session of its own is not stopped."
+   reach them. A child that started a session of its own is not stopped.
+   That stop is enrolled (`group-stops/enroll!`) before the agent is
+   registered, so miniforge's exit, which stops the registered agents and
+   then waits for the enrolled stops, cannot fall between the agent
+   leaving the registry and its group stop beginning."
   ^Process [builder]
   @exit-hook
   (let [launcher (session-launcher)
-        process  (process-registry/start! registry (in-own-session launcher builder))]
-    (when launcher
-      (stop-group-on-exit! process))
+        stop     (when launcher (group-stops/enroll!))
+        process  (launch! (in-own-session launcher builder) stop)]
+    (when stop
+      (stop-group-on-exit! process stop))
     process))
 
 ;------------------------------------------------------------------------------ Rich Comment

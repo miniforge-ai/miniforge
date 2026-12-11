@@ -152,20 +152,6 @@
   ["sh" "-c" "trap 'echo interrupted; exit' INT; trap 'echo \"$1\"; exit' TERM; sleep 600 & echo $PPID $$ $!; wait"
    "sh" missed-ctrl-c-report])
 
-(defn- ^{:stratum 1} new-group-stop?
-  "True once `group-stops/running` holds a stop not in `before`,
-   false when `exit-wait-ms` passes first."
-  [before]
-  (let [started (promise)
-        check! #(when (seq (remove before @group-stops/running))
-                  (deliver started true))]
-    (add-watch group-stops/running started (fn [_ _ _ _] (check!)))
-    (check!)
-    (try
-      (deref started exit-wait-ms false)
-      (finally
-        (remove-watch group-stops/running started)))))
-
 (defn- ^{:stratum 1} deregistered?
   "True once `process` leaves `reg`, false when `exit-wait-ms` passes first."
   [reg process]
@@ -192,7 +178,7 @@
   "The command `agent-processes/start!` runs for `cmd`."
   [cmd]
   (with-redefs-fn {#'sut/start! (fn [_ ^ProcessBuilder b] (vec (.command b)))
-                   #'agent-processes/stop-group-on-exit! (constantly nil)}
+                   #'agent-processes/stop-group-on-exit! (fn [_ stop] (group-stops/finish! stop))}
     #(agent-processes/start! (builder cmd))))
 
 (defn- ^{:stratum 1} exited-process
@@ -216,6 +202,20 @@
       (is (= :anomalies/interrupted
              (thrown-category #(sut/start! reg (builder stub-cli-cmd)))))
       (is (= #{} (sut/processes reg))))))
+
+(deftest ^{:stratum 1} test-the-exit-stop-waits-for-a-group-stop-in-progress
+  (testing "given an agent that exited, leaving a child that ignores SIGTERM, and its group stop still running → the exit stop's wait returns only once both are gone"
+    (when (#'agent-processes/session-launcher)
+      (let [process (agent-processes/start! (builder stubborn-leaving-cmd))
+            left (vec (live-handles (map parse-long (take 2 (output-lines process)))))]
+        (try
+          (is (= 2 (count left)))
+          (.close (.getOutputStream process))
+          (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
+          (group-stops/await! (#'agent-processes/exit-stop-grace-ms))
+          (is (not-any? #(.isAlive ^ProcessHandle %) left) "the wait outlasted the stop")
+          (finally
+            (kill! (filter #(.isAlive ^ProcessHandle %) left))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -274,22 +274,6 @@
           (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
           (is (every? gone? left) "the child and grandchild were stopped")
           (is (= [] (deref eof exit-wait-ms :blocked)) "stdout closed with them")
-          (finally
-            (kill! (filter #(.isAlive ^ProcessHandle %) left))))))))
-
-(deftest ^{:stratum 2} test-the-exit-stop-waits-for-a-group-stop-in-progress
-  (testing "given an agent that exited, leaving a child that ignores SIGTERM, and its group stop still running → the exit stop's wait returns only once both are gone"
-    (when (#'agent-processes/session-launcher)
-      (let [process (agent-processes/start! (builder stubborn-leaving-cmd))
-            left (vec (live-handles (map parse-long (take 2 (output-lines process)))))
-            before (set @group-stops/running)]
-        (try
-          (is (= 2 (count left)))
-          (.close (.getOutputStream process))
-          (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
-          (is (new-group-stop? before) "the group stop started")
-          (group-stops/await! (#'agent-processes/exit-stop-grace-ms))
-          (is (not-any? #(.isAlive ^ProcessHandle %) left) "the wait outlasted the stop")
           (finally
             (kill! (filter #(.isAlive ^ProcessHandle %) left))))))))
 

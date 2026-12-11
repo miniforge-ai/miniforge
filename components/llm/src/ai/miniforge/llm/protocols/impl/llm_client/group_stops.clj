@@ -16,62 +16,78 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.group-stops
-  "The group stops of agent CLIs that have exited (`subprocess/stop-group!`),
-   each on a thread of its own, kept while they run so that miniforge's
-   exit can wait for them: an agent that exited just before that exit has
-   left the agent registry, but its group may still be being stopped."
+  "The pending group stops of agent CLIs started in a session of their
+   own (`subprocess/stop-group!`), so that miniforge's exit can wait for
+   them. Each is enrolled as a promise when its agent is launched
+   (`enroll!`), before the agent is registered, and is delivered only
+   once the stop has ended (`start!`): an agent that has left the agent
+   registry, or whose stop has not yet begun, is still waited for."
   (:require
    [ai.miniforge.subprocess.interface :as subprocess]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defonce ^{:stratum 0
-           :doc "The group stop threads still running."}
-  running
+           :doc "The promises of the group stops not yet ended."}
+  pending
   (atom #{}))
 
 (def ^{:stratum 0} nanos-per-ms 1000000)
 
 (def ^{:stratum 0} slack-ms
-  "How much longer than its two grace periods `await!` waits for the group
-   stops still running: time for their two ps listings."
+  "How much longer than its two grace periods `await!` waits for the
+   pending group stops: time for their two ps listings."
   1000)
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} start!
-  "Stop what is left of the group `leader` led (`subprocess/stop-group!`)
-   on a plain thread, not a `future`: as the agent registry's tree stop,
-   it can run while the agent pool is shut down. The thread is in
-   `running` until it ends, removed in `finally`. Returns the thread."
-  ^Thread [leader grace-ms]
-  (let [t (Thread. ^Runnable (fn []
-                               (try
-                                 (subprocess/stop-group! leader grace-ms)
-                                 (finally
-                                   (swap! running disj (Thread/currentThread)))))
-                   "llm-agent-group-stop")]
-    (swap! running conj t)
-    (.start t)
-    t))
+(defn ^{:stratum 1} enroll!
+  "A new pending group stop: a promise in `pending` until `finish!`."
+  []
+  (let [stop (promise)]
+    (swap! pending conj stop)
+    stop))
+
+(defn ^{:stratum 1} finish!
+  "Deliver pending group stop `stop`, then remove it from `pending`: an
+   entry leaves only once delivered. For a stop that ran, and for an agent
+   whose launch failed."
+  [stop]
+  (deliver stop true)
+  (swap! pending disj stop))
 
 (defn ^{:stratum 1} await!
-  "Wait for the group stops in `running`, one at a time, taking in stops
-   that start while it waits, for up to two `grace-ms` periods and
-   `slack-ms` in all: what one stop takes at most, apart from a ps that
-   hangs. A stop still running then is left. Miniforge's exit calls this
-   after stopping the registered agents. A group stop that starts after
-   the wait ends, for an agent that exit stop ended, is not waited for;
-   the exit stop has already ended that agent's listed descendants."
+  "Wait for the pending group stops, taking in stops enrolled while it
+   waits, for up to two `grace-ms` periods and `slack-ms` in all: what one
+   stop takes at most, apart from a ps that hangs. A stop still pending
+   then is left. Miniforge's exit calls this after stopping the registered
+   agents, whose stops are enrolled from their launch, so an agent that
+   exited and left the registry before the exit began is waited for even
+   when its stop has not started."
   [grace-ms]
   (let [deadline-ns (+ (System/nanoTime) (* nanos-per-ms (+ (* 2 grace-ms) slack-ms)))]
     (loop []
       (let [left-ms (quot (- deadline-ns (System/nanoTime)) nanos-per-ms)]
-        (when-let [^Thread t (and (pos? left-ms) (first @running))]
-          (.join t left-ms)
-          (when-not (.isAlive t)
-            (swap! running disj t))
+        (when-let [stop (and (pos? left-ms) (first (remove realized? @pending)))]
+          (deref stop left-ms nil)
           (recur))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} start!
+  "Stop what is left of the group `leader` led (`subprocess/stop-group!`)
+   on a plain thread, not a `future`: as the agent registry's tree stop,
+   it can run while the agent pool is shut down. `stop`, enrolled at the
+   agent's launch, is finished when the thread ends, however the stop
+   ends; a refusal (`group-refusal`) returns at once. Returns the thread."
+  ^Thread [stop leader grace-ms]
+  (doto (Thread. ^Runnable (fn []
+                             (try
+                               (subprocess/stop-group! leader grace-ms)
+                               (finally
+                                 (finish! stop))))
+                 "llm-agent-group-stop")
+    (.start)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
