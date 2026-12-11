@@ -38,15 +38,21 @@
    gate appends land in the shell's positional parameters, unused."
   ["sh" "-c" "sleep 600"])
 
-(defn ^{:stratum 0} repo-file
-  "PATH under this repository's root: the nearest directory, from the
-   working directory up, that holds workspace.edn."
-  [path]
-  (let [cwd  (.getAbsoluteFile (io/file (System/getProperty "user.dir")))
-        root (->> (iterate #(.getParentFile ^java.io.File %) cwd)
-                  (take-while some?)
-                  (some #(when (.exists (io/file % "workspace.edn")) %)))]
-    (io/file root path)))
+(defn ^{:stratum 0} workspace-root?
+  "True when DIR holds workspace.edn: the root of this repository."
+  [dir]
+  (.exists (io/file dir "workspace.edn")))
+
+(defn ^{:stratum 0} working-dir
+  "The test JVM's working directory: the repo root, or projects/miniforge
+   when the project's test runner starts it."
+  []
+  (.getAbsoluteFile (io/file (System/getProperty "user.dir"))))
+
+(defn ^{:stratum 0} ancestors-of
+  "DIR and each directory above it, nearest first."
+  [dir]
+  (take-while some? (iterate #(.getParentFile ^java.io.File %) dir)))
 
 (def ^{:stratum 0} run-27-path
   "Where run 27 wrote the namespace."
@@ -67,6 +73,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} repo-file
+  "PATH under this repository's root."
+  [path]
+  (let [root (first (filter workspace-root? (ancestors-of (working-dir))))]
+    (io/file root path)))
+
 (deftest ^{:stratum 1} test-a-linter-past-its-deadline-denies
   (testing "given a command past its :timeout-ms → denied with the deadline"
     (let [dir    (git-fixture/temp-git-repo
@@ -77,7 +89,9 @@
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) (str short-timeout-ms " ms"))))))
 
-(deftest ^{:stratum 1} test-this-repo-s-clj-kondo-denies-run-27-s-defonce
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-this-repo-s-clj-kondo-denies-run-27-s-defonce
   (let [dir  (git-fixture/temp-git-repo
               {".miniforge/config.edn" (slurp (repo-file ".miniforge/config.edn"))
                run-27-path             "(ns ai.miniforge.tool.operational)\n"})

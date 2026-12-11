@@ -19,21 +19,8 @@
   "Lint gate: runs the lint commands a repository declares as
    `:lint/linters` in its `.miniforge/config.edn` over the files a change
    touches, and denies with their output. Miniforge names no linter of its
-   own: clj-kondo, stratum-lint or ruff run where a repository declares
-   them, and nowhere else.
-
-   Task worktrees commit hook-free (`core.hooksPath=/dev/null`), so a
-   repo's pre-commit lint never runs on agent commits. This gate runs the
-   repo's own check in the implement phase instead, where a denial
-   returns its output to the implementer before verify and review spend
-   their time.
-
-   The check lives in `lint.check`, the declaration and changed files
-   in `lint.declaration`, running a linter in `lint.command`,
-   and the denial it yields in `lint.finding`. This file only wires
-   the gate into the registry.
-
-   Layer 0: Gate registration"
+   own. Hook-free task commits skip the repo's pre-commit lint, so this
+   gate runs it in implement. The check lives in `lint.check`."
   (:require
    [ai.miniforge.gate.lint.check :as check]
    [ai.miniforge.gate.messages :as messages]

@@ -217,7 +217,7 @@
 
   ;; Mechanical capability — lint registry description
   :capability/lint-description
-  "Lint Clojure code via the clj-kondo gate"
+  "Run the :lint gate: the linters the repository declares in .miniforge/config.edn"
 
   ;; Mechanical capability — format registry description
   :capability/format-description

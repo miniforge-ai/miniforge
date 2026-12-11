@@ -41,9 +41,9 @@
   "A repo-local config declaring one linter that runs `command`."
   [command & {:as extra}]
   (pr-str {:lint/linters [(merge {:id         :stratum-lint
-                                       :extensions ["clj" "cljc"]
-                                       :command    command}
-                                      extra)]}))
+                                  :extensions ["clj" "cljc"]
+                                  :command    command}
+                                 extra)]}))
 
 (def ^{:stratum 0} wide-src
   "A namespace the stand-in reports over budget (by its name)."
