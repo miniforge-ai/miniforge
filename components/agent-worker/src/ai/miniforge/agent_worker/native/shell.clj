@@ -179,42 +179,46 @@
   "Start the turn once. Making `launch/` claims it; only the call that made it
    moves its inputs from `staging` into the turn directory, so a retry never
    rewrites what a running harness reads. That call runs `argv` in `workdir` in
-   the background with the prompt on stdin and its stream and errors in files,
-   and prints the pid it started, not the file the harness can write. Before it
-   runs the harness, the wrapper records its own pid, written aside and renamed
-   so no reader sees it half written, ignoring TERM meanwhile so a cancel
-   cannot kill the rename half done; when it cannot record the pid it writes
-   exit 1 and exits without running the harness. So a launch shell that dies
-   right after starting the wrapper leaves no harness running unrecorded. A
-   claim whose wrapper never ran stays without a pid, so its turn stays in
-   flight. The wrapper runs under `group-tool`, which does not fork for a
-   background job, so it leads a group whose id is that pid and the harness
-   runs in it. The wrapper then handles TERM by noting it (a handler, not an
-   ignore, so the harness keeps the default) and writes the exit status once
-   the harness ends. It runs the harness from a subshell, which resets that
-   handler, checks for the cancel mark or a noted TERM and execs it: a cancel
-   marks before it signals, so either the subshell sees the mark and exits
-   `sigterm-exit`, or the signal finds the harness's process. The noted TERM
-   starts at 0, so none is inherited from the environment. When moving the
+   the background with the prompt on stdin and its stream and errors in files.
+   Before it runs the harness, the wrapper ignores TERM and records its own
+   pid, written aside and renamed so no reader sees it half written; then it
+   closes its stdout, and only then does the call print the pid it started, not
+   the file the harness can write. So no caller holds the pid, and no cancel
+   can signal it, until the wrapper ignores TERM and its pid is recorded; a
+   cancel cannot kill the wrapper half started and leave no pid and no exit.
+   When the wrapper ends without recording its pid, nothing started, so the
+   call releases the claim and exits 1, and a retry can launch. A launch shell
+   that dies after starting the wrapper leaves no harness running unrecorded,
+   and a claim whose wrapper never recorded stays without a pid, so its turn
+   stays in flight. The wrapper runs under `group-tool`, which does not fork
+   for a background job, so it leads a group whose id is that pid and the
+   harness runs in it. The wrapper then handles TERM by noting it (a handler,
+   not an ignore, so the harness keeps the default) and writes the exit status
+   once the harness ends. It runs the harness from a subshell, which resets
+   that handler, checks for a cancel mark or a noted TERM and execs it: a
+   cancel marks before it signals, so either the subshell sees the mark and
+   exits `sigterm-exit`, or the signal finds the harness's process. The noted
+   TERM starts at 0, so none is inherited from the environment. When moving the
    inputs fails, nothing started, so that call removes the claim and its staged
-   inputs and exits 1, and a retry can launch; once the start is attempted the
-   claim stays. A call that finds the turn claimed removes its own staged
-   inputs and prints the recorded pid followed by `claimed`, so its caller
-   checks that the turn was launched for its call, or exits `claimed-exit` when
-   none is recorded yet."
+   inputs and exits 1, and a retry can launch. A call that finds the turn
+   claimed removes its own staged inputs and prints the recorded pid followed
+   by `claimed`, so its caller checks that the turn was launched for its call,
+   or exits `claimed-exit` when none is recorded yet."
   [workdir dir staging argv]
   (let [pid-file (turn-file dir launch-pid)
         mark (quote-arg (turn-file dir cancel-mark))
         wrapper (str "c=0; trap \"\" TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
-                     " " (quote-arg pid-file) " || { echo 1 > " (quote-arg (turn-file dir "exit")) "; exit 1; }; trap c=1 TERM; "
+                     " " (quote-arg pid-file) " || exit 1; exec > /dev/null; trap c=1 TERM; "
                      "( for f in " mark "*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && exit " sigterm-exit "; done; "
                      "[ \"$c\" = 1 ] && exit " sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; echo $? > " (quote-arg (turn-file dir "exit")))
-        discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")]
+        discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")
+        release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
     (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
-         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then { "
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & p=$!; echo \"$p\"; }; else "
-         discard "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1; fi; else " discard "p=$(cat " (quote-arg pid-file)
+         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then p=$("
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null & echo \"$!\"); if [ -e "
+         (quote-arg pid-file) " ]; then echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
+         discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
          " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi")))

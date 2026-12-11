@@ -42,12 +42,13 @@
   (let [dir "/w/.miniforge/worker/1-1"
         launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
     (is (str/includes? launch (str "'setsid' 'sh' '-c' 'c=0; trap \"\" TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
-                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || { echo 1 > '\\''" dir "/exit'\\''; exit 1; }; "
+                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || exit 1; exec > /dev/null; "
                                    "trap c=1 TERM; ( for f in '\\''" dir "/cancel'\\''*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && "
                                    "exit 143; done; [ \"$c\" = 1 ] && exit 143; exec \"$@\" ) <")))
-    (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\"; }"))
+    (is (str/includes? launch (str "' 'harness' 'claude' '-p' 2>/dev/null & echo \"$!\"); if [ -e '" dir "/launch/pid' ]; then "
+                                   "echo \"$p\"; else rm -f '" dir "/launch/pid.new'; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (not (str/includes? launch "pgid")))
-    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then {")))
+    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then p=$(")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
@@ -55,6 +56,30 @@
                 "[ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; "
                 "exit $k")
            (shell/cancel-script dir "42")))))
+
+(deftest ^{:stratum 0} test-a-launch-returns-only-once-its-wrapper-has-recorded-its-pid
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [root (str (Files/createTempDirectory "handshake" (make-array FileAttribute 0)))
+          dir (str root "/1-1")
+          staging (str dir "/inputs-1")
+          stage! #(do (.mkdirs (io/file staging)) (spit (io/file staging "prompt.txt") "hi"))
+          launch #(shell/launch-script root dir staging ["true"])
+          pid (io/file dir "launch/pid")]
+      (stage!)
+      (testing "given a wrapper that ends before it records its pid → exit 1 and the claim released, so a retry launches"
+        (is (= 1 (:exit (sh/sh "sh" "-c" (str/replace (launch) "c=0; trap" "c=0; exit 9; trap")))))
+        (is (not (.exists (io/file dir "launch"))))
+        (stage!)
+        (is (zero? (:exit (sh/sh "sh" "-c" (launch)))))
+        (is (.exists pid)))
+      (testing "given a slow wrapper → the pid is printed only once recorded, so no cancel reaches it before it ignores TERM"
+        (let [dir2 (str root "/1-2")
+              staging2 (str dir2 "/inputs-1")]
+          (.mkdirs (io/file staging2))
+          (spit (io/file staging2 "prompt.txt") "hi")
+          (is (zero? (:exit (sh/sh "sh" "-c" (str/replace (shell/launch-script root dir2 staging2 ["true"]) "c=0; trap"
+                                                         "c=0; sleep 1; trap")))))
+          (is (.exists (io/file dir2 "launch/pid"))))))))
 
 (deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim
   (let [root (str (Files/createTempDirectory "launch" (make-array FileAttribute 0)))

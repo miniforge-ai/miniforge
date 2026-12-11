@@ -88,7 +88,7 @@
     (cond
       (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir
                        :start-uncleared turn-dir :launch-uncleared second-turn-dir} missing)]
-        (and (str/includes? script "& p=$!") (str/includes? script (str dir "/launch"))))
+        (and (str/includes? script "& echo \"$!\")") (str/includes? script (str dir "/launch"))))
       (cond
         (< 1 (swap! launches inc)) (assoc ok :exec/exit shell/claimed-exit)
         (#{:start-uncleared :launch-uncleared} missing) (anomaly/anomaly :fault "admission not cleared" {})
@@ -98,7 +98,7 @@
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (and (= :owner-unreadable missing) (str/includes? script "/owner'; [ -L")) (assoc ok :exec/exit 1)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
-      (str/includes? script "& p=$!") (case missing
+      (str/includes? script "& echo \"$!\")") (case missing
                                         :pid ok
                                         :pid-exit (assoc ok :exec/exit 137)
                                         :claimed (assoc ok :exec/stdout (str harness-pid " claimed\n"))
@@ -111,7 +111,7 @@
 
 (defn ^{:stratum 1} launched-scripts
   [w]
-  (filterv #(str/includes? % "& p=$!") (map script-of (env/fake-commands (:provider w) (:namespace w)))))
+  (filterv #(str/includes? % "& echo \"$!\")") (map script-of (env/fake-commands (:provider w) (:namespace w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

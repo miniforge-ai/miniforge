@@ -74,11 +74,14 @@ expose real capability differences.
    link included. A cancel whose signal fails removes only its own mark, so a request reported false
    leaves nothing to stop a later start, and a concurrent cancel that did signal keeps its mark; one
    that can neither make nor find its mark still signals but reports false. The wrapper ignores TERM
-   while it records its pid, so a cancel cannot kill the rename half done, and writes exit 1 when it
-   cannot record it; after that it notes a TERM in a variable the subshell also checks. In busybox,
-   a dangling link at the mark, a cancel during a slow rename and a TERM with no mark each let the
-   harness run, or left no pid and no exit, before; each now ends the turn with 143 and the pid
-   recorded. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
+   while it records its pid, then closes its stdout, and the launch reads that stdout to its end
+   before it prints the pid: no caller holds the pid, so no cancel can signal the wrapper, until it
+   ignores TERM and its pid is recorded. A wrapper that ends before recording started nothing, so
+   the launch releases the claim and exits 1, and a retry launches. After recording, the wrapper
+   notes a TERM in a variable the subshell also checks. In busybox, a dangling link at the mark, a
+   cancel during a slow rename, a TERM with no mark and a cancel sent as soon as the launch returned
+   each let the harness run, or left no pid and no exit, before; each now ends the turn with 143 and
+   the pid recorded. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
    as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
    more than the turn. A turn is running while any live, non-zombie member of its group remains: the
    wrapper until it records the exit, and any tool that ignored TERM and outlived it, which must not
