@@ -22,6 +22,7 @@
    that keeps losing, is `store-unavailable`."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.history :as history]
    [ai.miniforge.job-store.refusal :as refusal]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]))
@@ -153,12 +154,17 @@
 
 (defn ^{:stratum 2} chain
   "`[[history-hash event]]` from the admission to `run`, oldest first, read
-   back along each event's previous hash; or `history-broken` for a missing
-   event."
-  [store {:run/keys [id revision history-hash]}]
+   back along each event's previous hash. `history-broken` for a missing
+   event, or `:job-store/link-mismatch` for a record whose key is not
+   `job-run/next-history-hash` of its previous hash and event, or a walk
+   that ends anywhere but the admission's history hash. So a changed
+   previous hash is caught, not only a changed event."
+  [store {:run/keys [id revision history-hash] :as run}]
   (loop [h history-hash links () n revision]
-    (let [{:ledger/keys [entry] :as found} (when (pos? n) (read! store (event-key id h)))]
-      (cond (zero? n) (vec links)
+    (let [{:ledger/keys [entry] :as found} (when (pos? n) (read! store (event-key id h)))
+          {:job-store/keys [previous event]} entry]
+      (cond (zero? n) (if (= h (history/admitted-hash run)) (vec links) (history/broken id :job-store/link-mismatch))
             (anomaly/anomaly? found) found
             (nil? entry) (history/broken id :job-store/missing-event)
-            :else (recur (:job-store/previous entry) (conj links [h (:job-store/event entry)]) (dec n))))))
+            (not= h (job-run/next-history-hash previous event)) (history/broken id :job-store/link-mismatch)
+            :else (recur previous (conj links [h event]) (dec n))))))

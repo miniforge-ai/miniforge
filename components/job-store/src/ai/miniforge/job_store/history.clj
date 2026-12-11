@@ -83,6 +83,11 @@
   (when (not= revision (:run/revision run))
     (stale (:run/id run) revision)))
 
+(defn ^{:stratum 1} admitted-hash
+  "The history hash `run` started from: its admission's, before any event."
+  [run]
+  (:run/history-hash (job-run/admit (admission-of run))))
+
 (defn ^{:stratum 1} verified
   "`{:job-store/admission a :job-store/events [e]}` when `events` replay from
    `run`'s admission through `job-run/transition` to `run` exactly, history

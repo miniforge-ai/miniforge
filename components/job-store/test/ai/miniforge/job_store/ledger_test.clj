@@ -47,6 +47,17 @@
     (job-store/append-event! s (sc/id 1) 0 (first sc/path))
     [l s (:job-store/run (job-store/append-event! s (sc/id 1) 1 (second sc/path)))]))
 
+(defn ^{:stratum 0} rewrite!
+  "Write `(f entry)` over the entry at `k` in ledger `l`."
+  [l k f]
+  (let [{:ledger/keys [entry revision]} (ledger/read-entry l k)]
+    (ledger/write-entry! l k revision (f entry))))
+
+(defn ^{:stratum 0} first-hash
+  "Run 1's history hash after the first path event."
+  []
+  (:run/history-hash (job-run/transition (job-run/admit (sc/admission 1)) (first sc/path))))
+
 (defn ^{:stratum 0} meddling
   "Ledger `inner`, except that the first write to a key in `@plan` first
    calls that key's fn, and returns its result instead when it is an anomaly."
@@ -126,13 +137,33 @@
           run (job-run/transition (job-run/admit (sc/admission 1)) (first sc/path))]
       (ledger/write-entry! l (entries/run-key (sc/id 1)) nil {:job-store/run run :job-store/scope ["tenant-a"]})
       (is (= [:anomalies.job-store/history-broken :job-store/missing-event] (refusal (job-store/run-history s (sc/id 1)))))))
-  (testing "a stored event was changed after it was committed"
-    (let [[l s run] (with-two-events)
-          k (entries/event-key (sc/id 1) (:run/history-hash run))
-          {:ledger/keys [entry revision]} (ledger/read-entry l k)]
-      (ledger/write-entry! l k revision (assoc-in entry [:job-store/event :event/candidate-hash] (sc/digests :b)))
+  (testing "a stored event was changed after it was committed: its key no longer matches it"
+    (let [[l s run] (with-two-events)]
+      (rewrite! l (entries/event-key (sc/id 1) (:run/history-hash run))
+                #(assoc-in % [:job-store/event :event/candidate-hash] (sc/digests :b)))
+      (is (= [:anomalies.job-store/history-broken :job-store/link-mismatch]
+             (refusal (job-store/run-history s (sc/id 1)))))))
+  (testing "the stored run was changed outside its hashes: its history no longer replays to it"
+    (let [[l s] (with-two-events)]
+      (rewrite! l (entries/run-key (sc/id 1)) #(update-in % [:job-store/run :run/attempt] inc))
       (is (= [:anomalies.job-store/history-broken :job-store/replay-mismatch]
-             (refusal (job-store/run-history s (sc/id 1))))))))
+             (refusal (job-store/run-history s (sc/id 1)))))))
+  (let [mismatch [:anomalies.job-store/history-broken :job-store/link-mismatch]
+        reads #(mapv refusal [(job-store/run-history % (sc/id 1)) (job-store/uncommitted-events % (sc/id 1))])]
+    (testing "the first event's previous hash alone was changed"
+      (let [[l s] (with-two-events)]
+        (rewrite! l (entries/event-key (sc/id 1) (first-hash)) #(assoc % :job-store/previous (sc/digests :b)))
+        (is (= [mismatch mismatch] (reads s)))))
+    (testing "the second event's previous hash names a copy of the first event's record under another key"
+      (let [[l s run] (with-two-events)
+            copy (entries/event-key (sc/id 1) (sc/digests :b))]
+        (ledger/write-entry! l copy nil (:ledger/entry (ledger/read-entry l (entries/event-key (sc/id 1) (first-hash)))))
+        (rewrite! l (entries/event-key (sc/id 1) (:run/history-hash run)) #(assoc % :job-store/previous (sc/digests :b)))
+        (is (= [mismatch mismatch] (reads s)))))
+    (testing "the run's admission no longer gives the hash its history starts from"
+      (let [[l s] (with-two-events)]
+        (rewrite! l (entries/run-key (sc/id 1)) #(assoc-in % [:job-store/run :run/created-at] (.plusSeconds ^Instant sc/t0 1)))
+        (is (= [mismatch mismatch] (reads s)))))))
 
 (deftest ^{:stratum 1} unavailable-ledger-test
   (let [s (job-store/ledger-backed-store (reify ledger/LedgerStore
