@@ -23,6 +23,7 @@
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.agent-worker.lifecycle :as lifecycle]
+   [ai.miniforge.agent-worker.session :as session]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
@@ -144,7 +145,7 @@
         expired-grant (assoc (:wc w) :worker/clock (constantly (after-expiry w)))]
     (is (= :anomalies.agent-worker/forged-principal (reason (steer w (:wc w) colleague session))))
     (is (= :anomalies.agent-worker/grant-inactive (reason (steer w expired-grant (:acting w) session))))
-    (is (true? (controller/reserve-turn! (:wc w) session)))
+    (is (true? (controller/reserve-turn! (:wc w) session "digest")))
     (is (= :anomalies.agent-worker/turn-in-progress (reason (steer w (:wc w) (:acting w) session))))
     (is (= 1 (fake/starts (:worker w))))
     (swap! (:state (:provider w)) assoc-in [(:namespace w) :ready?] false)
@@ -188,6 +189,23 @@
         session (fx/start! w fake-config 1 prompt)
         stranger (fx/acting-for "another-tenant" (:now w))]
     (is (= :anomalies.agent-worker/forged-tenant (reason (worker/inspect (:wc w) stranger session))))))
+
+(deftest ^{:stratum 1} test-turns-reserve-and-settle-against-one-record
+  (let [w (fresh)
+        started (fx/start! w fake-config 1 prompt)
+        k (session/submission-key (:session/binding started))
+        later (assoc started :session/turn 2)]
+    (testing "given an uncertain steer recorded with other text → no reservation; with the same text → reserved"
+      (swap! (:worker/ledger (:wc w)) assoc-in [k :record/uncertain-turn] {:turn/number 2 :turn/text-digest "first"})
+      (is (false? (controller/reserve-turn! (:wc w) started "second")))
+      (is (true? (controller/reserve-turn! (:wc w) started "first"))))
+    (testing "given a record that moved on to a later turn with its own reservation → a late settle leaves it"
+      (let [moved {:record/result later :record/earlier [started] :record/turn-starting? true}]
+        (is (= moved (controller/turn-settled moved started (assoc later :session/native-id "x") nil)))))
+    (testing "given a turn a concurrent recovery recorded first → the session recorded for that turn"
+      (let [recorded (assoc later :session/native-id nil)]
+        (is (= recorded (#'lifecycle/recorded-turn {:record/result recorded :record/earlier [started]}
+                                                   (assoc later :session/native-id "native-7"))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

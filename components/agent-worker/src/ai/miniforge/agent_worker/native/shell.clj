@@ -97,9 +97,11 @@
    exit, and any tool that ignored TERM and outlived it. Only then does the
    exit file count, since the harness can write files and could write that
    one early. A PID 1 that never reaps leaves zombies, so the state is read
-   from each `/proc/<pid>/stat` after its command name, not from `kill -0`."
+   from each thread's `/proc/<pid>/task/<tid>/stat` after its command name,
+   not from `kill -0`; a process whose leading thread ended shows as a
+   zombie in its own stat while its other threads still run."
   [dir pid]
-  (str "for f in /proc/[0-9]*/stat; do t=$(cat \"$f\" 2>/dev/null) || continue; set -- ${t##*) }; "
+  (str "for f in /proc/[0-9]*/task/[0-9]*/stat; do t=$(cat \"$f\" 2>/dev/null) || continue; set -- ${t##*) }; "
        "if [ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
        "if [ -f " (quote-arg (turn-file dir "exit")) " ]; then cat " (quote-arg (turn-file dir "exit")) "; else echo gone; fi"))
 

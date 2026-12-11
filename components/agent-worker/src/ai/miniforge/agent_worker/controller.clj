@@ -53,21 +53,28 @@
     (assoc ledger k {:record/submission (session/submission-identity submission) :record/result nil})))
 
 (defn- ^{:stratum 0} reserved
-  [record session]
-  (if (and (= session (:record/result record)) (not (:record/turn-starting? record)))
-    (assoc record :record/turn-starting? true)
-    record))
+  "`record` with `session`'s next turn reserved, when it still holds
+   `session`, no turn is starting and no uncertain steer with other text
+   than `digest` is recorded, which that turn may be running."
+  [record session digest]
+  (let [uncertain (:record/uncertain-turn record)]
+    (if (and (= session (:record/result record)) (not (:record/turn-starting? record))
+             (or (nil? uncertain) (= digest (:turn/text-digest uncertain))))
+      (assoc record :record/turn-starting? true)
+      record)))
 
 (defn ^{:stratum 0} turn-settled
-  "`record` with its turn reservation cleared, and changed only while it
-   still holds `session`. When the turn started, `steered` becomes its
-   session, the one it replaced is kept in `:record/earlier` and any
-   uncertain steer is cleared. When the steer failed but may still have
-   launched, `uncertain` is kept in `:record/uncertain-turn` until a retry
-   settles it; a plain failure leaves that as it was."
+  "`record` changed only while it still holds `session`, so a late settle
+   cannot clear a newer turn's reservation: its reservation is cleared and,
+   when the turn started, `steered` becomes its session, the one it replaced
+   is kept in `:record/earlier` and any uncertain steer is cleared. When the
+   steer failed but may still have launched, `uncertain` is kept in
+   `:record/uncertain-turn` until a retry settles it; a plain failure leaves
+   that as it was."
   [record session steered uncertain]
   (let [current? (= session (:record/result record))]
-    (cond-> (dissoc record :record/turn-starting?)
+    (cond-> record
+      current? (dissoc :record/turn-starting?)
       (and current? steered) (-> (update :record/earlier (fnil conj []) session)
                                  (assoc :record/result steered)
                                  (dissoc :record/uncertain-turn))
@@ -93,10 +100,12 @@
    :env/lease (lease-of binding)})
 
 (defn ^{:stratum 1} reserve-turn!
-  "Reserve `session`'s next turn; true only for the one call that did."
-  [wc session]
+  "Reserve `session`'s next turn for a steer whose text has `digest`; true
+   only for the one call that did. The uncertain steer is read in the same
+   swap, so one recorded meanwhile with other text refuses the reservation."
+  [wc session digest]
   (let [k (session/submission-key (:session/binding session))
-        [before after] (swap-vals! (:worker/ledger wc) update k reserved session)]
+        [before after] (swap-vals! (:worker/ledger wc) update k reserved session digest)]
     (not= (get before k) (get after k))))
 
 (defn ^{:stratum 1} claim!

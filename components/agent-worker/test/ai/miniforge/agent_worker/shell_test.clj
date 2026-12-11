@@ -72,10 +72,30 @@
     (is (= :state/running (:status/state (shell/status-of "running"))))
     (is (= :state/unknown (:status/state (shell/status-of "gone"))))
     (is (= :state/unknown (:status/state (shell/status-of nil)))))
+  (is (str/starts-with? (shell/status-script "/w/d" "42") "for f in /proc/[0-9]*/task/[0-9]*/stat; do"))
   (is (str/includes? (shell/status-script "/w/d" "42") "if [ \"$3\" = '42' ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done;")))
 
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))
+
+(deftest ^{:stratum 0} test-status-stays-running-while-a-thread-outlives-its-leading-thread
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [dir (str (Files/createTempDirectory "threads" (make-array FileAttribute 0)))
+          decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, threading, time; os.setsid(); "
+                                                             "threading.Thread(target=time.sleep, args=(30,)).start(); "
+                                                             "ctypes.CDLL(None).pthread_exit(None)")]))
+          pid (str (.pid decoy))
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir pid))))]
+      (try
+        (Thread/sleep 500)
+        (spit (str dir "/exit") "143\n")
+        (testing "given the leading thread ended, a zombie in its own stat, while another thread runs → running"
+          (is (= "Z" (first (str/split (last (str/split (slurp (str "/proc/" pid "/stat")) #"\) ")) #" "))))
+          (is (= "running" (status))))
+        (.waitFor (.destroyForcibly decoy))
+        (testing "given the process gone → the recorded exit"
+          (is (= "143" (status))))
+        (finally (.destroyForcibly decoy))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

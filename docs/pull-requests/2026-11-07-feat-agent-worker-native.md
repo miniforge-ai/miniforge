@@ -65,9 +65,11 @@ expose real capability differences.
    more than the turn. A turn is running while any live, non-zombie member of its group remains:
    the wrapper until it records the exit, and any tool that ignored TERM and outlived it, which
    must not be left writing to the workspace while the next turn starts. Only then does the exit
-   file count, since the harness could write it early. The state comes from `/proc/<pid>/stat`,
-   not `kill -0`, because a PID 1 that never reaps (such as `tail -f /dev/null`) leaves zombies
-   that `kill -0` still answers. A process that leaves the group itself (its own `setsid`) is not
+   file count, since the harness could write it early. The state comes from each thread's
+   `/proc/<pid>/task/<tid>/stat`, not `kill -0`, because a PID 1 that never reaps (such as
+   `tail -f /dev/null`) leaves zombies that `kill -0` still answers, and a process whose leading
+   thread ended shows as a zombie in its own stat while its other threads run. A process that leaves the group itself
+   (its own `setsid`) is not
    tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
@@ -83,7 +85,11 @@ expose real capability differences.
    (this PR changes it) calls it on an identical start, and on a steer with the same text after an
    uncertain steer, which it now records; only when nothing launched do the launch or turn checks,
    spend included, run again before a new launch. A steer with other text is refused with
-   `turn-uncertain`, since the turn may be running the first text. An uncertain start or steer stays
+   `turn-uncertain`, since the turn may be running the first text; the turn reservation reads the
+   uncertain steer in the same ledger update, so one recorded meanwhile with other text refuses
+   it too. A turn settles only while the record still holds the session it started from, so a late
+   settle cannot clear a newer turn's reservation, and a steer returns the session the record holds
+   for its turn, which a concurrent recovery may have recorded first. An uncertain start or steer stays
    uncertain until a session replaces it, so a failed retry leaves it retryable, and a recorded
    session is never replaced by a later failure.
    The recorded pid that recovery reads is in the workspace, which the harness can write, so after a

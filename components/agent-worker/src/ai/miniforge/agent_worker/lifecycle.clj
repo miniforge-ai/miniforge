@@ -67,6 +67,13 @@
       (assoc record :record/result result)
       record)))
 
+(defn- ^{:stratum 0} recorded-turn
+  "The session `record` holds for `steered`'s turn, which a concurrent
+   recovery may have recorded first with other native references;
+   `steered` when it holds none."
+  [record steered]
+  (or (some #(when (= (:session/turn steered) (:session/turn %)) %) (controller/turns record)) steered))
+
 (defn- ^{:stratum 0} session-refusal
   [acting session record]
   (cond
@@ -180,7 +187,7 @@
     (cond
       (nil? uncertain) nil
       (not same?) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
-      steered (:record/result (controller/record wc binding))
+      steered (recorded-turn (controller/record wc binding) steered)
       :else native)))
 
 (defn- ^{:stratum 1} with-session
@@ -205,21 +212,26 @@
 
 (defn- ^{:stratum 1} next-turn
   "Start the next turn only for the call that reserved it; a competing call
-   is refused, and a failed turn leaves the recorded session as it was."
+   is refused, and so is one whose reservation found an uncertain steer with
+   other text. A failed turn leaves the recorded session as it was; a
+   started one returns the session recorded for that turn."
   [wc acting grant session worker handle text]
   (let [binding (:session/binding session)
+        digest (content-hash/content-hash text)
         refused (turn-refusal wc acting grant session worker handle)
-        reserved? (and (nil? refused) (controller/reserve-turn! wc session))
+        reserved? (and (nil? refused) (controller/reserve-turn! wc session digest))
         submission (:record/submission (controller/record wc binding))
         native (when reserved? (protocol/send-input! worker handle submission session text))
         steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))
-        uncertain (when (may-still-run? native)
-                    {:turn/number (inc (:session/turn session)) :turn/text-digest (content-hash/content-hash text)})]
+        uncertain (when (may-still-run? native) {:turn/number (inc (:session/turn session)) :turn/text-digest digest})
+        other-text (get-in (controller/record wc binding) [:record/uncertain-turn :turn/text-digest])]
     (when reserved? (controller/settle! wc binding #(controller/turn-settled % session steered uncertain)))
     (cond
       refused refused
+      (and (not reserved?) other-text (not= digest other-text)) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
       (not reserved?) (refusal/reason-anomaly :anomalies.agent-worker/turn-in-progress {})
-      :else (or steered native))))
+      steered (recorded-turn (controller/record wc binding) steered)
+      :else native)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
