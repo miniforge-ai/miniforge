@@ -50,8 +50,12 @@ language and are upgraded on their own schedule.
    that answer, never from the request. `Authorizer` answers
    `{:decision/allowed? :decision/reason :decision/policy-revision}` for an action on a run of one workflow: its
    tenant, its owner, and the workflow by id and version. Discovery lists the workflows the caller may submit. A
-   read the `Authorizer` denies gets the answer an unknown run id gets. The reference adapter, for local use and
-   tests, reads a static directory and trusts the caller id it is given. Signed-request authentication is planned
+   submit the `Authorizer` denies gets the answer an unpublished workflow gets, and the `Authorizer` is asked
+   before the catalog, so no caller learns that a workflow it may not run exists. A read the `Authorizer` denies
+   gets the answer an unknown run id gets. A denial's reason stays on the server, in the service's refusal log;
+   no answer carries it. The log records only refusals of what the caller asked for, so discovery's per-workflow
+   checks add nothing to it. The reference adapter, for local use and tests, reads a static directory and trusts the
+   caller id it is given. Signed-request authentication is planned
    in #2508 as an adapter concern; its scheme is not settled. TLS terminates at the platform ingress. A policy
    revision is the `Authorizer`'s own label, opaque to miniforge: `PolicyRevision` in `caller-identity`, visible
    ASCII, 1 to 256 characters, such as a content hash, a bundle version or an etag. Approvals and controls bind to
