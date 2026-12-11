@@ -19,7 +19,8 @@
   "One read of an environment's namespace as the provider-neutral observed
    state: Deployments, StatefulSets, DaemonSets and pods no controller owns,
    each with its pods; Services with their ready endpoints; Jobs; and the
-   pod creations admission refused. Pure: the provider makes the read and
+   pod creations admission refused. A pod belongs to the controller its
+   controller owner reference names. Pure: the provider makes the read and
    passes its parsed List."
   (:require
    [ai.miniforge.agent-environment-kubernetes.objects :as objects]
@@ -44,13 +45,18 @@
   [{:keys [kind spec status]}]
   (if (= "DaemonSet" kind) (get status :desiredNumberScheduled 0) (get spec :replicas 1)))
 
+(defn- ^{:stratum 0} ready-pod?
+  "True when a pod's Ready condition is true and it is not being deleted."
+  [pod]
+  (and (objects/condition? pod "Ready") (not (objects/deleting? pod))))
+
 (defn- ^{:stratum 0} pod-owners
   "The UIDs that own a workload's pods, and of them the ones that own its pods at the current revision. A
    Deployment's pods belong to its ReplicaSets, the current ones to the ReplicaSet at the Deployment's revision; any
    other workload owns its pods itself."
   [items {:keys [kind] :as workload}]
   (if (= "Deployment" kind)
-    (let [sets (filter #(objects/owned-by? #{(objects/uid-of workload)} %) (objects/of-kind "ReplicaSet" items))
+    (let [sets (filter #(objects/controlled-by? #{(objects/uid-of workload)} %) (objects/of-kind "ReplicaSet" items))
           revision (objects/annotation workload objects/revision-annotation)
           current (filter #(objects/matches? revision (objects/annotation % objects/revision-annotation)) sets)]
       [(set (map objects/uid-of sets)) (set (map objects/uid-of current))])
@@ -90,13 +96,15 @@
    giving no architectures for them. A container whose status message holds
    `exec format error`, the error for an image built for another
    architecture, is named instead; the message is workload output and is
-   not kept."
+   not kept. A running container's last state is not read for the error:
+   one restarted on a fixed image keeps the old message there."
   [architectures pod]
   (let [statuses (concat (get-in pod [:status :initContainerStatuses]) (get-in pod [:status :containerStatuses]))
         states (keep identity (mapcat (juxt :state :lastState) statuses))
         reasons #(into #{} (comp (keep (fn [state] (get-in state [% :reason]))) (remove str/blank?)) states)
+        read-states #(if (get-in % [:state :running]) [:state] [:state :lastState])
         marked? (fn [status] (some #(str/includes? (str (:message %)) readiness/architecture-error-marker)
-                                   (mapcat vals (keep status [:state :lastState]))))
+                                   (mapcat vals (keep status (read-states status)))))
         errors (into #{} (comp (filter marked?) (map #(hash-map :error/container (:name %) :error/source :source/message)))
                      statuses)]
     (cond-> {:pod/name (get-in pod [:metadata :name])
@@ -135,9 +143,9 @@
    whose Ready condition is true, and none until the controller has seen the latest spec."
   [architectures items {:keys [kind metadata status] :as workload}]
   (let [[all current] (pod-owners items workload)
-        pods (filter #(objects/owned-by? all %) (objects/of-kind "Pod" items))
-        current? #(and (objects/owned-by? current %) (at-revision? workload %))
-        current-ready (filter #(and (current? %) (objects/condition? % "Ready")) pods)
+        pods (filter #(objects/controlled-by? all %) (objects/of-kind "Pod" items))
+        current? #(and (objects/controlled-by? current %) (at-revision? workload %))
+        current-ready (filter #(and (current? %) (ready-pod? %)) pods)
         seen? (<= (get metadata :generation 0) (get status :observedGeneration 0))
         ready (if seen? (count current-ready) 0)]
     {:workload/name (:name metadata)
@@ -148,9 +156,9 @@
 
 (defn- ^{:stratum 1} pod-workload
   "A pod no controller owns, the provider's own among them, as a workload of one pod: ready once its Ready condition
-   is true or it has succeeded."
+   is true and it is not being deleted, or once it has succeeded."
   [architectures pod]
-  (let [ready? (or (objects/condition? pod "Ready") (= "Succeeded" (get-in pod [:status :phase])))]
+  (let [ready? (or (ready-pod? pod) (= "Succeeded" (get-in pod [:status :phase])))]
     {:workload/name (get-in pod [:metadata :name])
      :workload/kind (str/lower-case (:kind pod))
      :workload/desired 1

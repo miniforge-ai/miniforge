@@ -31,6 +31,12 @@
   (observation/observed-state "cluster-1/ns-1" "mf-env-a" "cluster.local"
                               (observation/node-architectures "node-a\tarm64\nnode-b\t\n") {:items fx/namespace-items}))
 
+(def ^{:stratum 0} command-declaration
+  "A declaration of one command check, which the tests below pass."
+  {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
+   :declaration/checks [{:check/name :up :check/kind :check/command :check/timeout-seconds 5
+                         :check/argv ["true"] :check/expect-exit-code 0}]})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-namespace-list-reads-as-its-observed-state
@@ -39,19 +45,25 @@
          ((juxt :observed/environment-uid :observed/namespace :observed/cluster-domain) state))))
 
 (deftest ^{:stratum 1} test-workloads-count-only-ready-pods-at-the-current-revision
-  (testing "controllers first, then each pod no controller owns, a pod a Job owns in neither"
-    (is (= [["deployment" "api" 2 1] ["statefulset" "db" 1 0] ["statefulset" "cache" 3 1] ["daemonset" "agent" 3 1]
-            ["pod" "unowned" 1 0] ["pod" "once" 1 1] ["pod" "debug" 1 1] ["pod" "workload-ns-uid-1" 1 0]]
+  (testing "controllers first, then each pod no controller names, a pod a Job controls in neither; a pod being
+            deleted is never ready"
+    (is (= [["deployment" "api" 2 1] ["deployment" "web" 1 0] ["statefulset" "db" 1 0] ["statefulset" "cache" 3 1]
+            ["daemonset" "agent" 3 1] ["pod" "unowned" 1 0] ["pod" "once" 1 1] ["pod" "debug" 1 1] ["pod" "leaving" 1 0]
+            ["pod" "workload-ns-uid-1" 1 0] ["pod" "adopted" 1 1]]
            (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state)))))
+  (testing "a pod whose reference to a StatefulSet does not name it controller is not among its pods"
+    (is (= ["cache-0" "cache-1"]
+           (mapv :pod/name (some #(when (= "cache" (:workload/name %)) (:workload/pods %)) (:observed/workloads state))))))
   (is (not (objects/matches? nil nil)) "an unknown revision matches no pod")
-  (testing "a Deployment's pods through its ReplicaSets, with reasons from every container and an exec format error"
+  (testing "a Deployment's pods through its ReplicaSets, with reasons from every container and an exec format error,
+            but none from a running container's last state"
     (is (= [{:pod/name "api-0-a" :pod/node-architecture nil :pod/images []
              :pod/waiting-reasons #{} :pod/terminated-reasons #{}}
             {:pod/name "api-1-a" :pod/node-architecture "arm64" :pod/images []
              :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"Error"}
              :pod/architecture-errors #{{:error/container "api" :error/source :source/message}}}
             {:pod/name "api-1-b" :pod/node-architecture nil :pod/images []
-             :pod/waiting-reasons #{} :pod/terminated-reasons #{"Completed" "OOMKilled"}}]
+             :pod/waiting-reasons #{} :pod/terminated-reasons #{"Completed" "OOMKilled" "Error"}}]
            (:workload/pods (first (:observed/workloads state))))))
   (is (not (str/includes? (pr-str state) "fixture-secret")) "no message text is kept"))
 
@@ -79,14 +91,11 @@
     (is (not (str/includes? (pr-str verdict) "exec format error")) "the verdict names the container, not the text")))
 
 (deftest ^{:stratum 1} test-a-failed-service-container-keeps-the-environment-unready
-  (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
-                     :declaration/checks [{:check/name :up :check/kind :check/command :check/timeout-seconds 5
-                                           :check/argv ["true"] :check/expect-exit-code 0}]}
-        own-pod (filterv #(= "workload-ns-uid-1" (:workload/name %)) (:observed/workloads state))
+  (let [own-pod (filterv #(= "workload-ns-uid-1" (:workload/name %)) (:observed/workloads state))
         observed (assoc state :observed/refusals [] :observed/jobs [] :observed/services [] :observed/workloads own-pod)
-        verdict (readiness/classify declaration {:evidence/observed observed
-                                                 :evidence/results [{:result/check :up :result/exit-code 0}]
-                                                 :evidence/command-exit-code nil})
+        verdict (readiness/classify command-declaration {:evidence/observed observed
+                                                         :evidence/results [{:result/check :up :result/exit-code 0}]
+                                                         :evidence/command-exit-code nil})
         failed (filter :step/reason (:readiness/steps verdict))]
     (is (= :reason/dependency-unready (:readiness/reason verdict)) "the workload container's check passes")
     (is (= [[:workload-ready/pod.workload-ns-uid-1 #{"Error"}]] (mapv (juxt :step/name :step/causes) failed)))))

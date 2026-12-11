@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.objects
   "Kubernetes objects as a kubectl JSON list gives them: picked by kind,
-   tied to their owners, read by condition, label and annotation. Pure.")
+   tied to their controllers, read by condition, label and annotation. Pure.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,16 +53,22 @@
   [expected actual]
   (and (some? expected) (= expected actual)))
 
-(defn ^{:stratum 0} owned-by?
-  "True when one of `owners`, a set of UIDs, owns `object`."
+(defn ^{:stratum 0} controlled-by?
+  "True when one of `owners`, a set of UIDs, is `object`'s controller: its owner reference is marked as the
+   controller. Another owner reference only ties the object's deletion to that owner."
   [owners object]
-  (boolean (some #(contains? owners (:uid %)) (get-in object [:metadata :ownerReferences]))))
+  (boolean (some #(and (:controller %) (contains? owners (:uid %))) (get-in object [:metadata :ownerReferences]))))
 
 (defn ^{:stratum 0} controlled?
   "True when an owner reference marks its owner as `object`'s controller. The provider's own pod names its Namespace
    as owner, not as controller."
   [object]
   (boolean (some :controller (get-in object [:metadata :ownerReferences]))))
+
+(defn ^{:stratum 0} deleting?
+  "True once `object` is being deleted: a pod stays Ready through its grace period."
+  [object]
+  (some? (get-in object [:metadata :deletionTimestamp])))
 
 (defn ^{:stratum 0} condition?
   "True when `object` has a condition of `type` with status True."

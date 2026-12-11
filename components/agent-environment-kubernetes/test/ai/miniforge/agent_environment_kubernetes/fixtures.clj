@@ -146,6 +146,8 @@
 
 (def ^{:stratum 0} ready-conditions [{:type "Ready" :status "True"}])
 
+(def ^{:stratum 0} deleted-at "When a deleted pod's grace period began." "2026-12-11T10:00:00Z")
+
 (defn- ^{:stratum 0} controlled-by [kind owner-uid] [{:kind kind :uid owner-uid :controller true}])
 
 (defn- ^{:stratum 0} failed-create [uid message]
@@ -236,14 +238,18 @@
 (def ^{:stratum 1} namespace-items
   "A namespace as kubectl lists it: a Deployment mid-rollout, an old pod
    still ready beside two new ones, one that cannot start and one once
-   killed for memory; a StatefulSet whose controller has not seen its latest
-   spec and whose replicas are left to the default of 1; a StatefulSet with
-   a ready pod at an old revision, short of a pod admission refused; a
+   killed for memory, with a sidecar now ready after an exec format error;
+   a Deployment whose one ready pod is being deleted beside its unready
+   replacement; a StatefulSet whose controller has not seen its latest spec
+   and whose replicas are left to the default of 1; a StatefulSet with a
+   ready pod at an old revision, short of a pod admission refused; a
    DaemonSet at template generation 2 though its spec is at 3, one node
    holding a ready old pod and an unready new one, another a ready new pod,
    and short of a pod for a third node; pods no controller owns, the
-   provider's own among them; six Jobs, one with a pod; Services of every
-   shape; and refusals both current and stale."
+   provider's own among them, one being deleted and one tied to a
+   StatefulSet by a reference that does not name it controller; six Jobs,
+   one with a pod; Services of every shape; and refusals both current and
+   stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
    {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
@@ -261,10 +267,21 @@
     :status {:conditions ready-conditions
              :initContainerStatuses [{:state {:terminated {:reason "Completed"}}}]
              :containerStatuses [{:name "api" :state {:running {}}
-                                  :lastState {:terminated {:reason "OOMKilled" :exitCode 137 :message "out of memory"}}}]}}
+                                  :lastState {:terminated {:reason "OOMKilled" :exitCode 137 :message "out of memory"}}}
+                                 {:name "sidecar" :ready true :state {:running {}}
+                                  :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
+   {:kind "Deployment" :metadata {:name "web" :uid "d2" :generation 1 :annotations {:deployment.kubernetes.io/revision "1"}}
+    :spec {:replicas 1} :status {:observedGeneration 1}}
+   {:kind "ReplicaSet" :metadata {:name "web-1" :uid "r2" :ownerReferences (controlled-by "Deployment" "d2")
+                                  :annotations {:deployment.kubernetes.io/revision "1"}}
+    :spec {:replicas 1} :status {:replicas 2}}
+   {:kind "Pod" :metadata {:name "web-1-old" :deletionTimestamp deleted-at :ownerReferences (controlled-by "ReplicaSet" "r2")}
+    :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "web-1-new" :ownerReferences (controlled-by "ReplicaSet" "r2")} :status {}}
    {:kind "Pod" :metadata {:name "unowned"} :status {:containerStatuses [{:state {:waiting {:reason "ErrImagePull"}}}]}}
    {:kind "Pod" :metadata {:name "once"} :status {:phase "Succeeded"}}
    {:kind "Pod" :metadata {:name "debug"} :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "leaving" :deletionTimestamp deleted-at} :status {:conditions ready-conditions}}
    {:kind "Pod" :metadata {:name "workload-ns-uid-1" :ownerReferences [{:apiVersion "v1" :kind "Namespace" :name "mf-env-a" :uid uid}]}
     :status {:containerStatuses [{:name "workload" :state {:running {}}}
                                  {:name "cache" :state {:terminated {:reason "Error" :exitCode 1}}}]}}
@@ -279,6 +296,9 @@
     :status {:conditions ready-conditions}}
    {:kind "Pod" :metadata {:name "cache-1" :labels {:controller-revision-hash "cache-1"}
                            :ownerReferences (controlled-by "StatefulSet" "s2")}
+    :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "adopted" :labels {:controller-revision-hash "cache-2"}
+                           :ownerReferences [{:kind "StatefulSet" :uid "s2"}]}
     :status {:conditions ready-conditions}}
    {:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 3 :annotations {:deprecated.daemonset.template.generation "2"}}
     :status {:observedGeneration 3 :desiredNumberScheduled 3 :currentNumberScheduled 2 :numberReady 2
