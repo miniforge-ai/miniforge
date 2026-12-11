@@ -27,6 +27,7 @@
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
@@ -176,6 +177,7 @@
       ;; The stubbed session stops the attempt before the agent runs or anything is written.
       (with-redefs [fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
                     fix-guard/dirty? (constantly false)
+                    fix-head/state (constantly {:head "c1"})
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [_ _ pr-budget f & _] (f pr-budget))
                     session/create-session! (fn [opts] (reset! workdir (:workdir opts)) (throw (ex-info "stop" {})))]

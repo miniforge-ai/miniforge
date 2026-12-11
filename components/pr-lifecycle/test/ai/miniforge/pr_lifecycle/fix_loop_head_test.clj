@@ -17,8 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-head-test
   "The fix loop pushes only commits its gates read: the gates read the
-   fix worktree whatever repository variables this process inherited.
-   Real git repositories; the session and the push are stubbed."
+   fix worktree whatever repository variables this process inherited, a
+   session that commits or moves the PR branch is refused, and an
+   artifact cannot choose the commit the gates measure from. Real git
+   repositories; the session and the push are stubbed."
   (:require
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.release-executor.interface :as release]
@@ -80,12 +82,33 @@
     (git! dir "commit" "-q" "-m" "base")
     dir))
 
+(defn- ^{:stratum 1} commit!
+  "Write `files` (path to content, nil to delete) in `dir` and commit
+   them, as an agent's `git commit` would. Returns the new commit."
+  [dir files]
+  (doseq [[path content] files] (write! dir path content))
+  (git! dir "add" "-A")
+  (git! dir "commit" "-q" "-m" "agent commit")
+  (git! dir "rev-parse" "HEAD"))
+
 (defn- ^{:stratum 1} fix-files!
   "Write `files` (path to content) in `dir`, uncommitted, and return them
    as a fix artifact."
   [dir files]
   (doseq [[path content] files] (write! dir path content))
   {:code/files (vec (for [[path content] files] {:path path :content content :action :create}))})
+
+(deftest ^{:stratum 1} unreadable-head-starts-no-session-test
+  (testing "outside a git repository the fix is refused before any session runs"
+    (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-head-"}))
+          sessions (atom 0)
+          pushed (atom false)]
+      (try
+        (let [result (run-fix! dir #(do (swap! sessions inc) {:code/files []}) pushed)]
+          (is (= :fix-head-unreadable (:reason result)))
+          (is (zero? @sessions))
+          (is (false? @pushed)))
+        (finally (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -118,3 +141,26 @@
           (is (= head (git! dir "rev-parse" "HEAD")))
           (is (false? @pushed)))
         (finally (fs/delete-tree dir) (fs/delete-tree other))))))
+
+(deftest ^{:stratum 2} session-commits-are-refused-test
+  (let [[dir harmless] [(repo! {"README" "base\n"}) (repo! {"README" "base\n"})]]
+    (try
+      (testing "a session that commits a credential, removes it in a second commit and leaves a harmless fix: refused, naming both commits, and nothing is pushed"
+        (let [pushed (atom false)
+              added (atom [])
+              result (run-fix! dir #(do (swap! added conj (commit! dir {"settings.txt" fake-credential}))
+                                        (swap! added conj (commit! dir {"settings.txt" nil}))
+                                        (fix-files! dir {"fix.txt" "fixed\n"}))
+                               pushed)]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= @added (:commits result)))
+          (is (= (last @added) (git! dir "rev-parse" "HEAD")))
+          (is (false? @pushed))))
+      (testing "a session commit with no credential is refused as well"
+        (let [pushed (atom false)
+              result (run-fix! harmless #(do (commit! harmless {"notes.txt" "notes\n"})
+                                             (fix-files! harmless {"fix.txt" "fixed\n"}))
+                               pushed)]
+          (is (= :fix-head-moved (:reason result)))
+          (is (false? @pushed))))
+      (finally (fs/delete-tree dir) (fs/delete-tree harmless)))))

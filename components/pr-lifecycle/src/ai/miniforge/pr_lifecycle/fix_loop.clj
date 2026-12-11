@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
@@ -137,17 +138,21 @@
    Both gates read the content of each `:code/files` entry; the inner
    loop's built-in gates read only `:artifact/content`, which an
    implementer's fix does not carry, so they pass it unread. The changes
-   are measured from HEAD, so what the PR branch already holds is not
-   counted. Git runs with GIT-ENV as its whole environment, so an
-   inherited GIT_DIR or GIT_WORK_TREE cannot point the gates at another
-   checkout. Returns dag/ok, or dag/err :fix-rejected with each failed
-   gate's errors; the secret gate names a file and line, never the match."
-  [worktree-path git-env fix-artifact logger]
+   are measured from BASE, the commit HEAD named before the fix session,
+   so what the PR branch already holds is not counted. Base refs the
+   artifact names are dropped: an agent could name a commit that already
+   holds its credential, which would then read as unchanged. Git runs
+   with GIT-ENV as its whole environment, so an inherited GIT_DIR or
+   GIT_WORK_TREE cannot point the gates at another checkout. Returns
+   dag/ok, or dag/err :fix-rejected with each failed gate's errors; the
+   secret gate names a file and line, never the match."
+  [worktree-path base git-env fix-artifact logger]
   (let [fix-gates [:syntax :no-secrets]
-        gate-ctx  {:execution/worktree-path worktree-path
-                   :execution/git-env       git-env}
+        gate-ctx  {:execution/worktree-path  worktree-path
+                   :execution/task-base-refs [base]
+                   :execution/git-env        git-env}
         {:keys [passed? failed-gates]}
-        (gate/check-gates fix-gates fix-artifact gate-ctx)]
+        (gate/check-gates fix-gates (dissoc fix-artifact :code/base-refs) gate-ctx)]
     (if passed?
       (dag/ok {:gates fix-gates})
       (let [gates   (mapv :gate failed-gates)
@@ -158,6 +163,16 @@
           (log/warn logger :pr-lifecycle :fix/gates-failed
                     {:message message :data {:gates gates}}))
         (dag/err :fix-rejected message {:gates gates})))))
+
+(defn ^{:stratum 0} refuse-fix
+  "Log the refusal `message-key` (with `params`) as a warning and return
+   it as a failed fix-loop result carrying `data` and :reason `reason`."
+  [logger reason message-key params data]
+  (let [message (messages/system-t message-key params)]
+    (when logger
+      (log/warn logger :pr-lifecycle (keyword "fix-loop" (name reason))
+                {:message message :data (dissoc data :metrics)}))
+    (schema/failure :commit-sha message (assoc data :reason reason))))
 
 ;; Fix application
 (defn ^{:stratum 0} apply-fix-to-worktree
@@ -355,8 +370,14 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
-   Each generated fix passes `check-fix` before it is written. The gates
-   run git with `release/local-git-env`, as the commit and push do.
+   Each generated fix passes `check-fix` before it is written. Every
+   session must leave HEAD and the PR branch where they were
+   (`fix-head/state`): otherwise the push would carry commits the gates
+   never read, so the fix is refused as :fix-head-moved, naming the
+   commits the session added, and no later attempt runs on top of them.
+   When git cannot read HEAD, no session starts (:fix-head-unreadable).
+   The gates and these checks run git with `release/local-git-env`, as
+   the commit and push do.
 
    Returns {:success? bool :commit-sha string :reply-posted? bool
             :attempts int :metrics {...}}. :reply-posted? is true when
@@ -411,21 +432,40 @@
               fix-context (create-fix-context task pr-info failure-info
                                               :previous-fixes previous-fixes)
 
+              ;; What the gates measure from and the commit goes onto;
+              ;; the session must leave it as it is.
+              before (fix-head/state worktree-path git-env branch)
+
               ;; Generate fix
-              fix-result (generate-fix fix-context generate-fn agent-context)
+              fix-result (when before (generate-fix fix-context generate-fn agent-context))
+              after (when before (fix-head/state worktree-path git-env branch))
 
               ;; Update metrics
               new-metrics (merge-with + total-metrics
                                       (select-keys (:metrics fix-result)
                                                    [:tokens :cost-usd :duration-ms]))]
 
-          (if (:success fix-result)
+          (cond
+            (nil? before)
+            (refuse-fix logger :fix-head-unreadable :fix/head-unreadable {:path worktree-path}
+                        {:attempts (dec attempt) :metrics total-metrics})
+
+            ;; Checked whether or not generation succeeded: a later attempt
+            ;; would otherwise record the session's commits as its base.
+            (not= before after)
+            (let [commits (fix-head/new-commits worktree-path git-env before after)]
+              (refuse-fix logger :fix-head-moved :fix/head-moved
+                          {:branch branch :path worktree-path :commits (str/join ", " commits)}
+                          {:commits commits :before before :after after
+                           :attempts attempt :metrics new-metrics}))
+
+            (:success fix-result)
             ;; Fix generated successfully
             (let [artifact (:artifact fix-result)
 
                   ;; A fix that fails a fix gate is not written,
                   ;; committed or pushed.
-                  checked (check-fix worktree-path git-env artifact logger)
+                  checked (check-fix worktree-path (:head before) git-env artifact logger)
 
                   ;; Apply fix to worktree
                   apply-result (if (dag/ok? checked)
@@ -486,6 +526,7 @@
                        new-metrics)))
 
             ;; Fix generation failed - retry
+            :else
             (recur (inc attempt)
                    (conj previous-fixes {:attempt attempt
                                          :error (:termination fix-result)})

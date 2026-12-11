@@ -113,4 +113,11 @@
 
   ;; fix-loop — a fix refused before it is written: a fix gate failed
   :fix/gates-failed
-  "Fix not committed: it failed the {gates} gate: {errors}"}}
+  "Fix not committed: it failed the {gates} gate: {errors}"
+
+  ;; fix-loop — a fix refused because its session moved HEAD or the PR
+  ;; branch, or because git cannot read HEAD before the session
+  :fix/head-moved
+  "Fix not committed or pushed: the fix session moved HEAD or the branch {branch} in {path}, so a push would carry commits the fix gates never read. Commits the session added: [{commits}]. They are left in place."
+  :fix/head-unreadable
+  "Fix not started: git cannot read HEAD in {path}, so the commits a push would carry cannot be checked"}}

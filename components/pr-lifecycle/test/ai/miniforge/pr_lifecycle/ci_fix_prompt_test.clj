@@ -25,6 +25,7 @@
   (:require
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.pr-lifecycle.controller :as controller]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.gh-replay-test-support :as gh]
    [ai.miniforge.pr-lifecycle.messages :as messages]
@@ -75,6 +76,8 @@
               :generate-fn (fn [task _ctx] (swap! tasks conj task) nil))
         run (fn []
               (with-redefs [process/shell (gh/fake-gh (gh/gh-ok checks-json))
+                            ;; "/tmp" is no git repository; the PR's worktree is.
+                            fix-head/state (constantly {:head "abc"})
                             loop/run-simple (fn [task generate-fn ctx]
                                               (generate-fn task ctx)
                                               {:success false :termination :stubbed})]
