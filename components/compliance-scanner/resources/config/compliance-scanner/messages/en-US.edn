@@ -33,4 +33,14 @@
   :classify/unknown-rule    "Unknown rule; manual review required"
 
   ;; Scan phase — violation current-value labels
-  :scan/missing-header      "(missing copyright header)"}}
+  :scan/missing-header      "(missing copyright header)"
+
+  ;; A scan that refused rules did not run them, so its findings are partial
+  :scan/rules-refused       "Scan incomplete: {count} refusal(s), so not every rule ran"
+
+  ;; Execute phase — a file reached through a link is not patched
+  :execute/symlink-refused  "{file}: not patched, because it or a directory above it is a symbolic link"
+
+  ;; A repo file read or write that failed for a reason other than a link;
+  ;; {error} is the I/O error's message
+  :file/io-failed           "{file} could not be read or written: {error}"}}

@@ -22,7 +22,9 @@
    Layer 0: Line/prepend/append violation helpers (pure)
    Layer 1: Whole-file content patching (pure)
    Layer 2: On-disk file patching (I/O)"
-  (:require [clojure.string :as str]))
+  (:require [ai.miniforge.anomaly.interface         :as anomaly]
+            [ai.miniforge.compliance-scanner.symlink  :as symlink]
+            [clojure.string                           :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -97,11 +99,21 @@
 
 (defn ^{:stratum 2} patch-file!
   "Apply auto-fixable violations to a file on disk. No-op if content is unchanged.
-   Returns the absolute file path."
+   Returns the absolute file path. When `file`, or a directory between
+   `repo-path` and it, is a symbolic link, nothing is read or written and an
+   `:invalid-input` anomaly naming `file` is returned: the link can point
+   outside the repo. The read and the write each check again
+   (`symlink/read-in-repo`, `symlink/write-in-repo!`), so a link put in
+   place of `file`, or of a directory above it, after that check gives the
+   same anomaly. Any other I/O error, such as a missing file, gives a
+   `:fault` anomaly."
   [repo-path file violations]
-  (let [path    (str repo-path "/" file)
-        content (slurp path)
-        patched (patch-file-content content violations)]
-    (when-not (= content patched)
-      (spit path patched))
-    path))
+  (if (symlink/symlinked? repo-path file)
+    (symlink/refusal file)
+    (let [content (symlink/read-in-repo repo-path file)]
+      (if (anomaly/anomaly? content)
+        content
+        (let [patched (patch-file-content content violations)]
+          (or (when (not= content patched)
+                (symlink/write-in-repo! repo-path file patched))
+              (str repo-path "/" file)))))))

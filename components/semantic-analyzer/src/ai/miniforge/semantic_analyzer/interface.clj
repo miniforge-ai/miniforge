@@ -31,14 +31,16 @@
   "Analyze all matching files in a repo against one behavioral rule.
    Args: llm-client, complete-fn, repo-path (string repo root), rule.
    Returns a map {:rule/id keyword :violations vector :files-analyzed int
-   :duration-ms int :status keyword}. Selects files via select-files-for-rule."
+   :duration-ms int :status keyword}. Selects files via select-files-for-rule;
+   when git cannot list the repo's tracked files, :status is :error, :error
+   carries git's message and :anomaly the selection's anomaly."
   core/analyze-rule)
 
 (def ^{:stratum 0} analyze-rule-on-files
   "Analyze one rule against an explicit set of changed files (changed-files
    scope) instead of scanning the repo.
    Args: llm-client, complete-fn, rule, files (vector of {:path :content}).
-   Filters by the rule's globs + size limit, judges per file. Returns the same
+   Filters by the rule's path scope + size limit, judges per file. Returns the same
    map shape as analyze-rule."
   changed-files/analyze-rule-on-files)
 
@@ -60,14 +62,19 @@
    and :max-parallel max concurrent rules default 4).
    Returns a vector of per-rule result maps (same shape as analyze-rule). On a
    per-rule timeout the result carries :status :timeout (no :error key); on an
-   exception it carries :status :error plus an :error message string."
+   exception, or when git cannot list the repo's tracked files, it carries
+   :status :error plus an :error message string."
   core/analyze-rules-parallel)
 
 (def ^{:stratum 0} select-files-for-rule
-  "Select repo files matching a rule's :rule/applies-to file globs.
+  "Select repo files in a rule's :rule/applies-to path scope (file globs minus
+   exclude globs, as policy-pack/path-in-scope? decides). Only files Git tracks
+   (`git ls-files`) are candidates, and none outside a git work tree.
    Args: repo-path (string repo root), rule (policy-pack rule map).
    Returns a lazy/clojure sequence of java.io.File, capped at the per-rule file
-   limit, excluding files over the max size limit."
+   limit, excluding files over the max size limit. Returns an :unavailable
+   anomaly carrying git's :exit and :stderr when git fails inside a work tree,
+   as for a corrupt index or a safe.directory refusal."
   selection/select-files-for-rule)
 
 (def ^{:stratum 0} behavioral-rules

@@ -39,10 +39,11 @@
    is now within budget at 3 real layers.
 
    Layer 0: Parsing/config primitives — group-dotted-keys,
-     slug->rule-id/title, normalize-globs, format-pack-version,
-     validate-no-duplicate-slugs, parse-mdc, export-canonical-taxonomy,
-     build-categories
-   Layer 1: mdc->rule
+     slug->rule-id/title, normalize-globs, first-invalid-glob,
+     format-pack-version,
+     duplicate-slugs, standards-refusals, parse-mdc,
+     export-canonical-taxonomy, build-categories
+   Layer 1: mdc->rule, the compile refusals
    Layer 2: compile-standards-pack
 
    Related:
@@ -50,7 +51,9 @@
      components/policy-pack/src/.../schema.clj  — Rule schema (target format)
      .standards/                                 — source .mdc files (input)"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
    [ai.miniforge.policy-pack.mdc-compiler.dewey :as dewey]
    [ai.miniforge.policy-pack.mdc-compiler.frontmatter :as frontmatter]
@@ -80,9 +83,9 @@
          (translate message-key {:filename filename :key k :value value}))))
 
 (defn- ^{:stratum 0} rule-failure
-  "The `mdc->rule` failure result for `filename` and the exception it hit."
-  [filename ^Exception e]
-  (merge (schema-validation/failure :rule (.getMessage e))
+  "The `mdc->rule` failure result for `filename` with error `message`."
+  [filename message]
+  (merge (schema-validation/failure :rule message)
          {:filename filename}))
 
 ;; Detection and remediation config builders
@@ -139,6 +142,16 @@
     (sequential? globs-raw) (vec globs-raw)
     :else                   nil))
 
+(defn- ^{:stratum 0} first-invalid-glob
+  "The first pattern `glob/valid?` refuses, as `{:key k :pattern p}`, from
+   `globs-by-key`, pairs of a frontmatter key and its normalized globs; nil
+   when every pattern compiles."
+  [globs-by-key]
+  (first (for [[k patterns] globs-by-key
+               pattern      patterns
+               :when        (not (glob/valid? pattern))]
+           {:key k :pattern pattern})))
+
 (defn- ^{:stratum 0} format-pack-version
   "Generate a DateVer version string (YYYY.MM) from the current date."
   []
@@ -146,17 +159,27 @@
     (format "%d.%02d" (.getYear date) (.getMonthValue date))))
 
 ;; ── Pack assembly ───────────────────────────────────────────────────────────
-(defn- ^{:stratum 0} validate-no-duplicate-slugs
-  "Check for duplicate filename slugs across directories.
-   Returns nil if no duplicates, or a vector of error strings."
+(defn- ^{:stratum 0} duplicate-slugs
+  "The filename slugs that more than one file in `mdc-files` has, across
+   subdirectories, sorted; nil when every slug is unique."
   [mdc-files]
-  (let [slugs (map #(str/replace (.getName %) #"\.mdc$" "") mdc-files)
-        slug-counts (frequencies slugs)
-        duplicates (filterv (fn [[_ cnt]] (> cnt 1)) slug-counts)]
-    (when (seq duplicates)
-      [(str "Duplicate filename slugs detected: "
-            (str/join ", " (map first duplicates))
-            ". Rule IDs must be unique across all subdirectories.")])))
+  (let [slugs (map #(str/replace (.getName %) #"\.mdc$" "") mdc-files)]
+    (->> (frequencies slugs)
+         (keep (fn [[slug cnt]] (when (> cnt 1) slug)))
+         sort
+         seq)))
+
+(defn ^{:stratum 0} standards-refusals
+  "The refusals a scan reports for a `compile-standards-pack` result. A
+   compiled pack gives its `:rules-refused`. A directory that did not compile
+   as a whole gives its anomaly, since none of its rules ran. A missing
+   directory defines no rule, so it gives none: a repo without standards
+   scans completely with none. Nil, for a scan given its pack, gives none."
+  [compile-result]
+  (cond
+    (not (anomaly/anomaly? compile-result))       (get compile-result :rules-refused [])
+    (= :not-found (:anomaly/type compile-result)) []
+    :else                                         [compile-result]))
 
 (defn ^{:stratum 0} parse-mdc
   "Parse an MDC file into its structured components.
@@ -226,7 +249,25 @@
   [{:keys [filename error]}]
   (t :mdc/compile-failed {:filename filename :error error}))
 
+(defn- ^{:stratum 1} compile-failed-refusal
+  "The refusal for a failed `mdc->rule` result: an `:invalid-input` anomaly
+   whose message is the compile error and whose data names the rule the
+   file would have defined."
+  [{:keys [filename error]}]
+  (anomaly/anomaly :invalid-input
+                   (t :mdc/compile-failed {:filename filename :error error})
+                   {:rule/id (slug->rule-id filename) :filename filename}))
+
 ;; Rule compilation
+(defn- ^{:stratum 1} standards-dir-refusal
+  "The `:invalid-input` anomaly for standards directory `dir` that exists but
+   did not compile as a whole, so no rule in it was compiled. Its message
+   names the directory and `cause`; `data` holds the cause's details."
+  [dir cause data]
+  (anomaly/anomaly :invalid-input
+                   (t :mdc/standards-dir-failed {:dir dir :cause cause})
+                   (assoc data :standards-dir dir)))
+
 (defn ^{:stratum 1} mdc->rule
   "Compile a single MDC file into a policy-pack rule map.
 
@@ -270,6 +311,9 @@
           phases       (dewey/dewey->phases dewey)
           globs        (normalize-globs (get fm "globs"))
           exclude-globs (normalize-globs (get fm "excludeGlobs"))
+          ;; A glob that does not compile matches no path; as an exclusion
+          ;; it would scan the files it names, so the file is refused.
+          invalid-glob (first-invalid-glob [["globs" globs] ["excludeGlobs" exclude-globs]])
           applies-to   (cond-> {:phases phases}
                          (seq globs) (assoc :file-globs globs)
                          (seq exclude-globs) (assoc :exclude-globs exclude-globs))
@@ -335,19 +379,25 @@
                                         nested-params nested-blocks)
           warnings        (into nested-warnings list-warnings)]
 
-      (schema-validation/success :rule rule
-                                 (when (seq warnings)
-                                   {:warnings warnings})))
+      (if invalid-glob
+        (let [failed-warnings (into (key-warnings t :mdc/nested-block-compile-failed
+                                                  {:filename filename} nested-blocks)
+                                    list-warnings)]
+          (cond-> (rule-failure filename (t :mdc/invalid-glob invalid-glob))
+            (seq failed-warnings) (assoc :warnings failed-warnings)))
+        (schema-validation/success :rule rule
+                                   (when (seq warnings)
+                                     {:warnings warnings}))))
 
     (catch Exception e
       (let [nested-params   {:filename filename}
             nested-warnings (key-warnings t :mdc/nested-block-compile-failed
                                           nested-params nested-blocks)
             warnings        (into nested-warnings list-warnings)]
-        (cond-> (rule-failure filename e)
+        (cond-> (rule-failure filename (.getMessage e))
           (seq warnings) (assoc :warnings warnings))))))
   (catch Exception e
-    (rule-failure filename e))))
+    (rule-failure filename (.getMessage e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -357,31 +407,42 @@
    Discovers all .mdc files recursively, compiles each via mdc->rule,
    assembles into a complete PackManifest.
 
-   Fails with a clear error if duplicate filename slugs are detected.
-   Logs warnings for files that fail to compile but continues with others.
+   Two files with the same name fail the whole directory: an `:invalid-input`
+   anomaly naming the directory and the duplicated names, with no pack. A
+   missing directory is a `:not-found` anomaly. A file that fails to compile
+   is left out of the pack and the others are compiled. Its rule is listed
+   under `:rules-refused`, one anomaly per file, so a caller that scans with
+   the pack can report the rule as not run instead of losing it among the
+   warnings. `standards-refusals` reads the refusals from either result.
 
    Arguments:
    - standards-dir - Path to .standards/ directory (string or File)
 
    Returns:
    - {:success? true  :pack <PackManifest> :warnings [...]
+      :rules-refused [<anomaly> ...]
       :compiled-count <int> :failed-count <int>}
-   - {:success? false :errors [...]}"
+   - an anomaly, as above"
   [standards-dir]
-  (let [dir (io/file standards-dir)]
+  (let [dir      (io/file standards-dir)
+        dir-name (str standards-dir)]
     (if-not (.isDirectory dir)
-      (schema-validation/failure-with-errors :pack [(str "Standards directory not found: " standards-dir)])
+      (anomaly/anomaly :not-found
+                       (t :mdc/standards-dir-not-found {:dir dir-name})
+                       {:standards-dir dir-name})
 
       (let [mdc-files (->> (file-seq dir)
                            (filter #(.isFile %))
                            (filter #(str/ends-with? (.getName %) ".mdc"))
                            (sort-by #(.getName %)))
 
-            ;; Check for duplicate slugs (hard error)
-            dup-errors (validate-no-duplicate-slugs mdc-files)]
+            ;; Two files with one slug would define one rule id twice
+            duplicates (duplicate-slugs mdc-files)]
 
-        (if dup-errors
-          (schema-validation/failure-with-errors :pack dup-errors)
+        (if duplicates
+          (standards-dir-refusal dir-name
+                                 (t :mdc/duplicate-slugs {:slugs (str/join ", " duplicates)})
+                                 {:duplicate-slugs (vec duplicates)})
 
           (let [results (mapv (fn [f]
                                (let [content (slurp f)
@@ -430,6 +491,7 @@
                            (conj (t :mdc/always-inject-no-phases)))]
 
             (schema-validation/success :pack pack {:warnings       warnings
+                                        :rules-refused  (mapv compile-failed-refusal failures)
                                         :compiled-count (count successes)
                                         :failed-count   (count failures)})))))))
 

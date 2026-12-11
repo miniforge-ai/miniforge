@@ -4,7 +4,6 @@
 ;;
 ;; Standalone script invoked by `clojure -M:dev -m compile-standards`.
 ;; Not loaded by bb — requires JVM for Malli dependency.
-
 (ns compile-standards
   (:require
    [clojure.pprint :as pprint]
@@ -12,22 +11,24 @@
    [clojure.walk :as walk]
    [ai.miniforge.policy-pack.mdc-compiler :as mdc-compiler]))
 
-(def ^:private output-path
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private output-path
   "components/phase/resources/packs/miniforge-standards.pack.edn")
 
-(def ^:private standards-dir
+(def ^{:stratum 0} ^:private standards-dir
   "Source directory of compiled .mdc rules — the miniforge-standards submodule,
    relocated from .standards/ to standards/miniforge/ (PR #975)."
   "standards/miniforge")
 
-(defn- instant->date
+(defn- ^{:stratum 0} instant->date
   "Convert java.time.Instant to java.util.Date for #inst EDN serialization."
   [v]
   (if (instance? java.time.Instant v)
     (java.util.Date/from v)
     v))
 
-(defn- sanitize-user-paths
+(defn- ^{:stratum 0} sanitize-user-paths
   "Replace absolute /Users/<name>/… paths with <repo>/ inside a STRING VALUE,
    so local developer paths don't leak into the committed pack.
 
@@ -47,9 +48,38 @@
     (str/replace v #"/Users/[^/\s]+/[^\s\"'`(){}\[\],;]*" "<repo>/")
     v))
 
-(defn -main [& _args]
-  (let [result (mdc-compiler/compile-standards-pack standards-dir)]
-    (if (:success? result)
+(defn- ^{:stratum 0} exit!
+  "`System/exit`, as a var a test can redefine."
+  [code]
+  (System/exit code))
+
+(defn- ^{:stratum 0} refusal-line
+  "The printed line for a rule the compiler refused: its id and the reason."
+  [refusal]
+  (str "  " (get-in refusal [:anomaly/data :rule/id]) ": " (:anomaly/message refusal)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} -main [& _args]
+  (let [result  (mdc-compiler/compile-standards-pack standards-dir)
+        refused (get result :rules-refused [])]
+    (cond
+      (not (:success? result))
+      (do
+        (println "Compilation failed:")
+        (println (str "  " (:anomaly/message result)))
+        (exit! 1))
+
+      ;; A refused rule is missing from :pack, and the written pack keeps no
+      ;; record of it, so a gate or `--pack` scan reading it could not tell.
+      ;; The pack on disk is left as it was.
+      (seq refused)
+      (do
+        (println (str "Not writing " output-path ": " (count refused) " rule(s) refused"))
+        (run! (comp println refusal-line) refused)
+        (exit! 1))
+
+      :else
       (let [pack (walk/postwalk (comp sanitize-user-paths instant->date)
                                 (:pack result))]
         (spit output-path (with-out-str (pprint/pprint pack)))
@@ -58,9 +88,4 @@
           (doseq [w (:warnings result)]
             (println (str "  Warning: " w))))
         (println (str "  Failed: " (:failed-count result)))
-        (println (str "  Wrote " output-path)))
-      (do
-        (println "Compilation failed:")
-        (doseq [e (:errors result)]
-          (println (str "  " e)))
-        (System/exit 1)))))
+        (println (str "  Wrote " output-path))))))

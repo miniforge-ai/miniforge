@@ -8,4 +8,20 @@
   "The policy judge's answer was not a list of findings, so this file was not judged: {detail}"
 
   :judge/deadline-exceeded
-  "The policy judge reached its {detail} ms deadline before judging this file"}}
+  "The policy judge reached its {detail} ms deadline before judging this file"
+
+  ;; {detail} is the file's repo path. A link put in place of a selected file,
+  ;; or of a directory above it, is not followed: it could reach a file Git
+  ;; does not track.
+  :judge/symlink
+  "{detail}, or a directory above it, became a symbolic link after it was selected, so it was not read or judged"
+
+  ;; {detail} is the read error's message, which names the file. A selected
+  ;; file that cannot be read is a judgement not given, not a pass.
+  :judge/unreadable
+  "{detail}; it was not judged"
+
+  ;; A repo scan whose tracked-file listing failed, such as for a corrupt index
+  ;; or a safe.directory refusal. {stderr} is git's own message.
+  :selection/listing-failed
+  "git could not list the tracked files in {repo} (exit {exit}): {stderr}"}}

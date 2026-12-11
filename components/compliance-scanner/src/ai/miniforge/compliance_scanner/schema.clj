@@ -52,7 +52,11 @@
    [:violations       [:vector Violation]]
    [:rules-scanned    [:vector :keyword]]
    [:files-scanned    :int]
-   [:scan-duration-ms :int]])
+   [:scan-duration-ms :int]
+   ;; anomalies of content-scan rules not run: a glob that does not compile
+   [:rules-refused    {:optional true} [:vector :map]]
+   ;; files not read because the path, or a directory above it, is a symbolic link
+   [:files-skipped    {:optional true} [:vector [:map [:path :string] [:reason :keyword]]]]])
 
 ;; PlanTask — one DAG task node
 (def ^{:stratum 1} PlanTask

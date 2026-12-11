@@ -20,59 +20,37 @@
 
    Usage:
      bb miniforge scan [repo-path] [--pack <pack>] [--rules <selector>]
-                       [--since <ref>] [--execute] [--report]"
+                       [--since <ref>] [--execute] [--report]
+
+   Pack and repo-config resolution live in `scan.options`, the semantic
+   pass in `scan.semantic` (rule 210: this namespace measured 6 layers)."
   (:require
    [babashka.fs :as fs]
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.connector-linter.interface :as linter]
    [ai.miniforge.compliance-scanner.interface :as scanner]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
+   [ai.miniforge.cli.main.commands.scan.semantic :as semantic-pass]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
-   [ai.miniforge.llm.interface :as llm]
-   [ai.miniforge.policy-pack.interface :as policy-pack]
-   [ai.miniforge.repo-analyzer.interface :as analyzer]
-   [ai.miniforge.semantic-analyzer.interface :as semantic]))
+   [ai.miniforge.repo-analyzer.interface :as analyzer]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Pack resolution
-(def ^{:stratum 0} ^:private default-standards-path ".standards")
-
-(def ^{:stratum 0} ^:private repo-config-path ".miniforge/config.edn")
-
-(defn- ^{:stratum 0} safe-read-edn
-  "Read and parse an EDN string. Returns the parsed value on success,
-   or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
-   on failure; does not print diagnostics. Source label is stored under
-   `:anomaly/data :source`."
-  [source-label content]
-  (try
-    (edn/read-string content)
-    (catch Exception e
-      (anomaly/sub-anomaly :invalid-input :anomalies.scan/edn-parse-error
-                           (ex-message e)
-                           {:source source-label}))))
-
-(defn- ^{:stratum 0} resolve-rules-selector
-  "Parse the --rules option into a selector value."
-  [rules-opt]
-  (cond
-    (nil? rules-opt)           :all
-    (= "all" rules-opt)        :all
-    (= "always-apply" rules-opt) :always-apply
-    :else                      (keyword rules-opt)))
+(def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
 
 (defn- ^{:stratum 0} print-scan-summary
-  "Print scan result summary. Returns the scan result."
+  "Print scan result summary and each file not scanned. Returns the scan result."
   [scan-result]
   (display/print-info
    (messages/t :scan/policy-summary
                {:count       (count (:violations scan-result))
                 :files       (:files-scanned scan-result)
                 :duration-ms (:scan-duration-ms scan-result)}))
+  (refusals/print-skipped! (:files-skipped scan-result))
   scan-result)
 
 (defn- ^{:stratum 0} classify-and-report
@@ -96,7 +74,8 @@
     plan-result))
 
 (defn- ^{:stratum 0} execute-if-requested
-  "Apply auto-fixes if --execute flag is set."
+  "Apply auto-fixes if --execute flag is set, then print each file the run
+   refused to patch."
   [plan-result repo-path execute?]
   (when (and execute? (seq (filter :auto-fixable? (mapcat :task/violations (:dag-tasks plan-result)))))
     (display/print-info (messages/t :scan/exec-banner))
@@ -104,7 +83,9 @@
       (display/print-info
        (messages/t :scan/exec-summary
                    {:fixed (get exec-result :violations-fixed 0)
-                    :files (get exec-result :files-changed 0)})))))
+                    :files (get exec-result :files-changed 0)}))
+      (doseq [refused (:files-refused exec-result)]
+        (display/print-error (:anomaly/message refused))))))
 
 (defn- ^{:stratum 0} run-linters
   "Run language-specific linters for detected technologies.
@@ -144,148 +125,61 @@
                                           :scan/linter-fix-applied
                                           :scan/linter-fix-failed))})))))
 
-(defn- ^{:stratum 0} print-rule-result
-  "Print a single rule's analysis result."
-  [result]
-  (let [rule-name (name (get result :rule/id :unknown))
-        status    (get result :status :completed)]
-    (case status
-      :timeout  (display/print-info (messages/t :scan/rule-timeout {:rule rule-name}))
-      :error    (display/print-info (messages/t :scan/rule-error
-                                                {:rule rule-name
-                                                 :message (get result :error)}))
-      (display/print-info
-       (messages/t :scan/rule-findings
-                   {:rule        rule-name
-                    :count       (count (:violations result))
-                    :files       (:files-analyzed result)
-                    :duration-ms (:duration-ms result)})))))
-
-(defn- ^{:stratum 0} rule-has-matching-files?
-  "True when a rule's file globs match at least one file in the repo."
-  [repo-path rule]
-  (seq (semantic/select-files-for-rule repo-path rule)))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} resolve-pack
-  "Resolve a pack by name or path. Returns the loaded pack map, nil when not
-   found, or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
-   when the file exists but is malformed."
-  [pack-ref]
-  (cond
-    (fs/exists? pack-ref)
-    (safe-read-edn (str pack-ref) (slurp (str pack-ref)))
-
-    :else
-    (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
-      (when-let [url (io/resource resource-path)]
-        (safe-read-edn resource-path (slurp url))))))
-
-(defn- ^{:stratum 1} load-repo-config
-  "Load .miniforge/config.edn from the repo root. Returns nil if absent,
-   or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
-   if the file exists but is malformed."
-  [repo-path]
-  (let [path (fs/path repo-path repo-config-path)]
-    (when (fs/exists? path)
-      (safe-read-edn (str path) (slurp (str path))))))
-
-(defn- ^{:stratum 1} run-semantic-analysis
-  "Run LLM-based semantic analysis on behavioral rules in parallel.
-   Only runs rules that have matching files in the repo."
-  [repo-path standards-path]
-  (try
-    (let [compile-result (let [r (policy-pack/compile-standards-pack standards-path)]
-                           (if (:success? r)
-                             r
-                             (when-let [url (io/resource "packs/miniforge-standards.pack.edn")]
-                               {:success? true :pack (edn/read-string (slurp url))})))]
-      (when (:success? compile-result)
-        (let [all-rules   (semantic/behavioral-rules (get-in compile-result [:pack :pack/rules]))
-              ;; Only run rules that have matching files — skip wrong-language rules
-              rules       (filterv #(rule-has-matching-files? repo-path %) all-rules)
-              skipped     (- (count all-rules) (count rules))]
-          (when (pos? skipped)
-            (display/print-info (messages/t :scan/semantic-skipped {:count skipped})))
-          (when (seq rules)
-            (let [client  (llm/create-client)
-                  _       (display/print-info
-                           (messages/t :scan/semantic-analyzing {:count (count rules)}))
-                  results (semantic/analyze-rules-parallel
-                           client llm/complete repo-path rules
-                           {:timeout-ms 120000 :max-parallel 4})]
-              (doseq [r results] (print-rule-result r))
-              (vec (mapcat :violations results)))))))
-    (catch Exception e
-      (display/print-info (messages/t :scan/semantic-unavailable
-                                      {:message (.getMessage e)}))
-      [])))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} resolve-packs-from-config
-  "Load all packs declared in :repo/packs.
-   Returns merged pack map, nil (no packs declared / no rules), or
-   the first parse-error anomaly if any declared pack failed to parse."
-  [repo-config]
-  (let [pack-names (get repo-config :repo/packs [])]
-    (when (seq pack-names)
-      (let [results (mapv resolve-pack pack-names)]
-        (if-let [err (some #(when (anomaly/anomaly? %) %) results)]
-          err
-          (let [rules (vec (mapcat :pack/rules (remove nil? results)))]
-            (when (seq rules) {:pack/rules rules})))))))
-
-;------------------------------------------------------------------------------ Layer 3
-
 ;; Pipeline steps
-(defn- ^{:stratum 3} build-scan-opts
+(defn- ^{:stratum 0} build-scan-opts
   "Build scan options from CLI opts and repo config.
    Priority: --pack flag > repo config :repo/packs > no pack.
-   Returns a scan-opts map on success, or a canonical `:invalid-input`
-   anomaly (subtype `:anomalies.scan/edn-parse-error`; source in `:anomaly/data`)
-   when any input is malformed. The caller renders the diagnostic; this
+   Returns a scan-opts map on success, or the anomaly of the pack or repo
+   config that cannot be used: one that cannot be found, cannot be read,
+   does not parse, or is not a pack (`options/resolve-pack`,
+   `options/load-repo-config`). The caller renders the diagnostic; this
    function does not print."
   [opts repo-config]
   (let [pack-flag     (get opts :pack)
-        explicit-pack (when pack-flag (resolve-pack pack-flag))
+        explicit-pack (when pack-flag (options/resolve-pack pack-flag))
         config-pack   (when (and (nil? pack-flag)
                                  repo-config
                                  (not (anomaly/anomaly? repo-config)))
-                        (resolve-packs-from-config repo-config))
+                        (options/resolve-packs-from-config repo-config))
         err           (or (when (anomaly/anomaly? explicit-pack) explicit-pack)
                           (when (anomaly/anomaly? repo-config)   repo-config)
                           (when (anomaly/anomaly? config-pack)   config-pack))]
     (if err
       err
       (let [pack  (or explicit-pack config-pack)
-            rules (resolve-rules-selector (get opts :rules))
+            rules (options/resolve-rules-selector (get opts :rules))
             since (get opts :since)]
         (cond-> {:rules rules}
           pack  (assoc :pack pack)
           since (assoc :since since))))))
 
-;------------------------------------------------------------------------------ Layer 4
+;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 4} run-scan
+(defn- ^{:stratum 1} run-scan
   "Execute the scan→linters→semantic→classify→plan→execute pipeline.
-   Returns a canonical `:invalid-input` anomaly when build-scan-opts fails;
-   nil on success."
+   Returns a canonical `:invalid-input` anomaly when build-scan-opts fails
+   or, after printing it, when `--standards` names a path that is not a
+   directory; and the `:anomalies.scan/rules-refused` anomaly when the policy scan or
+   the semantic pass refused a rule, after printing each one; nil
+   otherwise."
   [repo-path opts]
   (let [standards   (get opts :standards default-standards-path)
-        repo-config (load-repo-config repo-path)
+        repo-config (options/load-repo-config repo-path)
         scan-opts   (build-scan-opts opts repo-config)
+        no-dir      (options/standards-refusal opts)
         report?     (get opts :report false)
         execute?    (get opts :execute false)
         no-lint?    (get opts :no-lint false)
         semantic?   (get opts :semantic false)]
 
-    (if (anomaly/anomaly? scan-opts)
-      scan-opts
-      (do
+    (cond
+      (anomaly/anomaly? scan-opts) scan-opts
+      no-dir (do (display/print-error (:anomaly/message no-dir)) no-dir)
+      :else (do
     ;; Phase 1: Policy pack scan
     (display/print-info (messages/t :scan/banner {:path repo-path}))
+    (when-let [pack-name (options/empty-pack-name opts repo-config (get scan-opts :pack))]
+      (display/print-info (messages/t :scan/pack-empty {:pack pack-name})))
     (let [scan-result     (-> (scanner/scan repo-path standards scan-opts)
                               print-scan-summary)
           policy-viols    (:violations scan-result)
@@ -297,9 +191,10 @@
                               (run-linters repo-path repo-config)))
 
           ;; Phase 1c: Semantic analysis (LLM-as-judge)
-          semantic-viols  (when semantic?
+          semantic-result (when semantic?
                             (display/print-info (messages/t :scan/semantic-banner))
-                            (run-semantic-analysis repo-path standards))
+                            (semantic-pass/run-semantic-analysis repo-path standards))
+          semantic-viols  (:violations semantic-result)
 
           ;; Merge violations
           all-violations  (vec (concat policy-viols
@@ -331,14 +226,21 @@
             (when (and repo-config (not no-lint?))
               (display/print-info (messages/t :scan/linter-fix-banner))
               (run-linter-fixes! repo-path repo-config))
-            (execute-if-requested plan-result repo-path true)))))))))
+            (execute-if-requested plan-result repo-path true))))
 
-;------------------------------------------------------------------------------ Layer 5
+      ;; A refused rule was not run: the scan is incomplete, however clean
+      (refusals/report-incomplete-scan!
+       (concat (:rules-refused scan-result) (:rules-refused semantic-result))))))))
+
+;------------------------------------------------------------------------------ Layer 2
 
 ;; Command entry point
-(defn ^{:stratum 5} scan-cmd
+(defn ^{:stratum 2} scan-cmd
   "CLI entry point for the scan command. Exits 1 when the repository does
-   not exist, when a config file does not parse, and when the scan throws."
+   not exist, when a config file does not parse, when `--pack` or the repo
+   config names a pack that cannot be found or is not a pack, when `--standards` names a
+   path that is not a directory, when the scan throws, and when the scan
+   refused a rule (`run-scan` has already printed the last two)."
   [opts]
   (let [repo-path (get opts :repo (str (fs/cwd)))]
     (cond
@@ -350,9 +252,9 @@
       (try
         (let [result (run-scan repo-path opts)]
           (when (anomaly/anomaly? result)
-            (display/print-error (messages/t :scan/edn-parse-error
-                                             {:source  (get-in result [:anomaly/data :source])
-                                              :message (:anomaly/message result)}))
+            (case (:anomaly/subtype result)
+              (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found) nil
+              (display/print-error (options/refusal-message result)))
             (shared/exit! 1)))
         (catch Exception e
           (display/print-error (messages/t :scan/scan-failed

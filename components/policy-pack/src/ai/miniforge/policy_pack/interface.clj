@@ -164,6 +164,18 @@
    no match or a bad pattern."
   registry/glob-matches?)
 
+(def ^{:stratum 0} path-in-scope?
+  "Predicate. (path-in-scope? applies-to path) returns true when a rule's
+   `:rule/applies-to` path scope covers `path` — `:file-globs` (absent or
+   empty means everything) minus `:exclude-globs`, with an exclusion
+   winning.
+
+   It is the single-path form of the scope test `filter-applicable-rules`
+   applies for the workflow gate. The compliance scanner and the semantic
+   judge select files with it, so a declared `:exclude-globs` means the same
+   thing to all three."
+  registry/path-in-scope?)
+
 (def ^{:stratum 0} compare-versions
   "Compare two DateVer (YYYY.MM.DD) version strings. Returns a negative int if
    a < b, 0 if equal, positive if a > b; unparseable versions compare as
@@ -255,7 +267,9 @@
    packs). (check-artifact pack artifact context) returns
    {:passed? bool :violations [...] :blocking [...] :require-approval [...]
    :warnings [...] :audits [...] :read-only? bool} where :passed? is true when
-   there are no hard-halt blocking violations."
+   there are no hard-halt blocking violations. A rule whose glob does not
+   compile fails the check: one :policy-pack/invalid-glob blocking entry, and
+   no rule runs."
   checking/check-artifact)
 
 (def ^{:stratum 0} check-artifacts
@@ -301,7 +315,8 @@
   "Compile every enabled rule in a pack into executable N4 check entries.
    (compile-pack-checks pack) returns {:ok true :rule-count :detector-counts
    :compiled-rules [...]}, or an :invalid-input anomaly naming unbindable
-   rule ids."
+   rule ids, or naming the rule, key and pattern when a rule's
+   `:file-globs` or `:exclude-globs` does not compile."
   checking/compile-pack-checks)
 
 (def ^{:stratum 0} compile-pack
@@ -416,6 +431,13 @@
    glob-scoped rule applies when any path matches."
   checking/filter-applicable-rules)
 
+(def ^{:stratum 0} scope-glob-anomaly
+  "(scope-glob-anomaly rule) returns an `:invalid-input` anomaly naming the
+   rule, the key and the pattern when one of its `:file-globs` or
+   `:exclude-globs` does not compile, else nil. A caller applying the rule's
+   path scope refuses the rule on it: the pattern would match no path."
+  checking/scope-glob-anomaly)
+
 (def ^{:stratum 0} rule-applies-to-phase?
   "Predicate. (rule-applies-to-phase? rule phase) returns true when the rule
    has no :phases constraint or its constraint contains phase."
@@ -524,8 +546,19 @@
 ;------------------------------------------------------------------------------ MDC compilation
 (def ^{:stratum 0} compile-standards-pack
   "Compile all MDC files under a standards directory into a PackManifest.
+   A file that does not compile is left out; `:rules-refused` holds one
+   `:invalid-input` anomaly per such file, naming its rule and the error.
+   A directory that does not compile as a whole returns an `:invalid-input`
+   anomaly, and a missing one a `:not-found` anomaly.
    Delegates to mdc-compiler/compile-standards-pack."
   mdc-compiler/compile-standards-pack)
+
+(def ^{:stratum 0} standards-refusals
+  "The refusals a scan reports for a `compile-standards-pack` result: the
+   pack's `:rules-refused`, or the anomaly of a directory that did not
+   compile as a whole. A missing directory, or nil, gives none.
+   Delegates to mdc-compiler/standards-refusals."
+  mdc-compiler/standards-refusals)
 
 (def ^{:stratum 0} export-canonical-taxonomy
   "Export the compiler's dewey-ranges as a first-class Taxonomy artifact.

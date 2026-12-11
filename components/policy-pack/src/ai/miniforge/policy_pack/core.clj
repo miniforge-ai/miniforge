@@ -77,6 +77,11 @@
       :warnings [...]
       :errors [...]}
 
+   A rule whose `:file-globs` or `:exclude-globs` holds a pattern that does
+   not compile fails the check with one blocking entry naming the rule, key
+   and pattern, and no rule runs: its scope cannot be applied. Every rule is
+   checked, as `compiler/compile-pack-checks` checks them.
+
    Example:
      (check-artifact pack
                      {:artifact/content \"...\" :artifact/path \"main.tf\"}
@@ -86,8 +91,9 @@
         packs (if (vector? pack) pack [pack])
         all-rules (mapcat :pack/rules packs)
         resolved (builders/resolve-rules all-rules)
+        refused (some applicability/scope-glob-anomaly all-rules)
         ctx (assoc context :artifact artifact)
-        applicable (applicability/filter-applicable-rules resolved ctx)
+        applicable (when-not refused (applicability/filter-applicable-rules resolved ctx))
         violations (detection/check-rules applicable artifact context)
 
         ;; Exhaustive classification - unknown enforcement/severity and
@@ -96,9 +102,12 @@
         {:keys [blocking require-approval warnings audits unknown]}
         (detection/classify-violations violations)]
 
-    {:passed? (and (empty? blocking) (empty? require-approval) (empty? unknown))
+    {:passed? (and (nil? refused) (empty? blocking) (empty? require-approval) (empty? unknown))
      :violations violations
-     :blocking (mapv detection/violation->error (concat blocking unknown))
+     :blocking (cond-> (mapv detection/violation->error (concat blocking unknown))
+                 refused (conj {:code :policy-pack/invalid-glob
+                                :message (get refused :anomaly/message)
+                                :data (get refused :anomaly/data)}))
      :require-approval (mapv detection/violation->error require-approval)
      :warnings (mapv detection/violation->warning warnings)
      :audits (mapv detection/violation->warning audits)
