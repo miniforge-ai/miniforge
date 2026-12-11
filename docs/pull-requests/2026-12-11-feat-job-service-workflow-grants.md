@@ -26,8 +26,9 @@ published workflow or none. #2821's follow-up 3 planned this change.
 
 Port plus its one consumer: `caller-identity` (the identity ports, their reference adapter and conformance suite) and
 `job-service` (application). They change together because the new key is required: `job-service` is its only caller,
-and a `caller-identity` change alone would leave every `job-service` call refused. Base branch:
-`feat/job-service-events` (#2822); retargeted to `main` once #2822 merges.
+and a `caller-identity` change alone would leave every `job-service` call refused. Base branch: `main`. The PR was
+stacked on `feat/job-service-events` (#2822) and retargeted after #2822 merged as d622b7a18, with a merge of `main`,
+not a rebase.
 
 1. Owning bricks: `caller-identity`, `job-service`. No new dependencies.
 2. Affected projects: `job-service` (alias `js`) and the development profile.
@@ -191,9 +192,9 @@ and a `caller-identity` change alone would leave every `job-service` call refuse
 
 ## Size
 
-`bb pr-budget` against `feat/job-service-events` counts 511 reportable lines, under the 600 ceiling. The commits
-count 134, 109, 171, 26 and 115; the doc commits count 0. The commits sum to more than 511 because the config commit
-replaces lines an earlier commit added. Each commit passes both bricks' tests on its own.
+`bb pr-budget` against `main` counts 511 reportable lines, under the 600 ceiling. The commits count 134, 109, 171,
+26 and 115; the doc commits count 0, and the merge of `main` changes no file. The commits sum to more than 511
+because the config commit replaces lines an earlier commit added. Each commit passes both bricks' tests on its own.
 
 ## Deployment Plan
 
@@ -224,7 +225,7 @@ for the reference adapter needs `:member/workflows` on each member; one without 
 ## Related Issues/PRs
 
 1. Issue #2508: authenticated durable job API for consuming applications.
-2. Builds on #2821 (merged) and #2822, the events operation.
+2. Builds on #2821 and #2822, the events operation, both merged.
 
 ## Checklist
 
