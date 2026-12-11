@@ -150,6 +150,14 @@
       (is (= {:search-path (System/getenv host-variable)} (:stage/config ingest)))
       (is (fn? (:rule/check-fn rule))))))
 
+(deftest ^{:stratum 2} test-binding-ignores-the-callers-printer
+  (testing "given a plan admitted with namespace-map printing on and bound with it off, or the reverse → the admitted environment binds"
+    (doseq [[admit-form bind-form] [[true false] [false true]]]
+      (let [admitted (binding [*print-namespace-maps* admit-form] (plan/admit request nil))
+            result   (binding [*print-namespace-maps* bind-form]
+                       (pc/bind-plan admitted (supplied-from request) context))]
+        (is (schema/succeeded? result) (pr-str [admit-form bind-form]))))))
+
 (deftest ^{:stratum 2} test-inadmissible-environment-or-inputs-are-refused
   (testing "given an environment or inputs admission would refuse as a value, even one hashing like the admitted one → an :invalid-input failure naming which"
     (let [admitted (plan/admit (assoc-in request [:request/inputs :s] #{1.0}) nil)

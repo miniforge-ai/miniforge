@@ -133,6 +133,10 @@ runner keeps its `resolve-pipeline` path.
       and an environment holding an atom are each refused as
       `:invalid-input` with `:bind/not-plain-data` naming the field. The
       admitted `#{1.0}` itself binds.
+   5. A plan admitted with `*print-namespace-maps*` true binds with it
+      false, and the reverse. The request's environment, `{:env/stages
+      ...}`, prints as `#:env{...}` only when it is true; without #2757's
+      pin in content-hash both cases fail as `:bind/mismatch`.
 2. `resolver-test`: a quality pack supplied only by the environment
    hydrates. Built-in rules keep a declared severity (`:warning` on a
    required rule, `:error` on a pattern rule) and otherwise get the
