@@ -202,21 +202,28 @@
 
 (def ^{:stratum 1} http-script
   "Send one HTTP/1.0 GET for path $4 with Host $5 to address $2 port $3,
-   give up after $1 whole seconds, and write how it went to the termination
-   log: the status code once the first response line is an HTTP/1.0 or 1.1
-   status line; else `timed-out-marker` when the time ran out first; else
+   and write how it went to the termination log: the status code once the
+   first response line is an HTTP/1.0 or 1.1 status line; else
+   `timed-out-marker` when nothing came back within $1 whole seconds; else
    `unanswered-marker`, the connection refused or closed, or answered with
-   no status line. Without `timeout`, `nc`, `head` or `tr` it sends nothing
-   and writes `unsupported-marker`. It exits 0 each time, so any other end
-   is the pod's, not the check's. No argument is part of the script, and
-   nothing follows a redirect: one request to one address."
-  (str "m=/dev/termination-log; for b in timeout nc head tr; do command -v \"$b\" >/dev/null || "
-       "{ printf %s " unsupported-marker " > $m; exit 0; }; done; set -o pipefail; set -f; "
-       "l=$(printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$4\" \"$5\" | "
-       "timeout -s KILL \"$1\" nc \"$2\" \"$3\" | head -n 1 | tr -d '\\r'); x=$?; "
+   no status line. Without `nc`, `mkfifo`, `sleep` or `head` it sends
+   nothing and writes `unsupported-marker`. `nc` writes into a FIFO in
+   /tmp, `head` reads its first line, and `nc` is killed as soon as `head`
+   returns, so a server holding its connection open after the status line
+   does not hold the check; a watchdog kills `nc` after $1 seconds. Only
+   `head` opens and reads the FIFO: the shell's own open or `read` of it
+   ends early whenever a background process exits. It exits 0 once it has
+   written, so any other end is the pod's, not the check's. No argument is
+   part of the script, and nothing follows a redirect: one request to one
+   address."
+  (str "m=/dev/termination-log; f=/tmp/response; for b in nc mkfifo sleep head; do command -v \"$b\" >/dev/null || "
+       "{ printf %s " unsupported-marker " > $m; exit 0; }; done; mkfifo \"$f\" || exit 1; "
+       "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$4\" \"$5\" | "
+       "nc \"$2\" \"$3\" > \"$f\" & p=$!; ( sleep \"$1\"; kill -KILL \"$p\" ) & w=$!; l=$(head -n 1 < \"$f\"); "
+       "kill -KILL \"$p\" \"$w\" 2>/dev/null; wait \"$p\"; x=$?; r=$(printf '\\r'); l=${l%\"$r\"}; "
        "case $l in 'HTTP/1.'[01]' '[1-5][0-9][0-9]|'HTTP/1.'[01]' '[1-5][0-9][0-9]' '*) "
-       "set -- $l; printf %s \"$2\" > $m;; "
-       "*) if [ \"$x\" = 137 ]; then printf %s " timed-out-marker " > $m; "
+       "c=${l#* }; printf %s \"${c%% *}\" > $m;; "
+       "*) if [ -z \"$l\" ] && [ \"$x\" = 137 ]; then printf %s " timed-out-marker " > $m; "
        "else printf %s " unanswered-marker " > $m; fi;; esac"))
 
 (defn ^{:stratum 1} http-result
