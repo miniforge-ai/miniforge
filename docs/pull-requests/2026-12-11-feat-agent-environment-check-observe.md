@@ -60,10 +60,12 @@ mistake.
       has no result, which the classifier reads as `readiness-timeout`;
    3. classifies the state and results with the exit code.
 
-   A provider anomaly ends the call. A snapshot that is not ready is taken again after the retry
-   interval while an attempt is left and more time than the interval remains; after each pause the
-   entry, lease, state, principal and live grant are checked again, so a cancel or a revoked grant
-   during the wait ends the call with its refusal. A pause cut short returns the verdict so far.
+   A provider anomaly ends the call. A requester's command that exited other than 0 fails every
+   snapshot, so the first snapshot's verdict is returned. Otherwise a snapshot that is not ready is
+   taken again after the retry interval while an attempt is left and more time than the interval
+   remains; after each pause the entry, lease, state, principal and live grant are checked again, so
+   a cancel or a revoked grant during the wait ends the call with its refusal. A pause cut short
+   returns the verdict so far.
 6. Wiring: `:environment/judge` joins the receipt operations, is admitted only while provisioned,
    records its admission in the ledger, and needs the acquire's grant to still authorize it, as exec
    does. A provider without the port is refused, `readiness-unsupported`, before any ledger change.
@@ -96,9 +98,12 @@ wait for ready. `:judge/max-timeout-seconds` caps it so one call cannot hold its
 indefinitely. A check runs for the smaller of its own timeout and what is left, and a check that would
 start after the deadline does not run, so its missing result decides `readiness-timeout`.
 
-The judge retries any verdict that is not ready, as #2752 left that choice to the caller. Some
-reasons, such as `command-failed` or `job-failed`, will not change on their own, and a retry only
-spends the wait; see the limits below.
+The judge retries a verdict that is not ready, as #2752 left that choice to the caller, with one
+exception that follows from the inputs. The requester's command exit is fixed for the call, and the
+classifier fails every snapshot when it is neither nil nor 0, so the judge takes one snapshot then.
+It checks the exit code, not the verdict's reason: `command-failed` comes last in precedence, so
+another reason, such as `dependency-unready`, may decide that verdict. Other reasons that will not
+change on their own, such as `job-failed`, are still retried; see the open questions below.
 
 The receipt's reason is the verdict's reason, such as `:reason/check-failed`, on an applied receipt:
 the judge ran, and the verdict is its result. Refusals and provider failures are receipted refused or
@@ -107,10 +112,18 @@ failed as for any leased call.
 Limits of this change:
 
 1. Only the fake implements the port. The Kubernetes provider's observer and check runner are PR 3.
-2. Every not-ready reason is retried until the attempts or the deadline end the call.
+2. Every not-ready reason is retried, unless the command failed, until the attempts or the deadline
+   end the call.
 3. The verdict reports only the last snapshot; earlier snapshots leave no record but the checks the
    provider ran.
 4. Checks run in declaration order, one at a time.
+
+Open questions:
+
+1. Which reasons are terminal. `job-failed`, `policy-refused` and `image-architecture-mismatch` may not
+   change within one call, so retrying them only spends the wait.
+2. `judge!` checks for the port before the forged-tenant check, so a forged tenant on a provider
+   without the port is refused `readiness-unsupported` rather than as a forged tenant.
 
 ## Testing Plan
 
@@ -138,19 +151,22 @@ Limits of this change:
    6. a snapshot not ready is taken again after the interval and then ready; the attempts, the
       deadline and the cap each end the retries with the last verdict (`dependency-unready`, 84),
       after the expected pauses;
-   7. a pause cut short returns the verdict so far; a cancel or a grant revocation during the pause
+   7. a requester's command exit of 1 ends the judge after one snapshot and no pause, its verdict
+      decided by the unready state (`dependency-unready`, 84); an exit of 0 is retried as usual;
+   8. a pause cut short returns the verdict so far; a cancel or a grant revocation during the pause
       ends the call refused, `environment-cancelled` or `grant-inactive`, with nothing in flight.
 4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check.
-5. The component's whole suite, run in one JVM: 215 tests, 894 assertions, no failures. The
+5. The component's whole suite, run in one JVM: 216 tests, 898 assertions, no failures. The
    existing tests pass unchanged.
-6. Mutations, one at a time in one JVM, each reverted byte-identical: 31 mutants, each caught. In
+6. Mutations, one at a time in one JVM, each reverted byte-identical: 33 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
-   no time after it; retry an anomaly; and ignore a pause cut short. In the wiring they skip the port
+   no time after it; retry an anomaly; retry after a failed command, or stop after an exit of 0; and
+   ignore a pause cut short. In the wiring they skip the port
    check, admit judging a cancelled environment and drop its grant check. In the fake they ignore
    the UID in either port operation, a Service's port or its endpoints, and the check timeout. In
    the settings they open the schema, allow zero attempts, reverse the override merge and skip the
@@ -173,5 +189,10 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Judge bounds in EDN config, validated when the controller is created
 - [x] `judge!` with retries, deadline and re-checked admission
 - [x] Readiness conformance suite, passed by the fake
-- [ ] Gate 1 and gate 2 reviews before the first push
+- [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 601 reportable lines. Port, judge!, bounds, retry and suite are one contract.
+
+The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
+over 600 are the failed-command fix and its test, added in review.

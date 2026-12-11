@@ -163,6 +163,13 @@
         (is (= [false :reason/dependency-unready 84] (outcome (judge w (declaration timeout :a)))))
         (is (= slept @(:slept w)))))))
 
+(deftest ^{:stratum 2} test-a-failed-command-ends-the-judge-after-one-snapshot
+  (doseq [[exit-code slept] [[1 []] [0 [10000 10000 10000 10000]]]]
+    (testing (str "given command exit " exit-code " and a state never ready → paused " slept)
+      (let [w (leased-world (unready-for 3600) {:judge {:judge/max-attempts 5 :judge/retry-interval-seconds 10}})]
+        (is (= [false :reason/dependency-unready 84] (outcome (judge w (declaration 60 :a) exit-code))))
+        (is (= [slept (inc (count slept))] [@(:slept w) (count (checks-run w))]))))))
+
 (deftest ^{:stratum 2} test-a-pause-cut-short-or-a-cancel-meanwhile-ends-the-judge
   (let [w (leased-world (unready-for 3600) {:sleep! (constantly false)})]
     (is (= [false :reason/dependency-unready 84] (outcome (judge w one-check))))

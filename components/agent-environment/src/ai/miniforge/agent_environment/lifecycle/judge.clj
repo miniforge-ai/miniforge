@@ -51,10 +51,12 @@
     (if (keyword? reason) (refusal/reason-anomaly reason {}) reason)))
 
 (defn- ^{:stratum 0} retry?
-  "Whether a not-ready `verdict` from snapshot `attempt` leaves an attempt, and more time than the pause."
-  [c deadline verdict attempt]
+  "Whether a not-ready `verdict` from snapshot `attempt` leaves an attempt, and more time than the pause.
+   A command exit other than nil or 0 fails every snapshot, so its verdict is never retried."
+  [c deadline exit-code verdict attempt]
   (let [{:judge/keys [max-attempts retry-interval-seconds]} (:controller/judge c)]
     (and (false? (:readiness/ready? verdict))
+         (contains? #{nil 0} exit-code)
          (< attempt max-attempts)
          (> (- deadline (inst-ms (support/now c))) (.toMillis (Duration/ofSeconds retry-interval-seconds))))))
 
@@ -106,7 +108,7 @@
         deadline (+ (inst-ms (support/now c)) (.toMillis (Duration/ofSeconds seconds)))]
     (loop [attempt 1]
       (let [verdict (snapshot c lease target declaration exit-code deadline)
-            ended (if (retry? c deadline verdict attempt) (after-pause c acting lease verdict) verdict)]
+            ended (if (retry? c deadline exit-code verdict attempt) (after-pause c acting lease verdict) verdict)]
         (if ended (verdict-call ended) (recur (inc attempt)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
