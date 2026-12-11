@@ -56,7 +56,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private default-standards-path ".standards")
+(def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
 
 (defn- ^{:stratum 0} resolve-pack
   "Resolve a pack by name or path; returns the loaded pack map or nil."
@@ -181,7 +181,8 @@
        :base-ref   - REQUIRED. Git ref of the PR's base branch
                      (e.g., \"origin/main\"). Passed to compliance-scanner
                      as :since.
-       :standards  - path to .standards dir (default \".standards\")
+       :standards  - path to the standards dir (default
+                     \"standards/miniforge\")
        :pack       - pack name or path (optional)
        :rules      - rule selector string or keyword (default :all)
        :out        - :table | :edn | :json (default :table)

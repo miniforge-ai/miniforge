@@ -17,11 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-review-test
   "Tests for `run-pr-review!` when the review fails because its scan
-   refused a rule, and when its scan skipped a file."
+   refused a rule, and when its scan skipped a file; and for `--standards`
+   in `pr review` and `pr review-monitor`: the default, and a named path
+   that is not a directory."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.cli.main :as main]
+   [ai.miniforge.cli.main.commands.pr :as pr]
    [ai.miniforge.cli.main.commands.pr-review :as sut]
+   [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
+   [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
 
@@ -64,3 +70,53 @@
                        (sut/run-pr-review! "/repo" {:base-ref "origin/main"}))))]
       (is (re-find #"policy-review: 0 violations" output))
       (is (re-find #"Not scanned \(symlink\): linked\.clj" output)))))
+
+(deftest ^{:stratum 0} review-specs-give-standards-no-default-test
+  (testing "neither spec sets a --standards value, so each command can tell a named path from none"
+    (doseq [cmds [["pr" "review"] ["pr" "review-monitor"]]]
+      (let [spec (:spec (first (filter #(= cmds (:cmds %)) main/dispatch-table)))]
+        (is (contains? spec :standards) cmds)
+        (is (not (contains? (:standards spec) :default)) cmds)))))
+
+(deftest ^{:stratum 0} run-pr-review-defaults-standards-test
+  (testing "with no :standards, the review compiles standards/miniforge"
+    (let [seen (atom nil)]
+      (with-out-str
+        (with-redefs [scanner/pr-review (fn [_ standards _]
+                                          (reset! seen standards)
+                                          {:pr-review/comments []
+                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
+                                                                :files-affected 0 :rules-violated 0}})]
+          (sut/run-pr-review! "/repo" {:base-ref "origin/main"})))
+      (is (= "standards/miniforge" @seen)))))
+
+(deftest ^{:stratum 0} review-commands-refuse-a-named-standards-path-that-is-not-a-directory-test
+  (let [missing (str (System/getProperty "java.io.tmpdir") "/no-such-standards-" (random-uuid))
+        run     (fn [cmd opts]
+                  (let [calls (atom []) exits (atom [])
+                        output (with-out-str
+                                 (binding [*err* *out*]
+                                   (with-redefs [shared/exit!              #(swap! exits conj %)
+                                                 sut/run-pr-review!        (fn [& _] (swap! calls conj :review))
+                                                 pr-lifecycle/parse-pr-url (fn [_] (swap! calls conj :checkout) {})
+                                                 pr-lifecycle/poll-open-prs (fn [& _] (swap! calls conj :list) {})]
+                                     (cmd opts))))]
+                    {:calls @calls :exits @exits :output output}))
+        named   (re-pattern (str "Standards path \\Q" missing "\\E is not a directory"))]
+    (testing "pr review, by path or by URL, exits 1 naming the path, before any checkout or review"
+      (doseq [opts [{:repo "." :base "origin/main"} {:url "https://github.com/o/r/pull/1"}]]
+        (let [{:keys [calls exits output]} (run pr/pr-review-cmd (assoc opts :standards missing))]
+          (is (= [1] exits) opts)
+          (is (re-find named output) opts)
+          (is (= [] calls) opts))))
+    (testing "pr review-monitor exits 1 the same way, before listing any PR"
+      (let [{:keys [calls exits output]}
+            (run monitor/pr-review-monitor-cmd {:repo "." :author "me" :standards missing})]
+        (is (= [1] exits))
+        (is (re-find named output))
+        (is (= [] calls))))
+    (testing "with no --standards, neither command refuses"
+      (is (= {:calls [:review] :exits []}
+             (select-keys (run pr/pr-review-cmd {:repo "." :base "origin/main"}) [:calls :exits])))
+      (is (= {:calls [:list] :exits []}
+             (select-keys (run monitor/pr-review-monitor-cmd {:repo "." :author "me"}) [:calls :exits]))))))

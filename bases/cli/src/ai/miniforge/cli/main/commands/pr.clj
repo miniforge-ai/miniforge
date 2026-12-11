@@ -29,6 +29,7 @@
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.pr-monitor :as pr-monitor]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
@@ -158,10 +159,18 @@
 
    Pass --repo <path> + --base <ref> to operate on an existing checkout
    without using `gh` to fetch metadata; `--url <pr-url>` is the default
-   user-facing flow."
+   user-facing flow.
+
+   A `--standards` path that is not a directory exits 1 before anything is
+   checked out: none of the rules asked for could run."
   [opts]
-  (let [{:keys [url repo base]} opts]
+  (let [{:keys [url repo base]} opts
+        no-dir (options/standards-refusal opts)]
     (cond
+      no-dir
+      (do (display/print-error (:anomaly/message no-dir))
+          (shared/exit! 1))
+
       ;; --repo + --base path: operate on existing checkout
       (and repo base)
       (pr-review/run-pr-review-by-path-cmd opts)

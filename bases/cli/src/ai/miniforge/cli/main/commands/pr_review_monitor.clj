@@ -31,6 +31,8 @@
    [clojure.string :as str]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
    [ai.miniforge.cli.main.commands.pr-review-monitor.base-ref :as pr-base]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.dag-executor.interface :as dag]
@@ -124,13 +126,16 @@
    - --repo <path>   base repo for `gh pr list` + `git worktree`
                      (defaults to cwd)
    - --author <login> filter PRs by author. Required.
-   - --standards <path> .standards dir (default `.standards`)
+   - --standards <path> standards dir (default `standards/miniforge`);
+                     a named path that is not a directory exits 1
+                     before any PR is listed
    - --pack <name|path> standards pack to apply
    - --rules <selector> rule selector (default :all)
    - --once          single pass (default; v0 has no other mode)"
   [opts]
   (let [base-repo (get opts :repo (str (fs/cwd)))
-        author    (get opts :author)]
+        author    (get opts :author)
+        no-dir    (options/standards-refusal opts)]
     (cond
       (not (fs/exists? base-repo))
       (display/print-error
@@ -139,6 +144,10 @@
       (or (nil? author) (and (string? author) (str/blank? author)))
       (display/print-error
        (messages/t :pr/review-monitor-author-required))
+
+      no-dir
+      (do (display/print-error (:anomaly/message no-dir))
+          (shared/exit! 1))
 
       :else
       (try

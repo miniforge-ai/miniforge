@@ -632,7 +632,9 @@
     :spec {:url       {:alias :u}
            :repo      {}
            :base      {:alias :b}
-           :standards {:default "standards/miniforge"}
+           ;; no :default, as for `scan`: a named --standards path that is not
+           ;; a directory is refused, so the command must see whether one was named
+           :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
            :rules     {:alias :r}
            :out       {:default "table"}
@@ -652,7 +654,8 @@
     :restrict true
     :spec {:repo      {}
            :author    {:alias :a}
-           :standards {:default "standards/miniforge"}
+           ;; no :default, as for `scan` and `pr review`
+           :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
            :rules     {:alias :r}
            :once      {:coerce :boolean :default true}}}
