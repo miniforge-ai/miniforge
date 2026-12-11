@@ -22,6 +22,7 @@
    executing side's job."
   (:require
    [ai.miniforge.pipeline-plan.admit :as admit]
+   [ai.miniforge.pipeline-plan.checks :as checks]
    [ai.miniforge.pipeline-plan.schema :as schema]
    [ai.miniforge.pipeline-plan.wire :as wire]))
 
@@ -37,6 +38,15 @@
    hashed, never copied into the plan."
   [request prior]
   (admit/admit request prior))
+
+(defn ^{:stratum 0} plain-value?
+  "True when `x` passes the value checks admission applies to a request:
+   plain data of the types EDN reads, that reads back from its canonical
+   EDN, with no collection map keys and numbers in their one spelling.
+   Check a value before comparing its content hash with an admitted one:
+   the hash collapses some distinct values, such as 1 and 1.0 in one set."
+  [x]
+  (checks/plain-plan? x))
 
 (defn ^{:stratum 0} encode
   "The JSON text of an admitted plan."

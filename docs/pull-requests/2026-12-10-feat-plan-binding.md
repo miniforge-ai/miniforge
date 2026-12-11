@@ -42,11 +42,16 @@ written that admission hashes.
    runs on the merged config.
 2. `plan-binding/bind-plan plan supplied resolution-context`:
    1. `supplied` is `{:environment <as written> :inputs <map>}`. Each must
-      content-hash to the plan's `:plan/hashes` entry. An absent value
-      hashes as an empty map, as admission hashed it. A mismatch returns a
-      schema failure whose anomaly is `:invalid-input` and whose
-      `:bind/mismatch` names `:environment` or `:inputs`. Its text is in a
-      new system-locale catalog.
+      first pass admission's value checks, through the new
+      `pipeline-plan/plain-value?`: content hashing collapses some
+      distinct values (`#{1 1.0}` prints as `#{1.0}`, so it hashed like an
+      admitted `#{1.0}`) and throws on others. A failing value returns an
+      `:invalid-input` schema failure whose `:bind/not-plain-data` names
+      the field. Each must then content-hash to the plan's `:plan/hashes`
+      entry. An absent value hashes as an empty map, as admission hashed
+      it. A mismatch returns a schema failure whose anomaly is
+      `:invalid-input` and whose `:bind/mismatch` names `:environment` or
+      `:inputs`. Their text is in a new system-locale catalog.
    2. Only after the check does it interpolate `${VAR}` placeholders in the
       environment, so credentials resolve on the worker and never enter the
       admitted plan or its hash.
@@ -64,8 +69,10 @@ written that admission hashes.
 4. The interface exports `bind-plan` and `read-env-config`. The interface
    had no `:stratum` metadata, so editing it arms the stratum autofix on
    the whole file; that autofix is its own commit with no behavior change.
-5. `pipeline-config` depends on `content-hash`, and its tests on
-   `pipeline-plan`, so the fixture plan comes from `admit`.
+5. `pipeline-config` depends on `content-hash` and on `pipeline-plan`,
+   for `plain-value?`; its tests take the fixture plan from `admit`.
+   `pipeline-plan` does not depend on `pipeline-config`, and every
+   project with `pipeline-config` already has `pipeline-plan`.
 6. A built-in quality rule keeps the descriptor's `:rule/severity`. The
    rule-registry constructors took only their fields, so a declared
    `:warning` became `:error` (or a declared `:error` on a pattern rule
@@ -113,6 +120,11 @@ runner keeps its `resolve-pipeline` path.
    3. An environment interpolated before binding, a missing environment,
       and changed or missing inputs are each refused as `:invalid-input`,
       naming the field.
+   4. Inputs of `#{1 1.0}` against an admitted `#{1.0}` (same hash), inputs
+      with an Instant and a Date for one moment in a set (hashing throws),
+      and an environment holding an atom are each refused as
+      `:invalid-input` with `:bind/not-plain-data` naming the field. The
+      admitted `#{1.0}` itself binds.
 2. `resolver-test`: a quality pack supplied only by the environment
    hydrates. Built-in rules keep a declared severity (`:warning` on a
    required rule, `:error` on a pattern rule) and otherwise get the
@@ -125,8 +137,9 @@ runner keeps its `resolve-pipeline` path.
 4. Mutation checks: no hash check, inputs unchecked, hashing after
    interpolation, no interpolation, a reader that interpolates, refs left
    unresolved, the old rule-resolution order, freshly minted stage ids, a
-   `:fault` anomaly, a dropped severity, an unchecked severity and an
-   unchecked type-check type each fail a test.
+   `:fault` anomaly, a dropped severity, an unchecked severity, an
+   unchecked type-check type and unchecked supplied values each fail a
+   test.
 5. `resolver-test`: an environment-only pack that is not a map, or whose
    `:pack/rules` is a map, a set or a number, comes back from resolution
    as given, for preflight to refuse as `:quality-pack/empty` or

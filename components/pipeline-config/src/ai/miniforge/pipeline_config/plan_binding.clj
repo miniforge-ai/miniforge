@@ -17,14 +17,16 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-config.plan-binding
   "Worker-side binding of an admitted plan. The environment and inputs must
-   hash to the plan's hashes before the environment's placeholders are
-   interpolated, so credentials resolve on the worker after admission."
+   pass admission's value checks and hash to the plan's hashes before the
+   environment's placeholders are interpolated, so credentials resolve on
+   the worker after admission."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.pipeline-config.env :as env]
    [ai.miniforge.pipeline-config.messages :as msg]
    [ai.miniforge.pipeline-config.resolver :as resolver]
+   [ai.miniforge.pipeline-plan.interface :as plan]
    [ai.miniforge.schema.interface :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -44,12 +46,21 @@
            :pipeline/id     (:plan/run-id plan)
            :pipeline/stages stages)))
 
-(defn- ^{:stratum 0} mismatch-failure
-  [field]
-  (let [text  (msg/system-t :anomaly/bind-hash-mismatch {:field (name field)})
-        cause (anomaly/anomaly :invalid-input text {:bind/mismatch field})]
-    (schema/failure :pipeline text {:bind/mismatch field
-                                    :anomaly       cause})))
+(defn- ^{:stratum 0} inadmissible
+  "The first of the supplied environment and inputs that fails admission's
+   value checks, or nil. Its hash cannot stand for it: content hashing
+   collapses some distinct values, such as 1 and 1.0 in one set, and
+   throws on others."
+  [supplied]
+  (first (remove #(plan/plain-value? (get supplied % {})) [:environment :inputs])))
+
+(defn- ^{:stratum 0} bind-failure
+  "An :invalid-input schema/failure whose `data-key` names `field`."
+  [message-key data-key field]
+  (let [text  (msg/system-t message-key {:field (name field)})
+        cause (anomaly/anomaly :invalid-input text {data-key field})]
+    (schema/failure :pipeline text {data-key field
+                                    :anomaly  cause})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -61,9 +72,12 @@
 
 (defn ^{:stratum 2} bind-plan
   [plan supplied resolution-context]
-  (if-let [field (mismatched plan supplied)]
-    (mismatch-failure field)
-    (schema/success :pipeline (bound-pipeline plan supplied resolution-context))))
+  (let [unplain  (inadmissible supplied)
+        mismatch (when-not unplain (mismatched plan supplied))]
+    (cond
+      unplain  (bind-failure :anomaly/bind-not-plain-data :bind/not-plain-data unplain)
+      mismatch (bind-failure :anomaly/bind-hash-mismatch :bind/mismatch mismatch)
+      :else    (schema/success :pipeline (bound-pipeline plan supplied resolution-context)))))
 
 (comment
   (bind-plan {:plan/hashes {}} {} {}))

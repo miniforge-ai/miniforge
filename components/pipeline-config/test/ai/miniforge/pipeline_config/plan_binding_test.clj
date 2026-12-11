@@ -150,6 +150,20 @@
       (is (= {:search-path (System/getenv host-variable)} (:stage/config ingest)))
       (is (fn? (:rule/check-fn rule))))))
 
+(deftest ^{:stratum 2} test-inadmissible-environment-or-inputs-are-refused
+  (testing "given an environment or inputs admission would refuse as a value, even one hashing like the admitted one → an :invalid-input failure naming which"
+    (let [admitted (plan/admit (assoc-in request [:request/inputs :s] #{1.0}) nil)
+          supplied (assoc-in (supplied-from request) [:inputs :s] #{1.0})]
+      (is (schema/succeeded? (pc/bind-plan admitted supplied context)))
+      (doseq [[field other]
+              [[:inputs (assoc-in supplied [:inputs :s] #{1 1.0})]
+               [:inputs (assoc-in supplied [:inputs :at] #{(java.time.Instant/ofEpochMilli 0) (java.util.Date. 0)})]
+               [:environment (assoc-in supplied [:environment :state] (atom 0))]]]
+        (let [result (pc/bind-plan admitted other context)]
+          (is (schema/failed? result) (pr-str other))
+          (is (= field (:bind/not-plain-data result)) (pr-str other))
+          (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str other)))))))
+
 (deftest ^{:stratum 2} test-other-environment-or-inputs-are-refused
   (testing "given an environment or inputs other than the admitted ones → an :invalid-input failure naming which"
     (let [admitted (plan/admit request nil)

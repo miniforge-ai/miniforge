@@ -73,8 +73,9 @@
    dependencies, resolved against this worker's connector refs, dataset refs
    and rule registry, with stage configs from the environment. `supplied` is
    {:environment <as read-env-config reads it> :inputs <map>}; each must
-   hash to the plan's hash, or the result is an :invalid-input
-   schema/failure whose :bind/mismatch names the field. Returns
+   pass admission's value checks and hash to the plan's hash, or the
+   result is an :invalid-input schema/failure whose :bind/not-plain-data
+   or :bind/mismatch names the field. Returns
    schema/success with :pipeline, whose id is the plan's run id. Binding the
    same plan twice gives the same ids, dependencies and stage data; built-in
    quality rules are rebuilt on each bind, so their check fns are new
