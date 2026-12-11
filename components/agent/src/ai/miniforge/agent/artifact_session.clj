@@ -33,8 +33,10 @@
    [ai.miniforge.agent.artifact-session.parsing :as parsing]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [ai.miniforge.agent.messages :as msg]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.llm.interface :as llm]
    [cheshire.core :as json]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -294,6 +296,11 @@
    a write, restore or delete of `f` would follow it out of the worktree."
   [config-root f]
   (some? (readers/linked-entry (or config-root (System/getProperty "user.dir")) f)))
+
+(defn ^{:stratum 0} allowlist-refused?
+  "True when `response` is `cursor-allowlist-refusal`'s."
+  [response]
+  (= "cursor-allowlist-linked" (get-in response [:error :type])))
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -605,6 +612,22 @@
      :codex-answer-log answer-log}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} cursor-allowlist-refusal
+  "Install the role's Cursor allowlist (`write-cursor-permissions-for-session!`)
+   and return nil; or, when `llm-client` runs Cursor in a host session and
+   `.cursor/cli.json` has a link on its path, a failed LLM response the
+   caller returns instead of running Cursor, which would read the linked
+   file with `--force`."
+  [session llm-client disallowed-tools]
+  (when (and (nil? (write-cursor-permissions-for-session! session disallowed-tools))
+             (not (:capsule? session))
+             (= :cursor (llm/client-backend llm-client)))
+    (let [path    (str (cli-config/cursor-permissions-file (:config-root session)))
+          message (msg/t :artifact-session/cursor-allowlist-linked {:path path})]
+      {:success false
+       :error   {:type "cursor-allowlist-linked" :message message}
+       :anomaly (anomaly/anomaly :conflict message {:path path})})))
 
 (defmacro ^{:stratum 2} with-artifact-session
   "Execute body with an artifact session, returning the artifact if found.
