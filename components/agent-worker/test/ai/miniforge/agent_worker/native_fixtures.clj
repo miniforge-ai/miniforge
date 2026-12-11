@@ -19,7 +19,8 @@
   "A fake environment that answers a native worker's shell lines: tools and
    credentials present unless a check is named missing (`:cli`,
    `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
-   and a turn whose status script reports a clean exit unless `:status` is, when it times out.
+   and a turn whose status script reports a clean exit unless `:status` is, when it times out, or
+   `:status-exit`, when it exits 2.
    `:start-reply` and `:launch-reply` lose the reply to the first or second turn's first launch after
    dispatch; a later launch line there exits `claimed-exit`, as when the first has not recorded its pid yet."
   (:require
@@ -71,7 +72,10 @@
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "& p=$!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
-      (str/starts-with? script "for f in /proc") (if (= :status missing) (anomaly/anomaly :timeout "status exec timed out" {}) (assoc ok :exec/stdout completed-exit))
+      (str/starts-with? script "for f in /proc") (case missing
+                                                   :status (anomaly/anomaly :timeout "status exec timed out" {})
+                                                   :status-exit {:exec/exit 2 :exec/stdout "" :exec/stderr "sh: cannot read /proc"}
+                                                   (assoc ok :exec/stdout completed-exit))
       :else ok)))
 
 (defn ^{:stratum 1} launched-scripts

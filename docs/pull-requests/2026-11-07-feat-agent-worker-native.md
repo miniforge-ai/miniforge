@@ -68,7 +68,9 @@ expose real capability differences.
    file count, since the harness could write it early. The state comes from each thread's
    `/proc/<pid>/task/<tid>/stat`, not `kill -0`, because a PID 1 that never reaps (such as
    `tail -f /dev/null`) leaves zombies that `kill -0` still answers, and a process whose leading
-   thread ended shows as a zombie in its own stat while its other threads run. A process that leaves the group itself
+   thread ended shows as a zombie in its own stat while its other threads run. The status line always
+   exits zero, so a nonzero exit is returned as `status-failed` with its stderr, not read as an
+   unsettled turn. A process that leaves the group itself
    (its own `setsid`) is not
    tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not

@@ -103,10 +103,19 @@
       (not (succeeded? (run-script! handle (shell/present-script shell/group-tool))))
       (conj :anomalies.agent-worker/cancel-tool-missing))))
 
-(defn ^{:stratum 1} status [handle session]
+(defn ^{:stratum 1} status
+  "The turn's Status, or the failure: the status line always exits zero, so
+   a nonzero exit is returned with its stderr rather than read as an unknown
+   state."
+  [handle session]
   (let [[dir pid] (shell/split-ref (:session/process-ref session))
         result (run-script! handle (shell/status-script dir pid))]
-    (if (anomaly/anomaly? result) result (shell/status-of (:exec/stdout result)))))
+    (cond
+      (anomaly/anomaly? result) result
+      (not= 0 (:exec/exit result))
+      (anomaly/sub-anomaly :fault :anomalies.agent-worker/status-failed (msg/t :anomalies.agent-worker/status-failed)
+                           (select-keys result [:exec/exit :exec/stderr]))
+      :else (shell/status-of (:exec/stdout result)))))
 
 (defn ^{:stratum 1} cancel! [handle session]
   (let [[_ pid] (shell/split-ref (:session/process-ref session))]

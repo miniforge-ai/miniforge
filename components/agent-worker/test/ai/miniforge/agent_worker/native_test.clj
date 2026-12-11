@@ -146,6 +146,13 @@
     (let [w (nf/native-world :worker/claude :status)
           session (fx/start! w (fx/config :worker/claude) 1 prompt)]
       (is (= :timeout (:anomaly/type (worker/inspect (:wc w) (:acting w) session))))))
+  (testing "given a status line that exits nonzero → inspect and steering return status-failed with its stderr"
+    (let [w (nf/native-world :worker/claude :status-exit)
+          session (fx/start! w (fx/config :worker/claude) 1 prompt)
+          inspected (worker/inspect (:wc w) (:acting w) session)]
+      (is (= :anomalies.agent-worker/status-failed (reason inspected)))
+      (is (= "sh: cannot read /proc" (get-in inspected [:anomaly/data :exec/stderr])))
+      (is (= :anomalies.agent-worker/status-failed (reason (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))
   (testing "given a stream read that fails other than not-found → usage and steering return it"
     (let [w (nf/native-world :worker/claude nil)
           session (fx/start! w (fx/config :worker/claude) 1 prompt)

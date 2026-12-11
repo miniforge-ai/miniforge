@@ -31,6 +31,7 @@
   :anomalies.agent-worker/start-in-flight "This attempt is still starting; retry to get its session"
   :anomalies.agent-worker/steering-unsupported "The selected worker cannot take further input"
   :anomalies.agent-worker/launch-failed "The native harness did not start in the environment"
+  :anomalies.agent-worker/status-failed "The turn's status line failed in the environment"
   :anomalies.agent-worker/launch-in-flight "The turn's launch is claimed but has recorded no pid yet, so it may still start"
   :anomalies.agent-worker/native-session-unknown "No native session id has been reported to resume"
   :anomalies.agent-worker/spend-unknown "An earlier turn reported no cost, so the attempt's remaining budget is unknown"
