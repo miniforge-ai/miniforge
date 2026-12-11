@@ -138,12 +138,16 @@
    loop's built-in gates read only `:artifact/content`, which an
    implementer's fix does not carry, so they pass it unread. The changes
    are measured from HEAD, so what the PR branch already holds is not
-   counted. Returns dag/ok, or dag/err :fix-rejected with each failed
+   counted. Git runs with GIT-ENV as its whole environment, so an
+   inherited GIT_DIR or GIT_WORK_TREE cannot point the gates at another
+   checkout. Returns dag/ok, or dag/err :fix-rejected with each failed
    gate's errors; the secret gate names a file and line, never the match."
-  [worktree-path fix-artifact logger]
+  [worktree-path git-env fix-artifact logger]
   (let [fix-gates [:syntax :no-secrets]
+        gate-ctx  {:execution/worktree-path worktree-path
+                   :execution/git-env       git-env}
         {:keys [passed? failed-gates]}
-        (gate/check-gates fix-gates fix-artifact {:execution/worktree-path worktree-path})]
+        (gate/check-gates fix-gates fix-artifact gate-ctx)]
     (if passed?
       (dag/ok {:gates fix-gates})
       (let [gates   (mapv :gate failed-gates)
@@ -351,7 +355,8 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
-   Each generated fix passes `check-fix` before it is written.
+   Each generated fix passes `check-fix` before it is written. The gates
+   run git with `release/local-git-env`, as the commit and push do.
 
    Returns {:success? bool :commit-sha string :reply-posted? bool
             :attempts int :metrics {...}}. :reply-posted? is true when
@@ -365,6 +370,7 @@
         task-id (:task/id task)
         pr-id (:pr/id pr-info)
         branch (:pr/branch pr-info)
+        git-env (release/local-git-env)
         ;; The implementer's artifact session reads only
         ;; :execution/worktree-path; without it the session's context tools,
         ;; hook root and snapshot are the process's cwd, not the worktree
@@ -419,7 +425,7 @@
 
                   ;; A fix that fails a fix gate is not written,
                   ;; committed or pushed.
-                  checked (check-fix worktree-path artifact logger)
+                  checked (check-fix worktree-path git-env artifact logger)
 
                   ;; Apply fix to worktree
                   apply-result (if (dag/ok? checked)

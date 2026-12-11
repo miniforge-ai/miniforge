@@ -25,7 +25,10 @@
    --inter-hunk-context=0) and run by `run`, where a nonzero exit or an
    executor error reads as nil. Git runs where the checkout is: through
    :execution/execute-fn in :execution/capsule-workdir for governed runs,
-   else on the host in :execution/worktree-path.
+   else on the host in :execution/worktree-path, with :execution/git-env
+   as its whole environment when the context gives one (otherwise it
+   inherits this process's, where a GIT_DIR or GIT_WORK_TREE would point
+   it at another checkout).
 
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
@@ -62,7 +65,8 @@
    cannot be run or exits outside OK-EXITS (default 0). Through
    :execution/execute-fn in :execution/capsule-workdir (the executor's
    default when absent) for governed runs; otherwise on the host, in
-   :execution/worktree-path when present."
+   :execution/worktree-path when present, with :execution/git-env (a map)
+   as the environment when present."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
    (let [r (try+
@@ -72,8 +76,9 @@
                                   (shell-quote/command-line argv) (cond-> {} wd (assoc :workdir wd)))]
                  {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
                   :out  (str (get-in r [:data :stdout] ""))})
-               (let [dir (get ctx :execution/worktree-path)]
-                 (apply shell/sh (concat argv (when dir [:dir (str dir)])))))
+               (let [dir (get ctx :execution/worktree-path)
+                     env (get ctx :execution/git-env)]
+                 (apply shell/sh (concat argv (when dir [:dir (str dir)]) (when env [:env env])))))
              (catch Exception _ nil))]
      (when (contains? ok-exits (:exit r))
        (str (:out r))))))
@@ -173,9 +178,11 @@
   "The zero-context diff of TEXT, the artifact's version of PATH, against
    PATH's blob at BASE (against nothing when there is no base blob), or
    nil when git cannot diff them. Both versions are written under DIR as
-   NAME and NAME-base and diffed on the host."
+   NAME and NAME-base and diffed on the host, with CTX's
+   :execution/git-env when it has one."
   [ctx base path text dir name]
   (let [shown (base-text ctx base path)
         old   (if shown (doto (io/file dir (str name "-base")) (spit shown)) (io/file "/dev/null"))
         new   (doto (io/file dir name) (spit text))]
-    (run {} (git-argv "diff" "--no-index" "-U0" "--" (str old) (str new)) #{0 1})))
+    (run (select-keys ctx [:execution/git-env])
+         (git-argv "diff" "--no-index" "-U0" "--" (str old) (str new)) #{0 1})))
