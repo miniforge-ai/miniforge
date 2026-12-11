@@ -569,13 +569,24 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    enforces other policy kinds, such as cluster-wide policies. The executor reads those too, and when it cannot, the
    acquisition fails. The task's policy objects are those that select the sentinel, the task pod, the proxy pod or their
    traffic. They include NetworkPolicies in the namespace and each other kind the configuration names under this item. A
-   plugin policy used as item 4's or item 11's control is one too. To keep the set it checked, the substrate MUST allow
-   only the executor's account to create, update, patch or delete a task's policy object. No other user, group or
-   service account may hold those rights. A namespaced kind is restricted in the namespace, and a cluster-scoped kind in
-   the whole cluster. The configuration states the restriction for each kind, and when it does not, the acquisition
-   fails. The executor reads the policies again after the sentinel's probes, before creating the task pod, and at
-   release. A widening policy found at release is reported by the release, and the run's record states that its egress
-   was not confined.
+   plugin policy used as item 4's or item 11's control is one too. To keep the set it checked, the substrate MUST limit
+   who can create, update, patch or delete a task's policy object. Only these principals may hold those rights: the
+   executor's account, the cluster's administrators, and the components of the control plane and of the network plugin.
+   The administrators are the principals with write access to every resource cluster-wide, for example through
+   `system:masters` or a `cluster-admin` binding. By default, Kubernetes lets its garbage collector and namespace
+   controller delete every resource. The control plane's components are the users and `kube-system` service accounts
+   named in Kubernetes's default bindings. Those bindings carry the label `kubernetes.io/bootstrapping: rbac-defaults`.
+   The configuration names the network plugin's components. All of these are part of the trusted computing base.
+   Administrators can also read the task's secrets and exec into its pods, and the plugin enforces the policies, so this
+   rule cannot constrain them. A namespaced kind is restricted in the namespace, and a cluster-scoped kind in the whole
+   cluster. Before creating the sentinel, the executor reads the cluster's RBAC roles and bindings. When they grant one
+   of those rights to any other user, group or service account, the acquisition fails with
+   `:egress/unsupported-substrate`. So does a right to gain one, such as `impersonate`, `bind` or `escalate`. A right to
+   run pods as the executor's service account, or create its tokens, counts too. When the executor cannot read the
+   bindings, the acquisition fails. The configuration states the restriction for each kind, which covers authorization
+   modes other than RBAC, such as a webhook. When it does not, the acquisition fails. The executor reads the policies
+   again after the sentinel's probes, before creating the task pod, and at release. A widening policy found at release
+   is reported by the release, and the run's record states that its egress was not confined.
 10. A pod that no policy isolates for ingress accepts every inbound connection, and NetworkPolicy implicitly allows
     the replies of each connection it allows (Kubernetes documentation). Another pod could then connect to a
     listener in the task pod and receive workspace data outside the proxy, while the item 3 and item 4 probes
@@ -604,8 +615,8 @@ No Kubernetes substrate implements this yet (Annex A). Until one does, a governe
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
 where an item 3 or item 4 probe, from the sentinel or the task pod, does not count as blocked, whose plugin is
 not named under item 8, whose configuration does not state item 9's writer restriction, item 10's ingress
-isolation or item 11's protocol control, or where item 9 finds a widening policy. Selection then moves on to the
-next substrate (§2.4).
+isolation or item 11's protocol control, or where item 9 finds a widening policy or another writer. Selection then
+moves on to the next substrate (§2.4).
 
 ---
 
@@ -652,7 +663,7 @@ next substrate (§2.4).
 | N11D2.EG.20 | MUST | Refuse an `Upgrade` request, an inner `CONNECT` request, and a `101` response on an intercepted connection (§5.4). |
 | N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe as blocked only when its receiver records no packet from the probing pod and records the control connections, never on a missing reply alone; fail acquisition on an inconclusive probe (§10). |
 | N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
-| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state that only the executor's account can write every policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
+| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state item 9's writer restriction, or when a principal other than the executor's account, the cluster's administrators, and the control plane's and network plugin's own components can write, or gain the right to write, a policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
 | N11D2.EG.24 | MUST | On Kubernetes, isolate the sentinel and the task pod for ingress in the acquisition's own policies, allowing none, and refuse connections from their node into them with the node-isolation control (§10). |
 | N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
 
@@ -728,7 +739,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     port would count as blocked. A namespace-wide policy allowing all ingress fails it the same way. A policy that only
     denies egress does not refuse it. A policy added after acquisition that allows the task pod's egress is reported at
     release, and the run's record states its egress was not confined. A configuration naming a cluster-scoped kind its
-    plugin enforces, without the writer restriction for that kind, fails the acquisition the same way.
+    plugin enforces, without the writer restriction for that kind, fails the acquisition the same way. So does a
+    RoleBinding that gives an ordinary service account write on NetworkPolicies in the namespace. Admin access and the
+    default control-plane bindings stay in place and do not fail it.
 21. On Kubernetes, three pods try to connect to a listener in the task pod. One is an unrelated pod in the same
     namespace, one is in another namespace, and one is a host-network pod on the task pod's node. The listener records
     no packet from any of them, and records a control connection made from inside the task pod just before and after. A

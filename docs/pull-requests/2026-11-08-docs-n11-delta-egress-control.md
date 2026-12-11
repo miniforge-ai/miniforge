@@ -86,8 +86,9 @@ PAODO's design where it goes further than miniforge's.
    can start unprotected while the plugin processes a new policy, so a sentinel pod that the task pod's policies
    select passes the probes on the task pod's node before the task pod is created. The substrate must name a plugin
    that isolates each new pod from its first container's start (`N11D2.EG.22`). Test Obligation 19 covers both.
-   No account but the executor's may write any policy object that selects the task's pods or their traffic, of any
-   kind the plugin enforces (`N11D2.EG.23`).
+   Only the executor's account, the cluster's administrators, and the control plane's and network plugin's own
+   components may write a task's policy object (`N11D2.EG.23`). That is any object of a kind the plugin enforces that
+   selects the task's pods or their traffic.
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -153,6 +154,12 @@ now counts only what a receiver records. That changed the item 3 and item 4 prob
 connection or echo just before and after. Source NAT can hide a pod's address, so every packet it records between the
 two controls, other than theirs, counts as the probe's. Test Obligation 2 already counted receipt at an upstream stub
 and a stub resolver, and was left as it was.
+
+A follow-up in the same round exempts the cluster's administrators, who can write every resource and are trusted. It
+also exempts the control plane's and the network plugin's own components. Kubernetes's default roles let the garbage
+collector and the namespace controller delete every resource, so without that no real cluster could pass. The executor
+now reads the RBAC bindings. It refuses any other principal that can write, or gain the right to write, a task's policy
+object (`N11D2.EG.23`, Test Obligation 20).
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
