@@ -420,7 +420,19 @@
     (is (= :anomalies.scan/pack-not-found
            (anomaly/subtype (build-scan-opts {} {:repo/packs ["foundations-1.0.0" "nonexistent-pack-9999"]})))))
   (with-refusal-fixtures
-    (fn [repo _ _]
+    (fn [repo _ std]
+      (testing "a repo-config pack with no rules is the rule source: the standards directory, whose
+                bad.mdc would be refused, is not compiled, and the output names the empty pack"
+        (let [empty-pack (doto (File/createTempFile "empty-pack" ".edn") (.deleteOnExit))
+              config     (io/file repo ".miniforge" "config.edn")]
+          (spit empty-pack (pr-str {:pack/rules []}))
+          (io/make-parents config)
+          (spit config (pr-str {:repo/packs [(.getPath empty-pack)]}))
+          (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :no-lint true})]
+            (is (= [] exits))
+            (is (re-find (re-pattern (str "Pack \\Q" (.getPath empty-pack) "\\E has no rules")) output))
+            (is (not (re-find #"bad\.mdc" output))))
+          (.delete config)))
       (let [scanned (atom false)]
         (testing "scan --pack with a name that cannot be found exits 1, naming it once, before any scan"
           (let [{:keys [exits output]}

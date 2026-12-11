@@ -177,6 +177,8 @@
       :else (do
     ;; Phase 1: Policy pack scan
     (display/print-info (messages/t :scan/banner {:path repo-path}))
+    (when-let [pack-name (options/empty-pack-name opts repo-config (get scan-opts :pack))]
+      (display/print-info (messages/t :scan/pack-empty {:pack pack-name})))
     (let [scan-result     (-> (scanner/scan repo-path standards scan-opts)
                               print-scan-summary)
           policy-viols    (:violations scan-result)

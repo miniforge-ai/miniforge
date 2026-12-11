@@ -22,13 +22,15 @@
    pack that cannot be found, or a `--standards` path that is not a
    directory, comes back as an anomaly for the command to report.
 
-   Layer 0: EDN reading, the rules selector, the `--standards` check
+   Layer 0: EDN reading, the rules selector, the `--standards` check, the
+            name of a pack with no rules
    Layer 1: one pack by name or path, the repo config
    Layer 2: the packs a repo config declares, the `--pack` check"
   (:require
    [babashka.fs :as fs]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.messages :as messages]))
 
@@ -70,6 +72,18 @@
       (anomaly/sub-anomaly :invalid-input :anomalies.scan/standards-not-found
                            (messages/t :scan/standards-not-found {:path path})
                            {:standards path}))))
+
+(defn ^{:stratum 0} empty-pack-name
+  "The name to report for `pack`, the pack a scan will run, when it has no
+   rules: its :pack/id, else the `--pack` in `opts`, else the packs
+   `repo-config` lists. Nil when there is no pack or it has rules. Such a
+   pack is the rule source, so the scan runs no policy rule, and the user
+   is told rather than shown a clean result."
+  [opts repo-config pack]
+  (when (and pack (empty? (get pack :pack/rules)))
+    (or (get pack :pack/id)
+        (get opts :pack)
+        (str/join ", " (get repo-config :repo/packs)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
