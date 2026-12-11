@@ -83,8 +83,12 @@
 (defn ^{:stratum 1} run-pipeline
   "Execute a workflow pipeline.
 
-   Pipeline: acquire environment -> build context -> admit start -> execute phases
-           -> validate -> admit terminal publication -> checkpoint -> cleanup (always).
+   Pipeline: claim the run (owner lock; `:on-run-owned`) -> acquire environment
+           -> build context -> admit start -> execute phases -> validate
+           -> admit terminal publication -> checkpoint -> cleanup (always).
+
+   `:on-run-owned`, when given, is called with the run id once the owner
+   lock is held, before anything else. A refused run never calls it.
 
    Returns final execution context."
   ([workflow input]
@@ -111,6 +115,11 @@
       root
       run-id
       (fn []
+        ;; Held, and nothing acquired yet: what a caller may publish only
+        ;; as the run's owner (a resume's event) is published here, so a
+        ;; refused start publishes nothing.
+        (when-let [on-run-owned (:on-run-owned opts)]
+          (on-run-owned run-id))
         (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
               owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)
                                     build-pipeline extract-output)

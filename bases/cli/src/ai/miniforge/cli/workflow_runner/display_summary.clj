@@ -26,7 +26,7 @@
 
 (defn- ^{:stratum 0} compact-summary-lines
   [result]
-  (let [{:execution/keys [status metrics errors]} result
+  (let [{:execution/keys [status errors]} result
         success? (= status :completed)
         hr       (apply str (repeat 65 "━"))]
     (concat [(ansi/colorize :cyan (str "\n" hr))
@@ -34,7 +34,7 @@
             (lines/phase-lines result)
             (lines/failed-task-lines result)
             (lines/pr-lines result)
-            (lines/metrics-lines metrics)
+            (lines/metrics-lines (lines/run-metrics result))
             (lines/error-lines success? errors)
             (lines/footer-lines hr))))
 

@@ -19,12 +19,10 @@
   "One scheduling step: run the next ready stage with its collected inputs,
    inject any spawned children, and record the result in the run atom."
   (:require [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.pipeline-runner.connector-stage
-             :refer [cursor-entry execute-ingest-stage execute-publish-stage]]
-            [ai.miniforge.pipeline-runner.processing-stage
-             :refer [execute-transform-stage execute-validate-stage]]
+            [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
             [ai.miniforge.pipeline-runner.spawn
-             :refer [generate-spawns inject-spawned-stages!]]))
+             :refer [generate-spawns inject-spawned-stages!]]
+            [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,27 +43,17 @@
     {:datasets datasets
      :records  (vec (mapcat val datasets))}))
 
-(defn- ^{:stratum 0} run-stage
-  "Dispatch to the appropriate stage executor based on :stage/family."
-  [stage-def connectors context input-datasets input-records]
-  (case (:stage/family stage-def)
-    :ingest   (execute-ingest-stage stage-def connectors context)
-    :publish  (execute-publish-stage stage-def connectors
-                                     (assoc context :publish/datasets input-datasets)
-                                     input-records)
-    :validate (execute-validate-stage stage-def input-records)
-    (execute-transform-stage stage-def context input-records)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} apply-stage-result!
-  "Update run-atom based on stage result. Skips remaining tasks on failure."
+  "Update run-atom based on stage result. A stage that did not complete
+   (failed or cancelled) fails its task and skips the remaining tasks."
   [run-atom stage-id result]
-  (if (= :failed (:status result))
+  (if (= :completed (:status result))
+    (dag/mark-completed! run-atom stage-id nil)
     (do
       (dag/mark-failed! run-atom stage-id {:reason (:error-message result)} nil)
-      (skip-remaining-tasks! run-atom))
-    (dag/mark-completed! run-atom stage-id nil)))
+      (skip-remaining-tasks! run-atom))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -78,8 +66,8 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        {:keys [datasets records]} (collect-inputs stage-def stage-map stage-outputs)
-        result    (run-stage stage-def connectors context datasets records)
+        inputs    (collect-inputs stage-def stage-map stage-outputs)
+        result    (execute-stage stage-def connectors context inputs)
 
         ;; Inject spawned child stages before marking parent terminal so they
         ;; depend on parent-id and become ready once parent completes.

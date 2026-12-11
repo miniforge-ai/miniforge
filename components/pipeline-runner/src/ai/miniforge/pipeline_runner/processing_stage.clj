@@ -74,9 +74,11 @@
   (every? #(callable? (:rule/check-fn %)) (:pack/rules quality-pack)))
 
 (defn- ^{:stratum 0} apply-transform
+  "Realizes the transform's records inside the catch, so a lazy result that
+   throws fails this stage instead of whatever first reads the records."
   [id name transform-fn config input-records]
   (try
-    (let [result-records (transform-fn input-records config)]
+    (let [result-records (doall (transform-fn input-records config))]
       (stage-result id name :completed
                     (assoc (timestamps) :records result-records)))
     (catch Exception e

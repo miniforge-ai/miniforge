@@ -163,7 +163,8 @@
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens some before-content produces (`produced/tokens`, which reads
-   the content itself, of those in its code (`code-text`)) that no
+   the content itself, of those in its code (`code-text`) outside its
+   rich comments (`produced/code-outside-comments`)) that no
    after-content names, read or written: as a whole token in its code, or
    as a keyword it holds or a key it destructures (`produced/names`).
    Each content is read without the forms it never evaluates
@@ -172,7 +173,7 @@
   [befores afters]
   (let [befores       (map unevaluated/evaluated-text befores)
         afters        (map unevaluated/evaluated-text afters)
-        before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
+        before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text (produced/code-outside-comments %)))) befores))
         after-names   (reduce into #{} (map produced/names afters))
         after-blob    (str/join "\n" (map code-text afters))]
     (->> before-tokens
