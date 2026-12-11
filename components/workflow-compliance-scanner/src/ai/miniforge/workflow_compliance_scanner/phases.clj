@@ -83,22 +83,26 @@
 (defn ^{:stratum 0} leave-compliance-scan
   "Post-processing for compliance scan phase.
 
-   Records violation count in metrics."
+   Records violation count in metrics. A scan that refused a rule fails the
+   phase as `error-compliance-scan` does, with the refusals under
+   `[:phase :error :data :rules-refused]`: it is not counted as completed."
   [ctx]
   (let [start-time    (get-in ctx [:phase :started-at])
         end-time      (System/currentTimeMillis)
         duration-ms   (- end-time start-time)
-        scan-result   (get-in ctx [:phase :result :output])
-        violation-count (count (get scan-result :violations []))]
+        result        (get-in ctx [:phase :result])
+        scan-result   (:output result)
+        violation-count (count (get scan-result :violations []))
+        failed?       (not (phase/result-succeeded? result))]
     (-> ctx
         (assoc-in [:phase :ended-at] end-time)
         (assoc-in [:phase :duration-ms] duration-ms)
         (assoc-in [:phase :status] (phase-gate/completed-status (:phase ctx)))
         (assoc-in [:phase :metrics] {:violation-count violation-count
                                      :duration-ms     duration-ms})
-        (assoc-in [:execution/phase-results :compliance-scan :result]
-                  (get-in ctx [:phase :result]))
-        (phase-gate/count-completed :compliance-scan)
+        (assoc-in [:execution/phase-results :compliance-scan :result] result)
+        (cond-> failed?       (update :phase phase/fail-phase (:error result))
+                (not failed?) (phase-gate/count-completed :compliance-scan))
         (update-in [:execution/metrics :duration-ms] (fnil + 0) duration-ms))))
 
 (defn ^{:stratum 0} error-compliance-scan
@@ -202,15 +206,24 @@
 (defn ^{:stratum 1} enter-compliance-scan
   "Execute compliance scan phase.
 
-   Calls compliance-scanner/scan and stores ScanResult in context."
+   Calls compliance-scanner/scan and stores ScanResult in context. When the
+   scan refused a rule the result is an error carrying the refusals, since
+   the scan did not run every rule; `leave-compliance-scan` fails the phase."
   [ctx]
   (let [start-time     (System/currentTimeMillis)
         repo-path      (resolve-repo-path ctx)
         standards-path (resolve-standards-path ctx)
         rules          (resolve-rules ctx)
-        scan-result    (compliance-scanner/scan repo-path standards-path {:rules rules})]
+        scan-result    (compliance-scanner/scan repo-path standards-path {:rules rules})
+        incomplete     (compliance-scanner/incomplete-scan-anomaly scan-result)]
     (phase/enter-context ctx :compliance-scan nil [] default-scan-config start-time
-                                {:status :success :output scan-result})))
+                         (if incomplete
+                           {:status :error
+                            :output scan-result
+                            :error  {:message (:anomaly/message incomplete)
+                                     :data    (select-keys (:anomaly/data incomplete)
+                                                           [:rules-refused])}}
+                           {:status :success :output scan-result}))))
 
 ;; :compliance-classify interceptor
 (defn ^{:stratum 1} enter-compliance-classify
