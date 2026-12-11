@@ -44,6 +44,7 @@
 
 (deftest ^{:stratum 1} test-a-provider-without-the-port-or-reaching-an-absent-service-fails
   (is (= {:check/judge-reads-state-and-runs-checks :check/failed :check/readiness-port-refuses-another-uid :check/failed
+          :check/readiness-observe-bounded :check/failed
           :check/receipts-valid-and-unqualified :check/passed :check/cleanup-confirmed :check/passed}
          (outcomes #(faults/counting (env/fake-provider) (atom {}) (atom {})))))
   (is (= :check/failed (:check/judge-reads-state-and-runs-checks (outcomes serving-the-absent-service)))))
@@ -57,3 +58,8 @@
     (is (= :check/failed (:check/judge-reads-state-and-runs-checks
                           (outcomes #(env/fake-provider {:fake/exec-fn (constantly {:exec/exit 1 :exec/stdout ""
                                                                                     :exec/stderr ""})})))))))
+
+(deftest ^{:stratum 1} test-a-provider-whose-read-overruns-a-short-budget-fails
+  (let [overrunning #(env/fake-provider {:fake/observe-ms 1500
+                                         :fake/wait! (fn [ms] (when (< ms 1000) (Thread/sleep 1500)))})]
+    (is (= :check/failed (:check/readiness-observe-bounded (outcomes overrunning))))))

@@ -54,12 +54,14 @@
 (defn- ^{:stratum 0} faked [opts] (fn [_time] (env/fake-provider opts)))
 
 (defn- ^{:stratum 0} unready-for
-  "A fake whose environments read an api Deployment unready for `seconds` on the clock `time`."
-  [seconds]
+  "A fake whose environments read an api Deployment unready for `seconds` on the clock `time`, counting each
+   read the fake makes, for its state or a check, in `reads` when given."
+  [seconds & [reads]]
   (fn [time]
     (let [ready-at (.plusSeconds ^Instant @time seconds)
           api {:workload/name "api" :workload/kind "deployment" :workload/desired 1 :workload/ready 0 :workload/pods []}
-          unready #(cond-> % (.isBefore ^Instant @time ready-at) (assoc :observed/workloads [api]))]
+          unready #(do (some-> reads (swap! inc))
+                       (cond-> % (.isBefore ^Instant @time ready-at) (assoc :observed/workloads [api])))]
       (env/fake-provider {:fake/observed-fn unready}))))
 
 (defn- ^{:stratum 0} leased-world
@@ -184,3 +186,47 @@
         (is (= reason (anomaly/subtype (judge w one-check))))
         (is (= [:outcome/refused] (fx/outcomes w :environment/judge)))
         (is (empty? (in-flight w)))))))
+
+(deftest ^{:stratum 2} test-what-lands-during-the-retrys-grant-lookup-ends-the-judge
+  (doseq [[label act expected receipted]
+          [["a cancel" (fn [w _time] (env/cancel! (:c w) (:a w) (:lease w)))
+            :anomalies.agent-environment/environment-cancelled :outcome/refused]
+           ["the deadline" (fn [_w time] (swap! time #(.plusSeconds ^Instant % 61)))
+            [false :reason/dependency-unready 84] :outcome/applied]]]
+    (testing (str "given " label " during the retry's grant lookup → the call ends, with no read after it")
+      (let [reads (atom 0)
+            clock (atom nil)
+            paused (atom false)
+            w (leased-world (fn [time] (reset! clock time) ((unready-for 3600 reads) time)) {})
+            lookup (get-in w [:c :controller/current-grant])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock (get-in w [:c :controller/clock]) :sleep! (fn [_] (reset! paused true))
+                                       :current-grant #(do (when (compare-and-set! paused true false) (act w @clock))
+                                                           (lookup %))})
+            result (env/judge! c (:a w) (:lease w) one-check nil)]
+        (is (= expected (if (anomaly/anomaly? result) (anomaly/subtype result) (outcome result))))
+        (is (= [2 [:a] [receipted] []] [@reads (checks-run w) (fx/outcomes w :environment/judge) (in-flight w)]))))))
+
+(deftest ^{:stratum 2} test-seconds-too-large-for-milliseconds-still-end-in-a-verdict
+  (doseq [[label make-provider options decl expected]
+          [["a check timeout" (faked {}) {}
+            (assoc-in (declaration 1 :a) [:declaration/checks 0 :check/timeout-seconds] Long/MAX_VALUE) [true nil 0]]
+           ["a declaration and cap" (faked {}) {:judge {:judge/max-timeout-seconds Long/MAX_VALUE}}
+            (declaration Long/MAX_VALUE :a) [true nil 0]]
+           ["a retry interval" (unready-for 3600) {:judge {:judge/retry-interval-seconds Long/MAX_VALUE}} one-check
+            [false :reason/dependency-unready 84]]]]
+    (testing (str "given " label " of Long/MAX_VALUE seconds → " expected ", receipted, with no pause")
+      (let [w (leased-world make-provider options)]
+        (is (= expected (outcome (judge w decl))))
+        (is (= [[:outcome/applied] []] [(fx/outcomes w :environment/judge) @(:slept w)]))))))
+
+(deftest ^{:stratum 2} test-a-read-slower-than-the-budget-ends-the-judge-within-it
+  (let [w (leased-world (fn [time] (env/fake-provider {:fake/observe-ms 60000
+                                                       :fake/wait! #(swap! time (fn [t] (.plusMillis ^Instant t %)))}))
+                        {})
+        clock (get-in w [:c :controller/clock])
+        before (inst-ms (clock))]
+    (is (= [:timeout :anomalies.agent-environment/observe-timeout]
+           ((juxt :anomaly/type anomaly/subtype) (judge w (declaration 1 :a)))))
+    (is (= [1000 [:outcome/failed] [] []]
+           [(- (inst-ms (clock)) before) (fx/outcomes w :environment/judge) (checks-run w) (in-flight w)]))))

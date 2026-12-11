@@ -44,7 +44,8 @@
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
-   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable}})
+   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable}
+   :timeout #{:anomalies.agent-environment/observe-timeout}})
 
 (def ^{:stratum 0} refusal-types
   "Anomaly types a provider result is receipted as refused, not failed."

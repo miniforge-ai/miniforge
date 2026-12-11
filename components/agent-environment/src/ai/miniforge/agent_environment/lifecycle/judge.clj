@@ -22,11 +22,10 @@
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.judge-settings :as settings]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly])
-  (:import
-   [java.time Duration]))
+   [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,19 +45,21 @@
 (defn- ^{:stratum 0} refusal-now
   "Nil while `acting` may still judge `lease`'s environment, read afresh; else the refusal, as an anomaly."
   [c acting lease]
-  (let [{:keys [entry refusal]} (support/entry-check c :environment/judge acting lease)
-        reason (or refusal (support/authority-refusal c :environment/judge acting entry))]
+  (let [checked #(support/entry-check c :environment/judge acting lease)
+        {:keys [entry refusal]} (checked)
+        reason (or refusal (support/authority-refusal c :environment/judge acting entry) (:refusal (checked)))]
     (if (keyword? reason) (refusal/reason-anomaly reason {}) reason)))
 
 (defn- ^{:stratum 0} retry?
   "Whether a not-ready `verdict` from snapshot `attempt` leaves an attempt, and more time than the pause.
    A command exit other than nil or 0 fails every snapshot, so its verdict is never retried."
   [c deadline exit-code verdict attempt]
-  (let [{:judge/keys [max-attempts retry-interval-seconds]} (:controller/judge c)]
+  (let [{:judge/keys [max-attempts retry-interval-seconds]} (:controller/judge c)
+        left (- deadline (inst-ms (support/now c)))]
     (and (false? (:readiness/ready? verdict))
          (contains? #{nil 0} exit-code)
          (< attempt max-attempts)
-         (> (- deadline (inst-ms (support/now c))) (.toMillis (Duration/ofSeconds retry-interval-seconds))))))
+         (> left (settings/millis retry-interval-seconds left)))))
 
 (defn- ^{:stratum 0} with-result
   "`results` with `check`'s, run for its timeout or what is left before
@@ -67,7 +68,7 @@
   (let [left (- deadline (inst-ms (support/now c)))
         result (when (pos? left)
                  (protocol/run-check! (support/provider c) target check
-                                      (min left (.toMillis (Duration/ofSeconds (:check/timeout-seconds check))))))]
+                                      (settings/millis (:check/timeout-seconds check) left)))]
     (cond
       (not (pos? left)) (reduced results)
       (anomaly/anomaly? result) (reduced result)
@@ -77,19 +78,23 @@
 
 (defn- ^{:stratum 1} after-pause
   "Nil to take another snapshot after the pause; else what ends the call:
-   `verdict` when the pause was cut short, or the refusal a fresh check
-   gives, as after a cancel or a revoked grant."
-  [c acting lease verdict]
+   the refusal a fresh check gives, as after a cancel or a revoked grant,
+   or `verdict` when the pause was cut short or no time is left to read."
+  [c acting lease deadline verdict]
   (let [interval (get-in c [:controller/judge :judge/retry-interval-seconds])]
-    (if ((:controller/sleep! c) (.toMillis (Duration/ofSeconds interval)))
-      (refusal-now c acting lease)
+    (if ((:controller/sleep! c) (settings/millis interval Long/MAX_VALUE))
+      (or (refusal-now c acting lease) (when-not (< (inst-ms (support/now c)) deadline) verdict))
       verdict)))
 
 (defn- ^{:stratum 1} snapshot
-  "One verdict, or the anomaly that stopped it. State is read first, so no
-   check runs once the provider reports another environment."
+  "One verdict, or the anomaly that stopped it. State is read first, within
+   what is left before `deadline`, so no check runs once the provider
+   reports another environment; with nothing left, it is not read."
   [c lease target declaration exit-code deadline]
-  (anomaly/let-ok [state (observed-for lease (protocol/observe-state (support/provider c) target))
+  (anomaly/let-ok [left (- deadline (inst-ms (support/now c)))
+                   state (if (pos? left)
+                           (observed-for lease (protocol/observe-state (support/provider c) target left))
+                           (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms 0}))
                    results (reduce (partial with-result c target deadline) [] (:declaration/checks declaration))]
     (readiness/classify declaration {:evidence/observed state
                                      :evidence/results results
@@ -105,13 +110,16 @@
   [c acting lease target declaration exit-code]
   (let [cap (get-in c [:controller/judge :judge/max-timeout-seconds])
         seconds (min (:declaration/timeout-seconds declaration) cap)
-        deadline (+ (inst-ms (support/now c)) (.toMillis (Duration/ofSeconds seconds)))]
+        start (inst-ms (support/now c))
+        deadline (+ start (settings/millis seconds (- Long/MAX_VALUE start)))]
     (loop [attempt 1]
       (let [verdict (snapshot c lease target declaration exit-code deadline)
-            ended (if (retry? c deadline exit-code verdict attempt) (after-pause c acting lease verdict) verdict)]
+            ended (if (retry? c deadline exit-code verdict attempt)
+                    (after-pause c acting lease deadline verdict)
+                    verdict)]
         (if ended (verdict-call ended) (recur (inc attempt)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (.toMillis (Duration/ofSeconds 15))
+  (settings/millis Long/MAX_VALUE 1000)
   :rcf)

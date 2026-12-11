@@ -61,6 +61,10 @@
   "Content a write then read must return unchanged."
   "conformance probe")
 
+(def ^{:stratum 0} observe-budget-ms "The budget a bounded read is given." 100)
+
+(def ^{:stratum 0} observe-slack-ms "How far past its budget a bounded read may return." 1000)
+
 (def ^{:stratum 0} passing-check "A readiness check every environment image passes."
   {:check/name :conformance-true :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"]
    :check/expect-exit-code 0})

@@ -21,6 +21,8 @@
   :anomalies.agent-environment/limits-exceeded "The requested limits exceed the provider's ceiling"
   :anomalies.agent-environment/preflight-failed "The provider cannot supply this environment"
   :anomalies.agent-environment/readiness-unsupported "The provider cannot judge readiness"
+  :anomalies.agent-environment/observe-timeout
+  "The provider's read of the environment did not finish within its timeout"
   :anomalies.agent-environment/conflicting-request "Another request already holds this run and task"
   :anomalies.agent-environment/acquire-in-flight "This run and task are already being provisioned"
   :anomalies.agent-environment/environment-cancelled "The environment is cancelled and admits no new work"

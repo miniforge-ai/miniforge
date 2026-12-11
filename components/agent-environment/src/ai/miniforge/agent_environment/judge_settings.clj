@@ -27,6 +27,11 @@
 
 (def ^{:stratum 0} resource "config/agent-environment/judge.edn")
 
+(defn ^{:stratum 0} millis
+  "`seconds` as milliseconds, at most `limit-ms`: clamped before it is multiplied, so it cannot overflow."
+  [seconds limit-ms]
+  (if (> seconds (quot limit-ms 1000)) limit-ms (* 1000 seconds)))
+
 (def ^{:stratum 0} Settings
   [:map {:closed true}
    [:judge/max-timeout-seconds pos-int?]

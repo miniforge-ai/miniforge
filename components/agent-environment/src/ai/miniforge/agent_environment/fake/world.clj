@@ -89,6 +89,11 @@
   [world namespace]
   (update world namespace assoc :uid (str (random-uuid)) :generation nil))
 
+(defn ^{:stratum 0} wait
+  "The fake's default way to spend `ms`: the calling thread sleeps."
+  [ms]
+  (when (pos? ms) (Thread/sleep (long ms))))
+
 (def ^{:stratum 0} cluster-domain
   "The cluster domain a fake environment reports: Kubernetes' default."
   "cluster.local")

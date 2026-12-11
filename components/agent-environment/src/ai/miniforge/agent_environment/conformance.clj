@@ -20,6 +20,7 @@
    controller through the public lifecycle with synthetic tenants and
    grants. A check with no fixture from the provider is unrun, never passed."
   (:require
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
@@ -141,8 +142,23 @@
         other {:target/namespace (:environment/namespace env) :target/uid "conformance-other-uid"
                :target/generation (get-in env [:environment/lease :lease/generation])}
         p (get-in w [:c :controller/provider])
-        answers [(protocol/observe-state p other) (protocol/run-check! p other fx/passing-check fx/exec-timeout-ms)]]
+        answers [(protocol/observe-state p other fx/exec-timeout-ms)
+                 (protocol/run-check! p other fx/passing-check fx/exec-timeout-ms)]]
     (fx/result :check/readiness-port-refuses-another-uid (every? anomaly/anomaly? answers) {:answers answers})))
+
+(defn- ^{:stratum 0} observe-bounded
+  "A read given a short budget returns within it, give or take the slack: a state or an anomaly."
+  [w]
+  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
+        target {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
+                :target/generation (get-in env [:environment/lease :lease/generation])}
+        started (System/nanoTime)
+        answer (protocol/observe-state (get-in w [:c :controller/provider]) target fx/observe-budget-ms)
+        ms (quot (- (System/nanoTime) started) 1000000)]
+    (fx/result :check/readiness-observe-bounded
+               (and (<= ms (+ fx/observe-budget-ms fx/observe-slack-ms))
+                    (or (anomaly/anomaly? answer) (m/validate readiness/ObservedState answer)))
+               {:ms ms :answer answer})))
 
 (defn- ^{:stratum 0} receipts-unqualified [worlds]
   (let [all (mapcat (comp deref :receipts) worlds)
@@ -199,6 +215,7 @@
   [{:keys [make-provider] :as opts}]
   (let [fresh #(fx/world (make-provider) (get opts :isolation default-isolation))
         runs [[:check/judge-reads-state-and-runs-checks #(judged % (get opts :await-ready call-once)) (fresh)]
-              [:check/readiness-port-refuses-another-uid readiness-port-fenced (fresh)]]
+              [:check/readiness-port-refuses-another-uid readiness-port-fenced (fresh)]
+              [:check/readiness-observe-bounded observe-bounded (fresh)]]
         outcomes (mapv checked runs)]
     (conj (mapv first outcomes) (receipts-unqualified (mapv last runs)) (cleanup-confirmed (mapv second outcomes)))))

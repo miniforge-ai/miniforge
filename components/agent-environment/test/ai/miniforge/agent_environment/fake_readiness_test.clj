@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]))
 
@@ -62,12 +63,19 @@
 
 (deftest ^{:stratum 2} test-fake-reads-an-empty-environment-as-ready-unless-scripted
   (let [{:keys [provider target]} (provisioned {})
-        state (protocol/observe-state provider target)]
+        state (protocol/observe-state provider target timeout-ms)]
     (is (m/validate readiness/ObservedState state))
     (is (= [(:target/uid target) namespace-name] ((juxt :observed/environment-uid :observed/namespace) state)))
     (is (empty? (:observed/workloads state))))
   (let [{:keys [provider target]} (provisioned {:fake/observed-fn with-api})]
-    (is (= [api] (:observed/services (protocol/observe-state provider target))))))
+    (is (= [api] (:observed/services (protocol/observe-state provider target timeout-ms))))))
+
+(deftest ^{:stratum 2} test-fake-read-stops-at-its-timeout
+  (let [waited (atom [])
+        {:keys [provider target]} (provisioned {:fake/observe-ms 500 :fake/wait! (partial swap! waited conj)})]
+    (is (m/validate readiness/ObservedState (protocol/observe-state provider target 500)))
+    (is (= :anomalies.agent-environment/observe-timeout (anomaly/subtype (protocol/observe-state provider target 100))))
+    (is (= [500 100] @waited))))
 
 (deftest ^{:stratum 2} test-fake-checks-reach-only-services-the-state-lists
   (let [seen (atom [])

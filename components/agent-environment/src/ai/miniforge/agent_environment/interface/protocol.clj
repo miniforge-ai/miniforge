@@ -60,10 +60,13 @@
   "What a provider supplies for the readiness judge, beside
    `EnvironmentProvider`; the shapes are `agent-environment-readiness`'s.
    Both refuse a target whose UID differs, as `exec!` does."
-  (observe-state [provider target]
+  (observe-state [provider target timeout-ms]
     "One read of the environment's workloads, Services, Jobs and admission
      refusals, as an `ObservedState` naming the target's environment UID
-     and namespace; or an anomaly.")
+     and namespace; or an anomaly. The read must end within `timeout-ms`:
+     past it, stop collecting and return an `observe-timeout` anomaly. A
+     read changes nothing in the environment, so that anomaly is never
+     marked as one whose end was unseen.")
   (run-check! [provider target check timeout-ms]
     "Run one declared `check` against the environment, stopping it after
      `timeout-ms`. Returns its check result, named by the check's name: the
