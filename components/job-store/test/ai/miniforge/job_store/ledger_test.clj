@@ -57,6 +57,23 @@
         (if (anomaly/anomaly? meddled) meddled (ledger/write-entry! inner k revision entry))))
     (entries [_] (ledger/entries inner))))
 
+(defn ^{:stratum 0} conflicting-on
+  "A memory ledger whose writes to keys of `kind` always lose a race."
+  [kind]
+  (let [inner (ledger-store/memory-ledger)
+        lost (anomaly/sub-anomaly :conflict :anomalies.agent-environment/ledger-conflict "lost" {})]
+    (reify ledger/LedgerStore
+      (read-entry [_ k] (ledger/read-entry inner k))
+      (write-entry! [_ k revision entry] (if (= kind (first k)) lost (ledger/write-entry! inner k revision entry)))
+      (entries [_] (ledger/entries inner)))))
+
+(defn ^{:stratum 0} given-up
+  "What `(f)` returns within ten seconds, as its subtype and data, or
+   `:timed-out`, so a write that retries forever fails the test."
+  [f]
+  (let [result (deref (future (f)) 10000 :timed-out)]
+    (if (= :timed-out result) result [(anomaly/subtype result) (:anomaly/data result)])))
+
 (defn ^{:stratum 0} first-writer
   "A fn that writes `entry` under `k` in `inner`, where nothing is."
   [inner k entry]
@@ -128,3 +145,15 @@
       (is (= :anomalies.job-store/stale-revision (anomaly/subtype (job-store/append-event! s (sc/id 1) 0 (first sc/path)))))
       (is (= [(job-run/transition admitted sc/cancel) orphan]
              [(:job-store/run (job-store/read-run s (sc/id 1))) (job-store/uncommitted-events s (sc/id 1))])))))
+
+(deftest ^{:stratum 1} endless-conflict-test
+  (let [submission (sc/submission ["tenant-a"] "key-1" :a 1)
+        expected #(vector :anomalies.job-store/store-unavailable {:job-store/key-kind % :job-store/tries entries/max-tries})]
+    (testing "a create whose claim, list or run write loses every race gives up, naming only the key's kind"
+      (doseq [kind [:job-store/claim :job-store/scope :job-store/run]
+              :let [s (job-store/ledger-backed-store (conflicting-on kind))]]
+        (is (= (expected kind) (given-up #(job-store/create-run! s submission))) (str kind))))
+    (testing "an append whose event write loses every race gives up the same way"
+      (let [s (job-store/ledger-backed-store (conflicting-on :job-store/event))]
+        (job-store/create-run! s submission)
+        (is (= (expected :job-store/event) (given-up #(job-store/append-event! s (sc/id 1) 0 (first sc/path)))))))))

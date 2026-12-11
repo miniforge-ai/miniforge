@@ -57,8 +57,9 @@
    its check: `:crash!`, `(h store run event)` writing `event`'s record for
    `run` as an append does and stopping before the run changes;
    `:cut-off-at`, `(c n)` returning an empty store whose `n`th write fails;
-   and for a durable adapter `:reopen`, `(g store)` returning the store
-   reopened."
+   `:contended`, `(c)` returning an empty store whose every write loses a
+   race; and for a durable adapter `:reopen`, `(g store)` returning the
+   store reopened."
   [harness]
   (faults/check-adapter harness))
 

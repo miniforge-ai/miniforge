@@ -18,7 +18,8 @@
 (ns ai.miniforge.job-store.conformance-faults
   "Conformance checks for what a durable adapter meets: an append cut off
    between its event and its run, a create cut off at each of its writes,
-   and a reopen. They run when the harness can cause each one."
+   a store whose every write loses a race, and a reopen. They run when the
+   harness can cause each one."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-run.interface :as job-run]
@@ -27,6 +28,10 @@
    [ai.miniforge.job-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} contention-timeout-ms
+  "How long the contention check waits for a create before counting it as hung."
+  10000)
 
 (defn- ^{:stratum 0} snapshot
   "What the store answers for `run-ids` and `scopes`."
@@ -98,13 +103,25 @@
                   [[] []] [true false] [true true]]]
     (sc/check :crash/create-cut-off-at-each-write (vec (repeat (max 1 (count outcomes)) expected)) outcomes)))
 
+(defn- ^{:stratum 1} contention-check
+  "A create on a store whose every write loses a race gives up as
+   `store-unavailable` within `contention-timeout-ms`, rather than retrying
+   forever."
+  [contended]
+  (let [s (contended)
+        create (future (sc/outcome identity (store/create-run! s (sc/submission ["tenant-a"] "key-1" :a 1))))
+        outcome (deref create contention-timeout-ms :timed-out)]
+    (future-cancel create)
+    (sc/check :contention/create-gives-up [:refused :anomalies.job-store/store-unavailable] outcome)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-adapter
   "See `interface/check-adapter`."
-  [{:keys [build reopen crash! cut-off-at]}]
+  [{:keys [build reopen crash! cut-off-at contended]}]
   (let [s (build)]
     (cond-> (conformance/check-adapter {:build (constantly s)})
       crash! (into (crash-checks s crash!))
       cut-off-at (conj (cut-off-check cut-off-at))
+      contended (conj (contention-check contended))
       reopen (conj (reopen-check s reopen)))))

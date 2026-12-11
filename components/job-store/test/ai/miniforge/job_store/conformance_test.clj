@@ -44,7 +44,7 @@
 
 (def ^{:stratum 0} crash-checks
   #{:crash/run-unchanged-and-event-uncommitted :crash/orphan-does-not-block-the-winner
-    :crash/history-still-replays :crash/create-cut-off-at-each-write})
+    :crash/history-still-replays :crash/create-cut-off-at-each-write :contention/create-gives-up})
 
 (defn ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "job-store" (make-array FileAttribute 0))))
@@ -63,6 +63,16 @@
     (reify ledger/LedgerStore
       (read-entry [_ k] (ledger/read-entry inner k))
       (write-entry! [_ k revision entry] (if (= n (swap! writes inc)) down (ledger/write-entry! inner k revision entry)))
+      (entries [_] (ledger/entries inner)))))
+
+(defn ^{:stratum 0} conflicting
+  "A memory ledger whose every write loses a race."
+  []
+  (let [inner (ledger-store/memory-ledger)
+        lost (anomaly/sub-anomaly :conflict :anomalies.agent-environment/ledger-conflict "lost" {})]
+    (reify ledger/LedgerStore
+      (read-entry [_ k] (ledger/read-entry inner k))
+      (write-entry! [_ _ _ _] lost)
       (entries [_] (ledger/entries inner)))))
 
 (defn ^{:stratum 0} cut-off-windows
@@ -97,7 +107,8 @@
   (let [dir (temp-dir)
         open #(job-store/ledger-backed-store (open-ledger dir))
         cut-off-at #(job-store/ledger-backed-store (failing-nth (open-ledger (temp-dir)) %))]
-    (cond-> {:build open :crash! crash! :cut-off-at cut-off-at}
+    (cond-> {:build open :crash! crash! :cut-off-at cut-off-at
+             :contended #(job-store/ledger-backed-store (conflicting))}
       reopen? (assoc :reopen (fn [_] (open))))))
 
 (deftest ^{:stratum 1} memory-adapter-conforms-test

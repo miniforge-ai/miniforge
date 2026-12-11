@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-store.ledger.entries
   "The ledger adapter's keys and the reads and compare-and-set writes it
-   makes on them. A lost race comes back as the ledger's conflict; any
-   other ledger refusal as `store-unavailable`."
+   makes on them. A lost race comes back as the ledger's conflict and is
+   retried up to `max-tries` times; any other ledger refusal, or a write
+   that keeps losing, is `store-unavailable`."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-store.history :as history]
@@ -26,6 +27,12 @@
    [ai.miniforge.ledger-store.interface.protocol :as ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} max-tries
+  "How many times a write that keeps losing a race is tried before the store
+   gives up as unavailable, so a ledger that always conflicts cannot hold a
+   request forever."
+  64)
 
 (defn ^{:stratum 0} claim-key [scope idempotency-key] (into [:job-store/claim idempotency-key] scope))
 
@@ -79,46 +86,62 @@
   [store]
   (answered (ledger/entries store)))
 
+(defn- ^{:stratum 1} contended
+  "`store-unavailable` for a write to `k` that lost `max-tries` races in a
+   row. It names the key's kind only, not the values in the key."
+  [k]
+  (refusal/refusal :unavailable :anomalies.job-store/store-unavailable {:job-store/key-kind (first k)
+                                                                         :job-store/tries max-tries}))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} held
   "`[entry written?]`: the entry `k` holds once `entry` is written there when
-   it held none. Of two writers, the loser gets the winner's entry."
+   it held none. Of two writers, the loser gets the winner's entry; a write
+   that loses `max-tries` races gives up as `store-unavailable`."
   [store k entry]
-  (let [found (read! store k)
-        written (when (open? found) (written! store k (:ledger/revision found) entry))]
-    (cond (anomaly/anomaly? found) found
-          (:ledger/entry found) [(:ledger/entry found) false]
-          (lost-race? written) (recur store k entry)
-          (anomaly/anomaly? written) written
-          :else [entry true])))
+  (loop [tries max-tries]
+    (let [found (read! store k)
+          written (when (open? found) (written! store k (:ledger/revision found) entry))]
+      (cond (anomaly/anomaly? found) found
+            (:ledger/entry found) [(:ledger/entry found) false]
+            (and (lost-race? written) (< 1 tries)) (recur (dec tries))
+            (lost-race? written) (contended k)
+            (anomaly/anomaly? written) written
+            :else [entry true]))))
 
 (defn ^{:stratum 2} claimed!
   "The claim `claim-key` holds: the one found, unless the run it names is
    another claim's, or else `submission` once written in its place. Of two
-   writers, the loser gets the winner's claim."
+   writers, the loser gets the winner's claim; past `max-tries` lost races,
+   `store-unavailable`."
   [store claim-key submission]
-  (let [found (read! store claim-key)
-        claim (:ledger/entry found)
-        owner (when claim (read! store (run-key (get-in claim [:submission/admission :run/id]))))
-        written (when (replaceable? found owner claim-key) (written! store claim-key (:ledger/revision found) submission))]
-    (cond (anomaly/anomaly? found) found
-          (anomaly/anomaly? owner) owner
-          (lost-race? written) (recur store claim-key submission)
-          (anomaly/anomaly? written) written
-          written submission
-          :else claim)))
+  (loop [tries max-tries]
+    (let [found (read! store claim-key)
+          claim (:ledger/entry found)
+          owner (when claim (read! store (run-key (get-in claim [:submission/admission :run/id]))))
+          written (when (replaceable? found owner claim-key) (written! store claim-key (:ledger/revision found) submission))]
+      (cond (anomaly/anomaly? found) found
+            (anomaly/anomaly? owner) owner
+            (and (lost-race? written) (< 1 tries)) (recur (dec tries))
+            (lost-race? written) (contended claim-key)
+            (anomaly/anomaly? written) written
+            written submission
+            :else claim))))
 
 (defn ^{:stratum 2} listed!
-  "Add `run-id` to the run ids listed under `scope`, unless they hold it."
+  "Add `run-id` to the run ids listed under `scope`, unless they hold it;
+   past `max-tries` lost races, `store-unavailable`."
   [store scope run-id]
-  (let [k (scope-key scope)
-        found (read! store k)
-        ids (conj (get-in found [:ledger/entry :job-store/runs] []) run-id)
-        written (when (unlisted? found run-id) (written! store k (:ledger/revision found) {:job-store/runs ids}))]
-    (cond (anomaly/anomaly? found) found
-          (lost-race? written) (recur store scope run-id)
-          :else written)))
+  (loop [tries max-tries]
+    (let [k (scope-key scope)
+          found (read! store k)
+          ids (conj (get-in found [:ledger/entry :job-store/runs] []) run-id)
+          written (when (unlisted? found run-id) (written! store k (:ledger/revision found) {:job-store/runs ids}))]
+      (cond (anomaly/anomaly? found) found
+            (and (lost-race? written) (< 1 tries)) (recur (dec tries))
+            (lost-race? written) (contended (scope-key scope))
+            :else written))))
 
 (defn ^{:stratum 2} stored-run
   "The run's entry with its ledger revision, or `run-not-found`."
