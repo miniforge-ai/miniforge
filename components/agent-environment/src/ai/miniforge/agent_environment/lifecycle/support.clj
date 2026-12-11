@@ -70,6 +70,24 @@
           (do (when interrupted? (.interrupt (Thread/currentThread)))
               (if (= :thrown kind) (throw value) value)))))))
 
+;; Plain try: this component has no slingshot dependency (rule 211). The provider call is the
+;; boundary where a throw becomes data.
+(defn ^{:stratum 0} answered
+  "`(call target)`, or what it threw as an anomaly, so that a provider
+   breaking its promise never to throw still has its call settled and
+   receipted. A throw says nothing of whether the call reached the
+   environment, so the anomaly is marked as one whose end was unseen:
+   `provider-threw`, or for an interrupt `provider-interrupted`, with the
+   flag set again as an interrupted answer has it."
+  [call target]
+  (try
+    (call target)
+    (catch InterruptedException e
+      (.interrupt (Thread/currentThread))
+      (refusal/thrown-anomaly :anomalies.agent-environment/provider-interrupted {:call/may-still-run? true} e))
+    (catch Throwable t
+      (refusal/thrown-anomaly :anomalies.agent-environment/provider-threw {:call/may-still-run? true} t))))
+
 (defn ^{:stratum 0} environment
   [request target uid]
   (when uid

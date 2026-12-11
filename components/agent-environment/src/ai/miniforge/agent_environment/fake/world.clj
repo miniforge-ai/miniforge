@@ -48,13 +48,9 @@
       space)))
 
 (defn ^{:stratum 0} echo
-  "The default exec: exit zero with the argv joined as stdout. `sleep N`
-   first sleeps N seconds, as the command would, past any timeout."
+  "The default exec: exit zero with the argv joined as stdout, at once."
   [command]
-  (let [[program seconds] (:exec/argv command)]
-    (when-let [n (when (= "sleep" program) (some-> seconds parse-long))]
-      (Thread/sleep (long (* 1000 n))))
-    {:exec/exit 0 :exec/stdout (str/join " " (:exec/argv command)) :exec/stderr ""}))
+  {:exec/exit 0 :exec/stdout (str/join " " (:exec/argv command)) :exec/stderr ""})
 
 (defn ^{:stratum 0} missing
   [target]
@@ -118,7 +114,10 @@
 (defn- ^{:stratum 0} exited
   "A command check's result from the exec answer `ran`, or its anomaly."
   [ran]
-  (if (anomaly/anomaly? ran) ran {:result/exit-code (:exec/exit ran)}))
+  (cond
+    (anomaly/anomaly? ran) ran
+    (:exec/timed-out? ran) {:result/timed-out? true}
+    :else {:result/exit-code (:exec/exit ran)}))
 
 (defn- ^{:stratum 0} named
   "`outcome` as `check`'s result, or the anomaly it is."
@@ -126,6 +125,21 @@
   (if (anomaly/anomaly? outcome) outcome (assoc outcome :result/check (:check/name check))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} sleeping
+  "The default command check run: `echo`, except that `sleep N` spends N
+   seconds through `wait!` first, as the command would. Past the run's
+   `:exec/timeout-ms` it spends only that and answers `:exec/timed-out?`.
+   A duration that is not a whole number of seconds, zero or more, exits 1
+   at once, as `sleep` does."
+  [wait!]
+  (fn [{[program seconds] :exec/argv budget :exec/timeout-ms :as command}]
+    (let [n (when (= "sleep" program) (some-> seconds parse-long))]
+      (cond
+        (not= "sleep" program) (echo command)
+        (or (nil? n) (neg? n)) {:exec/exit 1 :exec/stdout "" :exec/stderr (msg/t :fake/sleep-invalid)}
+        (> n (quot budget 1000)) (do (wait! budget) {:exec/timed-out? true})
+        :else (do (wait! (* 1000 n)) (echo command))))))
 
 (defn ^{:stratum 1} baseline-state
   "The fake's read of an environment holding no workloads: ready, since

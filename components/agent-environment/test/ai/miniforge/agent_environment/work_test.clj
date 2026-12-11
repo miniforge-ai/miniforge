@@ -18,8 +18,10 @@
 (ns ai.miniforge.agent-environment.work-test
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is testing]]))
 
@@ -112,6 +114,31 @@
     (is (= {:call/outcome :outcome/uncertain} (env/release! (:c w) (:a w) lease)))
     (is (= :anomalies.agent-environment/cleanup-uncertain
            (reason (fx/acquire w (:a w) (fx/request w (:a w) (:lease/task-id lease) (first fx/template-hashes))))))))
+
+(deftest ^{:stratum 1} test-a-provider-that-throws-still-settles-and-receipts
+  (doseq [[label thrown expected kind] [["a plain exception" (RuntimeException. "boom")
+                                         :anomalies.agent-environment/provider-threw :fault]
+                                        ["an interrupt" (InterruptedException. "stop")
+                                         :anomalies.agent-environment/provider-interrupted :unavailable]]]
+    (let [first? (atom true)
+          throwing-once (fn [_command] (if (compare-and-set! first? true false) (throw thrown) fx-ok))
+          w (fx/world (env/fake-provider {:fake/exec-fn throwing-once}) :isolation/shared-kernel)
+          held (:environment/lease (fx/acquire w (:a w) (fx/request w (:a w))))
+          result (env/exec! (:c w) (:a w) held {:exec/argv ["true"] :exec/timeout-ms fx/exec-timeout-ms})
+          flag (Thread/interrupted)
+          entry (controller/entry (:c w) (lease/lease-key held))]
+      (testing (str "given " label " → its anomaly, settled with its end unseen and receipted")
+        (is (= [expected kind true]
+               [(reason result) (:anomaly/type result) (get-in result [:anomaly/data :call/may-still-run?])]))
+        (is (= [true] (map :admission/end-unseen? (vals (:entry/admissions entry)))))
+        (is (= [[:outcome/failed expected]]
+               (map (juxt :receipt/outcome :receipt/reason)
+                    (filter #(= :environment/exec (:receipt/operation %)) @(:receipts w))))))
+      (testing (str "given " label " → the interrupt flag set again only for an interrupt")
+        (is (= (= :anomalies.agent-environment/provider-interrupted expected) flag)))
+      (testing (str "given " label " → the ledger still serves the lease")
+        (is (= fx-ok (env/exec! (:c w) (:a w) held {:exec/argv ["true"] :exec/timeout-ms fx/exec-timeout-ms})))
+        (is (= {:call/outcome :outcome/applied} (env/release! (:c w) (:a w) held)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

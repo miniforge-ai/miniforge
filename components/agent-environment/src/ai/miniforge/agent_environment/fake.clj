@@ -29,9 +29,12 @@
    of an empty, ready environment to the one it reports and checks run
    against; a command or image check runs through the exec function. A
    read takes `:fake/observe-ms` (default 0), spent through `:fake/wait!`
-   (default: the thread sleeps), and stops at its timeout when longer. A
-   read or check interrupted returns an anomaly, the check's marked as one
-   whose end was unseen, with the interrupt flag set again."
+   (default: the thread sleeps), and stops at its timeout when longer.
+   Unless `:fake/exec-fn` is given, a `sleep N` command check spends N
+   seconds through `:fake/wait!` too, stopping at its budget as timed out;
+   an exec never waits. A read or check interrupted returns an anomaly, the
+   check's marked as one whose end was unseen, with the interrupt flag set
+   again."
   (:require
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -90,8 +93,8 @@
           (world/interrupted :anomalies.agent-environment/observe-interrupted {})))))
   (run-check! [_ target check timeout-ms]
     (try
-      (world/checking! state target (get opts :fake/observed-fn identity) (get opts :fake/exec-fn world/echo)
-                       check timeout-ms)
+      (world/checking! state target (get opts :fake/observed-fn identity)
+                       (get opts :fake/exec-fn (world/sleeping (get opts :fake/wait! world/wait))) check timeout-ms)
       (catch InterruptedException _
         (world/interrupted :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})))))
 

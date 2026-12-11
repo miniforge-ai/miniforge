@@ -97,3 +97,26 @@
       (is (= {:result/check :command :result/exit-code scripted-exit} (run command)))
       (is (= [{:exec/argv ["bin/check"] :exec/timeout-ms timeout-ms}] @seen)))
     (is (= 5 (count (fake/checks provider namespace-name))))))
+
+(deftest ^{:stratum 2} test-fake-sleep-check-waits-within-its-budget
+  (let [waited (atom [])
+        {:keys [provider target]} (provisioned {:fake/wait! (partial swap! waited conj)})
+        run #(protocol/run-check! provider target (check :check/command :check/argv ["sleep" %1]) %2)]
+    (testing "given a sleep inside the budget → it waits that long and exits 0"
+      (is (= {:result/check :command :result/exit-code 0} (run "1" 1000))))
+    (testing "given a sleep past the budget, however long → it waits the budget and times out"
+      (is (= {:result/check :command :result/timed-out? true} (run "2" 1000)))
+      (is (= {:result/check :command :result/timed-out? true} (run "9223372036854775807" 1000))))
+    (testing "given a duration sleep cannot take → exit 1 at once"
+      (is (= {:result/check :command :result/exit-code 1} (run "-1" 1000)))
+      (is (= {:result/check :command :result/exit-code 1} (run "soon" 1000))))
+    (is (= [1000 1000 1000] @waited))))
+
+(deftest ^{:stratum 2} test-fake-exec-never-waits
+  (let [waited (atom [])
+        {:keys [provider target]} (provisioned {:fake/wait! (partial swap! waited conj)})
+        answer (do (.interrupt (Thread/currentThread))
+                   (protocol/exec! provider target {:exec/argv ["sleep" "20"] :exec/timeout-ms 1000}))
+        flag (Thread/interrupted)]
+    (testing "given sleep run as an exec, with an interrupt pending → it answers at once, the flag kept"
+      (is (= [0 true []] [(:exec/exit answer) flag @waited])))))

@@ -45,7 +45,8 @@
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
    :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
-                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted}
+                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted
+                 :anomalies.agent-environment/provider-interrupted}
    :timeout #{:anomalies.agent-environment/observe-timeout}})
 
 (def ^{:stratum 0} refusal-types
@@ -66,3 +67,9 @@
 (defn ^{:stratum 2} reason-anomaly
   [reason data]
   (anomaly/sub-anomaly (get reason->type reason :fault) reason (msg/t reason) data))
+
+(defn ^{:stratum 2} thrown-anomaly
+  "`reason` as an anomaly carrying what `thrown` was, its class and message, with `data`."
+  [reason data thrown]
+  (assoc (anomaly/exception-anomaly (get reason->type reason :fault) (msg/t reason) data thrown)
+         :anomaly/subtype reason))

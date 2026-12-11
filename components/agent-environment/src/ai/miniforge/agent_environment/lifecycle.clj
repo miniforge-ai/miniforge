@@ -156,7 +156,8 @@
    the lease and the entry's state, the principal that acquired it, and
    for exec, copy, export and judge the grant that authorized it, as it stands
    now, and the call's admission, cleared once the provider answers. A
-   refusal reaches no provider. The call settles and is receipted
+   refusal reaches no provider. A call that throws is `answered`'s anomaly,
+   settled and receipted as any failure. The call settles and is receipted
    `uninterruptible`: a durable ledger's file channel closes on an
    interrupt, even one this thread already consumed, and the call's end
    would then go unrecorded. An interrupt the call returned with, from a
@@ -170,7 +171,7 @@
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
       refusal (controller/refuse! c subject operation refusal [])
-      :else (let [result (call (controller/target entry))]
+      :else (let [result (support/answered call (controller/target entry))]
               (support/uninterruptible
                #(controller/finish! c subject operation (support/cleared! c lease admission result)))))))
 

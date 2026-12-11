@@ -53,7 +53,11 @@ mistake.
    journal ledger lost an interrupted check's unseen mark. It reproduced on macOS under CPU load as
    `ClosedByInterruptException` in the write's `force`, with the flag clear before and after. This also
    fixes exec, whose Kubernetes boundary answers `kubectl-interrupted` with the flag set and settled the
-   same way on main.
+   same way on main. A provider that throws anyway, breaking its promise, has its call settled and
+   receipted too: `leased` turns the throw into `provider-threw` (`:fault`), or an
+   `InterruptedException` into `provider-interrupted` (`:unavailable`) with the flag set again. Both
+   are marked as an unseen end, since a throw says nothing of whether the call reached the environment.
+   Before, a throw left the admission in flight and wrote no receipt.
    The boundary is the provider's, as for `exec!`; the Kubernetes provider's kubectl boundary already
    turns an interrupt into `kubectl-interrupted` this way. A separate protocol leaves the Kubernetes
    provider working unchanged until it implements the port in PR 3.
@@ -63,7 +67,10 @@ mistake.
    exec function. `fake/checks` lists the checks run in a namespace. A read takes `:fake/observe-ms`,
    spent through `:fake/wait!` (default: the thread sleeps), and stops at its budget when longer. A
    check counts itself in flight while it runs, as an exec does, so a cancel meanwhile is unconfirmed.
-   The default exec sleeps for `sleep N`, as the command would, so an interrupt can land mid-check.
+   Unless `:fake/exec-fn` is given, a command check runs `sleep N` by spending N seconds through
+   `:fake/wait!`, so an interrupt can land mid-check. Past the check's budget it spends only the budget
+   and the check times out; a duration that is not a whole number of seconds, zero or more, exits 1 at
+   once. An exec never waits.
 3. `judge_settings` and `resources/config/agent-environment/judge.edn`: the judge's bounds as config
    (rule 007): `:judge/max-timeout-seconds` 900, `:judge/max-attempts` 60,
    `:judge/retry-interval-seconds` 15. A controller's `:judge` option overrides any of them;
@@ -178,7 +185,10 @@ Open questions:
    target's UID and namespace, or what `:fake/observed-fn` makes it. HTTP and TCP checks reach a
    listed Service only on its port and only with a ready endpoint; another port or Service is not
    reached. A command check returns the exec function's exit and passes the timeout through. A read
-   longer than its budget waits only the budget and returns `observe-timeout`.
+   longer than its budget waits only the budget and returns `observe-timeout`. A `sleep` check inside
+   its budget waits and exits 0; one past it, even by `Long/MAX_VALUE` seconds, waits only the budget
+   and times out; `-1` or a word exits 1 without waiting. An exec of `sleep 20` with an interrupt
+   pending answers at once, the flag kept, without waiting.
 2. `judge_settings_test`: the shipped bounds are valid; one override merges over them. Refused, naming
    the key: an attempt count of 0, a fractional interval, a nil timeout, a misspelled key, and a
    `:judge` that is not a map. The default pause returns false when the thread is interrupted and
@@ -241,9 +251,13 @@ Open questions:
    fake's wait moves, fails the bounded-read check. No test sleeps.
 5. `lifecycle_test`: `uninterruptible` runs its work on another thread with the caller's bindings,
    returns its value, and passes on what it throws.
-6. The component's whole suite, run in one JVM: 234 tests, 995 assertions, no failures.
+6. `work_test`: an exec whose provider throws a plain exception, or an `InterruptedException`, returns
+   `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
+   marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
+   The next exec and the release then succeed.
+7. The component's whole suite, run in one JVM: 237 tests, 1015 assertions, no failures.
    The existing tests pass unchanged.
-7. Mutations, one at a time in one JVM, each reverted byte-identical: 72 mutants, each caught. In
+8. Mutations, one at a time in one JVM, each reverted byte-identical: 83 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -268,7 +282,11 @@ Open questions:
    namespace, or with keywords, passes an interrupted check reported stopped, with the flag clear,
    or as any anomaly, or skips the interrupt check; and the fake ignores `sleep`. For Copilot's note on
    test time, the suite interrupts without waiting to see the check start, and ignores `:clock-ms`.
-8. clj-kondo and stratum-lint are clean.
+   For the fourth review `leased` drops the catch; the thrown interrupt is caught as any throw or
+   leaves the flag clear; a plain throw is cleared as ended; the thrown anomaly is always a fault. The
+   fake's exec sleeps again; its `sleep` ignores the budget, accepts a negative duration, reads a
+   timeout as an exit, waits the whole sleep on a timeout, or ignores `:fake/wait!`.
+9. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
 
@@ -287,10 +305,11 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1042 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1125 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
 overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks,
 settling a leased call where no interrupt reaches it, the observed namespace check, port checks that fail
-when they prove nothing, and a suite whose tests do not sleep, with their tests.
+when they prove nothing, a suite whose tests do not sleep, a fake whose `sleep` keeps to its budget, and
+a provider throw settled in `leased`, with their tests.
