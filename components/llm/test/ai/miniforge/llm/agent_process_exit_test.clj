@@ -18,7 +18,8 @@
 (ns ai.miniforge.llm.agent-process-exit-test
   "An agent CLI process is registered while it runs, and the exit hook's
    stop takes every registered process tree down. The hook's function is
-   called directly; the test JVM does not exit."
+   called directly; the test JVM does not exit. An agent in a session of
+   its own leaves nothing in its group when it exits."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
@@ -31,7 +32,7 @@
   (:import
    [java.io BufferedReader InputStreamReader]
    [java.lang ProcessHandle]
-   [java.util.concurrent RejectedExecutionException TimeUnit]))
+   [java.util.concurrent RejectedExecutionException TimeUnit TimeoutException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -59,6 +60,12 @@
    its MCP servers does, so no zombie is left for a container PID 1 that
    does not reap."
   ["sh" "-c" "trap 'wait; exit' TERM; sleep 600 & echo $!; wait"])
+
+(def ^{:stratum 0} ^:private leaving-cmd
+  "A stub agent CLI that starts a child and, through a subshell that
+   exits, a detached grandchild, prints both pids, and exits 0 once its
+   stdin closes. The grandchild keeps the stub's stdout open."
+  ["sh" "-c" "sleep 30 >/dev/null 2>&1 & echo $!; (sleep 30 & echo $!); read x; exit 0"])
 
 (def ^{:stratum 0} ^:private exiting-cmd
   "A process that exits at once."
@@ -122,6 +129,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} gone?
+  "True once `handle` has exited, false when `exit-wait-ms` passes first."
+  [^ProcessHandle handle]
+  (try
+    (.get (.onExit handle) exit-wait-ms TimeUnit/MILLISECONDS)
+    true
+    (catch TimeoutException _ false)))
+
 (def ^{:stratum 1} ^:private signal-reporting-cmd
   "A stub agent CLI that prints its parent's, its own and its child's pids,
    then reports the first of SIGINT and SIGTERM to reach it, and exits. A
@@ -155,8 +170,9 @@
 (defn- ^{:stratum 1} launched-cmd
   "The command `agent-processes/start!` runs for `cmd`."
   [cmd]
-  (with-redefs [sut/start! (fn [_ ^ProcessBuilder b] (vec (.command b)))]
-    (agent-processes/start! (builder cmd))))
+  (with-redefs-fn {#'sut/start! (fn [_ ^ProcessBuilder b] (vec (.command b)))
+                   #'agent-processes/stop-group-on-exit! (constantly nil)}
+    #(agent-processes/start! (builder cmd))))
 
 (defn- ^{:stratum 1} exited-process
   []
@@ -223,6 +239,22 @@
         (finally
           (kill! (live-handles [agent child pgid]))
           (.destroyForcibly job))))))
+
+(deftest ^{:stratum 2} test-an-exited-agent-leaves-nothing-in-its-group
+  (testing "given an agent CLI in a session of its own that exits 0, leaving a child and a detached grandchild holding its stdout → both are stopped, and its stdout reaches EOF"
+    (when (#'agent-processes/session-launcher)
+      (let [process (agent-processes/start! (builder leaving-cmd))
+            lines (output-lines process)
+            left (vec (live-handles (map parse-long (take 2 lines))))
+            eof (future (doall (drop 2 lines)))]
+        (try
+          (is (= 2 (count left)))
+          (.close (.getOutputStream process))
+          (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
+          (is (every? gone? left) "the child and grandchild were stopped")
+          (is (= [] (deref eof exit-wait-ms :blocked)) "stdout closed with them")
+          (finally
+            (kill! (filter #(.isAlive ^ProcessHandle %) left))))))))
 
 (deftest ^{:stratum 2} test-an-exited-process-is-skipped
   (testing "given a process that already exited → the stop does not signal it and does not throw"
