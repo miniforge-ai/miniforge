@@ -30,7 +30,8 @@
   (:require
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! git-commands run-fix! with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! git-commands run-fix! unapproved-checkout!
+                                                         with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-state :as monitor-state]
@@ -58,6 +59,17 @@
   [{:keys [dir remote head]}]
   (and (= head (git! dir "rev-parse" "HEAD"))
        (= head (git! remote "rev-parse" "fix/x"))))
+
+(defn- ^{:stratum 0} approved-file
+  "The file holding `dir`'s approved configuration record."
+  [dir]
+  (fs/file (fix-trust/state-file (fix-trust/canonical-path dir) fix-trust/approved-file-name)))
+
+(defn- ^{:stratum 0} start-monitor!
+  "Create a PR monitor on `dir` for repo fake/repo, as `mf pr monitor`
+   does at each start."
+  [dir]
+  (monitor-state/create-monitor {:worktree-path dir :repo-slug "fake/repo"}))
 
 (defn- ^{:stratum 0} counting
   "`f`, counting its calls in `calls`."
@@ -105,6 +117,7 @@
         (spit hook (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
         (fs/set-posix-file-permissions hook "rwx------")
         (git! dir "config" "core.fsmonitor" hook)
+        (fix-trust/approve! dir)
         (let [result (run-fix! dir (fn []) {})]
           (is (:success? result))
           (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x"))))
@@ -135,15 +148,15 @@
           (is (not (fs/exists? marker))))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} a-monitor-approves-the-config-it-starts-on-test
-  (testing "the config a monitor is created on is approved; a change after it, across a restart, is refused before ls-remote"
-    (let [{:keys [base dir marker]} (checkout!)
-          start! #(monitor-state/create-monitor {:worktree-path dir :repo-slug "fake/repo"})]
+(deftest ^{:stratum 1} a-new-monitor-approves-the-config-it-starts-on-test
+  (testing "a monitor with no saved state approves its checkout's config; a change after it is refused before ls-remote, also after another new monitor starts there"
+    (let [{:keys [base dir marker]} (unapproved-checkout!)]
       (try
-        (start!)
+        (start-monitor! dir)
+        (is (fs/exists? (approved-file dir)))
         (git! dir "remote" "set-url" "origin" unreachable-origin)
         (git! dir "config" "core.sshCommand" (touching-ssh-command marker))
-        (start!)
+        (start-monitor! dir)
         (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {}))))
         (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
@@ -192,6 +205,7 @@
       (try
         (spit attributes "")
         (git! dir "config" "core.attributesFile" attributes)
+        (fix-trust/approve! dir)
         (let [result (run-fix! dir #(spit attributes "fix.txt filter=fake\n") {})]
           (is (= :fix-git-config-changed (:reason result)))
           (is (= ["attributes-file"] (:changed result)))
@@ -207,6 +221,7 @@
                      "GIT_CONFIG_NOSYSTEM" "1")]
       (try
         (spit user-config "")
+        (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir))
         (let [result (run-fix! dir #(do (io/make-parents attributes)
                                         (spit attributes "fix.txt filter=fake\n"))
                                {#'release/local-git-env (constantly env)})]

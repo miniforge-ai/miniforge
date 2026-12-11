@@ -125,8 +125,9 @@
   (str/split-lines (str/trim (:out (git! dir "show" "--name-only" "--format=" "HEAD")))))
 
 (defn- ^{:stratum 1} repo!
-  "A temp git repository with `files` (path to content) committed. The
-   host's global excludes file is not read."
+  "A temp git repository with `files` (path to content) committed, its
+   git configuration approved as a new monitor approves it. The host's
+   global excludes file is not read."
   [files]
   (let [dir (str (fs/create-temp-dir {:prefix "pr-monitor-fix-"}))]
     (git! dir "init" "-q")
@@ -140,6 +141,7 @@
       (spit (io/file dir path) content))
     (git! dir "add" "-A")
     (git! dir "commit" "-q" "-m" "base")
+    (fix-trust/adopt! dir)
     dir))
 
 (defn- ^{:stratum 1} fix!
@@ -304,6 +306,7 @@
           [hook marker] (fsmonitor-hook!)
           pushed (atom false)]
       (git! worktree "config" "core.fsmonitor" hook)
+      (fix-trust/approve! worktree)
       (is (:success? (loop-fix! worktree {"fix.txt" "fixed"} pushed)))
       (is (true? @pushed))
       (is (not (fs/exists? marker))))))

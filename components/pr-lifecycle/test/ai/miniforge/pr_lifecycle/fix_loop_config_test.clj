@@ -24,6 +24,7 @@
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! run-fix! with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -126,6 +127,7 @@
           env (assoc (release/local-git-env) "GIT_CONFIG_GLOBAL" user-config)]
       (try
         (spit user-config "")
+        (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir))
         (let [result (run-session! dir #(git! dir "config" "--file" user-config "core.sshCommand" "fake")
                                {#'release/local-git-env (constantly env)})]
           (is (refused-before-commit? co result))
@@ -147,6 +149,7 @@
       (try
         (git! dir "config" "include.path" "../extra.cfg")
         (spit (io/file dir "extra.cfg") "[x]\n\ty = 1\n")
+        (fix-trust/approve! dir)
         (let [result (run-session! dir #(spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n") {})]
           (is (refused-before-commit? co result))
           (is (= #{"x.y" "core.sshcommand"} (set (:changed result)))))
@@ -167,6 +170,7 @@
     (let [{:keys [base dir marker] :as co} (checkout!)]
       (try
         (git! dir "config" "filter.fake.clean" (str "touch '" marker "'; cat"))
+        (fix-trust/approve! dir)
         (let [result (run-session! dir #(assign-filter! dir) {})]
           (is (refused-before-commit? co result))
           (is (= ["info/attributes"] (:changed result)))

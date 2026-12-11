@@ -66,14 +66,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} temp-repo
-  "A git repository on branch feat/x with one commit of README; returns
-   its path."
+  "A git repository on branch feat/x with one commit of README, its git
+   configuration approved as a new monitor approves it; returns its
+   path."
   []
   (let [dir (str (fs/create-temp-dir))]
     (git! dir "init" "-q" "-b" "feat/x")
     (spit (str dir "/README") "readme")
     (git! dir "add" "README")
     (git! dir "commit" "-q" "-m" "pr head")
+    (fix-trust/adopt! dir)
     dir))
 
 (deftest ^{:stratum 1} fix-refusal-test

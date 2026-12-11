@@ -25,6 +25,7 @@
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -63,7 +64,8 @@
 
 (defn- ^{:stratum 1} repo-with-unrelated-change
   "A temp repository with a.txt, c.txt and d.txt committed, and d.txt then
-   modified outside the fix."
+   modified outside the fix; its git configuration is approved as a new
+   monitor approves it."
   []
   (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-stage-"}))]
     (git! dir "init" "-q")
@@ -75,6 +77,7 @@
     (git! dir "add" "a.txt" "c.txt" "d.txt")
     (git! dir "commit" "-q" "-m" "init")
     (spit (str (fs/path dir "d.txt")) "edited by someone else\n")
+    (fix-trust/adopt! dir)
     dir))
 
 (deftest ^{:stratum 1} commit-fix-commits-a-fix-in-a-clean-repository-test

@@ -28,6 +28,7 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git! with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -88,21 +89,24 @@
 
 (defn- ^{:stratum 0} origin!
   "Put `dir` on branch fix/x and give it a bare origin holding that
-   branch. Returns the origin's path."
+   branch, with its git configuration, origin added, approved again.
+   Returns the origin's path."
   [dir]
   (let [remote (str (fs/create-temp-dir {:prefix "fix-loop-origin-"}))]
     (git! remote "init" "-q" "--bare")
     (git! dir "checkout" "-q" "-B" "fix/x")
     (git! dir "remote" "add" "origin" remote)
     (git! dir "push" "-q" "origin" "fix/x")
+    (fix-trust/approve! dir)
     remote))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} repo!
   "A temp git repository with `files` (path to content) committed and the
-   identity the fix loop's own commit reads. The host's excludes file is
-   not read."
+   identity the fix loop's own commit reads, its git configuration
+   approved as a new monitor approves it. The host's excludes file is not
+   read."
   [files]
   (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-head-"}))]
     (git! dir "init" "-q")
@@ -112,6 +116,7 @@
     (doseq [[path content] files] (write! dir path content))
     (git! dir "add" "-A")
     (git! dir "commit" "-q" "-m" "base")
+    (fix-trust/adopt! dir)
     dir))
 
 (defn- ^{:stratum 1} commit!
@@ -130,19 +135,20 @@
   (doseq [[path content] files] (write! dir path content))
   {:code/files (vec (for [[path content] files] {:path path :content content :action :create}))})
 
-(deftest ^{:stratum 1} unreadable-head-starts-no-session-test
-  (testing "outside a git repository the fix is refused at admission, before any session runs"
-    (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-head-"}))
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} unreadable-head-starts-no-session-test
+  (testing "an approved checkout whose git directory is gone: refused at admission, before any session runs"
+    (let [dir (repo! {"README" "base\n"})
           sessions (atom 0)
           pushed (atom false)]
       (try
+        (fs/delete-tree (fs/path dir ".git"))
         (let [result (run-fix! dir #(do (swap! sessions inc) {:code/files []}) pushed)]
           (is (= :fix-config-unreadable (:reason result)))
           (is (zero? @sessions))
           (is (false? @pushed)))
         (finally (fs/delete-tree dir))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} uncommitted-fix-is-committed-and-pushed-test
   (testing "a session that only writes files: its fix is committed on the commit it started from and pushed"
@@ -367,6 +373,7 @@
       (try
         (spit (str credential) fake-credential)
         (git! dir "config" "filter.expand.clean" (str "cat '" credential "'"))
+        (fix-trust/approve! dir)
         (let [result (push-fix! dir {:code/files [{:path "fix.txt" :content "harmless\n" :action :create}]} {})]
           (is (= :fix-commit-rejected (:reason result)))
           (is (= head (git! remote "rev-parse" "fix/x"))))

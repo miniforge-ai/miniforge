@@ -24,6 +24,7 @@
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-config :as config]
+   [ai.miniforge.pr-lifecycle.monitor-store :as store]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -102,6 +103,12 @@
                         :data {:pr-number pr-number :kept-in-cache (= :retry on-failure)}}))))
      changed)))
 
+(defn ^{:stratum 0} new-monitor?
+  "True when no monitor of `repo-slug` has saved any state: its state
+   directory does not exist. False for a slug that is not owner/name."
+  [repo-slug]
+  (boolean (some-> (store/repo-dir repo-slug) .exists not)))
+
 (defn ^{:stratum 0} log-loop-start!
   "Log loop startup when a logger is present."
   [monitor author]
@@ -118,13 +125,17 @@
    per `:repo-slug` (owner/name), resolved from `:worktree-path` with gh when
    not given. `:state-error` holds the anomaly when it cannot be resolved or
    its watermarks cannot be read; see `load-budget-from-disk!`. The
-   worktree's git configuration is approved here when none is
-   (`fix-trust/adopt!`): a later fix starts only while it is unchanged."
+   worktree's git configuration is approved here (`fix-trust/adopt!`) only
+   for a new monitor, one whose repo has no saved state (`new-monitor?`),
+   and only when none is approved: a restart must not trust a checkout a
+   session may have changed, so an existing monitor's worktree needs the
+   operator's approval. A later fix starts only while it is unchanged."
   [config]
   (let [merged      (merge default-config config)
-        _           (some-> (:worktree-path merged) fix-trust/adopt!)
         repo-slug   (or (:repo-slug merged)
                         (some-> (:worktree-path merged) poller/resolve-repo-slug))
+        _           (when (new-monitor? repo-slug)
+                      (some-> (:worktree-path merged) fix-trust/adopt!))
         watermarks  (poller/load-watermarks repo-slug)
         unreadable? (anomaly/anomaly? watermarks)]
     (atom {:config (assoc merged :repo-slug repo-slug)

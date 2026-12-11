@@ -16,12 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-fixtures
-  "Git, a checkout with a bare origin, one fix-loop run, a temp miniforge
-   home, and the git commands a step starts, for the fix-loop tests that
-   set up real repositories."
+  "Git, a checkout with a bare origin, with or without its git
+   configuration approved, one fix-loop run, a temp miniforge home, and
+   the git commands a step starts, for the fix-loop tests that set up
+   real repositories."
   (:require
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -80,10 +82,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} checkout!
+(defn ^{:stratum 1} unapproved-checkout!
   "A temp dir holding a checkout of branch fix/x, with README committed,
-   and a bare origin it is pushed to. Returns {:base :dir :remote :head
-   :marker}; :marker is a path nothing creates but a filter under test."
+   and a bare origin it is pushed to; no git configuration is approved
+   for it. Returns {:base :dir :remote :head :marker}; :marker is a path
+   nothing creates but a filter under test."
   []
   (let [base (str (fs/create-temp-dir {:prefix "fix-loop-"}))
         dir (str (fs/path base "work"))
@@ -100,3 +103,15 @@
     (git! dir "push" "-q" "origin" "fix/x")
     {:base base :dir dir :remote remote :head (git! dir "rev-parse" "HEAD")
      :marker (str (fs/path base "filter-ran"))}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} checkout!
+  "An `unapproved-checkout!` whose git configuration is then approved, as
+   a new PR monitor created on it approves it (`fix-trust/adopt!`). A test
+   that changes the configuration before its first fix approves it again
+   (`fix-trust/approve!`)."
+  []
+  (let [co (unapproved-checkout!)]
+    (fix-trust/adopt! (:dir co))
+    co))
