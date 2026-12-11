@@ -26,16 +26,16 @@
    returns its output to the implementer before verify and review spend
    their time. The gate set stays generic: the repo names its tools.
 
-   The check lives in `repo-lint.check`, the declaration and changed files
-   in `repo-lint.declaration`, running a linter in `repo-lint.command`,
-   and the denial it yields in `repo-lint.finding`. This file only wires
+   The check lives in `lint.check`, the declaration and changed files
+   in `lint.declaration`, running a linter in `lint.command`,
+   and the denial it yields in `lint.finding`. This file only wires
    the gate into the registry.
 
    Layer 0: Gate registration"
   (:require
+   [ai.miniforge.gate.lint.check :as check]
    [ai.miniforge.gate.messages :as messages]
-   [ai.miniforge.gate.registry :as registry]
-   [ai.miniforge.gate.repo-lint.check :as check]))
+   [ai.miniforge.gate.registry :as registry]))
 
 ;------------------------------------------------------------------------------ Layer 0
 

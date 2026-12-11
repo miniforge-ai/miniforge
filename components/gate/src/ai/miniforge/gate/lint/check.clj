@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint.check
+(ns ai.miniforge.gate.lint.check
   "The :repo-lint check: run each linter the repository declares over the
    changed files it names, and deny with every failing linter's output.
 
@@ -26,10 +26,10 @@
    declaration from, the check is skipped with a warning: the gate never
    guesses, and never reads the declaration from the worktree."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.messages :as messages]
-            [ai.miniforge.gate.repo-lint.command :as command]
-            [ai.miniforge.gate.repo-lint.declaration :as declaration]
-            [ai.miniforge.gate.repo-lint.finding :as finding]))
+            [ai.miniforge.gate.lint.command :as command]
+            [ai.miniforge.gate.lint.declaration :as declaration]
+            [ai.miniforge.gate.lint.finding :as finding]
+            [ai.miniforge.gate.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 

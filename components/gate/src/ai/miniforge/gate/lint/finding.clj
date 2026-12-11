@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint.finding
+(ns ai.miniforge.gate.lint.finding
   "What one declared linter's run means for the :repo-lint gate: nothing
    when it exited 0, else one gate error naming the linter, the files it
    was given, and its output verbatim, which the implementer's next prompt
