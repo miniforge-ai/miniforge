@@ -183,13 +183,11 @@
     {:call/value value :call/steps steps}))
 
 (defn ^{:stratum 0} live-grant
-  "The grant `entry`'s acquire was authorized by, read now through the
-   controller's `:current-grant`: nil when the entry records none or the
-   authority holds none, or a `grant-unavailable` anomaly when the
-   authority cannot be read."
-  [c entry]
-  (let [grant-id (:entry/grant-id entry)
-        current (when grant-id ((:controller/current-grant c) grant-id))]
+  "The grant whose id is `grant-id`, read now through the controller's
+   `:current-grant`: nil when there is no id or the authority holds none,
+   or a `grant-unavailable` anomaly when the authority cannot be read."
+  [c grant-id]
+  (let [current (when grant-id ((:controller/current-grant c) grant-id))]
     (if (anomaly/anomaly? current)
       (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
       current)))
@@ -256,11 +254,23 @@
    before the revocation."
   [c operation acting entry]
   (let [effect (get admission/operation-effects operation)
-        grant (when effect (live-grant c entry))]
+        grant (when effect (live-grant c (:entry/grant-id entry)))]
     (cond
       (nil? effect) nil
       (anomaly/anomaly? grant) grant
       :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+
+(defn ^{:stratum 1} key-authority-refusal
+  "Nil unless `request` asks for a namespace key; then nil only when the
+   authority's own record of `grant` allows it at `at`, so a caller cannot
+   gain a key by presenting an altered copy. Else the refusal reason, or
+   the anomaly when the authority cannot be read."
+  [c grant acting request at]
+  (when (admission/key-asked? request)
+    (let [current (live-grant c (:grant/id grant))]
+      (if (anomaly/anomaly? current)
+        current
+        (admission/grant-refusal admission/provision-effect current acting request at)))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist

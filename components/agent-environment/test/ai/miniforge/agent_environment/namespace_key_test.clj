@@ -91,3 +91,24 @@
     (testing "given an acquire → refused as preflight-failed, nothing provisioned"
       (is (= :anomalies.agent-environment/preflight-failed (reason (env/acquire! (:c w) (:a w) (key-grant w) (keyed w)))))
       (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-a-key-is-granted-by-the-authoritys-record-not-the-grant-presented
+  (let [w (world offering)
+        plain (fx/provision-grant w (:a w))
+        altered (assoc-in plain [:grant/scope :environment/namespace-key?] true)]
+    (testing "given a grant altered to bind the key, the authority's record without it → namespace-key-ungranted, nothing provisioned"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted (reason (env/acquire! (:c w) (:a w) altered (keyed w)))))
+      (is (empty? (live w))))
+    (testing "given the authority unreadable → grant-unavailable, nothing provisioned"
+      (swap! (:grants w) assoc (:grant/id plain) (anomaly/anomaly :unavailable "authority down" {}))
+      (is (= :anomalies.agent-environment/grant-unavailable (reason (env/acquire! (:c w) (:a w) altered (keyed w)))))
+      (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key
+  (let [w (world offering)
+        granted (key-grant w)
+        lease (:environment/lease (env/acquire! (:c w) (:a w) granted (keyed w)))]
+    (swap! (:grants w) update (:grant/id granted) update :grant/scope dissoc :environment/namespace-key?)
+    (testing "given the authority's record without the binding → exec refused as namespace-key-ungranted"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted (reason (env/exec! (:c w) (:a w) lease fx/probe-command)))))
+    (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease))))))
