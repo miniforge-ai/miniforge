@@ -13,8 +13,9 @@ change. It read `(comment ...)` rich-comment forms and `#_` discarded forms
 as code, so deleting an example from a rich comment was denied as removing
 the keys and def'd names the example named. The gate now reads each
 producer, before and after, as the reader evaluates it: each rich comment
-in code reads as one inert form, a number, and each discarded form is
-blanked. The consumer-side search is unchanged.
+reads as one inert form, a number, and each discarded form is blanked.
+An unqualified `(comment ...)` counts only at top level, since a local
+may shadow `comment` inside a form. The consumer-side search is unchanged.
 
 [miniforge-ai/miniforge#2724](https://github.com/miniforge-ai/miniforge/pull/2724)
 merged while this was in progress. It covers top-level rich comments on
@@ -48,9 +49,8 @@ pass wrongly:
 
 - A key that survives only in a rich comment or a `#_` form of the after
   content counts as still present, so its removal passes.
-- Deleting a `#_` discarded def outside a rich comment, a rich comment
-  nested in a fn, or one right after a symbol ending in `'`, removes its
-  tokens.
+- Deleting a `#_` discarded def outside a rich comment, or a
+  `clojure.core/comment` nested in a fn, removes its tokens.
 - A file edamame cannot read keeps its rich comments' tokens.
 
 This is the follow-up to the prose fix
@@ -73,8 +73,13 @@ which added `code-text`. This PR extends `code-text`.
    (`forms-read`).
 2. `stale-references.unevaluated` (new, 3 strata). `form-spans` reads the
    masked text form by form, as the reader does, in a context:
-   - code, where a list headed by `comment` or `clojure.core/comment`,
-     past any `#_` or metadata before the head, is a rich comment;
+   - top level, where a list headed by `comment` or
+     `clojure.core/comment`, past any `#_` or metadata before the head,
+     is a rich comment;
+   - nested code, where only `clojure.core/comment` heads one: a local
+     can shadow `comment` (`(fn [comment] (comment x))` calls it), and
+     the repo binds `comment` as a local in 21 places but has no nested
+     rich comment among its 1,915;
    - quoted data (after `'` or a syntax quote, in a `(quote ...)` form, a
      tagged literal's form, metadata), where a comment list is data;
    - a dispatch's list (`#(...)`, `#?(...)`) or a metadata target, code
@@ -140,6 +145,10 @@ with metadata on it (a number takes no metadata).
 
   A character literal is now masked as a string, the head is read past
   metadata, and a rich comment reads as its offset between spaces.
+- Copilot's third review found that a local named `comment` shadows the
+  macro, so `(defn emit [comment] (comment {...}))` calls it. Tracking
+  bindings was rejected for the rule above: no nested rich comment
+  exists in the repo, and a binding heuristic would be guesswork.
 - edamame can report locations (`:location?`, `:end-location`) and calls an
   `:uneval` hook for `#_`. miniforge-ai/miniforge#2724 used the locations
   for top-level comments. A reader-based version needs row/column to
@@ -157,14 +166,16 @@ with metadata on it (a number takes no metadata).
      each prefix kind, `#_`, metadata, a tagged literal, a reader
      conditional, a closing delimiter and an unclosed collection.
    - `stale-references-unevaluated-test`: `evaluated-text` replaces 13
-     rich-comment shapes with their offset and 11 discarded-form shapes
-     with spaces, whole, and keeps the code on both sides. It keeps 11
+     top-level rich-comment shapes with their offset and 11
+     discarded-form shapes with spaces, whole, and keeps the code on both sides. It keeps 11
      look-alikes, quoted data among them. It runs an unclosed rich comment
      to the end, stops a `#_` at its vector's closing bracket, and
      replaces forms at the start, at the end, side by side, right after a
-     token, a symbol ending in a quote or a character literal, and nested
-     in a fn. Rich comments read as their own offsets in a map value, a
-     reader-conditional branch and a set, a `#_` in quoted data is
+     token, a symbol ending in a quote or a character literal, and a
+     qualified one nested in a fn. A nested call to a local named
+     `comment` is kept while a top-level rich comment beside it is
+     replaced. Qualified rich comments read as their own offsets in a map
+     value, a reader-conditional branch and a set, a `#_` in quoted data is
      blanked, text nested 100,000 deep comes back unchanged, and any
      other Error escapes.
    - `stale-references-prose-test`, gate level, with git fixtures:
@@ -180,35 +191,44 @@ with metadata on it (a number takes no metadata).
      - `code-text` blanks a rich comment holding a 200,000-character
        string without overflowing the stack.
      - `removed-tokens` removes nothing when a `#_` discarded def outside a
-       rich comment, or a rich comment nested in a fn, after `v'`, headed
-       past a `#_` or metadata, or whose head a character literal ends, is
-       deleted. It removes nothing when rich comments sit as a map value,
-       set members or map keys beside a removed read. A key right before a
-       rich comment, deleted, is removed under its own name. A comment list
-       in quoted data still produces its key, so removing that key is
+       rich comment, a qualified rich comment nested in a fn, or a rich
+       comment after `v'`, headed past a `#_` or metadata, or whose head a
+       character literal ends, is deleted. It removes nothing when
+       qualified rich comments sit as a map value, set members or map keys
+       beside a removed read. A key right before a rich comment, deleted,
+       is removed under its own name. A comment list in quoted data (with
+       `'`, `(quote ...)` or `(^:m quote ...)`) or a call to a local named
+       `comment` still produces its key, so removing that key is
        reported.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
      also deletes a rich comment holding a char outside the BMP.
 2. On main, which has miniforge-ai/miniforge#2724, both "still names"
-   cases fail, as do the `removed-tokens` cases for a `#_` def, a nested
-   rich comment and a rich comment after `v'`. The cases for a
-   discard-headed rich comment, a map value and quoted data pass on main.
-   They guard against the faults of this PR's first version, on whose
-   head they fail. The cases for a metadata or character-literal head,
-   set members, map keys and a key right before a rich comment fail on
-   aea20f8, the head before these fixes. The rich-comment deletion test passes on main since
+   cases fail, as do the `removed-tokens` cases for a `#_` def and a
+   `clojure.core/comment` nested in a fn. The other `removed-tokens` cases
+   pass on main and guard against faults of this PR's earlier heads:
+   - on 6700ff6, the first version, the cases for a rich comment after
+     `v'`, each head shape, a map value, quoted data and a local
+     `comment` fail (10 assertions);
+   - on aea20f8, the cases for a metadata or character-literal head, set
+     members, map keys, a key right before a rich comment,
+     `(^:m quote ...)` and a local `comment` fail (7);
+   - on f6d51cc, the local-`comment` case fails (1).
+
+   The rich-comment deletion test passes on main since
    miniforge-ai/miniforge#2724 and failed before it. The unbalanced-paren
    test passes on main too: it guards the new scanner, not the old gate.
 3. Mutants, each killed (failures in brackets):
-   - no prose masking (7);
+   - no prose masking (9);
    - `#_` reading one form (2);
-   - no quote scope (4);
-   - a quote prefix reading code (6);
+   - no quote scope (2);
+   - a quote prefix reading code (3);
    - a dispatch's list and a metadata target read as code (2);
-   - a list head not read past `#_` (2), or past metadata (2);
+   - a list head not read past `#_` (4), or past metadata (2);
    - a character literal masked as `x`s (3);
-   - a rich comment blanked rather than replaced (20), read as `nil` (24),
-     or its number not spaced apart (23);
+   - an unqualified `comment` heading a rich comment in nested code (2),
+     or `clojure.core/comment` heading none (6);
+   - a rich comment blanked rather than replaced (24), read as `nil` (25),
+     or its number not spaced apart (24);
    - `stack-overflow?` matching every Error (1) or none (1 error).
 4. Repo-wide oracle over 4,278 `.clj`, `.cljc`, `.cljs` and `.bb` files
    under `bases`, `components`, `projects`, `development`, `tasks`, `scripts`
@@ -226,7 +246,7 @@ with metadata on it (a number takes no metadata).
    unevaluated forms takes 749 ms, and it grows linearly with the file.
    A first version blanked one span at a time by copying the whole text
    and took 25 s on that file.
-6. Every gate test namespace: 341 tests, 1,350 assertions, 0 failures
+6. Every gate test namespace: 341 tests, 1,353 assertions, 0 failures
    (`LANG=C.UTF-8`). Without a UTF-8 locale, two existing tests fail on
    main and here because their `café.clj` fixture name is mangled.
 7. `clj-kondo --lint` on the changed files: 0 errors, 0 warnings.
@@ -245,6 +265,8 @@ with metadata on it (a number takes no metadata).
 - A comment list inside a syntax quote, a tagged literal or a namespaced
   map (`#:ns{...}`) is read as data and kept, as on main, even where the
   reader would evaluate it.
+- An unqualified rich comment nested in a form is kept, as on main. The
+  repo has none.
 - `form-spans` and `form-end` recurse once per nesting level. They handle
   1,000 levels; deeper text comes back unchanged. edamame, on the producer
   path, overflows at 1,000 already.

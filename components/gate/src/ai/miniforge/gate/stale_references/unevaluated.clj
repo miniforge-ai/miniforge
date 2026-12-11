@@ -27,8 +27,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} comment-heads
-  "The heads of a rich comment, which the reader reads as nil."
-  #{"comment" "clojure.core/comment"})
+  "The heads of a rich comment by context: at top level, `comment` or
+   `clojure.core/comment`; nested in code, where a local may shadow
+   `comment`, only the qualified one."
+  {:top #{"comment" "clojure.core/comment"} :code #{"clojure.core/comment"}})
 
 (defn ^{:stratum 0} list-head
   "The token heading the list whose `(` is at index I of MASKED
@@ -107,12 +109,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} form-spans
-  "[end spans]: where the form at index I of MASKED
-   (`lexical/form-head`) ends, read in context CTX (:code; :quoted, for
+  "[end spans]: where the form at index I of MASKED (`lexical/form-head`)
+   ends, read in context CTX (:top, at top level, or :code; :quoted, for
    data; :fixed, for code that is not itself a rich comment), and the
    spans [start end kind] in it of what the reader never evaluates, in
    order: `#_` with the form it discards (:discard), in data too, and a
-   list in code headed by `comment` (:comment)."
+   list headed by a rich comment's head in CTX (`comment-heads`) (:comment)."
   [masked i ctx]
   (let [[start kind after] (lexical/form-head masked i)
         head               (list-head masked start)]
@@ -122,7 +124,7 @@
             [end spans] (form-spans masked gone ctx)]
         [end (into [[start gone :discard]] spans)])
 
-      (and (= :code ctx) (contains? comment-heads head))
+      (contains? (get comment-heads ctx) head)
       (let [end (lexical/form-end masked start)]
         [end [[start end :comment]]])
 
@@ -154,14 +156,14 @@
   [content]
   (let [text (str content)]
     (try+
-      (blank-spans text (second (read-forms form-spans (lexical/masked-text text) 0 (repeat :code) :top)))
+      (blank-spans text (second (read-forms form-spans (lexical/masked-text text) 0 (repeat :top) :top)))
       (catch stack-overflow? _ text))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; A rich comment reads as its offset, a discarded form as nothing
-  (evaluated-text "(def a {:k (comment :x)})\n#_ :gone/key (def b 1)")
-  ;; => "(def a {:k  11         })\n             (def b 1)"
+  (evaluated-text "(def a 1)\n(comment :x)\n#_ :gone/key (def b 1)")
+  ;; => "(def a 1)\n 10         \n             (def b 1)"
 
   ;; Quoted data keeps its comment lists; `#_` discards in data too
   (evaluated-text "'[(comment :x) #_ :y]")
