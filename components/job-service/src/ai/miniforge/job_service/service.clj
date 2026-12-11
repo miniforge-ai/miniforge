@@ -25,6 +25,7 @@
    [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-store.interface :as job-store])
   (:import
@@ -76,7 +77,7 @@
    the run as it is now, so it needs the Authorizer's leave to read the
    run; without it, the answer holds only the run id."
   [svc acting {:job-store/keys [run created?]}]
-  (let [may-read (when-not created? (access/allowed svc acting :run/read (access/own-run acting)))
+  (let [may-read (when-not created? (access/allowed svc acting :run/read (access/own-run acting (:run/workflow run))))
         id-only {:job-service/run-id (:run/id run) :job-service/created? false}]
     (cond
       (= :anomalies.job-service/forbidden (anomaly/subtype may-read)) id-only
@@ -98,60 +99,90 @@
     result))
 
 (defn ^{:stratum 0} visible
-  "`stored` when its run is in `acting`'s tenant. An unknown id and a run in
-   another tenant both answer `not-found`, before the Authorizer is asked, so
-   no caller learns that another tenant's run exists."
-  [stored acting run-id]
-  (let [unseen (refusal/error :not-found :anomalies.job-service/not-found :not-found {:run/id run-id})]
+  "`stored` when its run is in `acting`'s tenant and the Authorizer lets
+   `acting` read it. An unknown id, a run in another tenant and a run the
+   Authorizer does not let `acting` read all answer the same `not-found`,
+   carrying only the id asked for, so no caller learns that a run it may
+   not read exists. Another tenant's run never reaches the Authorizer.
+   An Authorizer fault passes through."
+  [svc stored acting run-id]
+  (let [unseen (refusal/error :not-found :anomalies.job-service/not-found :not-found {:run/id run-id})
+        in-tenant? (and (not (anomaly/anomaly? stored))
+                        (= (str (:acting/tenant-id acting)) (first (:job-store/scope stored))))
+        may-read (when in-tenant? (access/allowed svc acting :run/read (access/run-in stored)))]
     (cond
       (= :anomalies.job-store/run-not-found (anomaly/subtype stored)) unseen
       (= :anomalies.job-store/invalid-input (anomaly/subtype stored))
       (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request (:anomaly/data stored))
       (anomaly/anomaly? stored) stored
-      (not= (str (:acting/tenant-id acting)) (first (:job-store/scope stored))) unseen
+      (not in-tenant?) unseen
+      (= :anomalies.job-service/forbidden (anomaly/subtype may-read)) unseen
+      (anomaly/anomaly? may-read) may-read
       :else stored)))
 
-(defn ^{:stratum 0} workflows
-  [svc material]
-  (anomaly/let-ok [acting (access/acting svc material)]
-    (let [decision (access/allowed svc acting :run/submit (access/own-run acting))]
-      (cond
-        (= :anomalies.job-service/forbidden (anomaly/subtype decision)) []
-        (anomaly/anomaly? decision) decision
-        :else (:workflows svc)))))
+(defn ^{:stratum 0} usable
+  "`found` with `descriptor` when the Authorizer lets `acting` submit a run
+   of it; else `found` when it does not; else its fault, ending the reduce."
+  [svc acting found descriptor]
+  (let [decision (access/allowed svc acting :run/submit (access/own-run acting descriptor))]
+    (cond
+      (= :anomalies.job-service/forbidden (anomaly/subtype decision)) found
+      (anomaly/anomaly? decision) (reduced decision)
+      :else (conj found descriptor))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} configured
-  "`ports` with the system clock, random run ids and the shipped ceilings
-   for any it leaves out, or the shipped ceilings' load fault."
+  "`ports` with the system clock, random run ids, and the shipped ceilings
+   and paging for any it leaves out; else a shipped config's load fault."
   [ports]
-  (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)]
-    (merge {:now system-now :run-id random-uuid :ceilings ceilings} ports)))
+  (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)
+                   paging (get ports :paging paging/shipped)]
+    (merge {:now system-now :run-id random-uuid :ceilings ceilings :paging paging} ports)))
 
 (defn ^{:stratum 1} submit!
   [svc material idempotency-key body]
   (anomaly/let-ok [acting (access/acting svc material)
-                   decision (access/allowed svc acting :run/submit (access/own-run acting))
                    request (requested body)
                    _ (published (:workflows svc) (:workflow request))
+                   decision (access/allowed svc acting :run/submit (access/own-run acting (:workflow request)))
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
                    admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
     (receipt svc acting admitted)))
 
-(defn ^{:stratum 1} inspect
-  [svc material run-id]
-  (anomaly/let-ok [acting (access/acting svc material)
-                   stored (visible (injected/called :store job-store/read-run (:store svc) run-id) acting run-id)
-                   _ (access/allowed svc acting :run/read (access/run-in (:job-store/scope stored)))]
-    (job-run/job (:job-store/run stored))))
+(defn ^{:stratum 1} readable
+  "The stored run `run-id` names, when `acting` may read it; else
+   `not-found`, as `visible` answers."
+  [svc acting run-id]
+  (visible svc (injected/called :store job-store/read-run (:store svc) run-id) acting run-id))
+
+(defn ^{:stratum 1} workflows
+  [svc material]
+  (anomaly/let-ok [acting (access/acting svc material)]
+    (reduce (partial usable svc acting) [] (:workflows svc))))
 
 (defn ^{:stratum 1} readiness
   [{:keys [store]}]
   (let [probe (injected/called :store job-store/read-run store probe-run-id)]
     {:readiness/write? (or (not (anomaly/anomaly? probe))
                            (= :anomalies.job-store/run-not-found (anomaly/subtype probe)))}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} inspect
+  [svc material run-id]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   stored (readable svc acting run-id)]
+    (job-run/job (:job-store/run stored))))
+
+(defn ^{:stratum 2} events
+  [svc material run-id cursor]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   _ (readable svc acting run-id)
+                   _ (paging/read-cursor cursor)
+                   history (injected/called :store job-store/run-history (:store svc) run-id)]
+    (paging/page (:paging svc) history cursor)))
 
 (comment
   (requested "{\"api_version\":\"2.0\"}")
