@@ -17,11 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.backend
   "The local execution backend, and backend selection. The local backend
-   binds each submitted plan and runs it with `execute-pipeline` on a
-   thread of its own. It keeps each run in memory, so a run does not
-   survive the process. Plain try: pipeline-runner has no slingshot
-   dependency (rule 211)."
+   checks each submitted plan as `pipeline-plan/encode` does, binds it and
+   runs it with `execute-pipeline` on a thread of its own. It keeps each
+   run in memory, so a run does not survive the process. Plain try:
+   pipeline-runner has no slingshot dependency (rule 211)."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.pipeline-plan.interface :as plan]
             [ai.miniforge.pipeline-runner.interface.backend :as backend]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.run :as run]
@@ -32,9 +33,10 @@
 (defn ^{:stratum 0} select-backend
   "The backend registered under `kind` in `backends`, a map of kind to
    backend, or an `:unsupported` anomaly naming the kinds there are. There
-   is no default: a caller that wants the local backend names it."
+   is no default: a caller that wants the local backend names it, and a
+   nil kind is refused even when `backends` has a nil key."
   [backends kind]
-  (or (get backends kind)
+  (or (when (some? kind) (get backends kind))
       (let [known (vec (sort-by pr-str (keys backends)))]
         (anomaly/anomaly :unsupported
                          (msg/t :run/backend-unknown {:kind kind :known known})
@@ -66,7 +68,18 @@
    the id and from `e`'s message when there is an `e`."
   [message-key id e]
   (let [message (when e (or (ex-message e) (.getName (class e))))]
-    (schema/failure :pipeline-run (msg/t message-key {:id id :message message}))))
+    (schema/failure :pipeline-run
+                    (msg/t message-key {:id id :message message})
+                    {:execution/id id})))
+
+(defn- ^{:stratum 0} timeout-problem
+  "An `:invalid-input` anomaly unless `timeout-ms` is a whole number of
+   milliseconds, 0 or more, that fits a long, as a timed wait takes one."
+  [timeout-ms]
+  (when-not (and (integer? timeout-ms) (<= 0 timeout-ms Long/MAX_VALUE))
+    (anomaly/anomaly :invalid-input
+                     (msg/t :run/timeout-invalid {:value (pr-str timeout-ms)})
+                     {:execution/timeout-ms timeout-ms})))
 
 (defn- ^{:stratum 0} new-entry []
   {:phase       (atom :pending)
@@ -81,11 +94,14 @@
     @phase))
 
 (defn- ^{:stratum 1} run-entry!
-  "Bind `plan` with the worker's bind fn and run it, delivering the result
-   to the entry's promise. A bind or run that throws an Exception or a
-   failed assert ends the run :failed with the error's message. Any other
-   error leaves a result too, a run that ended without one, so no caller
-   waits on it forever; the error then ends the thread."
+  "Bind `plan` with the worker's bind fn and run it, delivering the result,
+   with :execution/id set to the plan's run id, to the entry's promise.
+   execute-pipeline gives its pipeline run an id of its own, so
+   :execution/id is the id `status` and `await-result` take. A bind or run
+   that throws an Exception or a failed assert ends the run :failed with
+   the error's message. Any other error leaves a result too, a run that
+   ended without one, so no caller waits on it forever; the error then
+   ends the thread."
   [{:keys [bind connectors context]} plan {:keys [phase cancel-flag result]}]
   (let [id (:plan/run-id plan)]
     (reset! phase :executing)
@@ -93,10 +109,11 @@
       (deliver result
                (let [bound (bind plan)]
                  (if (schema/failed? bound)
-                   bound
-                   (run/execute-pipeline (:pipeline bound)
-                                         connectors
-                                         (assoc context :cancelled? (partial cancel-requested? cancel-flag (:cancelled? context)))))))
+                   (assoc bound :execution/id id)
+                   (assoc (run/execute-pipeline (:pipeline bound)
+                                                connectors
+                                                (assoc context :cancelled? (partial cancel-requested? cancel-flag (:cancelled? context))))
+                          :execution/id id))))
       (catch Exception e
         (deliver result (failed-run :run/execution-error id e)))
       (catch AssertionError e
@@ -115,10 +132,11 @@
   (let [runs (atom {})]
     (reify backend/ExecutionBackend
       (submit [_ plan]
-        (let [id (:plan/run-id plan)]
-          (if-not (uuid? id)
-            (anomaly/anomaly :invalid-input (msg/t :run/plan-unidentified {}) {})
-            (let [entry  (new-entry)
+        (let [encoded (plan/encode plan)]
+          (if (anomaly/anomaly? encoded)
+            encoded
+            (let [id     (:plan/run-id plan)
+                  entry  (new-entry)
                   stored (get (swap! runs #(if (contains? % id) % (assoc % id entry))) id)]
               (when (identical? stored entry)
                 (.start (Thread. ^Runnable (fn [] (run-entry! worker plan entry))
@@ -131,12 +149,13 @@
           (not-found execution-id)))
       (await-result [_ execution-id timeout-ms]
         (if-let [{:keys [result]} (get @runs execution-id)]
-          (let [value (deref result timeout-ms ::running)]
-            (if (= ::running value)
-              (anomaly/anomaly :timeout
-                               (msg/t :run/execution-timeout {:id execution-id :ms timeout-ms})
-                               {:execution/id execution-id})
-              value))
+          (or (timeout-problem timeout-ms)
+              (let [value (deref result (long timeout-ms) ::running)]
+                (if (= ::running value)
+                  (anomaly/anomaly :timeout
+                                   (msg/t :run/execution-timeout {:id execution-id :ms timeout-ms})
+                                   {:execution/id execution-id})
+                  value)))
           (not-found execution-id)))
       (cancel [this execution-id]
         (if-let [{:keys [cancel-flag]} (get @runs execution-id)]

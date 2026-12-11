@@ -29,19 +29,25 @@
   (submit [backend plan]
     "Start running admitted `plan`. Returns `{:execution/id <the plan's
      :plan/run-id>}`. A plan whose run id this backend already has starts
-     nothing and returns the same id. A value with no uuid :plan/run-id is
-     an `:invalid-input` anomaly.")
+     nothing and returns the same id. A value that is not an admitted plan,
+     as `pipeline-plan/encode` checks one, a plan altered after admission
+     included, is an `:invalid-input` anomaly, and nothing runs.")
   (status [backend execution-id]
     "`{:execution/id id :execution/status s}`, where s is :pending,
      :executing, :completed, :failed or :cancelled; a `:not-found` anomaly
      for an id this backend was not given.")
   (await-result [backend execution-id timeout-ms]
-    "The run's result, as `execute-pipeline` returns it, once the run ends;
-     a `:timeout` anomaly when it has not ended within `timeout-ms`, and
-     the run goes on; a `:not-found` anomaly for an unknown id.")
+    "The run's result, as `execute-pipeline` returns it with :execution/id
+     set to the run's id, once the run ends; a `:timeout` anomaly when it
+     has not ended within `timeout-ms`, and the run goes on; an
+     `:invalid-input` anomaly when `timeout-ms` is not a whole number of
+     milliseconds, 0 or more, that fits a long; a `:not-found` anomaly
+     for an unknown id.")
   (cancel [backend execution-id]
-    "Ask the run to stop: no stage starts after this, so the run ends
-     :cancelled unless it ends first; a stage already running finishes.
+    "Ask the run to stop: no stage starts after this, and a stage already
+     running finishes, as with `execute-pipeline`'s :cancelled? fn. The run
+     ends :cancelled when a stage was left unstarted; when the cancel came
+     during its last stages it ends :completed, as their effects did.
      Returns the status as `status` does, or a `:not-found` anomaly."))
 
 (comment

@@ -30,11 +30,11 @@
 
   ;; Execution backends (backend.clj)
   :run/backend-unknown       "No execution backend named {kind}; this runner has {known}"
-  :run/plan-unidentified     "The submitted value has no uuid :plan/run-id; submit a plan that admission built"
   :run/execution-unknown     "No run {id} was submitted to this backend"
   :run/execution-timeout     "Run {id} did not end within {ms} ms; it is still running"
   :run/execution-error       "Run {id} stopped: {message}"
   :run/execution-no-result   "Run {id} ended without a result"
+  :run/timeout-invalid       "An await timeout must be a whole number of milliseconds, 0 or more, that fits a long; got {value}"
 
   ;; Preflight problems (preflight.clj)
   :preflight/connector-missing       "Stage {stage}: no connector is bound to ref {ref}"
