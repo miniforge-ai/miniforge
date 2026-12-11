@@ -45,7 +45,9 @@
    [clojure.java.io :as io]
    [clojure.pprint :as pprint]
    [clojure.string :as str]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.commands.pr-review.render :as render]
+   [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.compliance-scanner.interface :as scanner]
@@ -196,7 +198,10 @@
    - When :post? is set: posts a single review batching all comments
      via `pr-lifecycle.interface/post-review!`.
 
-   Returns the pr-review result map (per scanner/pr-review)."
+   Returns the pr-review result map (per scanner/pr-review). When the scan
+   refused a rule, scanner/pr-review returns an anomaly instead: each
+   refused rule and the failure are printed, nothing is emitted or posted,
+   and the anomaly is returned."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
@@ -214,18 +219,22 @@
                            :rules     rules-kw
                            :pack-info (pack-info pack-map pack-ref)}
                     pack-map (assoc :pack pack-map)))]
-    (print-summary result)
-    (case out
-      :edn   (emit-edn (:pr-review/comments result))
-      :json  (emit-json (:pr-review/comments result))
-      :table (emit-table (:pr-review/comments result))
-      (display/print-error
-       (messages/t :pr/review-unknown-out {:fmt (name out)})))
-    (when post?
-      (maybe-post-review! repo-path
-                          pr-number
-                          (or commit-id (pr-lifecycle/git-head-sha repo-path))
-                          result))
+    (if (anomaly/anomaly? result)
+      (do (refusals/print-refusals! (get-in result [:anomaly/data :rules-refused]))
+          (display/print-error
+           (messages/t :pr/review-failed {:message (:anomaly/message result)})))
+      (do (print-summary result)
+          (case out
+            :edn   (emit-edn (:pr-review/comments result))
+            :json  (emit-json (:pr-review/comments result))
+            :table (emit-table (:pr-review/comments result))
+            (display/print-error
+             (messages/t :pr/review-unknown-out {:fmt (name out)})))
+          (when post?
+            (maybe-post-review! repo-path
+                                pr-number
+                                (or commit-id (pr-lifecycle/git-head-sha repo-path))
+                                result))))
     result))
 
 ;------------------------------------------------------------------------------ Layer 2
