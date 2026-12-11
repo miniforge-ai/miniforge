@@ -150,6 +150,7 @@
              [:admit/not-plain-data (assoc-in request [:request/inputs :xs] (java.util.ArrayList. [1])) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
+             [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10)) nil]
              [:admit/not-plain-data (assoc request :request/key lone-surrogate) nil]
              [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 1 :stage/name] lone-surrogate) nil]
              [:admit/collection-key (assoc-in request [:request/inputs :by-pair] {[1 2] :v}) nil]

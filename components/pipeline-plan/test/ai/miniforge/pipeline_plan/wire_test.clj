@@ -85,7 +85,8 @@
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :state] (atom 0))]
              [:wire/not-admitted (assoc admitted :plan/run-id (random-uuid))]
              [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config :limit] inc)]
-             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :at] same-moment)]]]
+             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :at] same-moment)]
+             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10))]]]
       (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))
 
 ;------------------------------------------------------------------------------ Layer 2

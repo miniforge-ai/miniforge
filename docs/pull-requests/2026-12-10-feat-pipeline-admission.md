@@ -31,8 +31,8 @@ reuse, and survives JSON.
 2. `admit request prior`:
    1. Refuses, as `:invalid-input` anomalies, through `checks`: a request
       off the schema; a
-      value that is not plain data (a function, record, atom or Java
-      collection) or whose EDN does not read back equal (a keyword with a
+      value that is not plain data (a function, record, atom, Java
+      collection or mutable number such as an `AtomicLong`) or whose EDN does not read back equal (a keyword with a
       space, a float, NaN) or does not encode to UTF-8 without loss (a lone
       UTF-16 surrogate, which UTF-8 writes as `?`, so `"k?"` and the
       surrogate would share run ids, stage ids and hashes); a map with a collection as a key, which content
@@ -104,11 +104,12 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Twenty-five invalid requests or priors each give their own reason,
+   7. Twenty-six invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
-      them), a lone surrogate in the request key and in a stage name, and
+      them), a lone surrogate in the request key and in a stage name, an
+      `AtomicLong` in a stage config, and
       a prior altered after
       admission (another stage config, another run id).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
@@ -118,7 +119,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    config, changed pipeline info, and three forged plans with a recomputed
    pipeline hash: a self-dependent stage, a duplicate stage, stages inside
    the pipeline info) each give their reason; encoding refuses a non-plan,
-   a plan holding an atom, a plan with a foreign run id, and a plan whose
+   a plan holding an atom or an `AtomicLong`, a plan with a foreign run
+   id, and a plan whose
    stage config changed after admission, and a plan whose stage config
    holds an Instant and a Date for one moment (`:wire/not-admitted`, not
    an exception).

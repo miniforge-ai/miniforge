@@ -52,12 +52,18 @@
 
 (defn- ^{:stratum 0} plain-node?
   "True for a Clojure collection that is not a record, and for nil, strings,
-   characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
-   atoms, records, Java collections and other objects are not plain data."
+   characters, keywords, symbols, booleans, immutable numbers and UUIDs.
+   Functions, atoms, records, Java collections, mutable numbers (an
+   AtomicLong prints and compares as its integer, so read-back passes it)
+   and other objects are not plain data."
   [x]
   (if (coll? x)
     (not (record? x))
-    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
+    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (uuid? x)
+        (contains? #{java.lang.Long java.lang.Integer java.lang.Short java.lang.Byte
+                     java.lang.Double java.lang.Float java.math.BigInteger java.math.BigDecimal
+                     clojure.lang.BigInt clojure.lang.Ratio}
+                   (class x)))))
 
 (defn- ^{:stratum 0} reads-back?
   "True when `x`'s canonical EDN reads back as an equal value and encodes
