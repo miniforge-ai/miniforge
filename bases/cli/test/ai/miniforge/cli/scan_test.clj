@@ -378,6 +378,23 @@
           (is (= [:unavailable :std/r] [(:anomaly/type refusal) (get-in refusal [:anomaly/data :rule/id])]))
           (is (re-find #"git could not list the tracked files" (:anomaly/message refusal)))
           (is (not (re-find #"Skipped|judged|unavailable" output)))))))
+  (testing "the first listing succeeds and the judge's own listing fails → the rule is refused all the same"
+    (with-unreadable-repo
+      (fn [repo]
+        (let [result (atom nil)
+              output (with-out-str
+                       (with-redefs [policy-pack/compile-standards-pack
+                                     (fn [_] {:success? true
+                                              :pack {:pack/rules [{:rule/id :std/r
+                                                                   :rule/knowledge-content "k"}]}})
+                                     semantic/select-files-for-rule (fn [& _] ["core.clj"])
+                                     llm/create-client (fn [& _] :client)]
+                         (reset! result (run-semantic-analysis repo "standards"))))
+              [refusal & more] (:rules-refused @result)]
+          (is (= [] (:violations @result)))
+          (is (nil? more))
+          (is (= [:unavailable :std/r] [(:anomaly/type refusal) (get-in refusal [:anomaly/data :rule/id])]))
+          (is (not (re-find #"error —" output)))))))
   (testing "scan --semantic on that repo prints the rule as refused, says the scan is incomplete, and exits 1"
     (with-unreadable-repo
       (fn [repo]

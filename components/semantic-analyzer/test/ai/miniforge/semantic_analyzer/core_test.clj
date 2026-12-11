@@ -111,4 +111,6 @@
       (is (= :error (:status result)))
       (is (= 0 (:files-analyzed result)))
       (is (re-find #"git could not list" (:error result)))
+      (is (= [:unavailable (:error result)]
+             [(get-in result [:anomaly :anomaly/type]) (get-in result [:anomaly :anomaly/message])]))
       (is (= 0 @calls)))))

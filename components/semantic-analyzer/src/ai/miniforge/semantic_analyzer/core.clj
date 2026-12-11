@@ -23,7 +23,9 @@
 (defn ^{:stratum 0} analyze-rule
   "Judge the rule's files in the repo. When git cannot list the repo's tracked
    files, the result is `:status :error` with git's message under `:error`, the
-   shape a thrown rule gets, not a completed scan of zero files."
+   shape a thrown rule gets, not a completed scan of zero files, and the
+   selection's anomaly under `:anomaly`, so a caller can report the rule as
+   refused."
   [llm-client complete-fn repo-path rule]
   (let [start-ms (System/currentTimeMillis)
         files    (selection/select-files-for-rule repo-path rule)]
@@ -33,7 +35,8 @@
        :files-analyzed 0
        :duration-ms    (- (System/currentTimeMillis) start-ms)
        :status         :error
-       :error          (get files :anomaly/message)}
+       :error          (get files :anomaly/message)
+       :anomaly        files}
       (let [viols  (vec (mapcat #(judge/analyze-file-in-repo llm-client complete-fn repo-path rule %)
                                 files))
             end-ms (System/currentTimeMillis)]

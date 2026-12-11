@@ -143,8 +143,11 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    like an empty scan. `analyze-rule` turns the anomaly into `:status :error` with git's message, the shape a rule
    that threw already gets. `miniforge scan --semantic` judges no such rule: its `sort-rule` lists each as refused,
    with git's message and the rule's id. The scan prints `<rule>: refused — git could not list the tracked files in
-   …` for each, says it is incomplete, and exits 1, as for any other refused rule. Review found that an earlier
-   version of this PR printed an error line per rule and exited 0.
+   …` for each, says it is incomplete, and exits 1, as for any other refused rule. A listing that fails only when
+   the judge lists again, after `sort-rule`'s listing worked, ends the same way: `analyze-rule` also returns the
+   anomaly under `:anomaly`, and the pass lists it as refused instead of printing an error line. Review found that
+   earlier versions of this PR printed an error line per rule and exited 0, first for both cases and then for the
+   second.
 
 The changed-files judge, which the workflow gate uses, takes its files from the caller and is unchanged.
 
@@ -635,6 +638,11 @@ on those rules upstream.
    of `pr review` checks the PR out into that same tree first, so there the PR's own copy of the rules is
    read: a PR can weaken the rules it is reviewed by. Both behaviours predate this PR. The follow-up is to
    read rule sources from the base ref, or a fixed operator path, in every flow.
+5. A semantic rule whose judge call throws or times out. `scan --semantic` prints `<rule>: error — …` or a
+   timeout line for it and goes on, so the scan can exit 0 with that rule unjudged. This predates the PR, which
+   changes only rules whose files could not be listed. Counting a judge failure as a refusal would make one
+   slow or failed LLM call fail the whole scan, while a scan with no LLM client at all still exits 0 after
+   printing that semantic analysis is unavailable; the two should be decided together.
 
 ## Related Issues/PRs
 

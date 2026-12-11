@@ -32,8 +32,8 @@
    Args: llm-client, complete-fn, repo-path (string repo root), rule.
    Returns a map {:rule/id keyword :violations vector :files-analyzed int
    :duration-ms int :status keyword}. Selects files via select-files-for-rule;
-   when git cannot list the repo's tracked files, :status is :error and :error
-   carries git's message."
+   when git cannot list the repo's tracked files, :status is :error, :error
+   carries git's message and :anomaly the selection's anomaly."
   core/analyze-rule)
 
 (def ^{:stratum 0} analyze-rule-on-files

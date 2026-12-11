@@ -21,8 +21,9 @@
    layers, max 3).
 
    Layer 0: per-rule result printing, sorting rules by the files they
-            select, the bundled pack
-   Layer 1: the pass over every behavioral rule"
+            select, a judged rule's refusal, the bundled pack
+   Layer 1: judging the runnable rules
+   Layer 2: the pass over every behavioral rule"
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -67,6 +68,14 @@
       (seq selection) (update sorted :runnable conj rule)
       :else sorted)))
 
+(defn- ^{:stratum 0} judged-refusal
+  "The refusal for a judged rule whose own file selection failed, as when
+   git could not list the tracked files after `sort-rule` had: the anomaly
+   `analyze-rule` returned under `:anomaly`, with the rule's id added. Nil
+   for any other result."
+  [result]
+  (some-> (:anomaly result) (assoc-in [:anomaly/data :rule/id] (:rule/id result))))
+
 (defn- ^{:stratum 0} bundled-pack
   "The bundled standards pack, judged when the standards do not compile, or
    nil when it is not on the classpath."
@@ -76,7 +85,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run-semantic-analysis
+(defn- ^{:stratum 1} judged
+  "Each rule in `rules` judged under `repo-path`, its result printed unless
+   it is a refusal, which the scan reports with the others; [] when there is
+   no rule."
+  [repo-path rules]
+  (if (seq rules)
+    (let [client  (llm/create-client)
+          _       (display/print-info (messages/t :scan/semantic-analyzing {:count (count rules)}))
+          results (semantic/analyze-rules-parallel client llm/complete repo-path rules
+                                                   {:timeout-ms 120000 :max-parallel 4})]
+      (doseq [result results :when (nil? (judged-refusal result))]
+        (print-rule-result result))
+      results)
+    []))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-semantic-analysis
   "Run LLM-based semantic analysis on behavioral rules in parallel.
    Only runs rules that have matching files in the repo.
 
@@ -85,9 +111,9 @@
    or of the standards directory when it did not compile as a whole: the
    pass has no rule for those, so it cannot judge them. It also holds the
    refusal of each rule whose files could not be selected, as when git
-   cannot list the tracked files, so such a scan is incomplete rather than
-   clean. When the standards
-   do not compile it judges the bundled pack's rules. Returns nil when
+   cannot list the tracked files, before judging or during it, so such a
+   scan is incomplete rather than clean. When the standards do not compile
+   it judges the bundled pack's rules. Returns nil when
    neither loads and nothing was refused. When judging throws it prints
    that semantic analysis is unavailable, judges no rule, and still returns
    the refusals."
@@ -102,18 +128,9 @@
               skipped     (- (count all-rules) (count rules) (count unlisted))]
           (when (pos? skipped)
             (display/print-info (messages/t :scan/semantic-skipped {:count skipped})))
-          {:rules-refused (into (vec refused) unlisted)
-           :violations
-           (if (seq rules)
-             (let [client  (llm/create-client)
-                   _       (display/print-info
-                            (messages/t :scan/semantic-analyzing {:count (count rules)}))
-                   results (semantic/analyze-rules-parallel
-                            client llm/complete repo-path rules
-                            {:timeout-ms 120000 :max-parallel 4})]
-               (doseq [r results] (print-rule-result r))
-               (vec (mapcat :violations results)))
-             [])})
+          (let [results (judged repo-path rules)]
+            {:rules-refused (-> (vec refused) (into unlisted) (into (keep judged-refusal) results))
+             :violations    (vec (mapcat :violations results))}))
         (when (seq refused) {:violations [] :rules-refused refused}))
       (catch Exception e
         (display/print-info (messages/t :scan/semantic-unavailable
