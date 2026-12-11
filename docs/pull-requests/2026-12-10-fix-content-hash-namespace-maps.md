@@ -223,6 +223,10 @@ keep matching. "Compatibility" lists what was checked.
    agent-environment ledger's `plain-content-hash` no longer prints the false form its stored request digests
    were computed in. Merging main kept this PR's `namespace-maps?` parameter and `content-hash-flat-maps`, which
    restore those digests, and #2757's golden test of the released CLI's digest, which still passes.
+   A reservation written on main in that window holds the namespace-map digest, so `lease/acquire-decision`
+   accepts either stored form (`same-request?`, through `printing/stored-content-hashes`) while `reserve` keeps
+   writing the flat form. Replay tests cover both forms and a conflicting request in either form; a mutant that
+   accepts only the flat form fails them.
 
 ## Checklist
 

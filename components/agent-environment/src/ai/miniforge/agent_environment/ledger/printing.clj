@@ -49,6 +49,13 @@
   [x]
   (content-hash/content-hash-flat-maps x))
 
+(defn ^{:stratum 0} stored-content-hashes
+  "Every digest of `x` a reservation may hold: `plain-content-hash`, and
+   `content-hash`, which main wrote from #2757 until the ledger went back
+   to the flat form."
+  [x]
+  #{(content-hash/content-hash-flat-maps x) (content-hash/content-hash x)})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} plain-pr-str
