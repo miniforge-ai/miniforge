@@ -24,7 +24,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} States [:set {:min 1} :keyword])
+(def ^{:stratum 0} DimensionStates
+  "Per dimension, a non-empty set of that dimension's states."
+  (into [:map {:closed true}]
+        (for [[dimension states] (dissoc contract/run-states :control)]
+          [dimension {:optional true} [:set {:min 1} (into [:enum] states)]])))
 
 (def ^{:stratum 0} dimensions
   "The dimensions a run is in one state of at a time; controls are many."
@@ -76,11 +80,12 @@
    [:fn well-formed?]])
 
 (def ^{:stratum 1} Condition
-  (conj (into [:map {:closed true}] (for [dimension dimensions] [dimension {:optional true} States]))
+  (conj DimensionStates
+        [:entered {:optional true} DimensionStates]
         [:control {:optional true} [:map {:closed true}
                                     [:kind contract/ControlKind]
                                     [:decision {:optional true} contract/Decision]
-                                    [:states States]]]))
+                                    [:states [:set {:min 1} (into [:enum] (:control contract/run-states))]]]]))
 
 (defn- ^{:stratum 1} contract-states?
   [definition]

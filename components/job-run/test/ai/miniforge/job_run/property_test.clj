@@ -17,9 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-run.property-test
   "Seeded random walks over every event, allowed or not, from an admitted, a
-   validated and an accepted run reach no run that breaks an invariant, as
-   restated here by hand, and each projects onto a `Job`. They reach every
-   state, so the check is not vacuous."
+   validated and an accepted run reach every state and no run that breaks an
+   invariant, as restated here by hand. Each run projects onto a `Job`."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
@@ -73,11 +72,12 @@
         judged? (contains? #{:validated :accepted :published} domain)
         decided? (partial has-control? run :acceptance-decision)
         cancel-applied? (has-control? run :cancel nil took-effect)
+        started-at (get-in run [:run/dimensions :execution :entered-at :running])
         validated-at (get-in run [:run/dimensions :domain :entered-at :validated])
         skipped-apply? (some #(and (= :verified (:state %)) (not (get-in % [:entered-at :applied])))
                              (vals (:run/controls run)))]
     (->> {:acquisition-holds-admission      (and (not= :admitted execution) (= :acquiring environment))
-          :candidate-needs-a-started-run    (and (not= :none domain) (= :admitted execution))
+          :candidate-needs-a-started-run    (and (not= :none domain) (nil? started-at))
           :judgment-needs-a-completed-run   (and judged? (not= :completed execution))
           :acceptance-needs-an-approval     (and accepted? (not (decided? :approve #{:queued :applied :verified})))
           :delivery-needs-acceptance        (and (not= :none delivery) (not accepted?))

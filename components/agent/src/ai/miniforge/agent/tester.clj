@@ -222,8 +222,7 @@
                     (response/success tests-with-meta
                                       {:tokens (:tokens normalized)
                                        :metrics (tester-artifact/test-artifact-metrics tests-with-meta
-                                                                       (:tokens normalized)
-                                                                       (:cost-usd normalized))}))
+                                                                                        normalized)}))
                   (response/error "LLM response could not be parsed as test artifact"
                                   {:tokens (:tokens normalized)}))
                 (result-boundary/error-response normalized "LLM call failed")))

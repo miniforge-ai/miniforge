@@ -55,10 +55,9 @@
 
 (defn- ^{:stratum 0} recorded
   [run event]
-  (let [history-hash (content-hash/content-hash [(:run/history-hash run) event])]
-    (-> run
-        (update :run/revision inc)
-        (assoc :run/history-hash history-hash))))
+  (-> run
+      (update :run/revision inc)
+      (assoc :run/history-hash (content-hash/content-hash [(:run/history-hash run) event]))))
 
 (defn- ^{:stratum 0} broken-invariants
   [model run]
@@ -87,12 +86,8 @@
   (anomaly/let-ok [compiled model]
     (let [history-hash (content-hash/content-hash admission)
           states (update-vals (:dimensions compiled) #(enter {} (:fsm/initial %) created-at))]
-      (assoc admission
-             :run/revision 0
-             :run/attempt 0
-             :run/history-hash history-hash
-             :run/dimensions states
-             :run/controls {}))))
+      (assoc admission :run/revision 0 :run/attempt 0 :run/history-hash history-hash
+             :run/dimensions states :run/controls {}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

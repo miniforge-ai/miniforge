@@ -17,10 +17,16 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-run.invariant
   "Reads the model's invariants against a run. A condition is a map of
-   facets: a dimension with the states it may be in, or `:control` with a
-   pattern some control of the run must match.")
+   facets: a dimension with the states it may be in, `:entered` with the
+   states each named dimension must have entered at some point, or
+   `:control` with a pattern some control of the run must match.")
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} entered?
+  [run expected]
+  (every? (fn [[dimension states]] (some (get-in run [:run/dimensions dimension :entered-at]) states))
+          expected))
 
 (defn- ^{:stratum 0} control-matches?
   [{:keys [states] :as pattern} control]
@@ -32,8 +38,9 @@
 
 (defn- ^{:stratum 1} facet-holds?
   [run [facet expected]]
-  (if (= :control facet)
-    (boolean (some (partial control-matches? expected) (vals (:run/controls run))))
+  (case facet
+    :control (boolean (some (partial control-matches? expected) (vals (:run/controls run))))
+    :entered (entered? run expected)
     (contains? expected (get-in run [:run/dimensions facet :state]))))
 
 ;------------------------------------------------------------------------------ Layer 2

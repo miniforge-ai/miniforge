@@ -64,14 +64,22 @@ held the state values open until that definition existed.
    code of its own. Each machine's states must equal the contract's values for its dimension; the model does not
    load otherwise, so the two cannot drift apart.
 3. Invariants are data: whenever a run matches `:if`, it matches `:then`. A condition names, per dimension, the
-   states allowed, or a control pattern (kind, optional decision, states) that some control must match.
+   states allowed; under `:entered`, per dimension, states it must have entered at some point; or a control
+   pattern (kind, optional decision, states) that some control must match. Every state, kind and decision a
+   condition names must be one the contract lists, so a typo makes the model a `:fault` instead of silently
+   disabling the invariant.
    1. `acquisition-holds-admission`: a started or finished run's environment is not `acquiring`.
-   2. `candidate-needs-a-started-run` and `judgment-needs-a-completed-run`: a candidate needs a started run;
-      validating, accepting and publishing it need a completed one.
-   3. `acceptance-needs-an-approval`: an accepted or published candidate has an approving acceptance decision.
+   2. `candidate-needs-a-started-run`: a candidate needs a run that entered `running`. A run can fail or be
+      cancelled straight from `admitted`, so the current execution state cannot show a start; the instance's
+      record of entered states can. `:entered` keeps the rule in the condition language over machine instances.
+      A positive `:run/attempt` would also show a start, but it is a counter outside that language, and its
+      meaning changes once retries arrive.
+   3. `judgment-needs-a-completed-run`: validating, accepting and publishing a candidate need a completed run.
+      Only `running` leads to `completed`, so this rule has no pre-start gap.
+   4. `acceptance-needs-an-approval`: an accepted or published candidate has an approving acceptance decision.
       Worker output alone never accepts.
-   4. `delivery-needs-acceptance` and `publication-needs-delivery`.
-   5. `applied-cancel-means-cancelled`, `applied-approval-means-accepted` and `applied-rejection-means-rejected`:
+   5. `delivery-needs-acceptance` and `publication-needs-delivery`.
+   6. `applied-cancel-means-cancelled`, `applied-approval-means-accepted` and `applied-rejection-means-rejected`:
       a control counts as applied only once its effect shows in the run.
 4. Two orders are edges, not invariants. `candidate` has no edge to `accepted`, so accepting needs `validated`.
    `queued` has no edge to `verified`, so verifying a control needs `applied`.
@@ -80,11 +88,13 @@ held the state values open until that definition existed.
    state, for the projection.
 6. Each recorded event raises `:run/revision` by one and chains `:run/history-hash`, the content hash of the
    previous hash and the event. Entering `running` counts an attempt; entering `candidate` stores the candidate
-   hash.
+   hash. The hashes do not depend on the caller's `*print-namespace-maps*`: `content-hash` pins it since #2757,
+   which this branch merges from `main`, so every caller gets one form. A local binding here would have given
+   this component a second form.
 7. Refusals: `:invalid-input` for an admission or event of the wrong shape, `:not-found` for a control the run lacks,
    `:conflict` for a missing transition (data `:from` and `:event`) or broken invariants (data `:invariants`).
 8. The projection onto `job-contract`'s `Job` record is the next PR, stacked on this one. With it this PR measured
-   about 700 reportable lines, over the 600-line PR budget; without it, 581.
+   about 700 reportable lines, over the 600-line PR budget; without it, 591.
 
 ## Not settled here
 
@@ -98,24 +108,33 @@ held the state values open until that definition existed.
 
 1. `model_test`: the bundled model loads with one machine per contract dimension. A state the contract lacks, an
    event named apart from its target, an undeclared initial state and an invariant on an unknown dimension are
-   each a `:fault`.
+   each a `:fault`, as is a typo in a condition's states, its `:entered` states, a control pattern's states, its
+   kind or its decision.
 2. `transition_test`: every ordered pair of states in each machine, 129 pairs, is taken exactly when a hand-written
    table lists it, and a refusal names the state it left. Admission and events are checked at the interface; a
    control the run lacks is not found; a control id cannot be queued twice; revision, attempt, candidate hash and
-   history hash move as described; a model fault reaches the caller.
+   history hash move as described; a model fault reaches the caller. The admission and a replayed history hash
+   the same with `*print-namespace-maps*` bound true and bound false.
 3. `invariant_test`: each of the nine invariants refuses the event that would break it and names itself, and the
-   orders they ask for are taken: approval, delivery and publication; cancel after the execution is cancelled.
+   orders they ask for are taken: approval, delivery and publication; cancel after the execution is cancelled. A
+   candidate is refused after admission, and after a run failed or was cancelled without starting.
 4. `property_test`: 300 seeded walks of 80 random events each, allowed or not, from an admitted, a validated and an
    accepted run. No run reached breaks an invariant, checked by an oracle written apart from the model, nor
-   accepts without validating or verifies without applying. The walks reach every state of every machine.
-5. Mutant checks, 14 of 14 caught, each run in its own JVM with the file restored byte-identical after:
+   accepts without validating or verifies without applying. The oracle reads a start from the entered states.
+   The walks reach every state of every machine.
+5. Mutant checks, 21 of 21 caught, each run in its own JVM with the file restored byte-identical after:
    1. Removing any one of the nine invariants from `model.edn` fails `test-each-invariant-refuses-its-breach` and
       the walk test.
    2. Adding a `candidate` to `accepted` edge, or a `queued` to `verified` edge, fails `test-every-transition` and
       the walk test.
    3. Dropping the contract-states check or the machine shape check fails `test-a-broken-definition-is-a-fault`;
       dropping the decision check on queued controls fails `test-events-are-checked`.
-6. `job-run`: 11 tests and 181 assertions pass, with the `job-contract` tests, the new `decision-kind?` assertion
+   4. Restoring the old start check (execution past `admitted`), or making `:entered` always hold, fails
+      `test-each-invariant-refuses-its-breach` and the walk test.
+   5. Letting condition states, control-pattern states, kinds or decisions be any keyword fails
+      `test-a-broken-definition-is-a-fault`.
+   6. Removing the `*print-namespace-maps*` pin from `content-hash` fails `test-recorded-events`.
+6. `job-run`: 11 tests and 190 assertions pass, with the `job-contract` tests, the new `decision-kind?` assertion
    among them. clj-kondo and stratum-lint are clean, and the stratum autofix leaves every file unchanged.
 
 ## Deployment Plan

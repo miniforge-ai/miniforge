@@ -30,7 +30,12 @@
   {"a state job-contract does not list" [[:dimensions :delivery :fsm/states :lost] {:type :final}]
    "an event named apart from its target" [[:dimensions :delivery :fsm/states :none :on :pending] :failed]
    "an initial state not declared" [[:dimensions :domain :fsm/initial] :draft]
-   "an invariant on an unknown dimension" [[:invariants 0 :if :tenant] #{:none}]})
+   "an invariant on an unknown dimension" [[:invariants 0 :if :tenant] #{:none}]
+   "a condition state the dimension lacks" [[:invariants 3 :if :domain] #{:acceptd}]
+   "an entered state the dimension lacks" [[:invariants 1 :then :entered :execution] #{:runing}]
+   "a control state the control machine lacks" [[:invariants 3 :then :control :states] #{:aplied}]
+   "a control kind job-contract lacks" [[:invariants 3 :then :control :kind] :acceptance]
+   "a decision job-contract lacks" [[:invariants 3 :then :control :decision] :approved]})
 
 (deftest ^{:stratum 0} test-model-loads-on-the-contract-states
   (testing "given the bundled model → it compiles, one machine per job-contract dimension"

@@ -72,8 +72,7 @@ language and are upgraded on their own schedule.
     `running`, `completed`, `failed`, `cancelled`), environment (`none`, `acquiring`, `ready`, `releasing`,
     `released`, `uncertain`), domain (`none`, `candidate`, `validated`, `accepted`, `published`, `rejected`),
     delivery (`none`, `pending`, `delivered`, `failed`) and control (`queued`, `applied`, `verified`, `refused`).
-    Each dimension is an fsm machine in `job-run`'s `model.edn`, with the invariants across dimensions beside
-    them. The model does not load unless its states equal `run-states` in `job-contract`.
+    Each is an fsm machine in `job-run`'s `model.edn`, loaded only if its states equal job-contract's `run-states`.
 
 ## Versioning and deprecation
 

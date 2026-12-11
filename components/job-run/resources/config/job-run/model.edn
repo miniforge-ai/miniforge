@@ -10,8 +10,10 @@
 ;;
 ;; An invariant reads: whenever the run matches `:if`, it matches `:then`.
 ;; A dimension key matches when that dimension is in one of the listed
-;; states. `:control` matches when some control has the given kind, the
-;; given decision when one is named, and one of the listed states.
+;; states. `:entered` maps dimensions to states and matches when each of
+;; those dimensions has at some point entered one of its listed states.
+;; `:control` matches when some control has the given kind, the given
+;; decision when one is named, and one of the listed states.
 {:job-run/model
  {:dimensions
   {:execution
@@ -64,11 +66,13 @@
    {:id   :acquisition-holds-admission
     :if   {:execution #{:running :completed :failed :cancelled}}
     :then {:environment #{:none :ready :releasing :released :uncertain}}}
-   ;; A candidate is the output of work that started.
+   ;; A candidate is the output of work that started. A run can fail or be
+   ;; cancelled without starting, so the run must have entered running.
    {:id   :candidate-needs-a-started-run
     :if   {:domain #{:candidate :validated :accepted :published :rejected}}
-    :then {:execution #{:running :completed :failed :cancelled}}}
+    :then {:entered {:execution #{:running}}}}
    ;; The trusted check and the acceptance judge the final candidate.
+   ;; Only running leads to completed, so completed implies a start.
    {:id   :judgment-needs-a-completed-run
     :if   {:domain #{:validated :accepted :published}}
     :then {:execution #{:completed}}}

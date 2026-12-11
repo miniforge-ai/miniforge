@@ -30,7 +30,7 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
-                                              "anomaly" "content-hash"
+                                              "anomaly" "audit-sink" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "messages" "subprocess" "tenancy"]}
             ;; Opt-in hosted job service (#2508). No base yet, so every brick is

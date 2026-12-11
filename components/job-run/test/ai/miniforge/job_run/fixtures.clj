@@ -60,7 +60,6 @@
   (merge {:event/dimension dimension :event/to to :event/at t0} fields))
 
 (defn ^{:stratum 1} queue
-  "An event queueing the named control."
   [control & {:as fields}]
   (merge {:event/dimension :control :event/to :queued :event/at t0} (get controls control) fields))
 
@@ -70,7 +69,6 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} control
-  "An event moving the named control to `to`."
   [control to & {:as fields}]
   (merge (event :control to) (select-keys (get controls control) [:event/control-id]) fields))
 

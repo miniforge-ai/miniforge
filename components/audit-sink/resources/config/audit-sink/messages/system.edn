@@ -1,0 +1,10 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:audit-sink/messages
+ {:chain/broken "The audit chain does not verify at entry {sequence}"
+  :checkpoint/unreadable "The audit checkpoint in the ledger is not one a sink writes"
+  :record/invalid "An audit record must be a map that EDN reads back equal"
+  :range/invalid "An audit range starts at a positive integer and ends at nil or an integer no smaller"
+  :sequence/taken "Audit entry {sequence} is already stored"}}
