@@ -29,6 +29,7 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -89,6 +90,18 @@
                :kind "List"
                :items objects}]
     (as-admin ["apply" "-n" (:target/namespace target) "-f" "-"] (json/generate-string items))))
+
+(defn- ^{:stratum 1} reached-from?
+  "True when a pod in the namespace `outside` fetches the room's web Service by name."
+  [outside]
+  (let [{:keys [as-admin target image]} *room*
+        pod-name (str "outside-" (subs (str (random-uuid)) 0 8))
+        url (str "http://web." (:target/namespace target) ".svc.cluster.local/")
+        phase #(get-in (parsed (as-admin ["get" "pod" pod-name "-n" outside "-o" "json"] nil)) [:status :phase])]
+    (as-admin ["create" "-n" outside "-f" "-"] (json/generate-string (room/fetcher pod-name image url)))
+    (let [ended (polled 60 #{"Succeeded" "Failed"} phase)]
+      (as-admin ["delete" "pod" pod-name "-n" outside "--wait=false"] nil)
+      (= "Succeeded" ended))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -177,5 +190,55 @@
         (is (seq listed))
         (is (every? #(false? (get-in % [:conditions :ready])) listed)))
       (is (true? (:result/timed-out? (first @running)))))))
+
+(deftest ^{:stratum 2} test-a-full-quota-refuses-the-check-pod
+  (when kind-cluster
+    (let [pods (str (count (:items (room-read "get" "pods"))))
+          quota {:apiVersion "v1"
+                 :kind "ResourceQuota"
+                 :metadata {:name "full"}
+                 :spec {:hard {:pods pods}}}
+          counted #(get-in (room-read "get" "resourcequota" "full") [:status :used :pods])]
+      (try
+        (is (admitted? (in-room! [quota])))
+        (is (= pods (polled 30 #(= pods %) counted)))
+        (testing "given the namespace's pod quota used up → check-pod-refused, naming the quota"
+          (let [refused (answer "web" "/")]
+            (is (= :anomalies.agent-environment-kubernetes/check-pod-refused (anomaly/subtype refused)))
+            (is (str/includes? (str (get-in refused [:anomaly/data :kubectl/err])) "exceeded quota: full"))))
+        (finally
+          ((:as-admin *room*) ["delete" "resourcequota" "full" "-n" (get-in *room* [:target :target/namespace])] nil))))
+    (testing "given the quota removed → answered again"
+      (is (= 200 (:result/status (answer "web" "/")))))))
+
+(deftest ^{:stratum 2} test-a-cancel-deletes-a-running-check-pod
+  (when kind-cluster
+    (let [{:keys [provider target]} *room*
+          running (future (checked (room/http-check "hang" "/") 30000))]
+      (is (seq (polled 30 seq check-pods)))
+      (testing "given a check pod running → both cancel steps applied, and the check pod gone"
+        (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider target)))))
+        (is (= [] (check-pods))))
+      (testing "given its pod deleted → the check ends early, with an anomaly"
+        (let [[ended ms] @running]
+          (is (anomaly/anomaly? ended) (pr-str ended))
+          (is (< ms 30000) (str ms " ms")))))))
+
+(deftest ^{:stratum 2} test-checks-pass-under-a-stand-in-room-policy
+  (when kind-cluster
+    (let [{:keys [as-admin target]} *room*
+          outside (str "mf-http-outside-" (subs (str (random-uuid)) 0 8))]
+      (is (admitted? (as-admin ["create" "namespace" outside] nil)))
+      (try
+        (testing "given no policy → the room's web Service reached from another namespace"
+          (is (true? (reached-from? outside))))
+        (is (admitted? (in-room! [room/stand-in-policy])))
+        (testing "given the stand-in policy → not reached from another namespace, the negative control"
+          (is (false? (polled 10 false? #(reached-from? outside)))))
+        (testing "given the stand-in policy → each check from the room's own check pods still answered"
+          (is (= [200 204] [(:result/status (answer "web" "/")) (:result/status (answer "host" "/"))])))
+        (finally
+          (as-admin ["delete" "networkpolicy" "stand-in-room-policy" "-n" (:target/namespace target) "--ignore-not-found=true"] nil)
+          (as-admin ["delete" "namespace" outside "--wait=false"] nil))))))
 
 (use-fixtures :once with-room)
