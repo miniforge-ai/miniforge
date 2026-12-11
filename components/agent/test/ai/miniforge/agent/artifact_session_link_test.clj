@@ -21,11 +21,18 @@
    rewritten or deleted when it ends: each would follow the link out of
    the worktree. A restore, and every write of a config file, replaces
    the file, never writing through it, so a hard link there is never
-   written through either. .cursor/cli.json's pre-session bytes are kept
-   in memory, never in a file in the worktree."
+   written through either, and keeps the file's mode. .cursor/cli.json's
+   pre-session bytes are kept in memory, never in a file in the worktree.
+   Cursor is not run when its role allowlist could not be installed, and
+   the session directory is deleted without following links."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.implementer.session :as impl-session]
+   [ai.miniforge.agent.planner.session :as planner-session]
+   [ai.miniforge.agent.submission-recovery :as recovery]
+   [ai.miniforge.agent.tester :as tester]
+   [ai.miniforge.llm.interface :as llm]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
@@ -53,6 +60,21 @@
   [from to]
   (fs/create-dirs (fs/parent from))
   (fs/create-sym-link from to))
+
+(deftest ^{:stratum 0} every-session-returns-the-refusal-test
+  (testing "the implementer, planner, tester and submission retry return the refusal and never call the LLM"
+    (let [refusal {:success false :error {:type "cursor-allowlist-linked"}}
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc))
+          s (session/create-session! {})]
+      (with-redefs [session/cursor-allowlist-refusal (constantly refusal)
+                    llm/chat call!
+                    llm/chat-stream call!]
+        (is (= refusal (impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil nil)))
+        (is (= refusal (planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)))
+        (is (= refusal (#'tester/invoke-tester-session s nil "p" {} {} nil {})))
+        (is (= refusal (:llm-result (recovery/run-recovery-session {:context {} :mcp-opts-fn (constantly {})})))))
+      (is (zero? @calls)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -152,6 +174,54 @@
         (is (= [] (:mcp-cleanup-files s)))
         (session/cleanup-session! s))
       (is (= files (into {} (map (fn [f] [f (slurp (str (fs/path out f)))])) (keys files)))))))
+
+(deftest ^{:stratum 1} cursor-is-refused-without-its-allowlist-test
+  (let [wt (temp-dir "link-wt-")
+        perms (str (cli-config/cursor-permissions-file wt))
+        out (str (fs/path (temp-dir "link-out-") "cli.json"))
+        s (session/create-session! {:workdir wt})
+        cursor (llm/create-client {:backend :cursor})]
+    (testing "no link: the allowlist is installed and Cursor may run"
+      (is (nil? (session/cursor-allowlist-refusal s cursor [:Write])))
+      (is (fs/regular-file? perms {:nofollow-links true})))
+    (fs/delete perms)
+    (spit out "{}\n")
+    (link! perms out)
+    (testing "cli.json linked outside: Cursor is refused, another backend is not, and the outside file is not written"
+      (let [refusal (session/cursor-allowlist-refusal s cursor [:Write])]
+        (is (session/allowlist-refused? refusal))
+        (is (false? (:success refusal))))
+      (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) [:Write])))
+      (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor [:Write])) "a capsule writes none")
+      (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} default-session-teardown-keeps-a-linked-directory-test
+  (testing "no workdir, .codex replaced with a link to an outside directory: the outside file survives teardown"
+    (let [out (temp-dir "link-out-")
+          s (-> (session/create-session! {}) session/write-mcp-config!)
+          codex (fs/path (:dir s) ".codex")]
+      (spit (str (fs/path out "keep.txt")) "keep\n")
+      (fs/delete-tree codex)
+      (fs/create-sym-link codex out)
+      (session/cleanup-session! s)
+      (is (= "keep\n" (slurp (str (fs/path out "keep.txt")))))
+      (is (not (fs/exists? (:dir s) {:nofollow-links true}))))))
+
+(deftest ^{:stratum 1} a-config-file-keeps-its-mode-test
+  (doseq [mode ["rwxr-xr-x" "rw-r-----"]]
+    (testing (str mode ": the same mode after the session's write and after the restore")
+      (let [wt (temp-dir "link-wt-")
+            path (fs/path wt ".codex" "config.toml")
+            mode-now #(fs/posix->str (fs/posix-file-permissions path))]
+        (fs/create-dirs (fs/parent path))
+        (spit (str path) "model = \"x\"\n")
+        (fs/set-posix-file-permissions path mode)
+        (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+          (is (not= "model = \"x\"\n" (slurp (str path))) "the session wrote it")
+          (is (= mode (mode-now)) "after the write")
+          (session/cleanup-session! s))
+        (is (= "model = \"x\"\n" (slurp (str path))))
+        (is (= mode (mode-now)) "after the restore")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
