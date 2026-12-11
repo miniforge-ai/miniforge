@@ -41,6 +41,13 @@
                          :check/argv ["true"]
                          :check/expect-exit-code 0}]})
 
+(def ^{:stratum 0} nothing-observed
+  "Observed parts with nothing in them, for a verdict on a few chosen entries."
+  {:observed/refusals []
+   :observed/services []
+   :observed/workloads []
+   :observed/jobs []})
+
 (defn- ^{:stratum 0} named
   "The entry among `entries` whose `name-key` is `entry-name`."
   [name-key entry-name entries]
@@ -49,13 +56,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} verdict-for
-  "The verdict on `state` holding only `workloads` and `jobs`, with the command check passed."
-  [workloads jobs]
-  (let [observed (assoc state
-                        :observed/refusals []
-                        :observed/services []
-                        :observed/workloads workloads
-                        :observed/jobs jobs)]
+  "The verdict on `state` holding only the parts `held` gives, with the command check passed."
+  [held]
+  (let [observed (merge state nothing-observed held)]
     (readiness/classify command-declaration {:evidence/observed observed
                                              :evidence/results [{:result/check :up :result/exit-code 0}]
                                              :evidence/command-exit-code nil})))
@@ -67,10 +70,10 @@
 
 (deftest ^{:stratum 1} test-workloads-count-only-ready-pods-at-the-current-revision
   (testing "controllers first, then each pod no controller names, a pod a Job controls in neither; a pod being
-            deleted is never ready"
+            deleted is never ready; a controller that has not seen its spec wants at least one pod"
     (is (= [["deployment" "api" 2 1] ["deployment" "web" 1 0] ["deployment" "shop" 1 1] ["statefulset" "db" 1 0]
-            ["statefulset" "cache" 3 1]
-            ["daemonset" "agent" 3 1] ["pod" "unowned" 1 0] ["pod" "once" 1 1] ["pod" "debug" 1 1] ["pod" "leaving" 1 0]
+            ["statefulset" "cache" 3 1] ["daemonset" "agent" 3 1] ["daemonset" "fresh" 1 0] ["daemonset" "edge" 1 0]
+            ["pod" "unowned" 1 0] ["pod" "once" 1 1] ["pod" "debug" 1 1] ["pod" "leaving" 1 0] ["pod" "halted" 1 0]
             ["pod" "workload-ns-uid-1" 1 0] ["pod" "adopted" 1 1]]
            (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state)))))
   (testing "a workload's pods are its current, live ones: not an old revision's, not one being deleted, and not one
@@ -79,8 +82,12 @@
            (for [workload ["web" "shop" "cache" "leaving"]]
              (mapv :pod/name (:workload/pods (named :workload/name workload (:observed/workloads state))))))))
   (is (not (objects/matches? nil nil)) "an unknown revision matches no pod")
+  (testing "a container that exited non-zero keeps the error in its last state"
+    (let [halted (named :workload/name "halted" (:observed/workloads state))]
+      (is (= [#{{:error/container "app" :error/source :source/message}}]
+             (mapv :pod/architecture-errors (:workload/pods halted))))))
   (testing "a Deployment's pods through its current ReplicaSet, with reasons from every container and an exec format
-            error, but none from a running container's last state"
+            error, but none from the last state of a running container or an init container that has succeeded"
     (is (= [{:pod/name "api-1-a" :pod/node-architecture "arm64" :pod/images []
              :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"Error"}
              :pod/architecture-errors #{{:error/container "api" :error/source :source/message}}}
@@ -98,7 +105,7 @@
          (mapv (juxt :job/name :job/status) (:observed/jobs state))))
   (testing "each refusal once, only for a controller still listed and still short of pods: a Job short of its
             parallelism or of the completions it has left, and not suspended"
-    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal] (:observed/refusals state))))
+    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal fx/surge-refusal] (:observed/refusals state))))
   (testing "each Job with the pods it controls, a Job that succeeded with none"
     (is (= [["migrate-a"] [] [] ["steady-a"] [] []] (mapv #(mapv :pod/name (:job/pods %)) (:observed/jobs state))))))
 
@@ -128,17 +135,27 @@
 
 (deftest ^{:stratum 2} test-a-job-pods-architecture-error-decides-the-verdict
   (testing "a running Job's pod → the mismatch, not the running Job's dependency-unready"
-    (let [verdict (verdict-for [] [(named :job/name "steady" (:observed/jobs state))])
+    (let [verdict (verdict-for {:observed/jobs [(named :job/name "steady" (:observed/jobs state))]})
           steps (:readiness/steps verdict)
           failed (into {} (comp (filter :step/reason) (map (juxt :step/name :step/causes))) steps)]
       (is (= :reason/image-architecture-mismatch (:readiness/reason verdict)))
       (is (= {:architecture/job.steady #{"steady-a/app message"} :job-succeeded/steady #{}} failed))))
   (testing "a failed Job's pod → the mismatch, which explains the failure"
     (is (= :reason/image-architecture-mismatch
-           (:readiness/reason (verdict-for [] [(named :job/name "migrate" (:observed/jobs state))])))))
+           (:readiness/reason (verdict-for {:observed/jobs [(named :job/name "migrate" (:observed/jobs state))]})))))
   (testing "a Job that succeeded on a retry after the error → ready"
-    (is (:readiness/ready? (verdict-for [] [(named :job/name "load" (:observed/jobs state))])))))
+    (is (:readiness/ready? (verdict-for {:observed/jobs [(named :job/name "load" (:observed/jobs state))]})))))
 
 (deftest ^{:stratum 2} test-an-old-pods-error-does-not-fail-a-rollout-that-fixed-the-image
-  (is (:readiness/ready? (verdict-for [(named :workload/name "shop" (:observed/workloads state))] []))
-      "the old ReplicaSet's pod still crash-loops on exec format error; the new one is ready"))
+  (let [shop (named :workload/name "shop" (:observed/workloads state))]
+    (is (:readiness/ready? (verdict-for {:observed/workloads [shop]}))
+        "the old ReplicaSet's pod still crash-loops on exec format error; the new one is ready")))
+
+(deftest ^{:stratum 2} test-a-daemonset-its-controller-has-not-seen-is-not-ready
+  (let [verdict (verdict-for {:observed/workloads [(named :workload/name "fresh" (:observed/workloads state))]})]
+    (is (= :reason/dependency-unready (:readiness/reason verdict)) "the command check passes")))
+
+(deftest ^{:stratum 2} test-a-refused-pod-behind-an-old-ready-daemonset-pod-is-policy-refused
+  (let [verdict (verdict-for {:observed/workloads [(named :workload/name "edge" (:observed/workloads state))]
+                              :observed/refusals (filterv #{fx/surge-refusal} (:observed/refusals state))})]
+    (is (= :reason/policy-refused (:readiness/reason verdict)))))

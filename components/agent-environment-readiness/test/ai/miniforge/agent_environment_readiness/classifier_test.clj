@@ -124,6 +124,9 @@
     (is (= #{(str (get-in fx/evidence (conj pod :pod/name)) "/app log-tail")}
            (some #(when (:step/reason %) (:step/causes %)) (:readiness/steps v))))
     (is (:readiness/ready? (verdict (errors-in #{}))) "no errors reported is no mismatch")
+    (is (= :reason/image-architecture-mismatch
+           (:readiness/reason (verdict (errors-in #{(assoc error :error/container "1db")}))))
+        "a container name is an RFC 1123 label, which may start with a digit")
     (testing "the text the error was found in is not evidence, under any key"
       (doseq [bad [(assoc error :error/text "exec /app: exec format error")
                    (assoc error :error/container "exec /app: exec format error") (assoc error :error/source :source/stderr)]]

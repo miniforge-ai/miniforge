@@ -82,11 +82,14 @@
     (and (= "Job" kind) (not finished?) (not suspended?) (< (get status :active 0) (min parallelism remaining)))))
 
 (defn- ^{:stratum 0} controller-short?
-  "True while a ReplicaSet, StatefulSet or DaemonSet has made fewer pods than it wants."
+  "True while a ReplicaSet, StatefulSet or DaemonSet has made fewer pods than it wants. A ReplicaSet holds one
+   revision's pods, and a StatefulSet deletes a pod before it makes its replacement, so their counts fall when a pod is
+   refused. A DaemonSet's nodes still running an old pod count as scheduled, so it is short of nodes with a pod at
+   its current template."
   [{:keys [kind spec status]}]
   (case kind
     ("ReplicaSet" "StatefulSet") (< (get status :replicas 0) (get spec :replicas 1))
-    "DaemonSet" (< (get status :currentNumberScheduled 0) (get status :desiredNumberScheduled 0))
+    "DaemonSet" (< (get status :updatedNumberScheduled 0) (get status :desiredNumberScheduled 0))
     false))
 
 (defn- ^{:stratum 0} pod-of
@@ -95,13 +98,15 @@
    giving no architectures for them. A container whose status message holds
    `exec format error`, the error for an image built for another
    architecture, is named instead; the message is workload output and is
-   not kept. A running container's last state is not read for the error:
-   one restarted on a fixed image keeps the old message there."
+   not kept. A container's last state is read for the error only while it
+   waits or has failed: one running again, or an init container that has
+   since succeeded, keeps the old message there."
   [architectures pod]
   (let [statuses (concat (get-in pod [:status :initContainerStatuses]) (get-in pod [:status :containerStatuses]))
         states (keep identity (mapcat (juxt :state :lastState) statuses))
         reasons #(into #{} (comp (keep (fn [state] (get-in state [% :reason]))) (remove str/blank?)) states)
-        read-states #(if (get-in % [:state :running]) [:state] [:state :lastState])
+        failing? #(or (get-in % [:state :waiting]) (not= 0 (get-in % [:state :terminated :exitCode] 0)))
+        read-states #(if (failing? %) [:state :lastState] [:state])
         marked? (fn [status] (some #(str/includes? (str (:message %)) readiness/architecture-error-marker)
                                    (mapcat vals (keep status (read-states status)))))
         errors (into #{} (comp (filter marked?) (map #(hash-map :error/container (:name %) :error/source :source/message)))
@@ -134,17 +139,18 @@
 (defn- ^{:stratum 1} workload-of
   "A workload with the pods that decide whether it is ready: those at the current revision, a Deployment's through
    its current ReplicaSet, and not being deleted. An old or terminating pod's reasons and errors are no evidence
-   now. Ready counts those pods whose Ready condition is true, and none until the controller has seen the latest
-   spec."
+   now. Ready counts those pods whose Ready condition is true. Until the controller has seen the latest spec, none
+   are ready and at least one is wanted, so a workload whose controller has done nothing yet is not satisfied."
   [architectures items {:keys [kind metadata status] :as workload}]
   (let [owners (pod-owners items workload)
         current? #(and (objects/controlled-by? owners %) (at-revision? workload %) (not (objects/deleting? %)))
         pods (filter current? (objects/of-kind "Pod" items))
         seen? (<= (get metadata :generation 0) (get status :observedGeneration 0))
+        wanted (if seen? (desired workload) (max 1 (desired workload)))
         ready (if seen? (count (filter #(objects/condition? % "Ready") pods)) 0)]
     {:workload/name (:name metadata)
      :workload/kind (str/lower-case kind)
-     :workload/desired (desired workload)
+     :workload/desired wanted
      :workload/ready ready
      :workload/pods (mapv #(pod-of architectures %) pods)}))
 

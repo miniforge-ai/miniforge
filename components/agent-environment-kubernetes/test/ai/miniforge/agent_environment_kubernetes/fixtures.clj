@@ -144,6 +144,8 @@
 
 (def ^{:stratum 0} replica-refusal "pods \"cache-2\" is forbidden: exceeded quota: room")
 
+(def ^{:stratum 0} surge-refusal "pods \"edge-x\" is forbidden: exceeded quota: edge")
+
 (def ^{:stratum 0} ready-conditions [{:type "Ready" :status "True"}])
 
 (def ^{:stratum 0} deleted-at "When a deleted pod's grace period began." "2026-12-11T10:00:00Z")
@@ -245,20 +247,24 @@
 (def ^{:stratum 1} namespace-items
   "A namespace as kubectl lists it: a Deployment mid-rollout, an old pod
    still ready beside two new ones, one that cannot start and one once
-   killed for memory, with a sidecar now ready after an exec format error;
-   a Deployment whose one ready pod is being deleted beside its unready
-   replacement; a Deployment whose new pod is ready while its old pod
-   still crash-loops on exec format error; a StatefulSet whose controller has not seen its latest spec
-   and whose replicas are left to the default of 1; a StatefulSet with a
-   ready pod at an old revision, short of a pod admission refused; a
-   DaemonSet at template generation 2 though its spec is at 3, one node
-   holding a ready old pod and an unready new one, another a ready new pod,
-   and short of a pod for a third node; pods no controller owns, the
-   provider's own among them, one being deleted and one tied to a
-   StatefulSet by a reference that does not name it controller; six Jobs,
-   a failed one, a running one and one that succeeded on a retry each with
-   a pod showing exec format error; Services of every shape; and refusals
-   both current and stale."
+   killed for memory, with a sidecar now ready and an init container that
+   succeeded, each after an exec format error; a Deployment whose one ready
+   pod is being deleted beside its unready replacement; a Deployment whose
+   new pod is ready while its old pod still crash-loops on exec format
+   error; a StatefulSet whose controller has not seen its latest spec and
+   whose replicas are left to the default of 1; a StatefulSet with a ready
+   pod at an old revision, short of a pod admission refused; a DaemonSet at
+   template generation 2 though its spec is at 3, one node holding a ready
+   old pod and an unready new one, another a ready new pod, and short of a
+   pod for a third node; a DaemonSet its controller has not seen, with an
+   empty status; a DaemonSet on one node whose new pod admission refused
+   while the old one stays ready; pods no controller owns, the provider's
+   own among them, one being deleted, one whose container exited non-zero
+   after an exec format error, and one tied to a StatefulSet by a
+   reference that does not name it controller; six Jobs, a failed one, a
+   running one and one that succeeded on a retry each with a pod showing
+   exec format error; Services of every shape; and refusals both current
+   and stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
    {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
@@ -274,7 +280,8 @@
                                   :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
    {:kind "Pod" :metadata {:name "api-1-b" :ownerReferences (controlled-by "ReplicaSet" "r1")} :spec {:nodeName "node-b"}
     :status {:conditions ready-conditions
-             :initContainerStatuses [{:state {:terminated {:reason "Completed"}}}]
+             :initContainerStatuses [{:name "init" :state {:terminated {:reason "Completed" :exitCode 0}}
+                                      :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]
              :containerStatuses [{:name "api" :state {:running {}}
                                   :lastState {:terminated {:reason "OOMKilled" :exitCode 137 :message "out of memory"}}}
                                  {:name "sidecar" :ready true :state {:running {}}
@@ -301,6 +308,9 @@
    {:kind "Pod" :metadata {:name "once"} :status {:phase "Succeeded"}}
    {:kind "Pod" :metadata {:name "debug"} :status {:conditions ready-conditions}}
    {:kind "Pod" :metadata {:name "leaving" :deletionTimestamp deleted-at} :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "halted"}
+    :status {:containerStatuses [{:name "app" :state {:terminated {:reason "Error" :exitCode 1}}
+                                  :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
    {:kind "Pod" :metadata {:name "workload-ns-uid-1" :ownerReferences [{:apiVersion "v1" :kind "Namespace" :name "mf-env-a" :uid uid}]}
     :status {:containerStatuses [{:name "workload" :state {:running {}}}
                                  {:name "cache" :state {:terminated {:reason "Error" :exitCode 1}}}]}}
@@ -328,6 +338,12 @@
     :status {}}
    {:kind "Pod" :metadata {:name "agent-b" :labels {:pod-template-generation "2"} :ownerReferences (controlled-by "DaemonSet" "a1")}
     :status {:conditions ready-conditions}}
+   {:kind "DaemonSet" :metadata {:name "fresh" :uid "a3" :generation 1} :status {}}
+   {:kind "DaemonSet" :metadata {:name "edge" :uid "a2" :generation 2 :annotations {:deprecated.daemonset.template.generation "2"}}
+    :status {:observedGeneration 2 :desiredNumberScheduled 1 :currentNumberScheduled 1 :numberReady 1
+             :updatedNumberScheduled 0}}
+   {:kind "Pod" :metadata {:name "edge-old" :labels {:pod-template-generation "1"} :ownerReferences (controlled-by "DaemonSet" "a2")}
+    :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
    {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
    {:kind "Pod" :metadata {:name "migrate-a" :ownerReferences (controlled-by "Job" "j1")} :status (crash-looping exec-format-error)}
@@ -351,6 +367,7 @@
    (failed-create "a1" admission-refusal)
    (failed-create "j2" quota-refusal)
    (failed-create "s2" replica-refusal)
+   (failed-create "a2" surge-refusal)
    (failed-create "r1" "stale: the ReplicaSet has every pod it wants")
    (failed-create "j1" "stale: the Job has finished")
    (failed-create "j4" "stale: the Job runs the one pod it wants")

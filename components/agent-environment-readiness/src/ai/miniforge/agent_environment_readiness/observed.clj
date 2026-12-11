@@ -49,7 +49,7 @@
    [:pod/waiting-reasons [:set schema/NonBlank]]
    [:pod/terminated-reasons [:set schema/NonBlank]]
    [:pod/architecture-errors {:optional true} [:set [:map {:closed true}
-                                                      [:error/container schema/DnsLabel]
+                                                      [:error/container schema/NamespaceName]
                                                       [:error/source [:enum :source/message :source/log-tail]]]]]])
 
 (def ^{:stratum 0} Service
