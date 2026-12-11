@@ -59,24 +59,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} launch!
-  "Write the turn's prompt (and settings), start the harness, and return its
-   native references; a launch that printed no pid failed. A turn launches
-   once: when an earlier launch recorded its pid (its reply may have been
-   lost), this returns that pid and writes and starts nothing."
-  [native handle config attempt turn text native-id]
-  (let [workdir (:config/workdir config)
-        dir (shell/run-dir workdir attempt turn)
+(defn- ^{:stratum 1} launched-pid
+  "The pid a launch printed or recorded, or the anomaly saying it did not."
+  [result]
+  (or (when (succeeded? result) (re-matches #"\d+" (str/trim (str (:exec/stdout result)))))
+      (launch-failed result)))
+
+(defn ^{:stratum 1} recorded-launch
+  "The native references of the launch a turn's directory records, nil when
+   it records none, or the anomaly when that cannot be read."
+  [handle config attempt turn]
+  (let [dir (shell/run-dir (:config/workdir config) attempt turn)
         recorded (command/read-text handle (shell/turn-file dir shell/launch-pid))
-        launched (cond
-                   (not (anomaly/anomaly? recorded)) {:exec/exit 0 :exec/stdout recorded}
-                   (not= :not-found (:anomaly/type recorded)) recorded
-                   :else (anomaly/let-ok [_ (write-inputs! native handle dir text)]
-                           (run-script! handle (shell/launch-script workdir dir (command/argv native config dir native-id)))))
-        pid (when (succeeded? launched) (re-matches #"\d+" (str/trim (str (:exec/stdout launched)))))]
-    (if pid
-      {:native/id native-id :native/process-ref (shell/process-ref dir pid)}
-      (launch-failed launched))))
+        pid (when-not (anomaly/anomaly? recorded) (re-matches #"\d+" (str/trim recorded)))]
+    (cond
+      (= :not-found (:anomaly/type recorded)) nil
+      (anomaly/anomaly? recorded) recorded
+      (nil? pid) (launch-failed {:exec/exit 0})
+      :else {:native/id nil :native/process-ref (shell/process-ref dir pid)})))
 
 (defn- ^{:stratum 1} read-dir [native handle dir]
   (let [text (stream-text handle dir)]
@@ -105,6 +105,23 @@
     {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script pid)))}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} launch!
+  "Write the turn's prompt (and settings), start the harness, and return its
+   native references; a launch that printed no pid failed. A turn launches
+   once: when an earlier launch recorded its pid (its reply may have been
+   lost), this returns that pid and writes and starts nothing."
+  [native handle config attempt turn text native-id]
+  (let [dir (shell/run-dir (:config/workdir config) attempt turn)
+        recorded (recorded-launch handle config attempt turn)
+        pid (when-not recorded
+              (launched-pid (anomaly/let-ok [_ (write-inputs! native handle dir text)]
+                              (run-script! handle (shell/launch-script (:config/workdir config) dir
+                                                                       (command/argv native config dir native-id))))))]
+    (cond
+      recorded (if (anomaly/anomaly? recorded) recorded (assoc recorded :native/id native-id))
+      (anomaly/anomaly? pid) pid
+      :else {:native/id native-id :native/process-ref (shell/process-ref dir pid)})))
 
 (defn ^{:stratum 2} read-stream [native handle session]
   (read-dir native handle (first (shell/split-ref (:session/process-ref session)))))

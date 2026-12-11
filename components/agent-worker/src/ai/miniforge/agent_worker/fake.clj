@@ -50,6 +50,7 @@
   (preflight [_ _handle] (get opts :fake/preflight-failures []))
   (start! [_ handle submission]
     (turns/turn! state submission 1 (:submission/prompt submission) handle))
+  (recover [_ _handle _submission] nil)
   (inspect [_ _handle session]
     (let [final (get opts :fake/final-state :state/completed)
           cancelled? (get-in @state [(:session/process-ref session) :cancelled?])]

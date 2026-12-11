@@ -49,11 +49,14 @@
   (true? (get-in record [:record/result :anomaly/data :call/may-still-run?])))
 
 (defn- ^{:stratum 0} unless-started
-  "`record` with `result` as its start result, unless a session is already recorded."
+  "`record` with `result` as its start result when none is recorded, or
+   when `result` is a session and the recorded one a failure. A failed retry
+   so leaves an uncertain start uncertain, and a session is never replaced."
   [result record]
-  (if (or (nil? (:record/result record)) (anomaly/anomaly? (:record/result record)))
-    (assoc record :record/result result)
-    record))
+  (let [recorded (:record/result record)]
+    (if (or (nil? recorded) (and (anomaly/anomaly? recorded) (not (anomaly/anomaly? result))))
+      (assoc record :record/result result)
+      record)))
 
 (defn- ^{:stratum 0} session-refusal
   [acting session record]
@@ -119,6 +122,24 @@
       (seq failures) (refusal/reason-anomaly :anomalies.agent-worker/worker-preflight-failed {:failures failures})
       spend (refusal/reason-anomaly spend {}))))
 
+(defn- ^{:stratum 1} recovered-start
+  "For a retry of an uncertain start: what that start launched, read under
+   the current environment lease alone, since nothing new starts. A session
+   it finds is recorded and returned; nil means nothing was launched; an
+   anomaly leaves the start uncertain."
+  [wc acting worker handle submission]
+  (let [binding (:submission/binding submission)
+        ready (when worker (env/readiness (:env/controller handle) acting (:env/lease handle)))
+        native (when (:readiness/ready? ready) (protocol/recover worker handle submission))]
+    (cond
+      (nil? worker) (refusal/reason-anomaly :anomalies.agent-worker/worker-unavailable {})
+      (anomaly/anomaly? ready) ready
+      (not (:readiness/ready? ready)) (refusal/reason-anomaly :anomalies.agent-worker/environment-not-ready {})
+      (anomaly/anomaly? native) native
+      native (let [session (session-for binding (get-in submission [:submission/config :config/worker]) native 1)]
+               (controller/settle! wc binding (partial unless-started session))
+               (:record/result (controller/record wc binding))))))
+
 (defn- ^{:stratum 1} launch
   "Start the attempt and record the outcome. A session already recorded, by
    a concurrent retry of an uncertain start, is kept and returned instead."
@@ -173,11 +194,12 @@
 
 (defn ^{:stratum 2} start!
   "A recorded attempt reconciles on identity, binding and config alone; a
-   new one launches only once `launch-refusal` passes, and so does a retry
-   of a start whose failure may still have launched, where the worker
-   returns what it launched. A failed launch check re-reads the record, so
-   an identical start that recorded meanwhile is reconciled rather than
-   reported as that failure."
+   new one launches only once `launch-refusal` passes. A retry of a start
+   whose failure may still have launched first recovers what it launched
+   (`recovered-start`), and only when it launched nothing passes
+   `launch-refusal` and launches. A failed launch check re-reads the
+   record, so an identical start that recorded meanwhile is reconciled
+   rather than reported as that failure."
   [wc acting grant lease submission]
   (let [binding (:submission/binding submission)
         refused (or (admission/binding-refusal acting lease binding)
@@ -185,14 +207,17 @@
         first-seen (when-not refused (session/submission-decision (controller/record wc binding) submission))
         retry? (and (= :duplicate (:decision/kind first-seen)) (uncertain-start? (controller/record wc binding)))
         handle (controller/env-handle wc acting binding)
-        checked (when (or retry? (= :new (:decision/kind first-seen))) (launch-refusal wc acting grant handle submission))
+        recovered (when retry? (recovered-start wc acting (worker-for wc (:submission/config submission)) handle submission))
+        relaunch? (and retry? (nil? recovered))
+        checked (when (or relaunch? (= :new (:decision/kind first-seen))) (launch-refusal wc acting grant handle submission))
         seen (if (and checked (not retry?)) (session/submission-decision (controller/record wc binding) submission) first-seen)
-        blocked (when (or retry? (= :new (:decision/kind seen))) checked)
+        blocked (when (or relaunch? (= :new (:decision/kind seen))) checked)
         decision (if (and (= :new (:decision/kind seen)) (nil? blocked)) (controller/claim! wc submission) seen)]
     (cond
       refused (refusal/reason-anomaly refused {})
+      recovered recovered
       blocked blocked
-      (or retry? (= :new (:decision/kind decision))) (launch wc (worker-for wc (:submission/config submission)) handle submission)
+      (or relaunch? (= :new (:decision/kind decision))) (launch wc (worker-for wc (:submission/config submission)) handle submission)
       (= :duplicate (:decision/kind decision)) (or (:record/result (controller/record wc binding))
                                                    (refusal/reason-anomaly :anomalies.agent-worker/start-in-flight {}))
       :else (refusal/reason-anomaly (:decision/reason decision) {}))))

@@ -184,13 +184,18 @@
           (is (= 1 (count scripts))))))))
 
 (deftest ^{:stratum 1} test-a-start-whose-launch-reply-was-lost-is-recovered-by-retrying
-  (testing "given a first launch whose reply is lost after dispatch → the same start again returns the recorded pid's session and launches nothing"
-    (let [w (nf/native-world :worker/claude :start-reply)
-          start (partial fx/start! w (fx/config :worker/claude) 1 prompt)]
-      (is (anomaly/anomaly? (start)))
+  (let [w (nf/native-world :worker/claude :start-reply)
+        submission (fx/submission w (fx/config :worker/claude) 1 prompt)
+        start (fn [grant] (worker/start! (:wc w) (:acting w) grant (:lease w) submission))
+        uncertain? #(true? (get-in % [:anomaly/data :call/may-still-run?]))]
+    (is (uncertain? (start (:spend w))))
+    (testing "given a retry whose launch line prints no pid yet → still uncertain, so a later retry recovers"
+      (is (uncertain? (start (:spend w))))
+      (is (= 2 (count (nf/launched-scripts w)))))
+    (testing "given the pid recorded and no spend grant any more → recovered under the lease alone, nothing launched"
       (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
-      (is (= (str nf/turn-dir "#4343") (:session/process-ref (start))))
-      (is (= 1 (count (nf/launched-scripts w)))))))
+      (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
+      (is (= 2 (count (nf/launched-scripts w)))))))
 
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed

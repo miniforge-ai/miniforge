@@ -20,7 +20,8 @@
    credentials present unless a check is named missing (`:cli`,
    `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
    and a turn whose status script reports a clean exit unless `:status` is, when it times out.
-   `:start-reply` and `:launch-reply` lose the reply to the first or second turn's launch after dispatch."
+   `:start-reply` and `:launch-reply` lose the reply to the first or second turn's first launch after
+   dispatch; a later launch line there prints no pid, as when the first has not recorded it yet."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.fixtures :as fx]
@@ -53,11 +54,11 @@
   (env/write-file! (:ec w) (:acting w) (:lease w) (str turn-dir "/out.jsonl") text))
 
 (defn ^{:stratum 1} respond
-  [missing command]
+  [missing launches command]
   (let [script (script-of command)]
     (cond
       (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir} missing)] (str/includes? script (str dir "/launch")))
-      (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true})
+      (if (= 1 (swap! launches inc)) (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true}) ok)
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
@@ -73,4 +74,4 @@
 
 (defn ^{:stratum 2} native-world
   [kind missing]
-  (fx/world {kind (worker/native-worker kind)} {} {:fake/exec-fn (partial respond missing)}))
+  (fx/world {kind (worker/native-worker kind)} {} {:fake/exec-fn (partial respond missing (atom 0))}))
