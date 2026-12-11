@@ -24,7 +24,8 @@
    `scan-content-rules`, and `scan-diff-plan` respectively (rule 210: an
    eighth real layer here is the signal to split it).
 
-   Layer 0: Top-level scan-repo entry point — resolves rule configs
+   Layer 0: the content-scan files that are, or sit under, a symbolic link
+   Layer 1: Top-level scan-repo entry point — resolves rule configs
             across all detection types and assembles the ScanResult"
   (:require [ai.miniforge.anomaly.interface                      :as anomaly]
             [ai.miniforge.compliance-scanner.exceptions-as-data  :as exc-data]
@@ -32,12 +33,35 @@
             [ai.miniforge.compliance-scanner.scan-content-rules  :as scan-rules]
             [ai.miniforge.compliance-scanner.scan-diff-plan      :as diff-plan]
             [ai.miniforge.compliance-scanner.scan-pack-config    :as pack-config]
+            [ai.miniforge.compliance-scanner.symlink             :as symlink]
             [ai.miniforge.policy-pack.interface                  :as policy-pack]
             [ai.miniforge.repo-index.interface                   :as repo-index]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} scan-repo
+(defn- ^{:stratum 0} symlinked-files
+  "The files in `index` that a rule in `content-cfgs` would read and that
+   are, or sit under, a symbolic link, each as `{:path p :reason :symlink}`.
+   With `changed-files`, only those files count."
+  [repo-path index content-cfgs changed-files]
+  (into []
+        (comp (filter #(or (nil? changed-files) (contains? changed-files (:path %))))
+              (filter (fn [{:keys [path]}]
+                        (some #((get % :file-pred (constantly false)) path) content-cfgs)))
+              (filter #(symlink/symlinked? repo-path (:path %)))
+              (map (fn [{:keys [path]}] {:path path :reason :symlink})))
+        (:files index)))
+
+(defn- ^{:stratum 0} without-files
+  "`index` without the files whose paths are in `skipped`."
+  [index skipped]
+  (let [paths (into #{} (map :path) skipped)]
+    (cond-> index
+      (seq paths) (update :files #(filterv (fn [f] (not (contains? paths (:path f)))) %)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} scan-repo
   "Scan a repo for violations across all configured rules.
 
    Supports multiple detection types:
@@ -59,7 +83,9 @@
    a standards directory that does not compile as a whole defines none;
    `:rules-refused` lists the anomaly of each. A result carrying it is an
    incomplete scan, so a caller reports the refusals and does not treat the
-   violations alone as the outcome."
+   violations alone as the outcome. A file that is, or sits under, a
+   symbolic link is not read, since the link can point outside the repo;
+   `:files-skipped` lists each with the reason `:symlink`."
   [repo-path standards-path opts]
   (let [start-ms   (System/currentTimeMillis)
         index      (repo-index/build-index repo-path)
@@ -96,11 +122,15 @@
 
         ;; Incremental: get changed files if :since is provided
         changed-files (when since-ref (diff-plan/git-diff-name-only repo-path since-ref))
+
+        ;; A file reached through a link is never read: the link can point outside the repo
+        skipped      (symlinked-files repo-path index content-cfgs changed-files)
+        scan-index   (without-files index skipped)
         diff-content  (when (and since-ref (seq diff-rules))
                         (diff-plan/git-diff repo-path since-ref))
 
         ;; Run all detection types
-        content-violations (vec (mapcat #(scan-rules/scan-and-enrich % index changed-files) content-cfgs))
+        content-violations (vec (mapcat #(scan-rules/scan-and-enrich % scan-index changed-files) content-cfgs))
         diff-violations    (diff-plan/scan-diff-rules diff-rules diff-content)
         plan-violations    (diff-plan/scan-plan-rules plan-rules plan-text)
         exc-violations     (diff-plan/run-exceptions-as-data repo-path changed-files opts)
@@ -110,13 +140,14 @@
                                     (or plan-violations [])
                                     (or exc-violations [])))
         end-ms     (System/currentTimeMillis)
-        file-count (get index :file-count 0)
+        file-count (- (get index :file-count 0) (count skipped))
         rule-ids   (cond-> (into (mapv :rule/id content-cfgs)
                                  (map :rule/id (concat diff-rules plan-rules)))
                      (diff-plan/exceptions-as-data-selected? opts)
                      (conj exc-data/rule-id))]
     (cond-> (factory/->scan-result all-violations rule-ids file-count (- end-ms start-ms))
-      (seq refused) (assoc :rules-refused refused))))
+      (seq refused) (assoc :rules-refused refused)
+      (seq skipped) (assoc :files-skipped skipped))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

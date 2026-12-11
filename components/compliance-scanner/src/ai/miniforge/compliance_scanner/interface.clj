@@ -289,6 +289,7 @@
      {:pr-review/scan-result <ScanResult>
       :pr-review/classified  <vector of classified Violations>
       :pr-review/comments    <vector of comment records, ready to post>
+      :pr-review/files-skipped <files not read, each {:path p :reason :symlink}>
       :pr-review/summary     {:total <int>
                               :auto-fixable <int>
                               :needs-review <int>
@@ -320,6 +321,7 @@
           {:pr-review/scan-result scan-result
            :pr-review/classified  classified
            :pr-review/comments    comment-recs
+           :pr-review/files-skipped (get scan-result :files-skipped [])
            :pr-review/summary     {:total          total
                                    :auto-fixable   auto-fix
                                    :needs-review   (- total auto-fix)

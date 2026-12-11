@@ -30,6 +30,7 @@
   (:require
    [ai.miniforge.compliance-scanner.scan-content      :as scan-content]
    [ai.miniforge.compliance-scanner.scan-pack-config   :as pack-config]
+   [ai.miniforge.compliance-scanner.symlink            :as symlink]
    [ai.miniforge.policy-pack.interface                 :as policy-pack]
    [ai.miniforge.repo-index.interface                  :as repo-index]))
 
@@ -37,11 +38,13 @@
 
 (defn- ^{:stratum 0} scan-file-record
   "Load and scan a single file record against a rule config.
-   Returns vector of raw Violation maps, or [] if the file cannot be read."
+   Returns vector of raw Violation maps, or [] if the file cannot be read.
+   A final link is not followed: `scan-repo` has already dropped linked
+   paths, so one here was swapped in after that check."
   [rule-cfg index file-record]
   (let [path    (:path file-record)
         content (try
-                  (slurp (str (:repo-root index) "/" path))
+                  (symlink/read-nofollow (str (:repo-root index) "/" path))
                   (catch Exception _ nil))]
     (if content
       (scan-content/scan-file rule-cfg path content)
