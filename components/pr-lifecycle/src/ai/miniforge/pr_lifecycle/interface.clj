@@ -592,6 +592,12 @@
    can do the same."
   git-dir/hooks-disabled-args)
 
+(def ^{:stratum 0} hooks-disabled-git-env
+  "`hooks-disabled-git-args` as environment variables (GIT_CONFIG_COUNT,
+   GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n), for git commands a caller does
+   not build itself, such as the implementer's file collection."
+  git-dir/hooks-disabled-env)
+
 (def ^{:stratum 0} approve-fix-config!
   "The operator's approval of a fix worktree as it is now: record its git
    configuration as the one fixes may run with, and clear its quarantine.

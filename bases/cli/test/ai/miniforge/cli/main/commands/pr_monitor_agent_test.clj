@@ -74,14 +74,27 @@
 
 (defn- ^{:stratum 0} session-writing
   "implementer-session stub that writes `files` (path to content) into
-   `worktree`, as an agent's tool calls would, and reports success with
-   no text, so no submission retry runs."
-  [worktree files]
-  (fn [& _]
-    (doseq [[path content] files]
-      (io/make-parents (io/file worktree path))
-      (spit (io/file worktree path) content))
-    {:success true :content "" :tokens 1}))
+   `worktree`, as an agent's tool calls would, then runs `then`, and
+   reports success with no text, so no submission retry runs."
+  ([worktree files] (session-writing worktree files (fn [])))
+  ([worktree files then]
+   (fn [& _]
+     (doseq [[path content] files]
+       (io/make-parents (io/file worktree path))
+       (spit (io/file worktree path) content))
+     (then)
+     {:success true :content "" :tokens 1})))
+
+(defn- ^{:stratum 0} fsmonitor-hook!
+  "[hook marker]: an fsmonitor hook in a new temp dir that creates
+   `marker` there and fails, so git falls back to a full scan."
+  []
+  (let [dir (fs/create-temp-dir {:prefix "fsmonitor-"})
+        hook (str (fs/path dir "hook"))
+        marker (str (fs/path dir "ran"))]
+    (spit hook (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
+    (fs/set-posix-file-permissions hook "rwx------")
+    [hook marker]))
 
 (deftest ^{:stratum 0} parse-trusted-authors-test
   (testing "comma-separated logins become a set; blanks and repeats drop"
@@ -142,12 +155,12 @@
 
 (defn- ^{:stratum 1} loop-fix!
   "One review fix through the fix loop in `worktree`, with the monitor's
-   generate-fn, an implementer session that writes `files`, and a push
-   that only sets `pushed`. Branch fix/x and its tip on origin are
-   `worktree`'s HEAD. Returns the fix loop's result."
-  [worktree files pushed]
+   generate-fn, an implementer session that writes `files` and then runs
+   `then`, and a push that only sets `pushed`. Branch fix/x and its tip
+   on origin are `worktree`'s HEAD. Returns the fix loop's result."
+  [worktree files pushed & [then]]
   (git! worktree "branch" "-f" "fix/x")
-  (with-redefs [impl-session/invoke-implementer-session (session-writing worktree files)
+  (with-redefs [impl-session/invoke-implementer-session (session-writing worktree files (or then (fn [])))
                 fix-head/remote-tip (constantly {:sha (str/trim (:out (git! worktree "rev-parse" "HEAD")))})
                 release/push-commit! (fn [& _] (reset! pushed true) {:success? true})]
     (pr-lifecycle/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
@@ -263,5 +276,36 @@
       (is (false? (:success? result)))
       (is (= head (head-sha worktree)))
       (is (false? @pushed)))))
+
+(deftest ^{:stratum 2} git-reads-nothing-after-a-session-changes-the-config-test
+  (testing "a session sets core.fsmonitor: refused, and no git command reads the worktree after the session"
+    (let [worktree (repo! {"README" "base"})
+          [hook marker] (fsmonitor-hook!)
+          head (head-sha worktree)
+          pushed (atom false)
+          done (atom false)
+          after (atom [])
+          sh shell/sh
+          result (with-redefs [shell/sh (fn [& args]
+                                          (when @done (swap! after conj (vec args)))
+                                          (apply sh args))]
+                   (loop-fix! worktree {"fix.txt" "fixed"} pushed
+                              #(do (git! worktree "config" "core.fsmonitor" hook)
+                                   (reset! done true))))]
+      (is (= :fix-git-config-changed (:reason result)))
+      (is (= [] @after))
+      (is (not (fs/exists? marker)))
+      (is (= head (head-sha worktree)))
+      (is (false? @pushed)))))
+
+(deftest ^{:stratum 2} an-approved-fsmonitor-never-runs-in-the-session-test
+  (testing "core.fsmonitor in the approved config: the implementer's git status and diff do not run it"
+    (let [worktree (repo! {"README" "base"})
+          [hook marker] (fsmonitor-hook!)
+          pushed (atom false)]
+      (git! worktree "config" "core.fsmonitor" hook)
+      (is (:success? (loop-fix! worktree {"fix.txt" "fixed"} pushed)))
+      (is (true? @pushed))
+      (is (not (fs/exists? marker))))))
 
 (use-fixtures :each with-temp-home)

@@ -26,6 +26,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [clojure.java.shell :as shell]
    [clojure.string :as str]))
@@ -67,11 +68,14 @@
    The session's local git calls (its pre-session snapshot and file
    collection) run with `release/local-git-env`, as the fix guard's and
    the fix commit's do: a GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE this
-   process inherited would point them at another repository."
+   process inherited would point them at another repository. They also
+   run with no hook and no fsmonitor (`pr-lifecycle/hooks-disabled-git-env`),
+   as the fix loop's own git commands do. The agent CLI's environment
+   is built apart from this one."
   [llm-client]
   (let [implementer (agent/create-implementer {:llm-backend llm-client})]
     (fn [task ctx]
-      (let [result (shell/with-sh-env (release/local-git-env)
+      (let [result (shell/with-sh-env (merge (release/local-git-env) pr-lifecycle/hooks-disabled-git-env)
                      (agent/invoke implementer (assoc task :task/description (:description task)) ctx))]
         {:artifact (:artifact result)
          :tokens (get-in result [:metrics :tokens] 0)}))))

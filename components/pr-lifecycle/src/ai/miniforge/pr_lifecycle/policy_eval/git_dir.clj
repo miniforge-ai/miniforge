@@ -123,6 +123,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} hooks-disabled-env
+  "`hooks-disabled-args` as environment variables (GIT_CONFIG_COUNT,
+   GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n), for git commands that other
+   code starts in a fix worktree: every git started with them, a child
+   of git included, runs as with the options."
+  (let [pairs (map #(str/split % #"=" 2) (take-nth 2 (rest hooks-disabled-args)))]
+    (into {"GIT_CONFIG_COUNT" (str (count pairs))}
+          (mapcat (fn [i [k v]] [[(str "GIT_CONFIG_KEY_" i) k] [(str "GIT_CONFIG_VALUE_" i) v]])
+                  (range) pairs))))
+
 (defn ^{:stratum 1} metadata
   "Ask git, run in canonical `root`, where this worktree's metadata lives.
    Returns `{:dirs [...] :links [...]}` of canonical paths, or nil when git
