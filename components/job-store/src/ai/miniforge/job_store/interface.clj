@@ -24,6 +24,7 @@
    named. Functions return a value or an anomaly; none throws."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.conformance :as conformance]
    [ai.miniforge.job-store.interface.protocol :as protocol]
    [ai.miniforge.job-store.limits :as limits]
@@ -91,9 +92,11 @@
 
 (defn ^{:stratum 2} append-event!
   "`{:job-store/run r}` after `event` when the run is still at `revision`;
-   else `stale-revision`, or `job-run/transition`'s refusal."
+   else `stale-revision`, or `job-run/transition`'s refusal. An `event`
+   that is not a `job-run/Event` is `:invalid-input`, whatever the run's
+   state."
   [store run-id revision event]
-  (or (refusal-for (constantly [:uuid [:int {:min 0}]]) [store run-id revision])
+  (or (refusal-for (constantly [:uuid [:int {:min 0}] job-run/Event]) [store run-id revision event])
       (protocol/append-event! store run-id revision event)))
 
 (defn ^{:stratum 2} run-history

@@ -67,6 +67,8 @@
                     (job-store/read-run s "not-a-uuid")
                     (job-store/append-event! s (sc/id 1) -1 (first sc/path))
                     (job-store/append-event! s (sc/id 1) 0 {:event/to :running})
+                    (job-store/append-event! s (sc/id 404) 0 {:event/to :running})
+                    (job-store/append-event! s (sc/id 1) 7 {:event/to :running})
                     (job-store/read-run :not-a-store (sc/id 1))]]
       (is (invalid? result)))))
 
