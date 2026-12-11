@@ -29,11 +29,11 @@
   (messages/create-translator "config/job-service/messages/system.edn" :job-service/messages))
 
 (defn ^{:stratum 0} caught?
-  "The `try+` selector for a throw the service answers as a fault: ex-info,
-   whose data `try+` hands the selector, or an Exception. An Error is left
-   to propagate."
+  "The `try+` selector for a throw the service answers as a fault: anything
+   but an Error. `try+` hands it ex-info's data, the object `throw+` threw,
+   or the Throwable itself. An Error is left to propagate."
   [thrown]
-  (or (map? thrown) (instance? Exception thrown)))
+  (not (instance? Error thrown)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
