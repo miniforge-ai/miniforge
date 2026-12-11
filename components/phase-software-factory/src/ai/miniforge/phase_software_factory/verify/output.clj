@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-software-factory.verify.output
   "Parse test output and build bounded verification summaries."
   (:require [ai.miniforge.phase-software-factory.verify.output-config :as config]
+            [ai.miniforge.phase-software-factory.verify.compile-error :as compile-error]
             [ai.miniforge.phase-software-factory.verify.failure-block :as block]
             [ai.miniforge.phase-software-factory.verify.result :as result]
             [ai.miniforge.phase-software-factory.messages :as messages]
@@ -49,10 +50,11 @@
 (defn- ^{:stratum 0} uncounted-exit-result
   "`parsed` with one error that stands for the non-zero exit, so a failed run
    never reports 0 errors. `:uncounted-error?` marks that no test reported
-   it, and the exit code travels for the summary. Counted failures are never
-   topped up."
-  [parsed exit-code]
-  (assoc parsed :error-count 1 :uncounted-error? true :exit-code exit-code))
+   it; the exit code and any compile errors found in the output travel for
+   the summary. Counted failures are never topped up."
+  [parsed exit-code found-errors]
+  (cond-> (assoc parsed :error-count 1 :uncounted-error? true :exit-code exit-code)
+    (seq found-errors) (assoc :compile-errors found-errors)))
 
 (defn- ^{:stratum 0} exit-message
   "Why a run that named no failing test failed: its exit code, and the
@@ -116,7 +118,7 @@
 
 (defn- ^{:stratum 1} parse-no-tests [output exit-code]
   (cond-> (assoc (result/summary (zero? exit-code) 0 0 0 0 output) :no-tests? true)
-    (not (zero? exit-code)) (uncounted-exit-result exit-code)))
+    (not (zero? exit-code)) (uncounted-exit-result exit-code (compile-error/listed output))))
 
 (defn- ^{:stratum 1} parse-clojure [output exit-code]
   (let [summed-failures (sum-groups config/namespace-summary-pattern 1 output)
@@ -132,7 +134,7 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
-      (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code))))
+      (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized
   "Output with no clojure.test summary. Failure headers in it are a run
@@ -147,6 +149,13 @@
 (defn- ^{:stratum 1} parse-error-message [results]
   (let [preview (not-empty (bounded-output-preview (:output results)))]
     (str (messages/t :verify/output-unparseable) (when preview (str "\n" preview)))))
+
+(defn- ^{:stratum 1} uncounted-exit-message
+  [results]
+  (let [errors (:compile-errors results)]
+    (cond-> (exit-message (:exit-code results))
+      (seq errors) (str "\n" (messages/t :verify/compile-errors) "\n"
+                        (bounded-output-preview (str/join "\n" errors))))))
 
 (defn- ^{:stratum 1} failure-count-message [results failures errors]
   (let [names (map :test (:failures results))
@@ -168,7 +177,7 @@
   (cond
     (some results [:timed-out? :output-limit? :output-unsettled?]) (str (:output results))
     (:parse-error? results) (parse-error-message results)
-    (and (:uncounted-error? results) (:exit-code results)) (exit-message (:exit-code results))
+    (and (:uncounted-error? results) (:exit-code results)) (uncounted-exit-message results)
     :else (failure-count-message results failures errors)))
 
 (comment ::test-output-language)
