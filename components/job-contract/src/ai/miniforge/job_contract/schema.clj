@@ -51,6 +51,13 @@
 
 (def ^{:stratum 0} Revision [:int {:min 0}])
 
+(def ^{:stratum 0} Cursor
+  "Where a reader is in a run's event history, as the service spells it:
+   the number of events read, a dot, then the run's history hash after
+   them. A client passes it back as given. At most 18 digits, so every
+   position it can hold fits a long."
+  [:re #"\A(?:0|[1-9][0-9]{0,17})\.[0-9a-f]{64}\z"])
+
 (def ^{:stratum 0} Resources
   "Limits a job asks for. The server refuses one above its own ceiling
    and applies its default for one left out. CPU in thousandths of a core
@@ -174,3 +181,7 @@
     [:expected Expected]
     [:payload ControlPayload]]
    [:fn {:error/message (msg/t :schema/control-inconsistent)} control-consistent?]])
+
+(comment
+  (control-action :approval-decision)
+  (decision-kind? :cancel))

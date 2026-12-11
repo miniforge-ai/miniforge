@@ -29,6 +29,7 @@
    names the one each control kind takes."
   (:require
    [ai.miniforge.job-contract.digest :as digest]
+   [ai.miniforge.job-contract.history :as history]
    [ai.miniforge.job-contract.record :as record]
    [ai.miniforge.job-contract.schema :as schema]
    [ai.miniforge.job-contract.wire :as wire]))
@@ -49,6 +50,16 @@
 (def ^{:stratum 0} ServiceDescriptor record/ServiceDescriptor)
 
 (def ^{:stratum 0} ErrorBody record/ErrorBody)
+
+(def ^{:stratum 0} Workflows record/Workflows)
+
+(def ^{:stratum 0} JobRef record/JobRef)
+
+(def ^{:stratum 0} Event history/Event)
+
+(def ^{:stratum 0} EventsPage history/EventsPage)
+
+(def ^{:stratum 0} Cursor schema/Cursor)
 
 ;; Run values the run model builds on
 (def ^{:stratum 0} run-states
