@@ -237,9 +237,12 @@
      (assoc reply :elapsed-ms (- (System/currentTimeMillis) start)))))
 
 (defn ^{:stratum 1} late-write-command
+  "A command that writes `written` after `seconds`. Its delay is
+   `/bin/sleep`, so a stand-in `sleep` on PATH, there for the supervisor's
+   timer, cannot cut it short and let the write through early."
   ([written] (late-write-command written late-write-seconds))
   ([written seconds]
-   ["sh" "-c" (str "sleep " seconds "; : > '" written "'")]))
+   ["sh" "-c" (str "/bin/sleep " seconds "; : > '" written "'")]))
 
 (defn ^{:stratum 1} runtime-running-on-host
   "A stand-in runtime CLI; with `launch-delay`, it waits that many seconds

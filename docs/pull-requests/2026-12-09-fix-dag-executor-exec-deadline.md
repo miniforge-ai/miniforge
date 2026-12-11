@@ -169,7 +169,11 @@ checkout after the caller had moved on.
    8. A 300 ms deadline stops a command before the file write it makes at
       0.6 s.
    9. Where `sleep` takes no fractions, the same command finishes: its
-      deadline rounds up to one second instead of firing at once.
+      deadline rounds up to one second instead of firing at once. The
+      command's own delay is `/bin/sleep`, so the stand-in `sleep` cannot
+      cut it short; its write at 0.6 s shows it ran past 300 ms. Given a
+      fraction for both timer arguments, as with no fallback, the command
+      is stopped and writes nothing.
    10. No test pins the reaping in item 1.7, because the host's PID 1 reaps
        orphans. It was checked by hand under podman and kind.
    11. The host closing stdin at 1 s stops a command whose supervisor
