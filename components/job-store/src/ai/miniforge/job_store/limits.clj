@@ -40,8 +40,10 @@
    [:submission/max-idempotency-key-chars pos-int?]])
 
 (defn ^{:stratum 0} visible-ascii
+  "A string of 1 to `max-chars` visible ASCII characters. The bound is
+   joined with `str`, not `format`, whose digits follow the default locale."
   [max-chars]
-  [:re (re-pattern (format "\\A[\\x21-\\x7E]{1,%d}\\z" max-chars))])
+  [:re (re-pattern (str "\\A[\\x21-\\x7E]{1," max-chars "}\\z"))])
 
 ;------------------------------------------------------------------------------ Layer 1
 

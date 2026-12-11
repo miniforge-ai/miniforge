@@ -24,7 +24,9 @@
    [ai.miniforge.job-store.interface :as job-store]
    [ai.miniforge.job-store.limits :as limits]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util Locale]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,7 +38,24 @@
 
 (defn ^{:stratum 0} invalid? [result] (= :invalid-input (:anomaly/type result)))
 
+(defn ^{:stratum 0} under-locale
+  "`(f)` with the JVM's default locale set to `tag`, restored after."
+  [tag f]
+  (let [before (Locale/getDefault)]
+    (Locale/setDefault (Locale/forLanguageTag tag))
+    (try (f) (finally (Locale/setDefault before)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} reloaded-answers
+  "How the default locale prints 1, then, with `limits` reloaded, what a
+   scope at the configured bounds and one past them list as."
+  []
+  (require 'ai.miniforge.job-store.limits :reload)
+  (let [s (job-store/memory-store)
+        at-bounds (job-store/list-runs s (vec (repeat depth element)))
+        past-bounds (job-store/list-runs s [(str element "e")])]
+    [(format "%d" 1) at-bounds (invalid? past-bounds)]))
 
 (deftest ^{:stratum 1} invalid-input-test
   (let [s (job-store/memory-store)]
@@ -65,3 +84,9 @@
     (testing "limits that do not match their schema are a fault"
       (is (= :anomalies.job-store/invalid-limits
              (anomaly/subtype (limits/checked (assoc limits/loaded :scope/max-depth 0))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} non-ascii-digit-locale-test
+  (testing "under a locale that prints digits outside ASCII, the limits load and bound scopes as configured"
+    (is (= ["\u0661" [] true] (under-locale "ar-EG" reloaded-answers)))))
