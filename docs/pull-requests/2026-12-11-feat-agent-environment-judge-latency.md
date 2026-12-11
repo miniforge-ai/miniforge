@@ -21,7 +21,7 @@ weakening its verdict.
 
 Adapter wiring in `agent-environment`, and one change to the `latency` component (#2783, merged):
 `timed` hands each span to a `keep!` function and throws a part's throwable on unchanged, after keeping
-its span. Base branch: `feat/agent-environment-check-observe` (#2775).
+its span. Base branch: `main`, which holds #2775 since its merge.
 
 ## Motivation
 
@@ -173,7 +173,7 @@ Nothing deploys. The components are opt-in; only the fake implements the readine
 
 ## Related Issues/PRs
 
-Issue #2511. Stacked on #2775; builds on the latency component, #2783.
+Issue #2511. Builds on #2775, merged, and on the latency component, #2783.
 
 ## Checklist
 
