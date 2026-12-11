@@ -25,16 +25,15 @@
 
 (def ^{:stratum 0} Launch
   "CLOSED. A run to start: its id and workflow, its inputs, and the two
-   calls that record its execution state. `claim!` takes no arguments and
-   answers an anomaly to refuse the run; `finish!` takes the outcome."
+   calls that record its execution state. `claim!` takes no arguments; the
+   run goes ahead only when it answers a value that is not nil, false or an
+   anomaly. `finish!` takes the outcome."
   [:map {:closed true}
    [:launch/run-id :uuid]
    [:launch/workflow contract/WorkflowRef]
    [:launch/inputs (mu/get contract/SubmitRequest :inputs)]
    [:launch/claim! fn?]
    [:launch/finish! fn?]])
-
-(def ^{:stratum 0} Outcome [:enum :completed :failed :cancelled])
 
 (def ^{:stratum 0} Queued [:map {:closed true} [:job-runner/run-id :uuid]])
 

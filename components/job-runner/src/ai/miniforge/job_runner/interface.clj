@@ -22,14 +22,9 @@
    through the port, which checks the launch and the adapter's answer and
    turns an adapter's throw into an `adapter-failed` fault."
   (:require
-   [ai.miniforge.job-runner.port :as port]
-   [ai.miniforge.job-runner.schema :as schema]))
+   [ai.miniforge.job-runner.port :as port]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} Launch schema/Launch)
-
-(def ^{:stratum 0} Outcome schema/Outcome)
 
 (defn ^{:stratum 0} start!
   "Queue `launch` on `runner`: `{:job-runner/run-id id}`, or an anomaly. An
@@ -44,5 +39,4 @@
   (port/shutdown! runner))
 
 (comment
-  Launch
   (start! nil {}))

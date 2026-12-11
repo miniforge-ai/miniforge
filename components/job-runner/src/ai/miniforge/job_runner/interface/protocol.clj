@@ -19,24 +19,29 @@
   "API surface class 1: the job runner port. A runner runs a hosted job's
    workflow and guarantees:
    1. `start!` only queues. It answers at once, and a launch it refuses is
-      never claimed or run.
+      never claimed or run. A launch whose run id is already queued or
+      running is refused as `already-started`, even when the queue is full.
    2. A queued run calls its launch's `claim!` before any work, and runs the
-      workflow only when the claim answers something other than an anomaly
-      and does not throw.
+      workflow only when the claim holds: it answers a value that is not
+      nil, false or an anomaly, and does not throw.
    3. A claimed run calls `finish!` once, with how it ended: `:completed`,
       `:failed` or `:cancelled`. A workflow that does not load, or that
       throws, ended `:failed`.
    4. The workflow runs under the launch's run id, with the launch's inputs.
    5. `shutdown!` refuses new launches, drops the queued ones unclaimed,
-      waits a bounded time for the rest, and names both sets.
-   Operations return data; a refusal is an anomaly.")
+      waits a bounded time for the rest, and names both sets. It interrupts
+      no run: a taken run records its outcome whenever it ends.
+   Operations return data; a refusal is an anomaly. When an adapter throws
+   or answers out of shape, the port answers a fault without knowing
+   whether the launch was queued; the claim, which the caller makes at the
+   run's admission revision, keeps such a run from running twice.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defprotocol ^{:stratum 0} JobRunner
   (start! [runner launch]
-    "`{:job-runner/run-id id}` once `launch` is queued; else `queue-full`, or
-     `shut-down` after `shutdown!`.")
+    "`{:job-runner/run-id id}` once `launch` is queued; else
+     `already-started`, `queue-full`, or `shut-down` after `shutdown!`.")
   (shutdown! [runner]
     "`{:job-runner/dropped ids :job-runner/unfinished ids}`, sets of run
      ids: the queued launches dropped without a claim, and the launches

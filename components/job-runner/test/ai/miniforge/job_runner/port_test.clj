@@ -45,34 +45,46 @@
    :launch/claim! (constantly :claimed)
    :launch/finish! (constantly nil)})
 
-(deftest ^{:stratum 1} shutdown-test
-  (testing "a valid answer passes; a throw and a wrong shape are faults"
+(deftest ^{:stratum 1} test-shutdown-answer-checked
+  (testing "given a shutdown answer → a valid one passes; a throw or a wrong shape is a fault"
     (is (= [{:job-runner/dropped #{run-id} :job-runner/unfinished #{}}
             :anomalies.job-runner/adapter-failed :anomalies.job-runner/invalid-adapter-output]
            (map #(let [answer (job-runner/shutdown! (answering (atom []) identity %))]
                    (if (anomaly/anomaly? answer) (anomaly/subtype answer) answer))
                 [(constantly {:job-runner/dropped #{run-id} :job-runner/unfinished #{}})
                  #(throw (ex-info "pool gone" {}))
-                 (constantly {:job-runner/dropped [run-id] :job-runner/unfinished #{}})])))))
+                 (constantly {:job-runner/dropped [run-id] :job-runner/unfinished #{}})])))
+    (is (= (repeat 4 :anomalies.job-runner/invalid-adapter-output)
+           (map #(anomaly/subtype (job-runner/shutdown! (answering (atom []) identity (constantly %))))
+                [{:job-runner/dropped #{"1"} :job-runner/unfinished #{}} {:job-runner/dropped #{}}
+                 {:job-runner/dropped #{} :job-runner/unfinished [run-id]}
+                 {:job-runner/dropped #{} :job-runner/unfinished #{} :job-runner/extra 1}])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} start-test
+(deftest ^{:stratum 2} test-launch-and-start-answer-checked
   (let [seen (atom [])
         ok (answering seen #(hash-map :job-runner/run-id (:launch/run-id %)) (constantly nil))]
-    (testing "a valid launch reaches the adapter and its answer passes"
+    (testing "given a valid launch → it reaches the adapter and the answer passes"
       (is (= {:job-runner/run-id run-id} (job-runner/start! ok launch))))
-    (testing "an invalid launch is invalid-input and never reaches the adapter"
-      (is (= (repeat 4 :anomalies.job-runner/invalid-input)
+    (testing "given an invalid launch → invalid-input, and the adapter never sees it"
+      (is (= (repeat 9 :anomalies.job-runner/invalid-input)
              (map (comp anomaly/subtype (partial job-runner/start! ok))
-                  [(dissoc launch :launch/run-id) (assoc launch :launch/extra 1)
+                  [(dissoc launch :launch/run-id) (assoc launch :launch/run-id "1") (assoc launch :launch/extra 1)
                    (assoc launch :launch/inputs {:task "a keyword key"})
-                   (assoc-in launch [:launch/workflow :version] "")])))
+                   (assoc-in launch [:launch/workflow :version] "")
+                   (dissoc launch :launch/claim!) (assoc launch :launch/claim! :not-a-fn)
+                   (dissoc launch :launch/finish!) (assoc launch :launch/finish! :not-a-fn)])))
       (is (= [run-id] @seen))))
-  (testing "a throw is adapter-failed; an answer naming another run, or no run, is invalid-adapter-output"
+  (testing "given an adapter that throws or names another run, none, or more → a fault"
     (is (= [:anomalies.job-runner/adapter-failed :anomalies.job-runner/invalid-adapter-output
-            :anomalies.job-runner/invalid-adapter-output]
+            :anomalies.job-runner/invalid-adapter-output :anomalies.job-runner/invalid-adapter-output]
            (map #(anomaly/subtype (job-runner/start! (answering (atom []) % (constantly nil)) launch))
                 [(fn [_] (throw (ex-info "pool gone" {})))
                  (constantly {:job-runner/run-id (random-uuid)})
-                 (constantly {})])))))
+                 (constantly {})
+                 #(hash-map :job-runner/run-id (:launch/run-id %) :job-runner/extra 1)]))))
+  (testing "given an adapter that throws an Error → the Error propagates"
+    (is (thrown? AssertionError
+                 (job-runner/start! (answering (atom []) (fn [_] (throw (AssertionError. "bug"))) (constantly nil))
+                                    launch)))))
