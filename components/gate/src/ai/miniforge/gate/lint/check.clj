@@ -19,17 +19,20 @@
   "The :lint check: run each linter the repository declares over the
    changed files it names, and deny with every failing linter's output.
 
-   A repository that declares nothing passes silently; most repositories
-   do. A declaration that does not read or does not match its schema
-   denies, since the repo asked for a check that cannot run. With no
-   worktree or executor to run in, or no base commit to read the
-   declaration from, the check is skipped with a warning: the gate never
-   guesses, and never reads the declaration from the worktree."
+   A repository that declares no linter passes silently, unless it sets
+   `:lint/required? true`: then it denies, as does a changed file whose
+   extension no declared linter covers. A declaration that does not read
+   or does not match its schema denies, since the repo asked for a check
+   that cannot run. With no worktree or executor to run in, or no base
+   commit to read the declaration from, the check is skipped with a
+   warning: the gate never guesses, and never reads the declaration from
+   the worktree."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
             [ai.miniforge.gate.lint.finding :as finding]
-            [ai.miniforge.gate.messages :as messages]))
+            [ai.miniforge.gate.messages :as messages]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,6 +42,22 @@
   {:passed?  true
    :warnings [{:type    :lint-skipped
                :message (messages/t message-key)}]})
+
+(defn- ^{:stratum 0} undeclared-denial
+  []
+  {:passed? false
+   :errors  [{:type    :lint-undeclared
+              :message (messages/t :lint/required-undeclared {:path declaration/config-path})}]})
+
+(defn- ^{:stratum 0} uncovered-error
+  "The error naming the changed PATHS no linter in DECL covers, or nil
+   when DECL does not require the lint or every path is covered."
+  [{:keys [linters required?]} paths]
+  (when-let [uncovered (when required? (not-empty (declaration/uncovered-paths linters paths)))]
+    {:type    :lint-uncovered
+     :files   uncovered
+     :message (messages/t :lint/uncovered {:path  declaration/config-path
+                                           :files (str/join ", " uncovered)})}))
 
 (defn- ^{:stratum 0} declaration-denial
   "A denial for a declaration at the base that cannot be used: DECL is
@@ -61,17 +80,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} declared-result
-  "Every declared linter run over the files changed against BASE (only
-   NAMED among them, when given). All of them run, so one denial carries
-   every failing linter's findings. When git cannot list the changed
-   files, the declared check cannot run: denied."
-  [ctx base linters named]
-  (let [changed (declaration/changed-paths ctx base)
-        paths   (if (and changed named) (filterv #{named} changed) changed)
-        errors  (if paths
-                  (into [] (keep #(linter-error ctx paths %)) linters)
-                  [{:type    :lint-unlisted-changes
-                    :message (messages/t :lint/no-changes)}])]
+  "Every linter DECL declares, run over the files changed against BASE
+   (only NAMED among them, when given). All of them run, so one denial
+   carries every failing linter's findings, and, when DECL is required,
+   the files no linter covers. When git cannot list the changed files,
+   the declared check cannot run: denied."
+  [ctx base {:keys [linters] :as decl} named]
+  (let [changed     (declaration/changed-paths ctx base)
+        paths       (if (and changed named) (filterv #{named} changed) changed)
+        lint-errors (into [] (keep #(linter-error ctx paths %)) linters)
+        uncovered   (uncovered-error decl paths)
+        errors      (if paths
+                      (cond-> lint-errors uncovered (conj uncovered))
+                      [{:type    :lint-unlisted-changes
+                        :message (messages/t :lint/no-changes)}])]
     (if (seq errors)
       {:passed? false :errors errors}
       {:passed? true})))
@@ -87,15 +109,16 @@
   (let [inspectable? (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
         base         (when inspectable?
                        (git-change/resolve-base ctx (git-change/base-candidates artifact ctx)))
-        decl         (when base (declaration/declaration ctx base))]
+        decl         (when base (declaration/declaration ctx base))
+        status       (get decl :status)]
     (cond
-      (not inspectable?)           (skipped :lint/no-worktree)
-      (nil? base)                  (skipped :lint/no-base)
-      (= :unlisted (:status decl)) (skipped :lint/no-listing)
-      (= :absent (:status decl))   {:passed? true}
-      (= :declared (:status decl)) (declared-result ctx base (:linters decl)
-                                                     (get artifact :artifact/path))
-      :else                        (declaration-denial decl))))
+      (not inspectable?)                         (skipped :lint/no-worktree)
+      (nil? base)                                (skipped :lint/no-base)
+      (= :unlisted status)                       (skipped :lint/no-listing)
+      (and (= :absent status) (:required? decl)) (undeclared-denial)
+      (= :absent status)                         {:passed? true}
+      (= :declared status)                       (declared-result ctx base decl (get artifact :artifact/path))
+      :else                                      (declaration-denial decl))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

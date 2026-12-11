@@ -23,7 +23,9 @@
    `.miniforge/config.edn` (N9 §4.1), read at the task's base commit and
    never from the worktree. The agent under the gate writes the worktree,
    and a declaration it could rewrite is a check it could switch off, the
-   same reason task worktrees commit hook-free.
+   same reason task worktrees commit hook-free. Beside it,
+   `:lint/required? true` makes the lint mandatory: a change must not pass
+   with no linter declared, or with a file no declared linter covers.
 
    The changed files are every path the worktree adds, copies, modifies,
    renames or changes the type of (a symlink that became a file) against that
@@ -64,11 +66,25 @@
   [out]
   (remove str/blank? (str/split (str out) #"\u0000")))
 
+(defn- ^{:stratum 0} lint->declaration
+  "The declaration LINT makes, the config's lint keys once they have
+   passed `Declaration`: declared when it names a linter, else absent,
+   either way with its `:lint/required?`."
+  [lint]
+  (let [linters   (vec (get lint :lint/linters))
+        status    (if (seq linters) :declared :absent)
+        required? (true? (get lint :lint/required?))]
+    {:status    status
+     :linters   linters
+     :required? required?}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} Linters
-  "The `:lint/linters` value."
-  [:vector Linter])
+(def ^{:stratum 1} Declaration
+  "The config keys the :lint gate reads. Other keys are left alone."
+  [:map
+   [:lint/linters {:optional true} [:vector Linter]]
+   [:lint/required? {:optional true} :boolean]])
 
 (defn ^{:stratum 1} changed-paths
   "Every path the checkout changed against BASE (see the ns doc), sorted,
@@ -87,34 +103,42 @@
   (let [extensions (set (get linter :extensions))]
     (filterv #(contains? extensions (extension %)) paths)))
 
+(defn ^{:stratum 1} uncovered-paths
+  "The PATHS whose extension no linter in LINTERS declares."
+  [linters paths]
+  (let [extensions (into #{} (mapcat :extensions) linters)]
+    (filterv #(not (contains? extensions (extension %))) paths)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} declaration
   "What the config at BASE declares: `{:status :unlisted}` when git cannot
-   list BASE, `{:status :absent}` when there is no file, the file is blank
-   or comment-only, or it declares no `:lint/linters`, `{:status
-   :unreadable}` when the file is there but git cannot read it or it is
-   not one EDN map (`config-file/parse-config`), `{:status :invalid :errors e}`
-   when the linters fail `Linters`, else `{:status :declared :linters
-   [...]}`. Listing first keeps a failed read from passing as no file."
+   list BASE, `{:status :unreadable}` when the file is there but git cannot
+   read it or it is not one EDN map (`config-file/parse-config`),
+   `{:status :invalid :errors e}` when its lint keys fail `Declaration`,
+   `{:status :absent}` when there is no file, the file is blank or
+   comment-only, or it declares no linters, else `{:status :declared
+   :linters [...]}`. Absent and declared both carry `:required?`, the
+   file's `:lint/required?` (false when unset). Listing first keeps a
+   failed read from passing as no file."
   [ctx base]
   (let [listing (git-change/run ctx (git-change/git-argv "ls-tree" "--name-only" "--full-tree"
                                                          base "--" config-path))
         listed? (not (str/blank? listing))
         text    (when listed? (git-change/base-text ctx base config-path))
         data    (some->> text (config-file/parse-config config-path))
-        linters (when (map? data) (get data :lint/linters))
-        errors  (when (some? linters) (schema/explain Linters linters))]
+        lint    (when (map? data) (select-keys data [:lint/linters :lint/required?]))
+        errors  (when (some? lint) (schema/explain Declaration lint))]
     (cond
       (nil? listing)                           {:status :unlisted}
-      (not listed?)                            {:status :absent}
+      (not listed?)                            {:status :absent :required? false}
       (or (nil? text) (anomaly/anomaly? data)) {:status :unreadable}
-      (nil? linters)                           {:status :absent}
       errors                                   {:status :invalid :errors errors}
-      :else                                    {:status :declared :linters linters})))
+      :else                                    (lint->declaration lint))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (linter-paths {:extensions ["clj" "cljc"]} ["src/a.clj" "README.md" "b.cljc" ".clj"])
+  (uncovered-paths [{:extensions ["clj"]}] ["src/a.clj" "README.md" "Makefile"])
   (declaration {:execution/worktree-path "."} "HEAD")
   :leave-this-here)
