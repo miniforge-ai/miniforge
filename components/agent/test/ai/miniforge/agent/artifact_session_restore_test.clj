@@ -1,0 +1,92 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.artifact-session-restore-test
+  "Session cleanup puts the role files back, and never writes or deletes
+   through a link the session put on a role file's path."
+  (:require
+   [ai.miniforge.agent.artifact-session.readers :as readers]
+   [babashka.fs :as fs]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} layout!
+  "A temp dir holding a worktree `wt` and a directory `outside` with
+   `outside/implement.edn`. Returns {:base :worktree :outside :outside-file}."
+  []
+  (let [base    (fs/create-temp-dir {:prefix "role-restore-"})
+        outside (fs/create-dirs (fs/path base "outside"))
+        file    (fs/path outside "implement.edn")]
+    (spit (str file) "outside\n")
+    {:base base :worktree (str (fs/create-dirs (fs/path base "wt"))) :outside outside :outside-file file}))
+
+(def ^{:stratum 0} saved
+  "The role file's bytes from before the session."
+  (.getBytes "{:status :saved}\n"))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} role-files-are-put-back-test
+  (let [{:keys [base worktree]} (layout!)
+        role (fn [r] (fs/path worktree ".miniforge" (str (name r) ".edn")))]
+    (try
+      (fs/create-dirs (fs/path worktree ".miniforge"))
+      (spit (str (role :implement)) "rewritten\n")
+      (spit (str (role :plan)) "created\n")
+      (testing "a rewritten role file gets its bytes back, a created one is deleted"
+        (is (= [] (readers/restore-role-files! worktree {:implement saved})))
+        (is (= (String. ^bytes saved) (slurp (str (role :implement)))))
+        (is (not (fs/exists? (role :plan))))
+        (is (= ["implement.edn"] (mapv (comp str fs/file-name) (fs/list-dir (fs/path worktree ".miniforge"))))))
+      (finally (fs/delete-tree base)))))
+
+(deftest ^{:stratum 1} a-linked-role-file-is-left-alone-test
+  (testing "implement.edn replaced by a link to an outside file: nothing is written through it"
+    (let [{:keys [base worktree outside-file]} (layout!)
+          link (fs/path worktree ".miniforge" "implement.edn")]
+      (try
+        (fs/create-dirs (fs/parent link))
+        (fs/create-sym-link link outside-file)
+        (is (= [(str link)] (readers/restore-role-files! worktree {:implement saved})))
+        (is (= "outside\n" (slurp (str outside-file))))
+        (is (fs/sym-link? link))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-linked-role-directory-is-left-alone-test
+  (testing ".miniforge replaced by a link to an outside directory: its file is neither deleted nor rewritten"
+    (let [{:keys [base worktree outside outside-file]} (layout!)
+          link (fs/path worktree ".miniforge")]
+      (try
+        (fs/create-sym-link link outside)
+        (is (= [(str link)] (readers/restore-role-files! worktree {})))
+        (is (= "outside\n" (slurp (str outside-file))))
+        (is (= [(str link)] (readers/restore-role-files! worktree {:implement saved})))
+        (is (= "outside\n" (slurp (str outside-file))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-restored-file-replaces-a-link-test
+  (testing "the write replaces a link at the role file's path instead of writing through it"
+    (let [{:keys [base worktree outside-file]} (layout!)
+          link (fs/path worktree "implement.edn")]
+      (try
+        (fs/create-sym-link link outside-file)
+        (readers/replace-file! link saved)
+        (is (= "outside\n" (slurp (str outside-file))))
+        (is (not (fs/sym-link? link)))
+        (is (= (String. ^bytes saved) (slurp (str link))))
+        (finally (fs/delete-tree base))))))

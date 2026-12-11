@@ -26,7 +26,10 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption)
+   (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,25 +68,31 @@
                     [role (fs/read-all-bytes f)]))))
         parsing/worktree-roles))
 
-(defn ^{:stratum 0} restore-role-files!
-  "Put each `.miniforge/<role>.edn` under `workdir` back as `originals`
-   (`role-file-bytes` before the session) has it: delete a role file the
-   session created, write back the bytes of one it rewrote or deleted,
-   and leave one it did not touch. Run once the session's role files are
-   read: in a repo that does not ignore `.miniforge/`, a role file left
-   behind is a change that no fix commits."
-  [workdir originals]
-  (doseq [role parsing/worktree-roles
-          :let [f        (parsing/worktree-artifact-file workdir role)
-                original (get originals role)
-                current  (when (fs/regular-file? f) (fs/read-all-bytes f))]]
+(defn ^{:stratum 0} linked-entry
+  "The first entry on the way from `workdir` down to `f` (`workdir`
+   itself excluded) that is a symbolic link, or nil. Read without
+   following links: a session can replace a role file or `.miniforge/`
+   with a link that sends a write or a delete outside the worktree."
+  [workdir f]
+  (let [^Path root (fs/path workdir)
+        ^Path rel  (fs/relativize root (fs/path f))]
+    (some (fn [n]
+            (let [entry (.resolve root (.subpath rel 0 n))]
+              (when (Files/isSymbolicLink entry) entry)))
+          (range 1 (inc (.getNameCount rel))))))
+
+(defn ^{:stratum 0} replace-file!
+  "Write `content` (bytes) to `f` through a temp file in its directory,
+   then move that over `f` atomically. The move replaces the entry `f`
+   names, a link included, and never writes through it."
+  [f content]
+  (let [^Path dir (fs/path (fs/create-dirs (fs/parent f)))
+        tmp       (Files/createTempFile dir ".restore-" ".tmp" (make-array FileAttribute 0))]
     (try+
-     (cond
-       (nil? original) (when current (fs/delete f))
-       (not (java.util.Arrays/equals ^bytes original ^bytes current))
-       (do (fs/create-dirs (fs/parent f))
-           (fs/write-bytes f original)))
-     (catch Exception _ nil))))
+     (Files/write tmp ^bytes content (make-array OpenOption 0))
+     (Files/move tmp (fs/path f) (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
+                                                         StandardCopyOption/ATOMIC_MOVE]))
+     (finally (Files/deleteIfExists tmp)))))
 
 (defn ^{:stratum 0} read-capsule-artifact
   "Read artifact EDN from inside the capsule via executor.
@@ -277,6 +286,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} restore-role-file!
+  "Put the role file `f` back as `original` (bytes, or nil when there
+   was none): delete it when the session created it, write `original`
+   back when the session rewrote or deleted it, else leave it."
+  [f original]
+  (try+
+   (let [current (when (Files/isRegularFile (fs/path f) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                   (fs/read-all-bytes f))]
+     (cond
+       (nil? original) (when current (fs/delete f))
+       (not (java.util.Arrays/equals ^bytes original ^bytes current)) (replace-file! f original)))
+   (catch Exception _ nil)))
+
 (defn ^{:stratum 1} stale-roles
   "Roles whose role file under `workdir` still has the stamp
    `role-file-stamps` recorded before the session (`stamps`): an earlier
@@ -385,6 +407,25 @@
      :answer-log (parsing/answer-log-state exists? answers)}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} restore-role-files!
+  "Put each `.miniforge/<role>.edn` under `workdir` back as `originals`
+   (`role-file-bytes` before the session) has it (`restore-role-file!`).
+   Run once the session's role files are read: in a repo that does not
+   ignore `.miniforge/`, a role file left behind is a change that no fix
+   commits. A role file with a symbolic link on its path
+   (`linked-entry`) is left alone: neither the write nor the delete may
+   follow a link out of the worktree. Returns the links found."
+  [workdir originals]
+  (into []
+        (comp (keep (fn [role]
+                      (let [f (parsing/worktree-artifact-file workdir role)]
+                        (if-let [linked (linked-entry workdir f)]
+                          (str linked)
+                          (do (restore-role-file! f (get originals role))
+                              nil)))))
+              (distinct))
+        parsing/worktree-roles))
 
 (defn ^{:stratum 2} role-reader-for-mode
   "Return a 1-arg fn from role keyword to parsed worktree artifact, picked
