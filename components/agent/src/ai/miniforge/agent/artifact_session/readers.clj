@@ -29,7 +29,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute BasicFileAttributes FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,6 +54,18 @@
             (let [entry (.resolve root (.subpath rel 0 n))]
               (when (Files/isSymbolicLink entry) entry)))
           (range 1 (inc (.getNameCount rel))))))
+
+(defn ^{:stratum 0} path-identity
+  "Where `dir` leads now, links followed: its real path and its file key
+   (device and inode, where the file system has them), or nil when it
+   cannot be read. `linked-entry` starts below a directory, so comparing
+   this is how a directory swapped for a link, or replaced, is seen."
+  [dir]
+  (try+
+   (let [real (.toRealPath ^Path (fs/path dir) (make-array LinkOption 0))
+         attrs (Files/readAttributes real BasicFileAttributes (make-array LinkOption 0))]
+     {:real (str real) :key (some-> (.fileKey ^BasicFileAttributes attrs) str)})
+   (catch Exception _ nil)))
 
 (defn ^{:stratum 0} replace-file!
   "Write `content` (bytes) to `f` through a temp file in its directory,
