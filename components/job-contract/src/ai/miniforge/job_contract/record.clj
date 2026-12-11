@@ -29,7 +29,8 @@
 
 (def ^{:stratum 0} Timestamp
   "A `java.time.Instant`; an ISO-8601 UTC string on the wire."
-  [:fn {:decode/json spelling/->instant :encode/json str} spelling/instant?])
+  [:fn {:decode/json spelling/->instant :encode/json str :json-schema {:type "string" :format "date-time"}}
+   spelling/instant?])
 
 (def ^{:stratum 0} execution-states [:admitted :running :completed :failed :cancelled])
 

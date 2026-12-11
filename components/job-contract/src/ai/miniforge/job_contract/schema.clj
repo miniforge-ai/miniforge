@@ -77,14 +77,16 @@
    digit is lost. A number beyond a double's range is refused, since a
    client reading numbers as doubles would get infinity. So is a ratio:
    the reader never makes one, and Cheshire writes one as a double,
-   dropping digits."
-  [:schema {:registry {::json [:or :nil :boolean
-                               [:and number? [:fn {:error/message (msg/t :schema/ratio)} (complement ratio?)]
-                                [:> ##-Inf] [:< ##Inf]]
-                               :string
-                               [:vector [:ref ::json]]
-                               [:map-of :string [:ref ::json]]]}}
-   ::json])
+   dropping digits. Its JSON Schema document says only `number`, since
+   JSON cannot write an infinite bound."
+  [:schema {:registry {"json-value" [:or :nil :boolean
+                                     [:and {:json-schema {:type "number"}}
+                                      number? [:fn {:error/message (msg/t :schema/ratio)} (complement ratio?)]
+                                      [:> ##-Inf] [:< ##Inf]]
+                                     :string
+                                     [:vector [:ref "json-value"]]
+                                     [:map-of :string [:ref "json-value"]]]}}
+   "json-value"])
 
 (def ^{:stratum 0} control-rules
   "Per control kind: the run action it takes, one of the `caller-identity`

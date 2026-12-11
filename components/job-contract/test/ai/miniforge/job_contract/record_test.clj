@@ -39,15 +39,9 @@
 
 (def ^{:stratum 0} ^:private cursor (str "3." f/digest))
 
-(deftest ^{:stratum 0} test-cursor-reads-back
-  (testing "given a cursor the service spelled → its position and hash, the position a long"
-    (is (= {:position 3 :history-hash f/digest} (contract/read-cursor (contract/cursor 3 f/digest))))
-    (is (= 999999999999999999 (:position (contract/read-cursor (contract/cursor 999999999999999999 f/digest))))))
-  (testing "given no cursor text, a malformed one or one too long for a long → invalid, nothing read"
-    (doseq [bad [nil "" (str "01." f/digest) (contract/cursor 1000000000000000000 f/digest) (contract/cursor 1 "ab")]]
-      (is (= {:anomaly/type :invalid-input :anomaly/data {}}
-             (select-keys (contract/read-cursor bad) [:anomaly/type :anomaly/data]))
-          (pr-str bad)))))
+(def ^{:stratum 0} ^:private largest-position
+  "The largest position a cursor spells: 18 digits, so every position fits a long."
+  999999999999999999)
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -76,12 +70,23 @@
           :controls          [{:control-id run-id :kind :approval-decision :state :queued :requested-at at}]}
          overrides))
 
+(deftest ^{:stratum 1} test-cursor-reads-back
+  (testing "given a cursor the service spelled → its position and hash, the position a long"
+    (is (= {:position 3 :history-hash f/digest} (contract/read-cursor (contract/cursor 3 f/digest))))
+    (is (= largest-position (:position (contract/read-cursor (contract/cursor largest-position f/digest))))))
+  (testing "given no cursor text, a malformed one or one too long for a long → invalid, nothing read"
+    (doseq [bad [nil "" (str "01." f/digest) (contract/cursor (inc largest-position) f/digest)
+                 (contract/cursor 1 "ab")]]
+      (is (= {:anomaly/type :invalid-input :anomaly/data {}}
+             (select-keys (contract/read-cursor bad) [:anomaly/type :anomaly/data]))
+          (pr-str bad)))))
+
 (deftest ^{:stratum 1} test-cursor-spelling
   (testing "given a position and a history hash → one canonical spelling, which fits a long"
     (is (every? (partial m/validate contract/Cursor)
-                [(str "0." f/digest) cursor (str (apply str (repeat 18 "9")) "." f/digest)]))
+                [(str "0." f/digest) cursor (str largest-position "." f/digest)]))
     (doseq [bad [(str "03." f/digest) (str "-1." f/digest) (str "1." (str/upper-case f/digest))
-                 (str (apply str (repeat 19 "9")) "." f/digest) (str "1" f/digest) (str "1." f/digest "\n") "1."]]
+                 (str (inc largest-position) "." f/digest) (str "1" f/digest) (str "1." f/digest "\n") "1."]]
       (is (not (m/validate contract/Cursor bad)) bad))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -127,7 +132,9 @@
     (doseq [value [(job :tenant-id run-id)
                    (job :domain {:state :approved})
                    (job :execution {:state :completed :attempt 1 :accepted true})]]
-      (is (= :fault (:anomaly/type (contract/write-value contract/Job value))) (pr-str value)))))
+      (is (= :fault (:anomaly/type (contract/write-value contract/Job value))) (pr-str value))))
+  (testing "given a workflow list without its workflows → a fault, no text"
+    (is (= :fault (:anomaly/type (contract/write-value contract/Workflows {}))))))
 
 (deftest ^{:stratum 2} test-policy-revision-is-opaque
   (testing "given a job or a pending approval whose revision has a space → a fault, no text"
@@ -154,7 +161,8 @@
              wire)))))
 
 (deftest ^{:stratum 2} test-event-enters-a-state-of-its-dimension
-  (testing "given an event entering another dimension's state, or an unknown one → a fault, no text"
-    (doseq [bad [(event :execution :candidate) (event :delivery :queued) (event :domain :approved)]]
+  (testing "given an event entering another dimension's or an unknown state, or with an undeclared field → a fault"
+    (doseq [bad [(event :execution :candidate) (event :delivery :queued) (event :domain :approved)
+                 (event :execution :running :tenant-id run-id)]]
       (is (= :fault (:anomaly/type (contract/write-value contract/EventsPage {:events [bad] :cursor cursor})))
           (pr-str bad)))))
