@@ -17,10 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.ledger-store.interface-test
   "Each store through the interface: compare-and-set, read-back, listing,
-   and for the durable stores a reopen; boundary validation; and export and
-   restore deciding placement by the check their caller passes."
+   and for the durable stores a reopen and a write that fails once placed;
+   boundary validation; and export and restore deciding placement by the
+   check their caller passes."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed]]
    [ai.miniforge.ledger-store.interface :as sut]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
@@ -40,6 +43,8 @@
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 (defn- ^{:stratum 0} detail [result] (get-in result [:anomaly/data :ledger-export/detail]))
+
+(defn- ^{:stratum 0} ledger-detail [result] (get-in result [:anomaly/data :ledger/detail]))
 
 (def ^{:stratum 0} never (constantly false))
 
@@ -82,6 +87,29 @@
       (let [reopened (open)]
         (is (= {:ledger/entry {:n 2} :ledger/revision 2} (store/read-entry reopened k)))
         (is (= {:ledger/revision 3} (store/write-entry! reopened k 2 {:n 3})))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-never-reads-a-write-that-failed
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a write that fails once its record is in place → it and a reopened store read the earlier entry")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k 1 {:n 2}))]
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason failed)))
+        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry s k)))
+        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry (open) k)))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-whose-undo-failed-refuses-the-key-until-reopened
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given the write and its undo both failing → the key is refused, then readable once reopened")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            failed (with-redefs [durability/publish-bytes! (failing-placements 2)
+                                 durability/sync-ancestry! (constantly forcing-failed)]
+                     (store/write-entry! s k 1 {:n 2}))]
+        (is (some? (get-in failed [:anomaly/data :ledger/undo])))
+        (is (= [:ledger/undo-failed :ledger/undo-failed :ledger/undo-failed]
+               (mapv ledger-detail [(store/read-entry s k) (store/write-entry! s k 1 {:n 2}) (store/entries s)])))
+        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry (open) k)))))))
 
 (deftest ^{:stratum 2} test-invalid-inputs-are-refused-as-data
   (doseq [result [(sut/file-ledger "")

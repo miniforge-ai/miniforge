@@ -1,0 +1,151 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(ledger-store): file and journal ledgers never read a write they did not acknowledge
+
+## Overview
+
+A write to the file or journal ledger can fail after its record is already in place. The rename or link
+succeeds, then forcing the file or its directory to stable storage fails. The writer returns
+`ledger-unavailable`, but the record stayed in place, and reads took no lock. A read could then return a
+write that was never acknowledged. That breaks the `LedgerStore` protocol's second guarantee: a read returns
+the latest acknowledged write.
+
+This PR makes both stores undo such a write before they release the key's lock. Every read now holds that
+lock, so no reader sees a write between its placement and its undo. If the undo fails too, the store refuses
+that key until it is reopened, rather than serving either version.
+
+## Motivation
+
+The audit sink's directory adapter (#2799) settles an append by reading its claim back from a ledger
+checkpoint. With the file ledger, a claim whose write failed after the rename read back as if it had
+landed. Copilot traced this on #2799. Each caller could work around it, but the protocol already promises
+the property, so the fix belongs in the stores. The job store (#2808, #2814) uses the same stores.
+
+## Layer
+
+Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base branch: `main`.
+
+## Changes in Detail
+
+1. `disk.clj`:
+   1. `publish!` takes the record it replaces. When the write fails, `publish!` writes that record back, or
+      removes the file when the key had no record.
+   2. `refusal-after-undo`: the write's refusal, with the undo's anomaly data as `:ledger/undo` when the undo
+      failed too.
+   3. `withdraw!` and its helper `withdrawn!`: remove a file that was not acknowledged, then force its
+      directory.
+   4. `with-record-lock`: `with-lock` for the key a record file belongs to, for listings that start from
+      files.
+   5. The `with-lock` docstring says readers hold the lock too.
+   6. `unsettled`, `noting-unsettled!` and `any-unsettled`: each open store keeps the set of keys whose undo
+      failed. Reads, writes and listings refuse such a key with `ledger-unavailable` and detail
+      `:ledger/undo-failed`.
+2. `file.clj`:
+   1. `read-entry` and `entries` read each record under its key's lock.
+   2. `written` passes the stored record to `publish!`.
+   3. `FileLedger` gains an `unsettled-keys` field, the set the `disk.clj` helpers use.
+3. `journal.clj`:
+   1. `read-entry`, `entries` and `history` read and verify each chain under its key's lock.
+   2. `history` now verifies inside the lock. The chain listing reads later records lazily, so verifying
+      outside the lock would read them unlocked.
+   3. `appended!`: when publishing the next record fails, it removes the chain file if this publish left one
+      behind. A file that existed before the write is never removed.
+   4. The `seen` cache still changes only on a successful write.
+   5. The store keeps an `unsettled-keys` set, as the file ledger does.
+4. `history_transfer.clj`: `export!` reads each chain under its key's lock.
+5. `interface.clj` in `ledger-store`, and `agent-environment`'s copy of the `file-ledger` docstring, say
+   reads hold the key's lock.
+6. Test `fixtures.clj`: `placed-then-failing`, `failing-placements` and `pausing` simulate a write that
+   fails after placing its file, and `latch-timeout-ms` moved here from `journal_ledger_test`.
+
+## Behavior Changes
+
+1. A read needs write access to the store directory, because it opens and locks the key's lock file.
+   A read-only copy of a store can no longer be read through these stores. No caller in this repo reads
+   one.
+2. Reading a key that was never written creates the store directory and that key's lock file. The journal's
+   `chain-keys` already accepts lock files, and the file ledger lists only `.edn` files.
+3. A read of a key waits while another thread or process writes that key.
+4. A failed write now also republishes or deletes, then forces the directory.
+
+## Limits
+
+1. If the undo fails as well, the store that saw it refuses the key until it is reopened. A store opened
+   later, in this process or another, reads whatever the disk holds, as after a crash. `ledger-history` reads
+   the disk directly too.
+2. In the file ledger, a write that fails before its record is placed also runs the undo. That writes the
+   stored record again, or removes nothing and forces the directory. The journal removes a file only when
+   the failed publish left one behind.
+3. A writer that crashes between placing its record and forcing it may leave the record visible after a
+   restart. No caller received an acknowledgement, so the write's outcome was unknown either way.
+
+## Testing Plan
+
+### New tests
+
+1. `file_ledger_test`:
+   1. `test-a-write-that-fails-once-placed-is-undone`, three cases. A replaced record not forced reads as
+      the earlier record. A first record not forced reads as absent and is not listed. An undo that is not
+      forced either is named in `:ledger/undo`.
+   2. `test-a-read-waits-for-a-write-to-finish-or-undo`: a write pauses after placing its record. A read
+      and a listing do not return while it is paused, and afterwards they return the earlier record.
+2. `journal_ledger_test`:
+   1. `test-a-record-linked-but-not-forced-is-removed`: the new chain file is gone, the head is unchanged,
+      and the next write appends at that revision. A removal that cannot be forced is named in
+      `:ledger/undo`.
+   2. `test-a-read-waits-for-a-write-to-finish-or-undo`: the same pause for `read-entry`,
+      `ledger-history`, `entries` and `export-ledger-history!`.
+   3. `test-a-failed-write-never-removes-a-record-it-did-not-place`: a listing that misses the newest
+      record makes a write target a file that exists. The write is refused and the file stays.
+   4. `test-a-reader-paused-across-a-write-never-rolls-the-store-back` now also checks that the write
+      waits for the paused reader. Before, the write ran while the reader was paused.
+3. `interface_test`, across the file and journal stores:
+   1. `test-a-durable-store-never-reads-a-write-that-failed`: after a write fails once placed, the same
+      store and a reopened one read the earlier entry.
+   2. `test-a-durable-store-whose-undo-failed-refuses-the-key-until-reopened`: when the undo fails too,
+      reads, writes and listings return `:ledger/undo-failed`, and a reopened store reads the earlier entry.
+
+Each failure is simulated by replacing `durability/publish-bytes!` with one that places and forces the
+file, then reports a forcing failure. `test-a-write-no-reader-would-accept-writes-nothing` also checks
+that a journal write refused before anything is written carries no `:ledger/undo`.
+
+### Results
+
+One JVM run of `ledger-store`'s five test namespaces and `agent-environment`'s six ledger namespaces
+(`file-ledger-controller`, `journal-ledger-controller`, `history-transfer-controller`, `ledger-transfer`,
+`ledger-seam`, `judge`): 94 tests, 545 assertions, 0 failures, 0 errors.
+
+### Mutants
+
+18 mutants of the source, each run against `ledger-store`'s tests. All 18 are caught:
+
+1. Reads without the lock: file `read-entry` and `entries`; journal `read-entry`, `entries` and
+   `history`; history export.
+2. Undo removed or weakened: no undo, an undo that always removes the file, a failed undo not reported, a
+   removal that deletes nothing, a removal that ignores a failed directory force.
+3. Journal removal: never removing, removing a file that existed before the write, removing when the failed
+   publish left nothing behind.
+4. Unsettled keys: never noted, ignored by a file read, ignored by a file listing, ignored by a journal
+   write.
+
+## Deployment Plan
+
+None. Record and chain formats are unchanged. Keys already written have lock files, since every write
+creates one.
+
+## Related Issues/PRs
+
+1. #2799: the audit sink's directory adapter, whose Copilot review found this.
+2. #2808 and #2814: the job store, which uses these stores.
+3. #2804: moved the stores into `ledger-store`.
+
+## Checklist
+
+- [x] Reads hold the key's lock in both stores and in history export
+- [x] A write that fails after placement is undone before the lock is released
+- [x] An undo that fails is reported
+- [ ] Copilot review addressed
