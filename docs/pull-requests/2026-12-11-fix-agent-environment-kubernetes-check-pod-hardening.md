@@ -125,8 +125,19 @@ status.
       a lone CR; the status line sent one byte a second;
    3. unanswered at once: `\r\n` held open; `HTTP/1.1 200 OK` then a close; a port nothing listens on;
       a Service with no endpoints, with no network policy in the namespace.
-4. Cluster cases through the provider, in the next PR (stacked on this one): RESULT.
-5. Mutants of the script on the kind cluster: RESULT.
+4. The next PR's `http_checks_test`, stacked on this one, through the provider against this script on
+   the Kubernetes 1.37 kind cluster: 6 tests, 39 assertions, no failures. A status line with no line
+   end, then a held connection, reads as timed out at a 3 s timeout; a bare CRLF, then a held
+   connection, reads as not connected in under 10 s with a 20 s timeout; `host` answers `HTTP/1.0 204`
+   with no reason phrase, which needs the CR cut. The whole kind suite on 1.37 and 1.30 is recorded in
+   that PR.
+5. Script mutants through those cases on the kind cluster, each reverted byte-identical, 5 of 5 killed:
+   a line with no line end checked as a status; an empty line read as timed out from its emptiness
+   rather than the watchdog's file; a watchdog that makes no file; no `.` after `head`'s output; the
+   CR not cut. Dropping the script's kill of `nc` after `head`, or swapping it with the watchdog's,
+   changes nothing a test can see: the script no longer waits for `nc`, and `sh` runs as the
+   container's first process, so `nc` ends when it exits. The kill stays so the script does not lean
+   on that.
 
 ## Deployment Plan
 
