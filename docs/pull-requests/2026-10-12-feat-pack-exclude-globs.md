@@ -629,6 +629,12 @@ on those rules upstream.
    and does not list it as skipped.
 3. A `:rules` selector that matches no rule in the rule source runs no rule and reports no findings. The result's
    `:rules-scanned` is empty, but no caller reads it, so the scan passes.
+4. Where a review reads its rules from. `pr review-monitor` resolves a relative `--pack`, a relative `--standards`
+   and the default `standards/miniforge` against the process directory, the operator's checkout, both when it
+   validates and when it scans, so the PR under review cannot change the rules that review it. The URL flow
+   of `pr review` checks the PR out into that same tree first, so there the PR's own copy of the rules is
+   read: a PR can weaken the rules it is reviewed by. Both behaviours predate this PR. The follow-up is to
+   read rule sources from the base ref, or a fixed operator path, in every flow.
 
 ## Related Issues/PRs
 
