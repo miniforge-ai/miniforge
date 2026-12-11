@@ -11,6 +11,7 @@
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/agent-worker {:local/root "../../components/agent-worker"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
         ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}

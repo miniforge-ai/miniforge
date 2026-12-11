@@ -240,6 +240,10 @@
    - :policy-packs - the packs the pack gates evaluate. Without it,
      :policy-verify and :policy-review use the shipped standards pack, and
      :policy-pack blocks.
+   - :resume-from - a resume's {:from-state :from-phase :skipping}. The run
+     publishes :workflow/resumed with these facts as its start event, never
+     :workflow/started (N3 §3.21). A refused publication fails the run, as a
+     refused :workflow/started does.
    - :checkpoint/root - where checkpoints are written; the default is the
      configured root under the user's home.
    - :on-run-owned - `(fn [run-id])`, called once the run's owner lock is

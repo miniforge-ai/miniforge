@@ -107,9 +107,9 @@
 (defn ^{:stratum 2} report!
   "The second half of `checkpoint!`, for a write made earlier: report
    `written` (the store's result) if it is a failure, else announce it.
-   The run's start checkpoint is written before `:workflow/started` and
-   reported after it, so started stays the run's first event. Returns
-   `written`."
+   The run's start checkpoint is written before its start event
+   (`:workflow/started`, or `:workflow/resumed` on a resume) and reported
+   after it, so the start event comes first. Returns `written`."
   [context written]
   (if (anomaly/anomaly? written)
     (report-write-failure! context written)
