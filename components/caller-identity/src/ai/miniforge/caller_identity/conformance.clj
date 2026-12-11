@@ -177,3 +177,8 @@
 (defn ^{:stratum 2} check-adapter [harness]
   (into [] cat [(check-authentication harness) (check-authorization harness) (check-revision harness)
                 (check-stable-across-calls harness)]))
+
+(comment
+  (count (concat decisions workflow-decisions))
+  (outcome :decision/allowed? {:decision/allowed? false})
+  (check :authorize/example true false))

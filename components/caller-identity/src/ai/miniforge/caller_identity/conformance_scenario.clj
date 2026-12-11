@@ -92,3 +92,7 @@
                      callers)
         authenticated (port/authenticate adapter (material caller (id actor)))]
     (tenancy/establish-acting authenticated now)))
+
+(comment
+  (run "alice" "tenant-a" "deploy")
+  (get-in scenario [:directory/members (id "alice") :member/workflows]))

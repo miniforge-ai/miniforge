@@ -82,3 +82,8 @@
    [:decision/allowed? :boolean]
    [:decision/reason :keyword]
    [:decision/policy-revision PolicyRevision]])
+
+(comment
+  (sort actions)
+  (last Resource)
+  max-policy-revision-length)

@@ -96,3 +96,7 @@
 
       protocol/Authorizer
       (authorize [_ acting action resource] (authorize-in directory acting action resource)))))
+
+(comment
+  (m/validate Material {:material/caller-id "app-a" :material/principal-id (random-uuid)})
+  (reference-adapter {:directory/tenants {} :directory/members {} :directory/callers {}}))

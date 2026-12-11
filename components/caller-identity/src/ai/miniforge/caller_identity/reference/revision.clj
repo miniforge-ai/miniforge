@@ -56,3 +56,7 @@
   (if (get-in directory [:directory/tenants tenant-id])
     (content-hash/content-hash [revision-scheme (tenant-slice directory tenant-id)])
     (refusal/refusal :not-found :anomalies.caller-identity/unknown-tenant {:tenant/id tenant-id})))
+
+(comment
+  revision-scheme
+  (policy-revision {:directory/tenants {} :directory/members {} :directory/callers {}} (random-uuid)))

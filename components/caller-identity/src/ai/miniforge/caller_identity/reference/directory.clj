@@ -95,3 +95,8 @@
       (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-directory
                        {:problems problems})
       candidate)))
+
+(comment
+  (validate {:directory/tenants {} :directory/members {} :directory/callers {}})
+  (validate {:directory/tenants {} :directory/members {} :directory/callers {"app-a" #{(random-uuid)}}})
+  (read-edn "directory.edn"))

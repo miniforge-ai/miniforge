@@ -90,3 +90,9 @@
   [path]
   (anomaly/let-ok [directory (directory/read-edn path)]
     (reference-adapter directory)))
+
+(comment
+  (let [adapter (reference-adapter conformance-scenario)
+        material (fn [caller-id principal-id] {:material/caller-id caller-id :material/principal-id principal-id})]
+    [(remove :check/passed? (check-adapter {:build reference-adapter :material material}))
+     (authenticate adapter (material "app-a" (scenario/id "alice")))]))
