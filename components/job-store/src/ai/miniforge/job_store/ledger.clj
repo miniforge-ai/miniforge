@@ -118,10 +118,12 @@
     (reduce (partial with-listed-run store scope) [] (get-in found [:ledger/entry :job-store/runs] []))))
 
 (defn- ^{:stratum 1} uncommitted
+  "The keys are listed before the run is read: an event committed by then is
+   on the chain of the run read after, so none is reported in error."
   [store run-id]
-  (anomaly/let-ok [stored (e/stored-run store run-id)
-                   links (e/chain store (:job-store/run stored))
-                   listed (e/listing store)]
+  (anomaly/let-ok [listed (e/listing store)
+                   stored (e/stored-run store run-id)
+                   links (e/chain store (:job-store/run stored))]
     (orphans listed run-id (set (map first links)))))
 
 ;------------------------------------------------------------------------------ Layer 2

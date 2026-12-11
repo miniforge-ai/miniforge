@@ -74,6 +74,17 @@
   (let [result (deref (future (f)) 10000 :timed-out)]
     (if (= :timed-out result) result [(anomaly/subtype result) (:anomaly/data result)])))
 
+(defn ^{:stratum 0} listing-hooked
+  "Ledger `inner`, except that its first listing of keys first calls the fn
+   in `hook`."
+  [inner hook]
+  (reify ledger/LedgerStore
+    (read-entry [_ k] (ledger/read-entry inner k))
+    (write-entry! [_ k revision entry] (ledger/write-entry! inner k revision entry))
+    (entries [_]
+      (when-let [f (first (reset-vals! hook nil))] (f))
+      (ledger/entries inner))))
+
 (defn ^{:stratum 0} first-writer
   "A fn that writes `entry` under `k` in `inner`, where nothing is."
   [inner k entry]
@@ -157,3 +168,12 @@
       (let [s (job-store/ledger-backed-store (conflicting-on :job-store/event))]
         (job-store/create-run! s submission)
         (is (= (expected :job-store/event) (given-up #(job-store/append-event! s (sc/id 1) 0 (first sc/path)))))))))
+
+(deftest ^{:stratum 1} appends-during-recovery-test
+  (testing "two appends that commit as recovery lists the keys are on the chain of the run it then reads"
+    (let [hook (atom nil)
+          s (job-store/ledger-backed-store (listing-hooked (ledger-store/memory-ledger) hook))]
+      (job-store/create-run! s (sc/submission ["tenant-a"] "key-1" :a 1))
+      (reset! hook #(mapv (partial job-store/append-event! s (sc/id 1)) [0 1] (take 2 sc/path)))
+      (is (= [] (job-store/uncommitted-events s (sc/id 1))))
+      (is (= [nil 2] [@hook (get-in (job-store/read-run s (sc/id 1)) [:job-store/run :run/revision])])))))
