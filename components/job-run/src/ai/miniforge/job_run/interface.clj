@@ -29,6 +29,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} Admission
+  "The Malli schema of an admission, what `admit` takes: the run's id, its
+   workflow, when it was created and the policy revision it runs under."
+  schema/Admission)
+
 (def ^{:stratum 0} Event
   "The Malli schema of an event, the shape `transition` checks before it
    applies one: the dimension, the state it enters and when, and the
