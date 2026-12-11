@@ -21,7 +21,7 @@
    share.
 
    Every git call is built by `git-argv` (--literal-pathspecs, unquoted
-   paths, and for diff --no-textconv --no-ext-diff --text --no-color
+   paths, no hooks, and for diff --no-textconv --no-ext-diff --text --no-color
    --inter-hunk-context=0) and run by `run`, where a nonzero exit or an
    executor error reads as nil. Git runs where the checkout is: through
    :execution/execute-fn in :execution/capsule-workdir for governed runs,
@@ -88,7 +88,10 @@
   [sub & args]
   ;; --no-replace-objects: a push sends the original objects, so the scan
   ;; must not read through a local refs/replace substitute.
-  (concat ["git" "--no-replace-objects" "--literal-pathspecs" "-c" "core.quotePath=false" sub]
+  ;; core.hooksPath=/dev/null: the checkout's config can name hooks, and
+  ;; `git add` runs post-index-change; no hook exists below /dev/null.
+  (concat ["git" "--no-replace-objects" "--literal-pathspecs" "-c" "core.quotePath=false"
+           "-c" "core.hooksPath=/dev/null" sub]
           (when (= "diff" sub)
             ["--no-textconv" "--no-ext-diff" "--text" "--no-color" "--inter-hunk-context=0"])
           args))
