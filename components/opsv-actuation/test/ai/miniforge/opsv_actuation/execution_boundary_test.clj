@@ -8,6 +8,8 @@
             [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.opsv-actuation.execution-fixtures
              :refer [now clock setup propose! propose-altered! commit! effect-report]]
+            [ai.miniforge.opsv-actuation.messages :as msg]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
   (:import [java.util Date]))
 
@@ -53,27 +55,38 @@
     (is (= proposed (effect/read-record dir (:effect/id candidate))))
     (is (empty? @calls))))
 
+;; Each case names the check that refuses it: the provider boundary's
+;; payload check, or the grant recheck for a field the grant scope binds. A
+;; refusal for another reason (an unsigned envelope) does not pass.
 (deftest ^{:stratum 0} malformed-durable-payload-never-reaches-provider-test
-  (doseq [[field value] [[:pr/title "altered"] [:pr/body "no evidence"]
-                         [:pr/draft? true] [:pr/head-sha (apply str (repeat 40 "f"))]
-                         [:effect/id (random-uuid)] [:opsv/envelope nil]]]
-    (let [{:keys [calls] :as context} (setup)
-          proposed (propose-altered! context #(assoc % field value))]
-      (is (= :proposed (:effect/state proposed)))
-      (is (= :failed (:effect/state (commit! context))) (str field))
-      (is (empty? @calls) (str field)))))
+  (let [payload (msg/ts :execution/invalid-record)
+        scope "scope-mismatch"]
+    (doseq [[field value refusal] [[:pr/title "altered" payload] [:pr/body "no evidence" payload]
+                                   [:pr/draft? true payload]
+                                   [:pr/head-sha (apply str (repeat 40 "f")) scope]
+                                   [:effect/id (random-uuid) payload] [:opsv/envelope nil payload]]]
+      (let [{:keys [calls] :as context} (setup)
+            proposed (propose-altered! context #(assoc % field value))
+            done (commit! context)]
+        (is (= :proposed (:effect/state proposed)))
+        (is (= :failed (:effect/state done)) (str field))
+        (is (str/includes? (str (:effect/failure done)) refusal) (str field))
+        (is (empty? @calls) (str field))))))
 
 (deftest ^{:stratum 0} governance-corruption-is-refused-test
-  (doseq [[path value] [[[:opsv/evidence-bundle-id] (random-uuid)]
-                        [[:opsv/policy-hash] (apply str (repeat 64 "c"))]
-                        [[:opsv/envelope :envelope/pins :pins/pack-revision] "changed"]
-                        [[:opsv/envelope :envelope/at] (Date. 0)]
-                        [[:pr/governance-hash] (apply str (repeat 64 "b"))]]]
-    (let [{:keys [calls] :as context} (setup)
-          proposed (propose-altered! context #(assoc-in % path value))]
-      (is (= :proposed (:effect/state proposed)))
-      (is (= :failed (:effect/state (commit! context))) (str path))
-      (is (empty? @calls)))))
+  (let [payload (msg/ts :execution/invalid-record)]
+    (doseq [[path value refusal] [[[:opsv/evidence-bundle-id] (random-uuid) payload]
+                                  [[:opsv/policy-hash] (apply str (repeat 64 "c")) payload]
+                                  [[:opsv/envelope :envelope/pins :pins/pack-revision] "changed" payload]
+                                  [[:opsv/envelope :envelope/at] (Date. 0) payload]
+                                  [[:pr/governance-hash] (apply str (repeat 64 "b")) "scope-mismatch"]]]
+      (let [{:keys [calls] :as context} (setup)
+            proposed (propose-altered! context #(assoc-in % path value))
+            done (commit! context)]
+        (is (= :proposed (:effect/state proposed)))
+        (is (= :failed (:effect/state done)) (str path))
+        (is (str/includes? (str (:effect/failure done)) refusal) (str path))
+        (is (empty? @calls) (str path))))))
 
 (deftest ^{:stratum 0} broad-grant-without-governance-binding-is-refused-test
   (let [{:keys [grant-dir calls] :as context} (setup)

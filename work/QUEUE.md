@@ -42,10 +42,25 @@ Make miniforge capable of running miniforge without paying for
 | high | ● | dogfood-resilience | `spec-kanban-thrown-run.spec.edn` — A work spec whose run throws moves to work/failed instead of staying in work/in-progress | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `tech-registry-doctor-repo-scoped-bootstrap.spec.edn` — Tech-registry-driven runtime bootstrap — repo-scoped, print-don't-install | correctness+ux+dogfoodenabler |
 | high | ● | dogfood-resilience | `workflow-dependency-declarations.spec.edn` — Workflow dependency declarations — supervisor sequencing + DAG dependencies | dogfoodenabler |
-| high | ● | dogfood-resilience | `workflow-resume-emits-resumed-event.spec.edn` — Workflow resume — emit :workflow/resumed naming the phase it resumes from and the phases it skips | observation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-phase-checkpoint-and-resume.spec.edn` — Workflow phase checkpoint + resume | tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
 | high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
+
+## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
+
+The DAG executor fires for LLM-generated plans: planner output
+   carries a :plan/id, and every plan with tasks runs through the DAG
+   executor, so independent tasks run as parallel child workflows
+   instead of one monolithic implement phase — the single biggest
+   leverage point for dogfood efficiency. Remaining:
+   reject cyclic plans at plan time and pin activation with an
+   end-to-end test.
+
+**Informative spec:** `specs/informative/I-DAG-ORCHESTRATION.md`
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Validate LLM plans and reject cycles at plan time; test DAG activation end to end | correctness+observation+tokenconservation |
 
 ## Theme — Policy enforcement (applied + guaranteed) (`policy-enforcement`, status: planned)
 
@@ -65,24 +80,9 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Bind policy-pack :lint and :format capabilities to clj-kondo and cljfmt | correctness+observation+dogfoodenabler |
+| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and bind :format to cljfmt | correctness+observation+dogfoodenabler |
 | high | ● | policy-enforcement | `lint-stratum-declaration.spec.edn` — Declare this repo's stratum-lint for the :lint gate | correctness+tokenconservation+dogfoodenabler |
-
-## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
-
-The DAG executor fires for LLM-generated plans: planner output
-   carries a :plan/id, and every plan with tasks runs through the DAG
-   executor, so independent tasks run as parallel child workflows
-   instead of one monolithic implement phase — the single biggest
-   leverage point for dogfood efficiency. Remaining:
-   reject cyclic plans at plan time and pin activation with an
-   end-to-end test.
-
-**Informative spec:** `specs/informative/I-DAG-ORCHESTRATION.md`
-
-| tier | r | theme | spec | axes |
-|---|---|---|---|---|
-| high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Validate LLM plans and reject cycles at plan time; test DAG activation end to end | correctness+observation+tokenconservation |
+| medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 and §3.5.3 to allow a capability that runs a repository's declared tool | correctness |
 
 ## Theme — Operational Policy Synthesis (OPSV) (`operational-policy-synthesis`, status: planned)
 

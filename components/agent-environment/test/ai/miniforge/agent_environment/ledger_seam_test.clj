@@ -15,14 +15,12 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger-compat-test
-  "The ledger port moved to ledger-store. Code written against
-   `agent-environment.interface.ledger` still implements and calls the one
-   protocol, the stores refuse with the anomalies agent-environment gave,
-   and export and restore still apply the lease placement check."
+(ns ai.miniforge.agent-environment.ledger-seam-test
+  "agent-environment's ledger functions over ledger-store's stores: the
+   stores refuse with the anomalies agent-environment gave, and export and
+   restore apply the lease placement check."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as compat]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as stores]
@@ -38,17 +36,9 @@
 
 (def ^{:stratum 0} other-key [:tenant-b :run :task])
 
-(defrecord ^{:stratum 0} RecordStore []
-  compat/LedgerStore
-  (read-entry [_ _] {:ledger/entry :record :ledger/revision 1})
-  (write-entry! [_ _ _ _] {:ledger/revision 2})
-  (entries [_] []))
-
-(deftype ^{:stratum 0} ExtendedStore [])
-
 (defn- ^{:stratum 0} export-path
   []
-  (str (.resolve (Files/createTempDirectory "ledger-compat-test" (into-array FileAttribute [])) "export.edn")))
+  (str (.resolve (Files/createTempDirectory "ledger-seam-test" (into-array FileAttribute [])) "export.edn")))
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
@@ -74,27 +64,6 @@
   "A memory ledger holding `entry` under `k`."
   [entry]
   (doto (env/memory-ledger) (store/write-entry! k nil entry)))
-
-(deftest ^{:stratum 1} test-the-compatibility-name-is-the-one-protocol
-  (let [reified (reify compat/LedgerStore
-                  (read-entry [_ _] {:ledger/entry :reified :ledger/revision 1})
-                  (write-entry! [_ _ _ _] {:ledger/revision 2})
-                  (entries [_] []))]
-    (doseq [[s expected] [[reified :reified] [(->RecordStore) :record] [(->ExtendedStore) :extended]]]
-      (testing (str expected)
-        (is (satisfies? compat/LedgerStore s))
-        (is (satisfies? store/LedgerStore s))
-        (is (= expected (:ledger/entry (store/read-entry s k)) (:ledger/entry (compat/read-entry s k))))
-        (is (= {:ledger/revision 2} (compat/write-entry! s k 1 nil)))
-        (is (= [] (compat/entries s)))))
-    (is (extends? compat/LedgerStore ExtendedStore))
-    (is (= store/LedgerStore compat/LedgerStore))
-    (is (= store/absent compat/absent))
-    (testing "given a ledger-store store → the compatibility functions reach it"
-      (let [s (env/memory-ledger)]
-        (is (satisfies? compat/LedgerStore s))
-        (is (= {:ledger/revision 1} (compat/write-entry! s k nil {:n 1})))
-        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (compat/read-entry s k)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -122,9 +91,3 @@
     (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/misplaced-entry]
            (export-refusal (holding (assoc-in (keyed-entry k) [:entry/environment :environment/lease]
                                               {:lease/tenant-id :tenant-b :lease/run-id :run :lease/task-id :task})))))))
-
-(extend-protocol compat/LedgerStore
-  ExtendedStore
-  (read-entry [_ _] {:ledger/entry :extended :ledger/revision 1})
-  (write-entry! [_ _ _ _] {:ledger/revision 2})
-  (entries [_] []))

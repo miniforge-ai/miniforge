@@ -58,7 +58,7 @@
         configured (authority/with-stores
                      (assoc fixture :ctx ctx :decision decision :proposal proposal :request (:load input)
                             :runtime {:effects-directory (str (fs/path directory "native-audit-effects"))}
-                            :workflow-run/status :running :effect/envelope-id (:envelope/id decision)))
+                            :workflow-run/status :running :effect/envelope decision))
         issued (when (= :allow (:envelope/decision decision)) (authority/issue! configured proposal))]
     (is (= :allow (:envelope/decision decision)))
     (is (true? (get-in evaluated [:opsv/experiment-gate-checks :passed?])))
