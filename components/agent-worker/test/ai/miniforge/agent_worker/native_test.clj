@@ -173,7 +173,12 @@
       (let [steered (steer nil "Go on.")]
         (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered)))
         (is (= 2 (:session/turn steered)))
-        (is (not (anomaly/anomaly? (worker/inspect (:wc w) (:acting w) steered))) "the recovered turn is the recorded session"))
+        (is (= "native-7" (:session/native-id steered)) "the id turn 1 reported, which the steer resumed")
+        (is (not (anomaly/anomaly? (worker/inspect (:wc w) (:acting w) steered))) "the recovered turn is the recorded session")
+        (testing "given the recovered turn ended before reporting its own id → the next steer still resumes it"
+          (let [third (worker/send-input! (:wc w) (:acting w) (:spend w) steered "Finish.")]
+            (is (= 3 (:session/turn third)))
+            (is (str/includes? (last (nf/launched-scripts w)) "'--resume' 'native-7'")))))
       (is (= 2 (second-launches))))))
 
 (deftest ^{:stratum 1} test-a-resumed-turn-gets-only-the-budget-earlier-turns-left

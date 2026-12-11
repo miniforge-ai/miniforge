@@ -81,7 +81,9 @@ expose real capability differences.
    reply returns the recorded pid and starts nothing; one that finds the turn claimed with no pid
    yet removes its staged inputs and fails with `launch-in-flight`, marked `:call/may-still-run?`.
    A new `recover` worker call reads what a start or steer that failed with `:call/may-still-run?`
-   launched, under the current environment lease alone, since nothing new starts. The lifecycle
+   launched, under the current environment lease alone, since nothing new starts; for a later turn
+   it also carries the native session id the turn before reported, which that steer resumed, so a
+   recovered turn that ends before reporting its own id can still be steered. The lifecycle
    (this PR changes it) calls it on an identical start, and on a steer with the same text after an
    uncertain steer, which it now records; only when nothing launched do the launch or turn checks,
    spend included, run again before a new launch. A steer with other text is refused with

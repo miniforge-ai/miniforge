@@ -134,6 +134,21 @@
       (anomaly/anomaly? pid) pid
       :else {:native/id native-id :native/process-ref (shell/process-ref dir pid)})))
 
+(defn ^{:stratum 2} recovered-launch
+  "What a start or steer that may have launched `turn` launched: the
+   recorded launch, carrying for a later turn the native session id the
+   turn before it reported, which that steer resumed, so a recovered turn
+   that ends before reporting its own id can still be steered. nil when
+   nothing launched; an anomaly when either cannot be read."
+  [native handle config attempt turn]
+  (let [found (recorded-launch handle config attempt turn)
+        prior (when (and found (not (anomaly/anomaly? found)) (< 1 turn))
+                (read-dir native handle (shell/run-dir (:config/workdir config) attempt (dec turn))))]
+    (cond
+      (anomaly/anomaly? prior) prior
+      prior (assoc found :native/id (:stream/native-id prior))
+      :else found)))
+
 (defn ^{:stratum 2} read-stream [native handle session]
   (read-dir native handle (first (shell/split-ref (:session/process-ref session)))))
 
