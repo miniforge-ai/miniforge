@@ -78,21 +78,21 @@
 
 (defn ^{:stratum 2} get-pod-for-job
   "The first pod of `job-name`, by its job-name label. With `until`
-   (System/nanoTime units) the lookup ends there, as `:pod-timeout`."
-  ([kubectl-path namespace job-name] (get-pod-for-job kubectl-path namespace job-name nil))
-  ([kubectl-path namespace job-name until]
-   (let [args ["get" "pods" "-n" namespace
-               "-l" (str "job-name=" job-name) "-o" "jsonpath={.items[0].metadata.name}"]
-         {:keys [exit out reason] :as reply}
-         (if until
-           (command/run! until (into [(executable kubectl-path)] args))
-           (apply run-kubectl kubectl-path args))]
-     (cond
-       (and (zero? exit) (not (str/blank? out))) (result/ok {:pod-name (str/trim out)})
-       (deadline-reasons reason) (result/err :pod-timeout (messages/t :kubernetes/pod-lookup-deadline))
-       (= :interrupted reason) (interrupted)
-       :else (result/err :pod-not-found (or (not-empty (:err reply))
-                                            (messages/t :kubernetes/pod-not-found)))))))
+   (System/nanoTime units; nil for none) the lookup ends there, as
+   `:pod-timeout`."
+  [kubectl-path namespace job-name until]
+  (let [args ["get" "pods" "-n" namespace
+              "-l" (str "job-name=" job-name) "-o" "jsonpath={.items[0].metadata.name}"]
+        {:keys [exit out reason] :as reply}
+        (if until
+          (command/run! until (into [(executable kubectl-path)] args))
+          (apply run-kubectl kubectl-path args))]
+    (cond
+      (and (zero? exit) (not (str/blank? out))) (result/ok {:pod-name (str/trim out)})
+      (deadline-reasons reason) (result/err :pod-timeout (messages/t :kubernetes/pod-lookup-deadline))
+      (= :interrupted reason) (interrupted)
+      :else (result/err :pod-not-found (or (not-empty (:err reply))
+                                           (messages/t :kubernetes/pod-not-found))))))
 
 (defn ^{:stratum 2} wait-for-pod-ready
   "Share one absolute deadline across CLI reads, capture and bounded polling sleeps."

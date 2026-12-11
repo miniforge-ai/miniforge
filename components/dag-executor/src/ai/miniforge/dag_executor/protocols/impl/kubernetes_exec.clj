@@ -84,22 +84,20 @@
 
 (defn ^{:stratum 2} exec-in-pod
   "Execute `command` in `pod-name`, bounded by `(:timeout-ms opts)` from
-   `started` (System/nanoTime units; now by default), so time the caller
-   spent first, finding the pod, comes out of the command's budget."
-  ([kubectl-path namespace pod-name command opts]
-   (exec-in-pod kubectl-path namespace pod-name command opts (System/nanoTime)))
-  ([kubectl-path namespace pod-name command opts started]
-   (let [close-at (call-deadline started (:timeout-ms opts))
-         timeout-ms (some->> close-at deadline/remaining-ns deadline/ceil-ms (max 1))
-         bound-ms (host-ms timeout-ms)
-         argv (exec-argv (client/executable kubectl-path) namespace pod-name timeout-ms command)
-         start (System/currentTimeMillis)
-         until (deadline/after-ms bound-ms)
-         reply (if close-at
-                 (command/run-held! until close-at argv)
-                 (command/run! until argv))]
-     (exec-result reply bound-ms (- (System/currentTimeMillis) start)))))
+   `started` (System/nanoTime units), so time the caller spent first,
+   finding the pod, comes out of the command's budget."
+  [kubectl-path namespace pod-name command opts started]
+  (let [close-at (call-deadline started (:timeout-ms opts))
+        timeout-ms (some->> close-at deadline/remaining-ns deadline/ceil-ms (max 1))
+        bound-ms (host-ms timeout-ms)
+        argv (exec-argv (client/executable kubectl-path) namespace pod-name timeout-ms command)
+        start (System/currentTimeMillis)
+        until (deadline/after-ms bound-ms)
+        reply (if close-at
+                (command/run-held! until close-at argv)
+                (command/run! until argv))]
+    (exec-result reply bound-ms (- (System/currentTimeMillis) start))))
 
 (comment
   (exec-argv "kubectl" "default" "task-pod" 30000 "make test")
-  (exec-in-pod nil "default" "task-pod" ["true"] {:timeout-ms 30000}))
+  (exec-in-pod nil "default" "task-pod" ["true"] {:timeout-ms 30000} (System/nanoTime)))

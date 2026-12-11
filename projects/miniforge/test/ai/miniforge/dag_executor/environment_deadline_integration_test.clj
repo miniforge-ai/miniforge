@@ -260,7 +260,8 @@
     (oci-ctr/exec-in-container runtime "c" command {:timeout-ms short-deadline-ms})))
 
 (defn ^{:stratum 1} exec-in-pod-via [cli command]
-  (kubernetes-exec/exec-in-pod (str cli) "ns" "p" command {:timeout-ms short-deadline-ms}))
+  (kubernetes-exec/exec-in-pod (str cli) "ns" "p" command {:timeout-ms short-deadline-ms}
+                               (System/nanoTime)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -410,7 +411,7 @@
           pid-file (io/file dir "child.pid")
           reply (kubernetes-exec/exec-in-pod (str (kubectl-running-on-host dir)) "ns" "p"
                                              (term-ignoring-child-command pid-file)
-                                             {:timeout-ms short-deadline-ms})]
+                                             {:timeout-ms short-deadline-ms} (System/nanoTime))]
       (is (result/ok? reply))
       (is (= process/timeout-exit-code (:exit-code (:data reply))))
       (is (< (:duration-ms (:data reply)) sut/host-grace-ms) "the supervisor, not the host bound, ended it")
@@ -451,14 +452,14 @@
     (let [overflow-bytes (+ subprocess/max-captured-bytes overflow-extra-bytes)
           reply (kubernetes-exec/exec-in-pod (str (kubectl-running-on-host (temp-dir))) "ns" "p"
                                              (str "head -c " overflow-bytes " /dev/zero")
-                                             {:timeout-ms roomy-deadline-ms})]
+                                             {:timeout-ms roomy-deadline-ms} (System/nanoTime))]
       (is (result/ok? reply))
       (is (= process/output-limit-exit-code (:exit-code (:data reply))))
       (is (str/includes? (:stderr (:data reply)) "capture limit")))))
 
 (deftest ^{:stratum 2} exec-in-pod-without-a-deadline-keeps-the-result-test
   (let [reply (kubernetes-exec/exec-in-pod (str (kubectl-running-on-host (temp-dir))) "ns" "p"
-                                           "echo out; echo err >&2; exit 3" {})]
+                                           "echo out; echo err >&2; exit 3" {} (System/nanoTime))]
     (is (= {:exit-code 3 :stdout "out\n" :stderr "err\n"}
            (select-keys (:data reply) [:exit-code :stdout :stderr])))))
 
