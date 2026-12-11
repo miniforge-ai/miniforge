@@ -55,9 +55,11 @@
 (defn- ^{:stratum 0} finding-or-tool-error
   "The exit code to report for a nonzero stratum-lint `exit`: 1 stays 1
    (findings, or in --fix mode a file --fix cannot resolve); anything else
-   becomes 2, so a caller can tell a broken tool from findings. A local,
-   not a def: a same-file def would push this function, and the chain
-   above it, one layer up."
+   becomes 2. 1 does not prove findings: the Clojure CLI also exits 1 when
+   it cannot build the classpath, as when the pinned repository cannot be
+   fetched, and only the printed output tells the two apart. A local, not
+   a def: a same-file def would push this function, and the chain above
+   it, one layer up."
   [exit]
   (let [tool-error-exit-code 2]
     (if (= 1 exit) 1 tool-error-exit-code)))
@@ -93,7 +95,8 @@
    mode: 0 covers \"already clean\" and \"successfully fixed\"; 1 is
    reserved for what --fix genuinely cannot resolve on its own (a parse
    failure, or a same-file reference cycle) and exits 1 here, for a human
-   or the implementer to look at. Any other exit is a tool error: exit 2."
+   or the implementer to look at. Any other exit becomes 2. The Clojure
+   CLI's own failures also exit 1 (see `finding-or-tool-error`)."
   [files]
   (let [{:keys [exit out err]} (stratum-lint-subprocess :fix files)]
     (when-not (str/blank? out) (println out))
@@ -104,8 +107,8 @@
 
 (defn- ^{:stratum 1} run-check-step!
   "Plain check over `files` for `lint-files!`: prints stratum-lint's
-   output, then exits 1 when findings remain and 2 on any other nonzero
-   exit."
+   output, then exits 1 when stratum-lint exits 1 (findings remain, or
+   the Clojure CLI failed) and 2 on any other nonzero exit."
   [files]
   (let [{:keys [exit out err]} (stratum-lint-subprocess :check files)]
     (when-not (str/blank? out) (println out))

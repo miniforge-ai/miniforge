@@ -39,8 +39,10 @@ gate saw.
    - New `lint-files!`: with no files it exits 0 without running
      stratum-lint; otherwise it runs `--fix`, then the plain check. Exit 0
      when the files are clean or fully fixed, 1 when findings remain or
-     `--fix` cannot resolve a file (a parse failure, SL000), 2 when
-     stratum-lint itself fails. It never stages or commits.
+     `--fix` cannot resolve a file (a parse failure, SL000), 2 on any
+     other nonzero stratum-lint exit. The Clojure CLI also exits 1 when it
+     cannot build the classpath, so a 1 is a finding only when the output
+     says so. It never stages or commits.
    - Every stratum-lint call (the hook's `--fix`, its two plain checks,
      and the new task) goes through one subprocess helper,
      `stratum-lint-subprocess`. The SHA-pinned coordinate moves from the
@@ -59,7 +61,8 @@ gate saw.
    arguments, clean file, 4-layer file exits 1 with SL003, unparseable
    file exits 1 with SL000, fixable file exits 0 and is rewritten).
 5. `work/lint-stratum-declaration.spec.edn` moves to `work/done/`, with
-   its step 2 changed from after the `:clj-kondo` entry to before it.
+   its step 2 changed from after the `:clj-kondo` entry to before it, and
+   its step 1 exit contract changed to say a Clojure CLI failure exits 1.
 6. `projects/miniforge/test/ai/miniforge/gate/lint_integration_test.clj`:
    its worktree of this repository now commits the declaration cut to its
    `:clj-kondo` entry before each test (`clj-kondo-only`). These tests are
@@ -102,7 +105,9 @@ Fixes to the run 53 code:
    repository is private, so the host (local mode) or the capsule
    (governed mode) needs GitHub access or a cached copy in `~/.gitlibs`.
    Without either, the linter cannot start and the gate denies every
-   Clojure change.
+   Clojure change. The denial reports exit 1, as findings do, with the
+   failed clone in its output. CI's project integration step showed this
+   on this PR's second commit.
 4. Pre-commit hook: a `--fix` exit other than 0 or 1 now exits 2 instead
    of stratum-lint's own code. Git aborts the commit on any nonzero exit,
    so the outcome is unchanged.
