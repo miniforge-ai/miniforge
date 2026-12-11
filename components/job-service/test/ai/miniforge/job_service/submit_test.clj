@@ -1,0 +1,274 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service.submit-test
+  "Submit, discovery and readiness, for principals of caller-identity's
+   conformance scenario through its reference adapter."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.catalog :as catalog]
+   [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.config :as config]
+   [ai.miniforge.job-service.fixtures :as f]
+   [ai.miniforge.job-service.interface :as job-service]
+   [ai.miniforge.job-store.interface :as job-store]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]
+   [malli.util :as mu]
+   [slingshot.slingshot :refer [throw+]])
+  (:import
+   [java.io StringReader]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} respelled
+  "The SubmitRequest `(f/body \"a\")` with its keys in another order."
+  (str "{\"inputs\":{\"task\":\"a\"},\"workflow\":{\"version\":\"1.0.0\",\"id\":\"implement\"},"
+       "\"api_version\":\"1.0\"}"))
+
+(defn ^{:stratum 0} limit-names [schema] (set (map first (m/children schema))))
+
+(defn ^{:stratum 0} submitted-with
+  "alice's first submit to a service over the test ports with `overrides`."
+  [overrides]
+  (job-service/submit! (job-service/service (f/ports overrides)) (f/as "alice") "key-1" (f/body "a")))
+
+(defn ^{:stratum 0} failure [answer] ((juxt :anomaly/type :anomaly/subtype) answer))
+
+(defn ^{:stratum 0} operations-with
+  "What `workflows`, `inspect` and `submit!` answer alice on a service over
+   the test ports with `overrides`."
+  [overrides]
+  (let [svc (job-service/service (f/ports overrides))]
+    [(job-service/workflows svc (f/as "alice"))
+     (job-service/inspect svc (f/as "alice") (random-uuid))
+     (job-service/submit! svc (f/as "alice") "key-1" (f/body "a"))]))
+
+(defn ^{:stratum 0} tenant-runs [store] (job-store/list-runs store [(str (f/id "tenant-a"))]))
+
+(deftest ^{:stratum 0} store-outage-test
+  (let [store (job-store/memory-store)
+        job (:job-service/job (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a")))
+        read-only (f/service-on (f/failing store false))]
+    (testing "a store that takes no write refuses the submit as not write-ready, and persisted runs still read"
+      (is (= :anomalies.job-service/not-write-ready
+             (anomaly/subtype (job-service/submit! read-only (f/as "alice") "key-2" (f/body "b")))))
+      (is (= job (job-service/inspect read-only (f/as "alice") (:run-id job)))))
+    (testing "readiness: ready while the store answers reads, not once it stops"
+      (is (= [true true false]
+             (map (comp :readiness/write? job-service/readiness)
+                  [(f/service-on store) read-only (f/service-on (f/failing store true))]))))))
+
+(deftest ^{:stratum 0} workflows-test
+  (let [svc (f/service-on (job-store/memory-store))]
+    (testing "each principal sees the workflows the Authorizer lets it submit, in catalog order"
+      (is (= [f/catalog [(first f/catalog)] []]
+             (map #(job-service/workflows svc (f/as %)) ["alice" "bob" "carol"]))))
+    (testing "submitting a published workflow outside the principal's grants is forbidden, with the reason"
+      (is (= {:decision/reason :denied/workflow-not-granted :job-service/error :forbidden}
+             (:anomaly/data (job-service/submit! svc (f/as "bob") "key-1" (f/deploy "a"))))))
+    (testing "an unauthenticated request learns nothing"
+      (is (= :anomalies.job-service/not-authenticated (anomaly/subtype (job-service/workflows svc (f/as "frank"))))))))
+
+(deftest ^{:stratum 0} adapter-fault-test
+  (testing "an Authenticator that fails is a fault, not a caller refused"
+    (let [svc (job-service/service (f/ports {:authenticator f/broken}))]
+      (is (= :anomalies.caller-identity/adapter-failed
+             (anomaly/subtype (job-service/submit! svc (f/as "alice") "key-1" (f/body "a")))))))
+  (testing "an Authorizer that fails is a fault from discovery and from a read, not an empty list or not-found"
+    (let [store (job-store/memory-store)
+          run-id (get-in (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a"))
+                         [:job-service/job :run-id])
+          svc (job-service/service (f/ports {:store store :authorizer f/faulty}))]
+      (is (= [:anomalies.caller-identity/adapter-failed :anomalies.caller-identity/adapter-failed]
+             (map anomaly/subtype [(job-service/workflows svc (f/as "alice"))
+                                   (job-service/inspect svc (f/as "alice") run-id)]))))))
+
+(deftest ^{:stratum 0} ports-test
+  (let [cap (:max-workflows catalog/shipped)]
+    (testing "a service needs both identity ports, a job store, valid ceilings and a catalog of input-free workflows"
+      (is (= (repeat 5 :anomalies.job-service/invalid-ports)
+             (map (comp anomaly/subtype job-service/service f/ports)
+                  [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}
+                   {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
+                   {:workflows (vec (repeat (inc cap) (first f/catalog)))}]))))
+    (testing "a catalog of the loaded max-workflows entries is taken"
+      (is (not (anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat cap (first f/catalog)))})))))))
+  (testing "the cap is the loaded value: loaded as 3, a catalog of 4 is refused and one of 3 taken"
+    (with-redefs [catalog/shipped {:max-workflows 3}]
+      (is (= [true false]
+             (map #(anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat % (first f/catalog)))})))
+                  [4 3])))))
+  (testing "a catalog config that does not load is the service's answer"
+    (with-redefs [catalog/shipped (catalog/settings (StringReader. "{:job-service/catalog {:max-workflows 0}}"))]
+      (is (= :anomalies.job-service/invalid-catalog (anomaly/subtype (job-service/service (f/ports {}))))))))
+
+(deftest ^{:stratum 0} catalog-config-test
+  (let [loaded #(catalog/settings (StringReader. %))]
+    (testing "the shipped config loads, at the default cap of 100"
+      (is (= [100 {:max-workflows 100}] [catalog/default-max-workflows catalog/shipped])))
+    (testing "a config that leaves the cap out gets the default; one that names a cap gets it"
+      (is (= [{:max-workflows 100} {:max-workflows 250}]
+             (map loaded ["{:job-service/catalog {}}" "{:job-service/catalog {:max-workflows 250}}"]))))
+    (testing "a cap of 0, a string cap and an unknown key are invalid; a truncated or missing file is unreadable"
+      (is (= [:anomalies.job-service/invalid-catalog :anomalies.job-service/invalid-catalog
+              :anomalies.job-service/invalid-catalog :anomalies.job-service/unreadable-catalog
+              :anomalies.job-service/unreadable-catalog]
+             (map anomaly/subtype
+                  (conj (mapv loaded ["{:job-service/catalog {:max-workflows 0}}"
+                                      "{:job-service/catalog {:max-workflows \"100\"}}"
+                                      "{:job-service/catalog {:max-workflows 100 :min-workflows 1}}"
+                                      "{:job-service/catalog"])
+                        (catalog/settings nil))))))))
+
+(deftest ^{:stratum 0} replay-read-test
+  (let [store (job-store/memory-store)
+        no-read (job-service/service (f/ports {:store store :authorizer (f/denying :run/read)}))
+        may-read (job-service/service (f/ports {:store store}))
+        first-try (job-service/submit! no-read (f/as "alice") "key-1" (f/body "a"))
+        run-id (get-in first-try [:job-service/job :run-id])]
+    (testing "a fresh submit answers the admitted Job without asking to read it"
+      (is (:job-service/created? first-try)))
+    (testing "a replay the principal may not read answers the run id and nothing else"
+      (is (= {:job-service/run-id run-id :job-service/created? false}
+             (job-service/submit! no-read (f/as "alice") "key-1" (f/body "a")))))
+    (testing "a replay the principal may read answers the run as it is now"
+      (is (= {:job-service/job (:job-service/job first-try) :job-service/created? false}
+             (job-service/submit! may-read (f/as "alice") "key-1" (f/body "a")))))))
+
+(deftest ^{:stratum 0} asked-workflow-test
+  (testing "the Authorizer is asked about each catalog workflow, the submitted one and the stored run's, versions kept"
+    (let [asked (atom [])
+          svc (job-service/service (f/ports {:authorizer (f/recording asked)}))
+          run-id (get-in (job-service/submit! svc (f/as "alice") "key-1" (f/deploy "a")) [:job-service/job :run-id])
+          implement {:workflow/id "implement" :workflow/version "1.0.0"}
+          deploy {:workflow/id "deploy" :workflow/version "2.0.0"}]
+      (job-service/workflows svc (f/as "alice"))
+      (job-service/submit! svc (f/as "alice") "key-1" (f/deploy "a"))
+      (job-service/inspect svc (f/as "alice") run-id)
+      (is (= [[:run/submit deploy] [:run/submit implement] [:run/submit deploy]
+              [:run/submit deploy] [:run/read deploy] [:run/read deploy]]
+             @asked)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} store-fault-test
+  (let [store (job-store/memory-store)
+        job (job-service/submit! (job-service/service (f/ports {:store store})) (f/as "alice") "key-1" (f/body "a"))
+        run-id (get-in job [:job-service/job :run-id])
+        creates-throw (job-service/service (f/ports {:store (f/raising store :create-run!)}))
+        reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)}))]
+    (testing "a store whose create throws is a fault from submit!, not a throw"
+      (is (= [:fault :anomalies.job-service/port-failed]
+             (failure (job-service/submit! creates-throw (f/as "alice") "key-2" (f/body "a"))))))
+    (testing "a store whose read throws is a fault from inspect, and readiness reports it not ready"
+      (is (= [:fault :anomalies.job-service/port-failed]
+             (failure (job-service/inspect reads-throw (f/as "alice") run-id))))
+      (is (false? (:readiness/write? (job-service/readiness reads-throw)))))))
+
+(deftest ^{:stratum 1} injected-fault-test
+  (testing "a clock that throws, takes an argument or answers a string is a fault from each operation"
+    (is (= (repeat 3 (repeat 3 [:fault :anomalies.job-service/port-failed]))
+           (map (comp (partial map failure) operations-with)
+                [{:now f/throwing} {:now inc} {:now (constantly "noon")}]))))
+  (testing "a clock that throws a keyword with throw+ is a fault from each operation; an Error propagates"
+    (is (= (repeat 3 [:fault :anomalies.job-service/port-failed])
+           (map failure (operations-with {:now #(throw+ :clock-gone)}))))
+    (is (thrown? AssertionError (operations-with {:now #(throw (AssertionError. "clock assert"))}))))
+  (testing "a run id source that answers nil is a fault from submit!, the one operation that reads it"
+    (is (= [:fault :anomalies.job-service/port-failed] (failure (submitted-with {:run-id (constantly nil)}))))))
+
+(deftest ^{:stratum 1} submit-test
+  (testing "a submit admits one run in the principal's own scope and answers its Job"
+    (let [store (job-store/memory-store)
+          {:job-service/keys [job created?]}
+          (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a"))]
+      (is created?)
+      (is (= [{:id "implement" :version "1.0.0"} 0] [(:workflow job) (:revision job)]))
+      (is (= [(str (f/id "tenant-a")) (str (f/id "alice"))]
+             (:job-store/scope (job-store/read-run store (:run-id job)))))))
+  (testing "a lost response, a retry spelled another way and a restarted service give one run"
+    (let [ledger (ledger-store/memory-ledger)
+          store (job-store/ledger-backed-store ledger)
+          first-try (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a"))
+          restarted (f/service-on (job-store/ledger-backed-store ledger))
+          retries [(job-service/submit! (f/service-on store) (f/as "alice") "key-1" respelled)
+                   (job-service/submit! restarted (f/as "alice") "key-1" (f/body "a"))]]
+      (is (every? #(= (:job-service/job first-try) (:job-service/job %)) retries))
+      (is (= [true false false] (map :job-service/created? (cons first-try retries))))
+      (is (= 1 (count (tenant-runs store))))))
+  (testing "the same key with another request is refused and admits nothing; another principal's key is its own"
+    (let [store (job-store/memory-store)
+          svc (f/service-on store)
+          _ (job-service/submit! svc (f/as "alice") "key-1" (f/body "a"))
+          reused (job-service/submit! svc (f/as "alice") "key-1" (f/body "b"))]
+      (is (= :anomalies.job-service/key-conflict (anomaly/subtype reused)))
+      (is (= 1 (count (tenant-runs store))))
+      (is (:job-service/created? (job-service/submit! svc (f/as "bob") "key-1" (f/body "b"))))
+      (is (= 2 (count (tenant-runs store)))))))
+
+(deftest ^{:stratum 1} refused-submit-test
+  (let [store (job-store/memory-store)
+        svc (f/service-on store)
+        forged (str ",\"tenant_id\":\"" (f/id "tenant-b") "\"")
+        rows [["alice" "key-1" (f/body "a" forged) :anomalies.job-service/invalid-request]
+              ["alice" "key-1" (f/body "a" ",\"role\":\"admin\"") :anomalies.job-service/invalid-request]
+              ["alice" "key-1" (str/replace (f/body "a") "\"1.0\"" "\"2.0\"")
+               :anomalies.job-service/unsupported-version]
+              ["alice" "key-1" (str/replace (f/body "a") "implement" "release") :anomalies.job-service/unknown-workflow]
+              ["alice" "key-1" (f/body "a" (f/asking (f/above :cpu-millicores))) :anomalies.job-service/above-ceiling]
+              ["alice" "a key" (f/body "a") :anomalies.job-service/invalid-request]
+              ["carol" "key-1" (f/body "a") :anomalies.job-service/forbidden]
+              ["carol" "key-1" (f/body "a" ",\"role\":\"admin\"") :anomalies.job-service/invalid-request]
+              ["bob" "key-1" (f/deploy "a") :anomalies.job-service/forbidden]
+              ["frank" "key-1" (f/body "a") :anomalies.job-service/not-authenticated]
+              ["frank" "key-1" (f/body "a" forged) :anomalies.job-service/not-authenticated]]
+        results (mapv (fn [[who k text _]] (job-service/submit! svc (f/as who) k text)) rows)]
+    (testing "each refusal names its reason, in the order: authenticate, read the body, authorize, admit"
+      (is (= (map peek rows) (map anomaly/subtype results))))
+    (testing "each refusal answers with a contract error body, and none admits a run"
+      (is (every? #(m/validate contract/ErrorBody (f/error-body %)) results))
+      (is (empty? (tenant-runs store))))))
+
+(deftest ^{:stratum 1} ceiling-test
+  (let [svc (f/service-on (job-store/memory-store))]
+    (testing "a request at each ceiling is admitted"
+      (is (:job-service/created? (job-service/submit! svc (f/as "alice") "key-1" (f/body "a" (f/asking f/ceilings))))))
+    (testing "a limit above its ceiling is refused, naming only that limit and its ceiling"
+      (let [asked (f/above :memory-mib)]
+        (is (= {:resources (select-keys asked [:memory-mib])
+                :ceilings (select-keys f/ceilings [:memory-mib])
+                :job-service/error :invalid-request}
+               (:anomaly/data (job-service/submit! svc (f/as "alice") "key-2" (f/body "a" (f/asking asked)))))))))
+  (testing "every limit a SubmitRequest may name has a ceiling"
+    (is (= (limit-names (mu/get contract/SubmitRequest :resources)) (limit-names ceiling/Ceilings))))
+  (testing "the shipped ceilings load and are the default; an unreadable or invalid config is a fault"
+    (is (m/validate ceiling/Ceilings ceiling/shipped))
+    (is (= ceiling/shipped (:ceilings (job-service/service (dissoc (f/ports {}) :ceilings)))))
+    (is (= [:anomalies.job-service/unreadable-ceilings :anomalies.job-service/invalid-ceilings]
+           (map anomaly/subtype
+                [(config/read-edn (StringReader. "{:job-service/ceilings") :job-service/ceilings
+                                  :anomalies.job-service/unreadable-ceilings)
+                 (config/checked ceiling/Ceilings :anomalies.job-service/invalid-ceilings
+                                 (assoc f/ceilings :cpu-millicores 0))])))
+    (is (= :anomalies.job-service/unreadable-ceilings
+           (anomaly/subtype (config/shipped "config/job-service/absent.edn" :job-service/ceilings ceiling/Ceilings
+                                            :anomalies.job-service/unreadable-ceilings
+                                            :anomalies.job-service/invalid-ceilings))))))
