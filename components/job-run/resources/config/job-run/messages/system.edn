@@ -1,0 +1,10 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:job-run/messages
+ {:anomalies.job-run/invalid-model      "The bundled run model does not match its schema or job-contract's run states"
+  :anomalies.job-run/invalid-input      "Run admission or event failed validation"
+  :anomalies.job-run/transition-refused "The machine has no transition from its current state to this one"
+  :anomalies.job-run/unknown-control    "The run has no control with this id"
+  :anomalies.job-run/invariant-broken   "The event would leave the run breaking an invariant"}}

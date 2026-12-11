@@ -50,6 +50,22 @@
 
 (def ^{:stratum 0} ErrorBody record/ErrorBody)
 
+;; Run values the run model builds on
+(def ^{:stratum 0} run-states
+  "Each state dimension of a job's run and its values: `:execution`,
+   `:environment`, `:domain`, `:delivery` and `:control`."
+  record/run-states)
+
+(def ^{:stratum 0} WorkflowRef schema/WorkflowRef)
+
+(def ^{:stratum 0} Timestamp record/Timestamp)
+
+(def ^{:stratum 0} Sha256Hex schema/Sha256Hex)
+
+(def ^{:stratum 0} ControlKind schema/ControlKind)
+
+(def ^{:stratum 0} Decision schema/Decision)
+
 ;; Actions
 (defn ^{:stratum 0} control-action
   "The run action, one of the `caller-identity` actions, a control of `kind`
@@ -57,6 +73,12 @@
    `:run/accept` for the decisions."
   [kind]
   (schema/control-action kind))
+
+(defn ^{:stratum 0} decision-kind?
+  "True when a control of `kind` carries a decision: the approval and
+   acceptance decisions."
+  [kind]
+  (schema/decision-kind? kind))
 
 ;; JSON bodies
 (defn ^{:stratum 0} read-submit

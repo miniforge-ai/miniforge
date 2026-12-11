@@ -90,6 +90,10 @@
    :acceptance-decision {:action :run/accept :requires #{:decision} :permits #{:decision :reason}
                          :binds #{:candidate-hash :policy-revision}}})
 
+(def ^{:stratum 0} decisions
+  "The decisions an approval or acceptance decision carries."
+  [:approve :reject])
+
 (defn ^{:stratum 0} enum
   "An enum of kebab-case keywords, spelled snake_case on the wire."
   [& values]
@@ -109,10 +113,16 @@
 
 (def ^{:stratum 1} ControlKind (apply enum (sort (keys control-rules))))
 
+(def ^{:stratum 1} Decision (apply enum decisions))
+
 (defn ^{:stratum 1} control-action
   "The action a control of `kind` takes, or nil for an unknown kind."
   [kind]
   (get-in control-rules [kind :action]))
+
+(defn ^{:stratum 1} decision-kind?
+  [kind]
+  (contains? (get-in control-rules [kind :requires]) :decision))
 
 (def ^{:stratum 1} Expected
   "The job state a control was decided against. The service refuses the
@@ -128,7 +138,7 @@
 
 (def ^{:stratum 1} ControlPayload
   [:map {:closed true}
-   [:decision {:optional true} (enum :approve :reject)]
+   [:decision {:optional true} (apply enum decisions)]
    [:value {:optional true} Json]
    [:reason {:optional true} Text]])
 

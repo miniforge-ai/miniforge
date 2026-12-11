@@ -36,7 +36,7 @@
             ;; Opt-in hosted job service (#2508). No base yet, so every brick is
             ;; listed; no default project may depend on them.
             "job-service" {:alias "js"
-                           :necessary ["anomaly" "caller-identity" "content-hash" "job-contract" "messages" "tenancy"]}
+                           :necessary ["anomaly" "caller-identity" "content-hash" "fsm" "job-contract" "job-run" "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"

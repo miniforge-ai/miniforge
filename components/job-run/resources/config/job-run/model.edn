@@ -1,0 +1,94 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; The run model of a hosted job: one fsm machine per state dimension, and
+;; the invariants that hold across dimensions. An event is named by the
+;; state it enters. Each machine's states must equal the values
+;; job-contract's `run-states` gives its dimension. A run holds one instance
+;; of each dimension machine and one control machine per control.
+;;
+;; An invariant reads: whenever the run matches `:if`, it matches `:then`.
+;; A dimension key matches when that dimension is in one of the listed
+;; states. `:control` matches when some control has the given kind, the
+;; given decision when one is named, and one of the listed states.
+{:job-run/model
+ {:dimensions
+  {:execution
+   {:fsm/id      :job-run/execution
+    :fsm/initial :admitted
+    :fsm/states  {:admitted  {:on {:running :running :failed :failed :cancelled :cancelled}}
+                  :running   {:on {:completed :completed :failed :failed :cancelled :cancelled}}
+                  :completed {:type :final}
+                  :failed    {:type :final}
+                  :cancelled {:type :final}}}
+
+   :environment
+   {:fsm/id      :job-run/environment
+    :fsm/initial :none
+    :fsm/states  {:none      {:on {:acquiring :acquiring}}
+                  :acquiring {:on {:ready :ready :releasing :releasing :released :released :uncertain :uncertain}}
+                  :ready     {:on {:releasing :releasing}}
+                  :releasing {:on {:released :released :uncertain :uncertain}}
+                  :uncertain {:on {:releasing :releasing}}
+                  :released  {:type :final}}}
+
+   :domain
+   {:fsm/id      :job-run/domain
+    :fsm/initial :none
+    :fsm/states  {:none      {:on {:candidate :candidate}}
+                  :candidate {:on {:validated :validated :rejected :rejected}}
+                  :validated {:on {:accepted :accepted :rejected :rejected}}
+                  :accepted  {:on {:published :published}}
+                  :published {:type :final}
+                  :rejected  {:type :final}}}
+
+   :delivery
+   {:fsm/id      :job-run/delivery
+    :fsm/initial :none
+    :fsm/states  {:none      {:on {:pending :pending}}
+                  :pending   {:on {:delivered :delivered :failed :failed}}
+                  :failed    {:on {:pending :pending}}
+                  :delivered {:type :final}}}}
+
+  :control
+  {:fsm/id      :job-run/control
+   :fsm/initial :queued
+   :fsm/states  {:queued   {:on {:applied :applied :refused :refused}}
+                 :applied  {:on {:verified :verified}}
+                 :verified {:type :final}
+                 :refused  {:type :final}}}
+
+  :invariants
+  [;; Work starts only once its environment is acquired or given up.
+   {:id   :acquisition-holds-admission
+    :if   {:execution #{:running :completed :failed :cancelled}}
+    :then {:environment #{:none :ready :releasing :released :uncertain}}}
+   ;; A candidate is the output of work that started.
+   {:id   :candidate-needs-a-started-run
+    :if   {:domain #{:candidate :validated :accepted :published :rejected}}
+    :then {:execution #{:running :completed :failed :cancelled}}}
+   ;; The trusted check and the acceptance judge the final candidate.
+   {:id   :judgment-needs-a-completed-run
+    :if   {:domain #{:validated :accepted :published}}
+    :then {:execution #{:completed}}}
+   ;; Worker output never accepts a candidate; a decision to approve it does.
+   {:id   :acceptance-needs-an-approval
+    :if   {:domain #{:accepted :published}}
+    :then {:control {:kind :acceptance-decision :decision :approve :states #{:queued :applied :verified}}}}
+   {:id   :delivery-needs-acceptance
+    :if   {:delivery #{:pending :delivered :failed}}
+    :then {:domain #{:accepted :published}}}
+   {:id   :publication-needs-delivery
+    :if   {:domain #{:published}}
+    :then {:delivery #{:delivered}}}
+   ;; A control is applied once its effect shows in the run's state.
+   {:id   :applied-cancel-means-cancelled
+    :if   {:control {:kind :cancel :states #{:applied :verified}}}
+    :then {:execution #{:cancelled}}}
+   {:id   :applied-approval-means-accepted
+    :if   {:control {:kind :acceptance-decision :decision :approve :states #{:applied :verified}}}
+    :then {:domain #{:accepted :published}}}
+   {:id   :applied-rejection-means-rejected
+    :if   {:control {:kind :acceptance-decision :decision :reject :states #{:applied :verified}}}
+    :then {:domain #{:rejected}}}]}}

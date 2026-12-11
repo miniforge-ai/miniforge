@@ -76,6 +76,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} run-states
+  "Each state dimension of a run and the values it takes. The run model
+   (`job-run`) defines its machines over exactly these values."
+  {:execution   execution-states
+   :environment environment-states
+   :domain      domain-states
+   :delivery    delivery-states
+   :control     control-states})
+
 (def ^{:stratum 1} PendingApproval
   "An approval gate waiting for a decision bound to this policy revision
    and, when the gate guards a candidate, to that candidate."
