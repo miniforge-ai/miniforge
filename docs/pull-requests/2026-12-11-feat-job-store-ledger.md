@@ -27,11 +27,11 @@ bricks it needs (`file-durability`, `resource-cleanup`). Base branch: `feat/job-
 
 ## Changes in Detail
 
-1. `ledger.entries`: the adapter's keys, and its reads and compare-and-set writes. `held` writes an entry
-   only where none is and returns whichever entry won; `claimed!` does the same for a claim, and replaces a
-   claim whose run another claim holds (design note 3); `listed!` adds a run id to a scope's list only when
-   absent; `stored-run` reads a run with its ledger revision; `chain` reads a run's events back along their
-   previous hashes. `held`, `claimed!` and `listed!` each retry a lost compare-and-set at most `max-tries`
+1. `ledger.entries`: the adapter's keys, and its reads and compare-and-set writes. `held` writes an entry only where
+   none is and returns whichever entry won; `claimed!` does the same for a claim, and replaces a claim whose run
+   another claim holds (design note 3); `listed!` adds a run id to a scope's list only when absent; `stored-run`
+   reads a run with its ledger revision; `chain` reads a run's events back along their previous hashes and checks
+   each link (design note 5). `held`, `claimed!` and `listed!` each retry a lost compare-and-set at most `max-tries`
    (64) times (design note 7).
 2. `ledger`: `LedgerJobStore`, the `JobStore` operations on those entries. A listing returns its runs in
    `history/oldest-first` order (design note 2); `uncommitted-events` lists the ledger's keys before it
@@ -39,7 +39,8 @@ bricks it needs (`file-durability`, `resource-cleanup`). Base branch: `feat/job-
 3. `interface/ledger-backed-store`: a job store on a ledger store, refusing anything that is not one.
 4. `conformance-faults`: the checks a harness runs when it can cause each fault (`:crash!`,
    `:cut-off-at`, `:contended`, `:reopen`). `check-adapter` now runs these after the core checks.
-5. `history/within?`, for the listing's scope filter. `conformance/appended` and `listed-ids` become public
+5. `history/within?`, for the listing's scope filter, and `history/admitted-hash`, the history hash a run's
+   admission gives. `conformance/appended` and `listed-ids` become public
    for the fault checks.
 6. Wiring: `job-store` depends on `ledger-store`; the `job-service` project and its `:necessary` list gain
    `ledger-store`, `file-durability` and `resource-cleanup`.
@@ -105,9 +106,14 @@ which write commits each, and what a reader sees when a process stops between th
       revision has the same key and the same record, which `held` accepts, so a retry commits.
    5. Events keyed by revision would not have these properties: an orphan at revision n+1 would hold the
       key the winner needs, and `LedgerStore` has no delete.
-5. **History.** `run-history` reads exactly `:run/revision` records back from the run's history hash, then
-   replays them through `job-run/transition` and requires the stored run, history hash included. A missing
-   record is `history-broken` with `:job-store/missing-event`; a changed one, `:job-store/replay-mismatch`.
+5. **History.** `chain` reads exactly `:run/revision` records back from the run's history hash. Each record's
+   key must be `job-run/next-history-hash` of its previous hash and event, the step `transition` chains, and the
+   walk must end at the admission's history hash. `run-history` then replays the events through
+   `job-run/transition` and requires the stored run, history hash included. A missing record is `history-broken`
+   with `:job-store/missing-event`. A changed event, a changed or redirected previous hash, or a run whose
+   admission no longer gives its chain's start is `:job-store/link-mismatch`. A run changed outside its hashes
+   is `:job-store/replay-mismatch`. `uncommitted-events` reads through the same `chain`, so it refuses a broken
+   chain instead of reporting a committed record as uncommitted.
 6. **Authorization stays out of the store.** It answers for whatever scope or run it is named. A service
    that lists `["tenant-a"]` must first have the Authorizer approve tenant-wide listing; one that reads a run
    by id authorizes against the scope `read-run` returns before releasing the run.
@@ -135,8 +141,11 @@ which write commits each, and what a reader sees when a process stops between th
    the run. The contention check, `:contention/create-gives-up`, runs a create on a ledger whose every write
    loses a race and requires `store-unavailable` within 10 seconds.
 2. `ledger_test`:
-   1. A run whose history hash leads to a missing event, and an event changed after commit, are
-      `history-broken`.
+   1. Broken histories are `history-broken`. A run whose history hash leads to a missing event is
+      `missing-event`. An event changed after commit is `link-mismatch`, and so are a revision-1 record whose
+      previous hash alone was changed, a previous hash redirected to a copy of its record under another key, and a
+      run whose admission no longer gives its chain's start; for these three both `run-history` and
+      `uncommitted-events` refuse. A run changed outside its hashes is `replay-mismatch`.
    2. A ledger that refuses everything makes every operation `store-unavailable`.
    3. `ledger-backed-store` refuses a value that is not a ledger store.
    4. A run entry naming this claim but another request digest is never returned: a replay is
@@ -158,10 +167,10 @@ which write commits each, and what a reader sees when a process stops between th
 3. `property_test`: 24 seeded random walks of valid transitions, alternating file and journal ledgers. Each
    walk appended to the store and read back after a reopen equals the walk done in memory: the run, the
    events, and no uncommitted events.
-4. Counts: 17 tests, 385 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
-   9a625e183); `job-run` 17 tests, 226 assertions; poly check OK. The ledger adapter passes the race check as #2808
+4. Counts: 17 tests, 389 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
+   681247aee); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
    now states it (revision 1, only the winner's event, the winner's run stored) on all three ledgers.
-5. Mutants: 38 of 38 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
+5. Mutants: 40 of 40 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
    file byte-identically, checked by SHA-256. Mutants 1 to 32 ran on 7bf9c8d37, with a passing baseline (14 tests,
    369 assertions). Mutants 33 to 38 cover the review fixes since (the retry bound, the recovery order and the
    listing order) and ran on 80bb79afa, with a passing baseline (17 tests, 385 assertions). Thirty-one of the first
@@ -170,7 +179,10 @@ which write commits each, and what a reader sees when a process stops between th
    loop's bound: that loop then spins until the 10-second timeout in `endless-conflict-test`, which fails, and the
    runner's exit ends the spinning thread. Mutant 34 also fails the contention check, whose create loses its claim
    write first. Mutant 37 fails `appends-during-recovery-test`; mutant 38 fails `interleaved-creates-test` and the
-   conformance order check.
+   conformance order check. Mutants 39 and 40, from the history link thread, ran on 720b2de88 with a passing
+   baseline (17 tests, 389 assertions); both failed an assertion in `broken-history-test`. Mutant 39 fails the
+   changed-event and redirected-previous cases; mutant 40 fails the case whose admission no longer gives its chain's
+   start.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -212,24 +224,28 @@ which write commits each, and what a reader sees when a process stops between th
 | 36 | contended: names the whole key, not its kind | `ai/miniforge/job_store/ledger/entries.clj` | caught |
 | 37 | uncommitted: reads the run before listing the keys | `ai/miniforge/job_store/ledger.clj` | caught |
 | 38 | listed-runs: returns the scope list's order | `ai/miniforge/job_store/ledger.clj` | caught |
+| 39 | chain: a record's key is not checked | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 40 | chain: the walk's end is not checked | `ai/miniforge/job_store/ledger/entries.clj` | caught |
 
 1. Other checks: poly check OK; clj-kondo, stratum-lint and the stratum autofix are clean on every changed
    file; the pre-commit hook passed on every commit.
 
 ## Size
 
-`bb pr-budget` counts 666 reportable lines, over the 600 ceiling, measured from its merge base with
-`feat/job-store` (#2808). It was 542 when the PR opened. Review found three faults in the adapter's own
-guarantees, and their fixes and tests added 124 lines:
+`bb pr-budget` counts 705 reportable lines, over the 600 ceiling, measured from its merge base with
+`feat/job-store` (#2808). It was 542 when the PR opened. Review found four faults in the adapter's own
+guarantees, and their fixes and tests added 163 lines:
 
 1. A write that kept losing its compare-and-set retried forever inside a request.
 2. `uncommitted-events` could report committed events as uncommitted while appends ran.
 3. Listings of two scopes could return the same runs in different orders.
+4. The history chain trusted each record's previous hash.
 
 They fix this adapter's own guarantees, so they stay with it rather than in a later PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 666 reportable lines. The lines over 600 are fixes from review to the ledger adapter's
-own guarantees (the bound on lost-race retries, the recovery read order and the listing order), with their tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: 705 reportable lines. The lines over 600 are fixes from review to the ledger adapter's
+own guarantees (the bound on lost-race retries, the recovery read order, the listing order and the history link
+checks), with their tests.
 
 ## Deployment Plan
 
