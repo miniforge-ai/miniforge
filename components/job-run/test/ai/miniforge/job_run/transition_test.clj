@@ -25,7 +25,9 @@
    [ai.miniforge.job-run.fixtures :as f]
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-run.model :as model]
+   [ai.miniforge.job-run.refusal :as refusal]
    [ai.miniforge.job-run.transition :as transition]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -74,7 +76,15 @@
   (testing "given a run missing its revision, or in a state its dimension lacks → invalid"
     (doseq [bad [(dissoc (job-run/admit f/admission) :run/revision)
                  (assoc-in (job-run/admit f/admission) [:run/dimensions :execution :state] :queued)]]
-      (is (= :invalid-input (:anomaly/type (job-run/transition bad (f/queue :cancel))))))))
+      (is (= :invalid-input (:anomaly/type (job-run/transition bad (f/queue :cancel)))))))
+  (testing "given an approval control without its decision, or a cancel with one → invalid, naming the mismatch"
+    (let [{:keys [approve cancel]} (update-vals f/controls :event/control-id)
+          approval (update-in (f/run-through [(f/queue :approve)]) [:run/controls approve] dissoc :decision)
+          cancelled (assoc-in (f/run-through [(f/queue :cancel)]) [:run/controls cancel :decision] :approve)]
+      (doseq [[run event] [[approval (f/control :approve :applied)] [cancelled (f/control :cancel :refused)]]]
+        (let [refused (job-run/transition run event)]
+          (is (= :invalid-input (:anomaly/type refused)))
+          (is (str/includes? (pr-str (:anomaly/data refused)) (refusal/t :schema.job-run/control-decision))))))))
 
 (deftest ^{:stratum 0} test-controls-are-addressed-by-id
   (let [queued (f/run-through [(f/queue :cancel)])]
