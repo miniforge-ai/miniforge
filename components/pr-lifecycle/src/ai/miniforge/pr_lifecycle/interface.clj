@@ -40,6 +40,7 @@
    [ai.miniforge.pr-lifecycle.review-monitor :as review]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.github :as github]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
    [ai.miniforge.pr-lifecycle.listener-registry :as listener-registry]
@@ -590,6 +591,13 @@
    issues after writing generated files; other writers of agent output
    can do the same."
   git-dir/hooks-disabled-args)
+
+(def ^{:stratum 0} approve-fix-config!
+  "The operator's approval of a fix worktree as it is now: record its git
+   configuration as the one fixes may run with, and clear its quarantine.
+   Args: [worktree-path]. Returns {:keys [config key names, subsections
+   shown as *] :cleared quarantine-record-or-nil}, or an anomaly."
+  fix-trust/approve!)
 
 ;; Fix loop
 (def ^{:stratum 0} create-fix-context

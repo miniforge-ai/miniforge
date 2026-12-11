@@ -131,6 +131,27 @@
   "Fix not committed or pushed: the git configuration of {path} changed during the fix session ({keys}), and the commit and push would run with it. It is left as the session left it."
   :fix/git-config-changed-before-push
   "Fix committed but not pushed: the git configuration of {path} changed after the fix session ({keys}), and the push would run with it. Commit {sha} and the configuration are left in place."
+  :fix/git-config-changed-before-stage
+  "Fix not committed or pushed: the git configuration of {path} changed after the fix session ({keys}), and staging the fix would run with it. It is left in place."
+  :fix/git-config-changed-before-commit
+  "Fix staged but not committed or pushed: the git configuration of {path} changed after the fix session ({keys}), and the commit would run with it. The staged index is discarded; the configuration is left in place."
+
+  ;; fix-trust — a fix not started because the worktree is quarantined or
+  ;; its git configuration is not the approved one
+  :fix/quarantined
+  "Fix not started: {path} is quarantined after a {reason} refusal. Inspect it, then approve its git configuration with `mf pr monitor --approve-config --repo {path}`."
+  :fix/quarantine-unreadable
+  "Fix not started: the quarantine record of {path} cannot be read: {error}"
+  :fix/quarantine-failed
+  "The refusal could not quarantine {path}: {error}"
+  :fix/config-unreadable
+  "Fix not started: git cannot read the configuration of {path}"
+  :fix/approve-config-unreadable
+  "git cannot read the configuration of {path}, so it cannot be approved"
+  :fix/approved-config-unreadable
+  "Fix not started: the approved git configuration of {path} cannot be read or recorded: {error}"
+  :fix/git-config-not-approved
+  "Fix not started: the git configuration of {path} is not the approved one ({keys}), and git would run with it. {path} is quarantined; inspect it, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
   :fix/commit-moved
   "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
   :fix/commit-rejected
