@@ -49,13 +49,16 @@ namespace, so pods other than the provider's will exist there.
 2. `manifests`:
    1. `check-label`, `miniforge.ai/readiness-check`; `check-pod-prefix`, `check-`; and
       `check-container-name`, `check`;
-   2. `check-pod-manifest`: a pod that runs one argv on one image to its end. It carries only the
-      provider's label, its isolation level and the check label, never the workload's labels, so no
-      Service that selects the workload routes to it. Its namespace owns it. It has
-      `restartPolicy: Never`, no service account token, no service links, and an
-      `activeDeadlineSeconds` the caller gives. It runs as 65534 on a read-only root with every
-      capability dropped and an emptyDir at /tmp, with the check limits as both requests and limits,
-      on the RuntimeClass, node selector and tolerations of the namespace's isolation level.
+   2. `check-readiness-gate`, `miniforge.ai/serves-traffic`, a pod condition nothing sets;
+   3. `check-pod-manifest`: a pod that runs one argv on one image to its end. It carries only the labels
+      admission needs, its isolation level and the check label, never the workload's labels or the
+      provider's `app.kubernetes.io/managed-by`, so no Service that selects either matches it. Its
+      readiness gate names `check-readiness-gate`, so it is never Ready and never a ready endpoint of a
+      Service that does match it. Its namespace owns it. It has `restartPolicy: Never`, no service
+      account token, no service links, and an `activeDeadlineSeconds` the caller gives. It runs as 65534
+      on a read-only root with every capability dropped and an emptyDir at /tmp, with the check limits
+      as both requests and limits, on the RuntimeClass, node selector and tolerations of the namespace's
+      isolation level.
 3. `observation`: a pod with no controller owner that carries the check label with the value `true` is
    left out of the observed state. A pod a controller owns still counts under its controller, label or
    not.
@@ -70,21 +73,29 @@ namespace, so pods other than the provider's will exist there.
 5. `access`: `policies` names the new policy, so the install's `policy-found` step requires it and its
    binding before the grant.
 6. `enforcement`: the probe account also asks, by server-side dry run, for a check pod as the provider
-   would make one, at the first isolation level offered and with no owner. The check-pod policy must
-   refuse it. The pod policy's parameter probe stays the last request. The check now makes three rounds
-   of five dry runs.
+   would make one, with no owner. The check-pod policy must refuse it. The pod policy's parameter probe
+   stays the last request. The check now makes three rounds of five dry runs. The probe is placed at the
+   first isolation level whose pods admission can place: one on the node default, or on a RuntimeClass
+   the install's class read found. RuntimeClass admission refuses a pod naming a class that is not
+   installed before any policy runs, and the install accepts a configured class that is not installed
+   yet, so a probe at such a level would fail the check. With no level that can be placed it takes the
+   first, and the check fails. `failure` and `requests` take the class read for this. The other probes
+   name no RuntimeClass.
 7. Tests:
-   1. `manifests_test`: the check pod's labels, name, owner, deadline, placement, security, volumes and
-      limits;
+   1. `manifests_test`: the check pod's labels, readiness gate, name, owner, deadline, placement,
+      security, volumes and limits;
    2. `observation_test`: a labelled pod with no controller is left out; a pod labelled `false` is
       read; a labelled pod a StatefulSet controls still counts;
    3. `enforcement_test`: the check-pod probe is labelled, placed for the first isolation level and has
-      no owner; the check passes after three rounds of five; the test fixture's runner refuses a
-      labelled pod in the check-pod policy's words;
+      no owner; with the dedicated kernel's class not installed it goes to the shared kernel on the
+      node default; with no level that can be placed it takes the first; the check passes after three
+      rounds of five; the test fixture's runner refuses a labelled pod in the check-pod policy's words;
    4. `settings_test`: a missing or bad check image or check limits fails with `invalid-settings`
       naming the key;
    5. `access_test`: every ValidatingAdmissionPolicy in `provider-rbac.yaml` is in `policies`, with a
-      binding of the same name;
+      binding of the same name; an install whose dedicated-kernel class is not installed, on a runner
+      that refuses a pod naming that class as RuntimeClass admission does, completes with the check-pod
+      probe on the node default; with the class installed the probe names it;
    6. kind, `provider_confinement_test`: see the testing plan.
 
 ## Design Notes
@@ -103,6 +114,14 @@ The probe account is not exempt so the enforcement check can show the refusal on
 does for the other three policies. Its probe is a check pod that the pod policy admits, so only the
 check-pod policy can refuse it.
 
+A check pod is kept out of Services in two ways. It carries none of the workload's labels and not the
+provider's `managed-by`, which neither admission nor the provider reads on a pod. And its readiness gate
+names a condition nothing sets, so the pod is never Ready, and the EndpointSlice controller lists it as
+not ready in any Service whose selector matches it. A readiness probe that never passes, such as an exec
+of `false`, would do the same, but it runs a process in the pod every period and needs `false` in the
+image. The 3c check images are the requester's, and may lack it. A gate needs nothing from the image and
+runs nothing. The readiness reading already drops check pods, so an unready check pod changes no verdict.
+
 The verdict stays advisory to the agent, as in PR 3a. The label and the policy keep a pod from hiding
 from the judge; they are not a security boundary for anything that gates work.
 
@@ -113,19 +132,26 @@ from the judge; they are not a security boundary for anything that gates work.
    account that can create pods in an environment namespace could hide one from the judge. Today only
    the provider creates pods there. Re-run the install before PR 4 gives a deploy tool that access.
 2. The provider's own account is trusted: it may label any pod in its namespaces.
+3. A Service with `publishNotReadyAddresses: true` lists its pods as ready whatever their readiness, so
+   one whose selector matches only a check pod's labels (its isolation level and the check label) would
+   route to it. The workload's Services select the workload's labels, which a check pod does not carry.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for the component: 107 tests, 549 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for the component: 108 tests, 555 assertions, no failures.
    `clj-kondo` and the stratum lint are clean.
-2. Unit mutants, each reverted byte-identical: 16 of 16 killed. They dropped the observation filter,
-   read any label value as a check pod, dropped labelled pods from controllers too, dropped the
+2. Unit mutants, each reverted byte-identical: 22 of 22 killed. Sixteen ran on the first push. They
+   dropped the observation filter, read any label value as a check pod, dropped labelled pods from
+   controllers too, dropped the
    check-pod probe or moved it after the parameter probe, kept the probe's owner, probed the last
    isolation level, dropped `enableServiceLinks: false`, the label value, the placement, the requests,
    the /tmp mount or the token setting, left the policy out of `policies`, and made the check image
-   optional or the check limits any map.
+   optional or the check limits any map. Six more ran on the review fixes. They placed the probe
+   ignoring the class read, treated the node default as unplaceable, took the first level, dropped
+   the fallback, passed the install's check an empty class read, and dropped the readiness gate.
 3. Cluster, on the kind cluster used for PR 3a (Podman, arm64, Kubernetes 1.37): `bb test:kind` ran
-   26 tests with 187 assertions and no failures in 965 s. `provider_confinement_test` installs the
+   26 tests with 187 assertions and no failures, in 965 s at the first push and in 970 s at the review
+   fixes. `provider_confinement_test` installs the
    access from this branch's `provider-rbac.yaml`, which runs the enforcement check with the new probe,
    then provisions one environment per isolation level as the provider's account. Its new test, against
    the dedicated-kernel environment:
@@ -142,6 +168,12 @@ from the judge; they are not a security boundary for anything that gates work.
    admitted), no exception for an UPDATE of a labelled pod (the annotate was refused), and no exemption
    for the provider (its own check pod was refused). With the real policy the namespace ran 6 tests
    with 54 assertions and no failures, and left the policy installed.
+4. The readiness gate, on the same cluster, by hand: an administrator's two nginx pods behind one
+   Service, one with the gate and one without. The gated pod's container was ready and the pod was not
+   (`Ready=False`); the Service's EndpointSlice listed it with `ready: false` and `serving: false`.
+   Twenty requests through the Service from a third pod all reached the ungated pod. The namespace was
+   then deleted. The provider's own check pod, gate included, is admitted by every policy in the
+   confinement test above.
 
 ## Deployment Plan
 

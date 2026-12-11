@@ -122,9 +122,8 @@
         pod (manifests/check-pod-manifest (fx/settings) kata-runtime placed "check-x" spec 16)
         container (get-in pod [:spec :containers 0])
         limits (manifests/quantities (:kubernetes/check-limits (fx/settings)))]
-    (testing "labelled as the provider's, its isolation level and a readiness check, never with the workload's labels"
-      (is (= {"app.kubernetes.io/managed-by" "miniforge-agent-environment"
-              "miniforge.ai/isolation" "dedicated-kernel"
+    (testing "labelled with its isolation level and as a readiness check only, never with the workload's or provider's labels"
+      (is (= {"miniforge.ai/isolation" "dedicated-kernel"
               manifests/check-label "true"}
              (get-in pod [:metadata :labels]))))
     (testing "named as given, owned by its namespace's UID, ended by its deadline, placed for its isolation level"
@@ -138,4 +137,6 @@
               (get-in pod [:spec :automountServiceAccountToken]) (get-in pod [:spec :enableServiceLinks])]))
       (is (= [[{:name "tmp" :emptyDir {}}] [{:name "tmp" :mountPath "/tmp"}]]
              [(get-in pod [:spec :volumes]) (:volumeMounts container)]))
-      (is (= {:requests limits :limits limits} (:resources container))))))
+      (is (= {:requests limits :limits limits} (:resources container))))
+    (testing "a readiness gate nothing sets, so it is never a ready endpoint"
+      (is (= [{:conditionType manifests/check-readiness-gate}] (get-in pod [:spec :readinessGates]))))))
