@@ -119,7 +119,11 @@
   (testing "given *print-namespace-maps* bound true or false → the same admission and replayed history hashes"
     (let [hashes #(binding [*print-namespace-maps* %]
                     (mapv :run/history-hash [(job-run/admit f/admission) (f/run-through (:published f/paths))]))]
-      (is (= (hashes true) (hashes false))))))
+      (is (= (hashes true) (hashes false)))))
+  (testing "given each event of a path → next-history-hash gives the hash transition records"
+    (let [runs (reductions job-run/transition (job-run/admit f/admission) (:published f/paths))]
+      (is (= (map :run/history-hash (rest runs))
+             (map job-run/next-history-hash (map :run/history-hash runs) (:published f/paths)))))))
 
 (deftest ^{:stratum 0} test-a-model-fault-reaches-the-caller
   (testing "given a model that did not load → admitting and moving a run return its :fault"

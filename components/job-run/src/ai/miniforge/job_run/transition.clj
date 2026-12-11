@@ -53,17 +53,22 @@
     (= [:execution :running] [dimension to]) (update :run/attempt inc)
     (= [:domain :candidate] [dimension to]) (assoc :run/candidate-hash candidate-hash)))
 
-(defn- ^{:stratum 0} recorded
-  [run event]
-  (-> run
-      (update :run/revision inc)
-      (assoc :run/history-hash (content-hash/content-hash [(:run/history-hash run) event]))))
+(defn ^{:stratum 0} next-history-hash
+  "The history hash a run has after `event`, from its hash before it."
+  [history-hash event]
+  (content-hash/content-hash [history-hash event]))
 
 (defn- ^{:stratum 0} broken-invariants
   [model run]
   (into [] (comp (remove (partial invariant/kept? run)) (map :id)) (:invariants model)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} recorded
+  [run event]
+  (-> run
+      (update :run/revision inc)
+      (assoc :run/history-hash (next-history-hash (:run/history-hash run) event))))
 
 (defn- ^{:stratum 1} moved
   "A control event for a control the run lacks queues it when it names the
