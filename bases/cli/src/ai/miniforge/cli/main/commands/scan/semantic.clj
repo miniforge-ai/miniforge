@@ -21,7 +21,8 @@
    layers, max 3).
 
    Layer 0: per-rule result printing, sorting rules by the files they
-            select, a judged rule's refusal, the bundled pack
+            select, a judged rule's refusal, the bundled pack, the
+            unavailable notice
    Layer 1: judging the runnable rules
    Layer 2: the pass over every behavioral rule"
   (:require
@@ -29,10 +30,12 @@
    [clojure.java.io :as io]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.display :as display]
+   [ai.miniforge.cli.main.util :as util]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.policy-pack.interface :as policy-pack]
-   [ai.miniforge.semantic-analyzer.interface :as semantic]))
+   [ai.miniforge.semantic-analyzer.interface :as semantic]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -83,21 +86,36 @@
   (when-let [url (io/resource "packs/miniforge-standards.pack.edn")]
     (edn/read-string (slurp url))))
 
+(defn- ^{:stratum 0} print-unavailable!
+  "Print that semantic analysis is unavailable, giving `message`."
+  [message]
+  (display/print-info (messages/t :scan/semantic-unavailable {:message message})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} judged
   "Each rule in `rules` judged under `repo-path`, its result printed unless
    it is a refusal, which the scan reports with the others; [] when there is
-   no rule."
+   no rule. When judging throws, as when no LLM client is configured, it
+   prints that semantic analysis is unavailable and returns [], so the
+   refusals found before judging still reach the scan."
   [repo-path rules]
   (if (seq rules)
-    (let [client  (llm/create-client)
-          _       (display/print-info (messages/t :scan/semantic-analyzing {:count (count rules)}))
-          results (semantic/analyze-rules-parallel client llm/complete repo-path rules
-                                                   {:timeout-ms 120000 :max-parallel 4})]
-      (doseq [result results :when (nil? (judged-refusal result))]
-        (print-rule-result result))
-      results)
+    (try+
+     (let [client  (llm/create-client)
+           _       (display/print-info (messages/t :scan/semantic-analyzing {:count (count rules)}))
+           results (semantic/analyze-rules-parallel client llm/complete repo-path rules
+                                                    {:timeout-ms 120000 :max-parallel 4})]
+       (doseq [result results :when (nil? (judged-refusal result))]
+         (print-rule-result result))
+       results)
+     (catch InterruptedException interrupted
+       (.interrupt (Thread/currentThread))
+       (throw interrupted))
+     (catch Error fatal (throw fatal))
+     (catch Object failure
+       (print-unavailable! (util/caught-message failure (:throwable &throw-context)))
+       []))
     []))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -116,7 +134,9 @@
    it judges the bundled pack's rules. Returns nil when
    neither loads and nothing was refused. When judging throws it prints
    that semantic analysis is unavailable, judges no rule, and still returns
-   the refusals."
+   every refusal, those of rules whose files could not be selected among
+   them. When loading the pack or selecting the files throws it prints the
+   same and returns the standards' refusals."
   [repo-path standards-path]
   (let [compiled (policy-pack/compile-standards-pack standards-path)
         refused  (policy-pack/standards-refusals compiled)]
@@ -133,6 +153,5 @@
              :violations    (vec (mapcat :violations results))}))
         (when (seq refused) {:violations [] :rules-refused refused}))
       (catch Exception e
-        (display/print-info (messages/t :scan/semantic-unavailable
-                                        {:message (.getMessage e)}))
+        (print-unavailable! (.getMessage e))
         {:violations [] :rules-refused refused}))))

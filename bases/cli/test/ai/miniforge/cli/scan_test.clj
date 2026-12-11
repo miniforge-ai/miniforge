@@ -418,7 +418,32 @@
           (is (re-find #"no LLM" output))
           (is (= [] (:violations @result)))
           (is (= [{:rule/id :std/bad :filename "bad.mdc"}]
-                 (mapv :anomaly/data (:rules-refused @result)))))))))
+                 (mapv :anomaly/data (:rules-refused @result))))))))
+  (testing "one rule git cannot list and one it can: judging throws, and the unlisted rule is
+            still refused, so the scan exits 1"
+    (let [unlisted (anomaly/anomaly :unavailable "git could not list the tracked files" {})
+          stubs    {#'semantic/behavioral-rules     (fn [_] [{:rule/id :std/a} {:rule/id :std/b}])
+                    #'semantic/select-files-for-rule (fn [_ rule] (if (= :std/a (:rule/id rule))
+                                                                    unlisted
+                                                                    ["core.clj"]))}
+          result   (atom nil)
+          output   (with-out-str
+                     (with-redefs-fn (assoc stubs
+                                            #'policy-pack/compile-standards-pack
+                                            (fn [_] {:success? true :pack {:pack/rules []}})
+                                            #'llm/create-client
+                                            (fn [& _] (throw (ex-info "no LLM" {}))))
+                       #(reset! result (run-semantic-analysis "." "standards"))))]
+      (is (re-find #"Semantic analysis unavailable: no LLM" output))
+      (is (= [[:unavailable :std/a]]
+             (mapv (juxt :anomaly/type (comp :rule/id :anomaly/data)) (:rules-refused @result))))
+      (with-refusal-fixtures
+        (fn [repo _ _]
+          (with-redefs-fn stubs
+            #(let [{:keys [exits output]} (run-scan-cmd {:repo repo :pack "kubernetes-1.0.0"
+                                                         :semantic true})]
+               (is (re-find #"a: refused — git could not list the tracked files" output))
+               (is (= [1] exits)))))))))
 
 (deftest ^{:stratum 1} scan-cmd-refuses-a-named-standards-path-that-is-not-a-directory-test
   (with-refusal-fixtures

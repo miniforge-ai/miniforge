@@ -145,9 +145,11 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    with git's message and the rule's id. The scan prints `<rule>: refused — git could not list the tracked files in
    …` for each, says it is incomplete, and exits 1, as for any other refused rule. A listing that fails only when
    the judge lists again, after `sort-rule`'s listing worked, ends the same way: `analyze-rule` also returns the
-   anomaly under `:anomaly`, and the pass lists it as refused instead of printing an error line. Review found that
-   earlier versions of this PR printed an error line per rule and exited 0, first for both cases and then for the
-   second.
+   anomaly under `:anomaly`, and the pass lists it as refused instead of printing an error line. When another rule
+   is runnable and judging it throws, as with no LLM client, the pass catches that inside the judging step and
+   still returns the rules it could not list, so the scan exits 1. Review found that earlier versions of this PR
+   printed an error line per rule and exited 0, first for both cases and then for the second, and then dropped the
+   unlisted rules when judging threw.
 
 The changed-files judge, which the workflow gate uses, takes its files from the caller and is unchanged.
 
@@ -477,7 +479,8 @@ effect for every file under it.
     2. `compile-standards-pack` returning the old failure map for two files of one name.
     3. `scan-repo` reading only `:rules-refused` from the compile result.
     4. The semantic pass reading only `:rules-refused`.
-    5. The semantic pass dropping its refusals when judging throws.
+    5. The semantic pass dropping its refusals when judging throws, the refusals of rules git could not list among
+       them (by trace: without the judging step's catch, the outer catch returns only the standards' refusals).
     6. The directory refusal printed as an unknown rule.
     7. `enter-compliance-scan` ignoring the refusals.
     8. `leave-compliance-scan` not failing the phase.
