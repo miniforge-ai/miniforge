@@ -288,8 +288,8 @@
                                             category (:confidence classified)))
     (case category
       ;; Held from the guard through the push: see fix-guard/with-fix-lock.
-      ;; A quarantined worktree is refused before the lock runs git.
-      :change-request (or (fix-guard/quarantine-refusal (:config @monitor) pr-info)
+      ;; A quarantined or unapproved worktree is refused before the lock runs git.
+      :change-request (or (fix-guard/record-refusal (:config @monitor) pr-info)
                           (fix-guard/with-fix-lock (:config @monitor) pr-info
                                                    #(handle-change-request monitor pr-info classified)))
       :question (handle-question monitor pr-info classified)

@@ -23,15 +23,17 @@
    SHA-256 of its canonical path. The approved configuration is a
    `fix-config/snapshot`: digests, never values.
 
-   A worktree's configuration is approved the first time a PR monitor is
-   created on it (`adopt!`) or a fix loop runs in it, and only when none
-   is recorded, so a restart compares instead of approving again. A fix
-   starts only when the worktree is not quarantined, which is read before
-   any git command (`quarantine-refusal`), and its configuration is the
-   approved one (`admission-refusal!`), checked before any git command
-   that can run a program the configuration names. A refusal the
-   operator must look at quarantines the worktree (`quarantine!`) until
-   the operator approves its configuration again (`approve!`)."
+   A worktree's configuration is approved only when a new PR monitor, one
+   whose repo has no saved state, is created on it and none is recorded
+   (`adopt!`), or by the operator (`approve!`); the fix path never
+   records one. A fix starts only when
+   the worktree is not quarantined and has an approved configuration,
+   both read before any git command (`record-refusal`,
+   `admission-refusal!`), and its configuration is the approved one,
+   checked before any git command that can run a program the
+   configuration names. A refusal the operator must look at quarantines
+   the worktree (`quarantine!`) until the operator approves its
+   configuration again (`approve!`)."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.config.interface :as mf-config]
@@ -91,18 +93,28 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} held-refusal
-  "The `refusal` for `worktree-path` while `held`, its quarantine record
-   or the anomaly reading it, says it is quarantined; nil for no record."
-  [worktree-path held]
-  (cond
-    (anomaly/anomaly? held)
-    (refusal :fix-quarantined :fix/quarantine-unreadable
-             {:path worktree-path :error (:anomaly/message held)} {})
+(defn ^{:stratum 1} records-refusal
+  "The `refusal` the stored records alone give for `worktree-path`, nil
+   when they allow a fix. `held` is its quarantine record and `approved`
+   its approved record, each nil when there is none or the anomaly
+   reading it. Quarantined, or no approved configuration: refused."
+  [worktree-path held approved]
+  (let [path {:path worktree-path}]
+    (cond
+      (anomaly/anomaly? held)
+      (refusal :fix-quarantined :fix/quarantine-unreadable
+               (assoc path :error (:anomaly/message held)) {})
 
-    held
-    (refusal :fix-quarantined :fix/quarantined
-             {:path worktree-path :reason (name (:reason held))} {:quarantine held})))
+      held
+      (refusal :fix-quarantined :fix/quarantined
+               (assoc path :reason (name (:reason held))) {:quarantine held})
+
+      (anomaly/anomaly? approved)
+      (refusal :fix-config-unverified :fix/approved-config-unreadable
+               (assoc path :error (:anomaly/message approved)) {})
+
+      (nil? approved)
+      (refusal :fix-config-unverified :fix/config-not-approved path {}))))
 
 (defn ^{:stratum 1} record-if-absent!
   "The approved record of `worktree-path`: the one on disk, or one
@@ -118,6 +130,12 @@
    anomaly when its file cannot be read."
   [worktree-path]
   (store/read-map (state-file (canonical-path worktree-path) quarantine-file-name)))
+
+(defn ^{:stratum 1} approved-record
+  "The approved record of `worktree-path`, nil when there is none, or an
+   anomaly when its file cannot be read. Reads no git."
+  [worktree-path]
+  (store/read-map (state-file (canonical-path worktree-path) approved-file-name)))
 
 (defn ^{:stratum 1} quarantine!
   "Quarantine `worktree-path` after a refusal with `reason` and result
@@ -137,7 +155,8 @@
 
 (defn ^{:stratum 2} adopt!
   "Approve the configuration of `worktree-path` when none is approved: a
-   PR monitor created on a worktree takes it as the operator gave it.
+   new PR monitor created on a worktree takes it as the operator gave it
+   (`monitor-state/create-monitor` decides when a monitor is new).
    Returns the approved record, nil when git cannot read the
    configuration, or an anomaly."
   [worktree-path]
@@ -171,51 +190,44 @@
           {:keys (vec (sort (keys (:config snapshot))))
            :cleared (when-not (anomaly/anomaly? cleared) cleared)}))))
 
-(defn ^{:stratum 2} quarantine-refusal
-  "Why no fix may start in `worktree-path` while it is quarantined, as a
-   `refusal`; nil when it is not. Reads no git: checked before any."
+(defn ^{:stratum 2} record-refusal
+  "Why no fix may start in `worktree-path` by its stored records alone
+   (`records-refusal`): quarantined, or no approved configuration. Nil
+   when they allow one. Reads no git: checked before any."
   [worktree-path]
-  (held-refusal worktree-path (quarantine worktree-path)))
+  (let [held (quarantine worktree-path)]
+    (records-refusal worktree-path held (when-not held (approved-record worktree-path)))))
 
 (defn ^{:stratum 2} admission-refusal!
   "Why no fix may start in `worktree-path` as a `refusal`; nil when one
-   may. `snapshot` is a delay of its configuration now, forced only when
-   the worktree is not quarantined (`held-refusal`), so no git runs in a
-   quarantined worktree. Refused too when git cannot read the
-   configuration, when the approved one cannot be read or recorded, and
-   when the configuration is not the approved one, which also
-   quarantines the worktree."
+   may. First its stored records (`records-refusal`): quarantined, or no
+   approved configuration or one that cannot be read; nothing here
+   records one. `snapshot` is a delay of its configuration now, forced
+   only when those allow a fix, so no git runs otherwise. Refused too
+   when git cannot read the configuration, and when it is not the
+   approved one, which also quarantines the worktree."
   [worktree-path snapshot]
   (let [held (quarantine worktree-path)
+        approved (when-not held (approved-record worktree-path))
+        stored (records-refusal worktree-path held approved)
         path {:path worktree-path}
-        snapshot (when-not held @snapshot)]
-    (cond
-      held
-      (held-refusal worktree-path held)
-
-      (not (readable? snapshot))
-      (refusal :fix-config-unreadable :fix/config-unreadable path {})
-
-      :else
-      (let [approved (record-if-absent! worktree-path snapshot)
-            changed  (when-not (anomaly/anomaly? approved)
-                       (fix-config/changed (:config approved) snapshot))]
+        snapshot (when-not stored @snapshot)]
+    (or stored
         (cond
-          (anomaly/anomaly? approved)
-          (refusal :fix-config-unverified :fix/approved-config-unreadable
-                   (assoc path :error (:anomaly/message approved)) {})
+          (not (readable? snapshot))
+          (refusal :fix-config-unreadable :fix/config-unreadable path {})
 
           (not= (:config approved) snapshot)
-          (let [data {:changed changed}]
+          (let [data {:changed (fix-config/changed (:config approved) snapshot)}]
             (quarantine! worktree-path :fix-git-config-changed data)
             (refusal :fix-git-config-changed :fix/git-config-not-approved
-                     (assoc path :keys (str/join ", " changed)) data)))))))
+                     (assoc path :keys (str/join ", " (:changed data))) data))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (state-file (canonical-path ".") approved-file-name)
   (adopt! ".")
-  (quarantine-refusal ".")
+  (record-refusal ".")
   (admission-refusal! "." (delay (fix-config/snapshot "." (release/local-git-env))))
   (approve! ".")
   :leave-this-here)

@@ -16,12 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-trust-test
-  "A fix loop starts only in a worktree that is not quarantined, checked
-   before any git command, and whose git configuration is the approved
-   one, checked before any git command that can run a program the
-   configuration names. A refusal the operator must inspect quarantines
-   the worktree until they approve it. The config a PR monitor is created
-   on is the approved one. A change in a session is found before HEAD is
+  "A fix loop starts only in a worktree that is not quarantined and has
+   an approved git configuration, both checked before any git command,
+   and whose configuration is the approved one, checked before any git
+   command that can run a program the configuration names. Nothing in
+   the fix path approves one. A refusal the operator must inspect
+   quarantines the worktree until they approve it. The config a new PR
+   monitor is created on is the approved one; a restarted monitor
+   approves nothing. A change in a session is found before HEAD is
    read again; a change after the session check stops the fix before
    staging and before the commit; and the user's attributes file is part
    of the configuration. Real git
@@ -35,10 +37,12 @@
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-state :as monitor-state]
+   [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 (use-fixtures :each with-temp-home)
@@ -70,6 +74,13 @@
    does at each start."
   [dir]
   (monitor-state/create-monitor {:worktree-path dir :repo-slug "fake/repo"}))
+
+(defn- ^{:stratum 0} save-state!
+  "Save a watermark for fake/repo, as a running monitor does: its repo
+   then has saved state, so a later start is a restart."
+  []
+  (poller/save-watermarks! (poller/advance-watermark (poller/empty-watermarks "fake/repo")
+                                                     1 "2026-12-01T00:00:00Z")))
 
 (defn- ^{:stratum 0} counting
   "`f`, counting its calls in `calls`."
@@ -148,6 +159,19 @@
           (is (not (fs/exists? marker))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} a-fix-with-no-approved-config-is-refused-test
+  (testing "no approved record: refused before any git, naming the approve command and the checkout, and none is written"
+    (let [{:keys [base dir]} (unapproved-checkout!)
+          sessions (atom 0)]
+      (try
+        (let [[result commands] (git-commands #(run-fix! dir (fn [] (swap! sessions inc)) {}))]
+          (is (= :fix-config-unverified (:reason result)))
+          (is (= [] commands))
+          (is (str/includes? (str (:error result)) (str "mf pr monitor --approve-config --repo " dir))))
+        (is (zero? @sessions))
+        (is (not (fs/exists? (approved-file dir))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} a-new-monitor-approves-the-config-it-starts-on-test
   (testing "a monitor with no saved state approves its checkout's config; a change after it is refused before ls-remote, also after another new monitor starts there"
     (let [{:keys [base dir marker]} (unapproved-checkout!)]
@@ -158,6 +182,21 @@
         (git! dir "config" "core.sshCommand" (touching-ssh-command marker))
         (start-monitor! dir)
         (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {}))))
+        (is (not (fs/exists? marker)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-restarted-monitor-approves-nothing-test
+  (testing "a monitor restarted on a repo with saved state and no approved record: none is written, and its fix is refused before any git"
+    (let [{:keys [base dir marker]} (unapproved-checkout!)]
+      (try
+        (save-state!)
+        (git! dir "remote" "set-url" "origin" unreachable-origin)
+        (git! dir "config" "core.sshCommand" (touching-ssh-command marker))
+        (start-monitor! dir)
+        (is (not (fs/exists? (approved-file dir))))
+        (let [[result commands] (git-commands #(run-fix! dir (fn []) {}))]
+          (is (= :fix-config-unverified (:reason result)))
+          (is (= [] commands)))
         (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
 

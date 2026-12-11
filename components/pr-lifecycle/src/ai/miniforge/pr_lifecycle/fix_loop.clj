@@ -418,11 +418,12 @@
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
    First, before any git command, the worktree must not be quarantined
-   (else :fix-quarantined), and before any that can run a program the git
+   (else :fix-quarantined) and must have an approved configuration (else
+   :fix-config-unverified, also when it cannot be read; the loop never
+   records one), and before any that can run a program the git
    configuration names, its configuration must be the approved one
    (`fix-trust/admission-refusal!`), else :fix-git-config-changed and no
-   session (:fix-config-unreadable or :fix-config-unverified when the
-   configuration or the approved one cannot be read).
+   session (:fix-config-unreadable when git cannot read it).
    The base is pinned when the loop starts: the PR branch's tip on
    origin (`fix-head/remote-tip`). Before each attempt HEAD and the PR
    branch must be at it (`fix-head/state`), else the loop stops as

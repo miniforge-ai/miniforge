@@ -149,7 +149,9 @@
   :fix/approve-config-unreadable
   "git cannot read the configuration of {path}, so it cannot be approved"
   :fix/approved-config-unreadable
-  "Fix not started: the approved git configuration of {path} cannot be read or recorded: {error}"
+  "Fix not started: the approved git configuration of {path} cannot be read: {error}"
+  :fix/config-not-approved
+  "Fix not started: no git configuration is approved for {path}. Inspect it, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
   :fix/git-config-not-approved
   "Fix not started: the git configuration of {path} is not the approved one ({keys}), and git would run with it. {path} is quarantined; inspect it, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
   :fix/commit-moved

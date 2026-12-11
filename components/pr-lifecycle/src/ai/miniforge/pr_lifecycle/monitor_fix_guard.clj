@@ -98,16 +98,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} quarantine-refusal
+(defn ^{:stratum 1} record-refusal
   "The handler result refusing a change-request fix while the monitor's
-   worktree is quarantined (`fix-trust/quarantine-refusal`), after
-   logging it; nil when it is not, or when the monitor has no
-   generate-fn. Reads no git: checked before the fix lock, whose git dir
-   lookup is a git command."
+   worktree is quarantined or has no approved git configuration
+   (`fix-trust/record-refusal`), after logging it; nil when neither, or
+   when the monitor has no generate-fn. Reads no git: checked before the
+   fix lock, whose git dir lookup is a git command."
   [{:keys [worktree-path generate-fn logger]} pr-info]
-  (when-let [held (when generate-fn (fix-trust/quarantine-refusal worktree-path))]
-    (refuse logger (:reason held) (:message-key held) (:params held)
-            (assoc (:data held) :pr-number (:pr/number pr-info)))))
+  (when-let [stored (when generate-fn (fix-trust/record-refusal worktree-path))]
+    (refuse logger (:reason stored) (:message-key stored) (:params stored)
+            (assoc (:data stored) :pr-number (:pr/number pr-info)))))
 
 (defn ^{:stratum 1} checked-out-branch
   "{:branch :sha} checked out in `worktree-path`, or nil when git cannot
@@ -168,7 +168,7 @@
    top of the PR's polled head (`pushed-head`), or nil. The worktree's
    admission (`fix-trust/admission-refusal!`) is checked before `git
    status`, which can run a filter the configuration names, and its
-   quarantine before any git command."
+   quarantine and approved record before any git command."
   [{:keys [worktree-path generate-fn logger]} pr-info pushed]
   (let [{branch :pr/branch sha :pr/sha number :pr/number} pr-info
         admission (when generate-fn
