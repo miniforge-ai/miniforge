@@ -32,6 +32,11 @@
                 [:observed/workloads 0 :workload/pods 0 :pod/images 0] [:observed/services 0] [:observed/jobs 0]]]
     (is (not (m/validate readiness/ObservedState (update-in fx/observed path assoc :x/node-port 30000))) (str path))))
 
+(deftest ^{:stratum 0} test-a-workload-may-name-its-own-causes
+  (is (m/validate readiness/ObservedState (assoc-in fx/observed [:observed/workloads 0 :workload/causes]
+                                                    #{"revision-unknown"})))
+  (is (not (m/validate readiness/ObservedState (assoc-in fx/observed [:observed/workloads 0 :workload/causes] #{""})))))
+
 (deftest ^{:stratum 0} test-the-cluster-domain-and-workload-kinds-are-dns-names
   (is (not (m/validate readiness/ObservedState (dissoc fx/observed :observed/cluster-domain))))
   ;; A 121-character domain, the cap, is accepted, and so is a 63-character label.

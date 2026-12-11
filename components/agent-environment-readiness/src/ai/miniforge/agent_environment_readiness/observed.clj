@@ -71,13 +71,15 @@
 
 (def ^{:stratum 1} Workload
   "A workload of a kind such as `deployment` or `statefulset`; a namespace may hold two kinds with one name. Its pods
-   are those that decide whether it is ready now: at its current revision and not being deleted."
+   are those that decide whether it is ready now: at its current revision and not being deleted. Its causes are what
+   the provider saw on the workload itself that keeps its pods from counting, such as a revision it cannot read."
   [:map {:closed true}
    [:workload/name schema/DnsSubdomain]
    [:workload/kind schema/DnsLabel]
    [:workload/desired nat-int?]
    [:workload/ready nat-int?]
-   [:workload/pods [:vector Pod]]])
+   [:workload/pods [:vector Pod]]
+   [:workload/causes {:optional true} [:set schema/NonBlank]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

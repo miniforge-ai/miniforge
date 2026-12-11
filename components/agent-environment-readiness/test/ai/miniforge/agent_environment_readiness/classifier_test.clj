@@ -158,6 +158,15 @@
       (is (= {:step/name :workload-ready/deployment.queue-worker :step/outcome :outcome/failed
               :step/reason :reason/dependency-unready :step/causes #{"CrashLoopBackOff"}}
              (some #(when (= :workload-ready/deployment.queue-worker (:step/name %)) %) (:readiness/steps v))))))
+  (testing "an unready workload's own causes, beside its pods' reasons"
+    (let [v (verdict (-> fx/evidence
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/ready] 0)
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/causes] #{"revision-unknown"})
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/pods 0 :pod/waiting-reasons]
+                                   #{"CrashLoopBackOff"})))]
+      (is (= #{"revision-unknown" "CrashLoopBackOff"}
+             (some #(when (= :workload-ready/deployment.queue-worker (:step/name %)) (:step/causes %))
+                   (:readiness/steps v))))))
   (testing "a Job still running leaves a dependency unready"
     (is (= :reason/dependency-unready
            (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/status]

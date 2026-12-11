@@ -87,9 +87,10 @@
   (step (keyword "service-endpoints" service) (when (empty? ready) :reason/service-without-endpoints) []))
 
 (defn- ^{:stratum 1} workload-step
-  [{:workload/keys [desired ready pods] :as workload}]
+  "An unready workload's causes are its own, then its pods' waiting and terminated reasons."
+  [{:workload/keys [desired ready pods causes] :as workload}]
   (step (keyword "workload-ready" (workload-subject workload)) (when (< ready desired) :reason/dependency-unready)
-        (mapcat #(concat (:pod/waiting-reasons %) (:pod/terminated-reasons %)) pods)))
+        (concat causes (mapcat #(concat (:pod/waiting-reasons %) (:pod/terminated-reasons %)) pods))))
 
 (defn- ^{:stratum 1} job-step
   "A running Job leaves the environment waiting on it; a failed one fails it."
