@@ -125,6 +125,21 @@
       (is (not (contains? (leader nil) :session)))
       (is (= 1 @reads)))))
 
+(deftest ^{:stratum 0} group-leader-start-before-listing-test
+  (testing "the leader exits during the session listing, so its handle has no start time after it: the start time read before the listing is kept"
+    (let [pid (.pid (ProcessHandle/current))
+          started (Instant/now)
+          start (atom started)
+          ;; Only read: no signal method is implemented.
+          handle (reify ProcessHandle
+                   (pid [_] pid)
+                   (info [_] (reify ProcessHandle$Info
+                               (startInstant [_] (Optional/ofNullable @start))))
+                   (isAlive [_] (some? @start)))
+          process (proxy [Process] [] (toHandle [] handle))]
+      (with-redefs [sut/process-sessions (fn [_ _] (reset! start nil) {pid pid})]
+        (is (= {:pid pid :start started :session pid} (sut/group-leader process)))))))
+
 (deftest ^{:stratum 0} an-unwritable-temp-dir-gives-no-listing-test
   (testing "the listing's temp file cannot be made, in a read-only or a missing directory: nil, which group-refusal refuses as :unlisted"
     (let [dir (.toFile (Files/createTempDirectory "ps-groups-ro" (make-array FileAttribute 0)))]

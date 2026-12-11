@@ -285,18 +285,20 @@
    was started in, before the launcher's setsid ran, and its members are
    not the process's. Left out where no read gives the pid, where the
    listing gives no session ids, as on macOS, or does not list the
-   process. Nil for a Process with no native handle."
+   process. The start time is read first: each listing can take up to
+   `listing-timeout-ms`, and a process that exits meanwhile has none.
+   Nil for a Process with no native handle."
   [^Process process]
   (try
     (let [handle  (.toHandle process)
           pid     (.pid handle)
+          start   (.orElse (.startInstant (.info handle)) nil)
           session (loop [n 1]
                     (let [session (get (process-sessions nil listing-timeout-ms) pid)]
                       (cond
                         (= pid session) session
                         (and session (< n session-reads) (.isAlive handle)) (recur (inc n)))))]
-      (cond-> {:pid   pid
-               :start (.orElse (.startInstant (.info handle)) nil)}
+      (cond-> {:pid pid :start start}
         session (assoc :session session)))
     (catch UnsupportedOperationException _ nil)))
 
