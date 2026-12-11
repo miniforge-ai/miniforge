@@ -164,3 +164,148 @@
               PosixFilePermission/OWNER_EXECUTE)
    (catch UnsupportedOperationException _ (.canExecute (io/file f)))
    (catch Exception _ false)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} context
+  "What the checks read for the worktree at `worktree-path`: its real
+   path (its absolute path when it does not exist), the real paths of it
+   and its git dirs `git-dirs` (`roots`), the home directory and the PATH
+   entries of `git-env`, git's exec path `exec-path` (nil when unknown),
+   the interpreters, code options and stdin roots of `helper-rules`, and
+   :unsafe-path?, true when a PATH entry is empty or relative, which git
+   and its helpers resolve in the worktree they run in, or lies in the
+   worktree or a git dir: a program found there is one a session can
+   write."
+  [worktree-path git-dirs git-env exec-path]
+  (let [roots (vec (keep real-path (remove nil? (cons worktree-path git-dirs))))
+        path  (str/split (str (get git-env "PATH")) #":" -1)
+        home  (or (get git-env "HOME") (System/getProperty "user.home"))]
+    {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
+     :code-options (:fix-helpers/code-options @helper-rules)
+     :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
+     :worktree     (or (real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
+     :roots        roots
+     :home         home
+     :path         path
+     :exec-path    exec-path
+     :unsafe-path? (boolean (some #(or (not (str/starts-with? % "/")) (under? roots (real-path %))) path))}))
+
+(defn ^{:stratum 1} program-entries
+  "The entries of config `entries` whose key is a `program-key?`, by key."
+  [entries]
+  (into (sorted-map) (filter (comp program-key? key)) entries))
+
+(defn ^{:stratum 1} program-path
+  "The real path of the program `word` names, the first word of a helper
+   command, as git finds it: for a credential helper that is neither a
+   `!` command nor an absolute path (`credential?`), only
+   `git-credential-<word>`, never `<word>` itself; otherwise `~`
+   expanded, an absolute path as it is, a path with a `/` from the
+   worktree, which is the directory git runs helpers in, and a bare name.
+   A name is looked up on git's exec path, then PATH, as the first
+   regular file this process may execute, which the shell runs, when it
+   is also the first with its owner execute bit, which git's own lookup
+   runs (`owner-executable?`): a file either skips does not hide the one
+   that runs. Nil when it resolves to no file, when the two lookups pick
+   different files, and for a name when PATH is unsafe (`context`), since
+   a session could put the program there."
+  [{:keys [worktree home path exec-path unsafe-path?]} credential? word]
+  (let [on-path (fn [n]
+                  (when-not unsafe-path?
+                    (let [files (filter #(.isFile ^File %)
+                                        (map #(io/file % n) (remove nil? (cons exec-path path))))
+                          run (first (filter #(.canExecute ^File %) files))]
+                      (when (= run (first (filter owner-executable? files)))
+                        (some-> run real-path)))))]
+    (if (and credential? (not (str/starts-with? word "/")))
+      (on-path (str "git-credential-" word))
+      (when-let [w (expand-home home word)]
+        (cond
+          (str/starts-with? w "/") (real-path w)
+          (str/includes? w "/")    (real-path (io/file worktree w))
+          :else                    (on-path w))))))
+
+(defn ^{:stratum 1} interpreter-refused?
+  "True when a word of a helper command, `words`, is an interpreter or
+   launcher of `ctx` (`context`), by its name or by its resolved path in
+   `paths` (in the same order, nil where a word resolves to nothing),
+   and the words after the first such word could load worktree code: one
+   is a code option (`code-option?`) or `-`, the stdin script operand;
+   none names a script, so it reads code from stdin (a filter's stdin is
+   the file); or one that is not an option is not an absolute path
+   resolving outside the worktree and its git dirs, such as %f, which git
+   fills in with a worktree file, or is one under the stdin roots, such
+   as /dev/stdin. Git
+   runs helpers in the worktree, so `node x` can load x.js and `python -m
+   mod` a module from there without naming an existing path. Every word
+   is searched, not only the first, so a launcher not on the list, such
+   as `stdbuf -o0 python3 -m mod`, is no way around it."
+  [{:keys [interpreters code-options stdin-roots roots home]} words paths]
+  (let [at (first (keep-indexed (fn [i [w p]] (when (interpreter? interpreters w p) i))
+                                (map vector words paths)))
+        args (drop (inc (or at 0)) words)
+        plain (remove #(str/starts-with? % "-") args)]
+    (boolean
+     (and at
+          (or (some (partial code-option? code-options) args)
+              (some #{"-"} args)
+              (empty? plain)
+              (some (fn [arg]
+                      (let [w (expand-home home arg)
+                            p (when (and w (str/starts-with? w "/")) (real-path w))]
+                        (or (nil? p) (under? roots p)
+                            (under? stdin-roots w) (under? stdin-roots p))))
+                    plain))))))
+
+(defn ^{:stratum 1} inside-word?
+  "True when `word`, an argument of a helper command, names an existing
+   file in the worktree or a git dir: as written, without an option
+   prefix (`option-value`), or after an `=`, with `~` expanded and a
+   relative path taken from the worktree. A `~user` word counts as
+   inside, since it is not resolved."
+  [{:keys [worktree roots home]} word]
+  (let [stripped (option-value word)]
+    (boolean
+     (some (fn [candidate]
+             (let [w (expand-home home candidate)]
+               (or (nil? w)
+                   (under? roots (real-path (if (str/starts-with? w "/") w (io/file worktree w)))))))
+           (distinct (remove str/blank? [word stripped (second (str/split stripped #"=" 2))]))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} refused?
+  "True when the fix loop may not run with config key `k` set to
+   `value`, read in context `ctx` (`context`): an ext:: transport; an
+   alias named credential-<name>, which git runs when it finds no
+   git-credential-<name>; or a program key, an alias only as a `!`
+   command, whose value is shell syntax, names a program that does not
+   resolve outside the worktree and its git dirs, runs an interpreter
+   that could load worktree code (`interpreter-refused?`, given every
+   word with the program it resolves to), or has a word naming a file
+   inside them. A blank value runs nothing; a git boolean where git takes one is
+   not a command."
+  [ctx k value]
+  (let [k (str k)
+        bang? (str/starts-with? (str/trim (str value)) "!")
+        [program & args] (words value)]
+    (cond
+      (ext-transport? k value)                    true
+      (str/starts-with? k "alias.credential-")    true
+      (not (program-key? k))                      false
+      (and (str/starts-with? k "alias.") (not bang?)) false
+      (or (nil? program) (switch-value? k value)) false
+      (shell-syntax? value)                       true
+      :else
+      (let [resolved (program-path ctx (credential-lookup? k value) program)
+            paths (cons resolved (map (partial program-path ctx false) args))]
+        (or (nil? resolved)
+            (under? (:roots ctx) resolved)
+            (interpreter-refused? ctx (cons program args) paths)
+            (boolean (some (partial inside-word? ctx) args)))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (refused? (context "." [".git"] (into {} (System/getenv)) nil) "filter.lfs.process" "git-lfs filter-process")
+  :leave-this-here)
