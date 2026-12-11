@@ -31,21 +31,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;; Plain try: this component has no slingshot dependency (rule 211). A part that throws is still timed.
 (defn ^{:stratum 1} timed
   "Call `thunk` between two reads of `clock`, a no-argument function
    returning milliseconds. Returns `{:latency/value v :latency/span s}`:
-   `fields` with the start, end, milliseconds and bucket added. A thunk that
-   throws leaves no span. The buckets are read first, so a bad config fails
-   before `thunk` runs."
+   `fields` with the start, end, milliseconds and bucket added. A thunk
+   that throws still has its span, ended when it threw and marked
+   `:span/outcome :threw`, with the throwable as `:latency/thrown` in place
+   of a value, for the caller to throw on. The buckets are read first, so a
+   bad config fails before `thunk` runs."
   [clock fields thunk]
   (let [config @config/shipped
         start (clock)
-        value (thunk)
+        [value thrown] (try [(thunk) nil] (catch Throwable t [nil t]))
         end (clock)
-        ms (- end start)]
-    {:latency/value value
-     :latency/span (assoc fields :span/start-ms start :span/end-ms end :span/ms ms
-                          :span/bucket (bucket-in config ms))}))
+        ms (- end start)
+        span (cond-> (assoc fields :span/start-ms start :span/end-ms end :span/ms ms :span/bucket (bucket-in config ms))
+               thrown (assoc :span/outcome :threw))]
+    (if thrown
+      {:latency/thrown thrown :latency/span span}
+      {:latency/value value :latency/span span})))
 
 (defn ^{:stratum 1} summary
   "Where `call`'s time went, from `parts`, the spans inside it: each part

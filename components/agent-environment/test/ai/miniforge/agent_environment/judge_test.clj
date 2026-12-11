@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
@@ -159,6 +160,36 @@
            (update (deref answer 10000 [nil false]) 0 anomaly/subtype)))
     (is (= [[:receipt false] [[:judge/observe :judge/snapshot :judge/call :summary] false]]
            (take-last 2 @emitted)))))
+
+(deftest ^{:stratum 1} test-a-provider-call-that-throws-still-sends-the-spans-after-the-receipt
+  (let [at-second-check (fn [thrown] (let [n (atom 0)]
+                                       (fn [command] (if (= 2 (swap! n inc)) (throw thrown) (exit-0 command)))))
+        thrown-on (fn [_reason _data] (throw (InterruptedException.)))
+        flag #(.isInterrupted (Thread/currentThread))
+        checked [[:judge/observe nil nil] [:judge/check nil :a] [:judge/check :threw :b] [:judge/snapshot :threw nil]
+                 [:judge/call :threw nil]]]
+    (doseq [[label opts redefs reason interrupted? spans]
+            [["run-check! throwing at the second check" {:fake/exec-fn (at-second-check (IllegalStateException.))} {}
+              :anomalies.agent-environment/provider-threw false checked]
+             ["observe-state throwing" {:fake/observe-ms 1 :fake/wait! (fn [_] (throw (IllegalStateException.)))} {}
+              :anomalies.agent-environment/provider-threw false
+              [[:judge/observe :threw nil] [:judge/snapshot :threw nil] [:judge/call :threw nil]]]
+             ["run-check! interrupted at the second check" {:fake/exec-fn (at-second-check (InterruptedException.))}
+              {#'world/interrupted thrown-on} :anomalies.agent-environment/provider-interrupted true checked]]]
+      (testing (str "given " label " → the spans that ended, then the thrown ones, after the failed receipt")
+        (let [log (atom [])
+              w (leased-world (faked opts) {:emit! #(swap! log conj [:receipt (:receipt/outcome %) (flag)])
+                                            :spans! #(do (swap! log conj [:batch % (flag)]) nil)})
+              result (with-redefs-fn redefs #(judge w (declaration 60 :a :b)))
+              set-again (Thread/interrupted)
+              [[_ outcome receipt-flag] [kind batch batch-flag]] (take-last 2 @log)
+              [timed [summary]] (split-at (dec (count batch)) batch)]
+          (is (= [reason interrupted?] [(anomaly/subtype result) set-again]))
+          (is (= [:outcome/failed false :batch false] [outcome receipt-flag kind batch-flag]))
+          (is (= spans (map (juxt :span/name :span/outcome (comp :check/name :span/attributes)) timed)))
+          (is (every? #(m/validate latency/Span %) timed))
+          (is (= [:judge/call 1]
+                 [(:summary/name summary) (get-in summary [:summary/attributes :judge/snapshots])])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

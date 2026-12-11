@@ -54,14 +54,16 @@
 
 (defn- ^{:stratum 0} batch
   "What `:spans!` receives for one call: `spans`, the call's `span` with
-   its snapshot count and the reason that ended it, then the summary of its
-   reads, checks and pauses."
-  [span spans snapshots ended]
+   its snapshot count and the reason that ended it, if any, then the
+   summary of its reads, checks and pauses."
+  [span spans ended]
   (let [reason (if (anomaly/anomaly? ended)
                  (or (anomaly/subtype ended) (:anomaly/type ended))
                  (:readiness/reason ended))
-        call (assoc span :span/attributes (cond-> {:judge/snapshots snapshots} reason (assoc :judge/reason reason)))]
-    (conj spans call (latency/summary call (remove #(= :judge/snapshot (:span/name %)) spans)))))
+        snapshot? #(= :judge/snapshot (:span/name %))
+        call (assoc span :span/attributes (cond-> {:judge/snapshots (count (filter snapshot? spans))}
+                                            reason (assoc :judge/reason reason)))]
+    (conj spans call (latency/summary call (remove snapshot? spans)))))
 
 ;; Plain try: this component has no slingshot dependency (rule 211). The telemetry sink is a boundary.
 (defn ^{:stratum 0} spans-sent!
@@ -120,17 +122,17 @@
 
 (defn- ^{:stratum 1} timer
   "Times a thunk as the span `fields` on `c`'s clock, for snapshot `attempt`;
-   keeps the span in `spans` and returns the thunk's value. Without
-   `:spans!` nothing is timed: the thunk runs as it is."
+   keeps the span in `spans` as it ends, a part that threw too, and returns
+   the thunk's value or throws what it threw. Without `:spans!` nothing is
+   timed: the thunk runs as it is."
   [c spans attempt]
   (if-not (:controller/spans! c)
     untimed
     (fn [fields thunk]
-      (let [{:latency/keys [value span]} (latency/timed #(inst-ms (support/now c))
-                                                        (assoc-in fields [:span/attributes :judge/attempt] attempt)
-                                                        thunk)]
+      (let [tagged (assoc-in fields [:span/attributes :judge/attempt] attempt)
+            {:latency/keys [value span thrown]} (latency/timed #(inst-ms (support/now c)) tagged thunk)]
         (vswap! spans conj span)
-        value))))
+        (if thrown (throw thrown) value)))))
 
 (defn- ^{:stratum 1} after-pause
   "Nil to take another snapshot after the pause; else what ends the call:
@@ -166,7 +168,10 @@
    spent, or too little time is left for a pause and another; the last
    verdict, or what ended the call. Its checks end at the declaration's
    timeout, capped by the controller's. With `:spans!`, the call is timed
-   and its spans and summary are put in `telemetry` for `spans-sent!`."
+   and its spans and summary are put in `telemetry` for `spans-sent!`, also
+   when a provider call throws: the spans that ended before it are kept,
+   and the part that threw, with the spans around it, ends at the throw
+   marked `:span/outcome :threw`. The throw then goes on to `leased`."
   [c acting lease target declaration exit-code telemetry]
   (let [cap (get-in c [:controller/judge :judge/max-timeout-seconds])
         seconds (min (:declaration/timeout-seconds declaration) cap)
@@ -181,13 +186,12 @@
                       ended (if (retry? c deadline exit-code verdict attempt)
                               (after-pause c time! acting lease deadline verdict)
                               verdict)]
-                  (if ended [attempt ended] (recur (inc attempt))))))]
+                  (if ended ended (recur (inc attempt))))))]
     (if (:controller/spans! c)
-      (let [{[snapshots ended] :latency/value span :latency/span}
-            (latency/timed #(inst-ms (support/now c)) {:span/name :judge/call} run)]
-        (vreset! telemetry (batch span @spans snapshots ended))
-        (verdict-call ended))
-      (verdict-call (second (run))))))
+      (let [{:latency/keys [value span thrown]} (latency/timed #(inst-ms (support/now c)) {:span/name :judge/call} run)]
+        (vreset! telemetry (batch span @spans value))
+        (if thrown (throw thrown) (verdict-call value)))
+      (verdict-call (run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

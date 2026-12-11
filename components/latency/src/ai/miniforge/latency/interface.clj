@@ -52,7 +52,9 @@
 (defn ^{:stratum 0} timed
   "Call `thunk` between two reads of `clock`; returns `{:latency/value v
    :latency/span s}`, `s` being `fields` (`:span/name`, and optionally
-   `:span/parent` and `:span/attributes`) timed and bucketed."
+   `:span/parent` and `:span/attributes`) timed and bucketed. A thunk that
+   throws returns `{:latency/thrown t :latency/span s}`, `s` ended at the
+   throw and marked `:span/outcome :threw`: throw `t` on after keeping `s`."
   [clock fields thunk]
   (core/timed clock fields thunk))
 

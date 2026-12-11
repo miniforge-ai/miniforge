@@ -52,8 +52,14 @@
     (is (= [:clock :thunk :clock] @log))
     (is (= (assoc fields :span/start-ms 1000 :span/end-ms 1250 :span/ms 250 :span/bucket :latency/flow) span))
     (is (m/validate latency/Span span)))
-  (testing "given a thunk that throws → the throw, and no span"
-    (is (thrown? ArithmeticException (latency/timed (clock-of (atom []) [0 1]) {:span/name :a} #(/ 1 0))))))
+  (testing "given a thunk that throws → its span, ended at the throw and marked, with the throwable"
+    (let [{:latency/keys [thrown span] :as timed} (latency/timed (clock-of (atom []) [0 7]) {:span/name :a} #(/ 1 0))]
+      (is (instance? ArithmeticException thrown))
+      (is (= {:span/name :a :span/start-ms 0 :span/end-ms 7 :span/ms 7 :span/bucket :latency/instant
+              :span/outcome :threw}
+             span))
+      (is (m/validate latency/Span span))
+      (is (not (contains? timed :latency/value))))))
 
 (deftest ^{:stratum 1} test-summary-says-where-the-call-time-went
   (let [call (span :judge/call 11500 {:snapshots 3})

@@ -19,9 +19,8 @@ weakening its verdict.
 
 ## Layer
 
-Adapter wiring in `agent-environment`. Base branch: `feat/agent-environment-check-observe` (#2775). It
-merges `feat/latency` (the latency component, #2783, against main) for the component; review the
-component there.
+Adapter wiring in `agent-environment`, and one change to the `latency` component (#2783, merged): a
+timed part that throws keeps its span. Base branch: `feat/agent-environment-check-observe` (#2775).
 
 ## Motivation
 
@@ -38,16 +37,21 @@ a change worth making; one that stays in its bucket is not.
    option, and that count in `:controller/telemetry-failures`, one atom per controller.
 2. `lifecycle/judge`:
    1. `timer` times a thunk as a span on the controller's clock, tags it with the snapshot's attempt,
-      and keeps it for the end of the call. Without `:spans!` it runs the thunk as it is, and the call
-      is not timed either, so an unconfigured controller pays nothing;
+      and keeps it as it ends, a part that threw too. Without `:spans!` it runs the thunk as it is, and
+      the call is not timed either, so an unconfigured controller pays nothing;
    2. spans: `:judge/call`; `:judge/snapshot` (parent the call); `:judge/observe` and each `:judge/check`
       (parent the snapshot, the check's name and kind as attributes); each `:judge/pause` (parent the
       call);
-   3. `batch` is the spans in the order they ended, then the call span, with `:judge/snapshots` and
-      `:judge/reason` (the verdict's reason or the anomaly's subtype), then `latency/summary` over the
-      reads, checks and pauses. Snapshot spans are left out of the summary, since they contain the reads
-      and checks;
-   4. `spans-sent!` hands the batch to `:spans!`. A throw (as `spans-refused`, a fault) or an anomaly is
+   3. `batch` is the spans in the order they ended, then the call span, with `:judge/snapshots` (the
+      snapshot spans counted) and `:judge/reason` (the verdict's reason or the anomaly's subtype), then
+      `latency/summary` over the reads, checks and pauses. Snapshot spans are left out of the summary,
+      since they contain the reads and checks;
+   4. a provider call that throws, plainly or as an interrupt, still yields a batch. The spans that ended
+      before it are kept; the part that threw, and the snapshot and call spans around it, end at the
+      throw marked `:span/outcome :threw`. The throw then goes on to `leased`, so its anomaly
+      (`provider-threw` or `provider-interrupted`), its failed receipt and the interrupt flag set again
+      are as before, and the batch follows the receipt as on success;
+   5. `spans-sent!` hands the batch to `:spans!`. A throw (as `spans-refused`, a fault) or an anomaly is
       counted in `telemetry-failures` and goes no further: the judge's result and receipt are the same
       as without the port.
 3. `lifecycle/leased` takes an optional `settled` thunk, run after `finish!` writes the receipt, on the
@@ -59,7 +63,10 @@ a change worth making; one that stays in its bucket is not.
    publishes in memory is the caller's choice: no production code wires a controller yet (the tests and
    agent-worker's test fixture do, with atoms), so the controller does not assume it, and the settlement
    thread covers a sink that does file or channel I/O.
-4. `deps.edn`: `agent-environment` depends on `latency`.
+4. `latency/timed`: a thunk that throws still has its span, ended at the throw and marked `:span/outcome
+   :threw`, returned with the throwable as `:latency/thrown` in place of a value for the caller to throw
+   on. Before, it left no span. `Span` takes `:span/outcome` as an optional key.
+5. `deps.edn`: `agent-environment` depends on `latency`.
 
 ## Testing Plan
 
@@ -80,15 +87,25 @@ a change worth making; one that stays in its bucket is not.
    5. a `:spans!` that throws, or one that returns an anomaly: two judge calls each give the same ready
       verdict and an applied receipt, and both failures are counted, the last kept: `spans-refused` as a
       fault for the throw, the anomaly as returned;
-   6. the existing tests are unchanged: their controllers have no `:spans!`.
-2. Mutations, one at a time in one JVM, each reverted byte-identical: 17 mutants, each caught. They send the
+   6. a `run-check!` that throws at the second of two checks, or is interrupted there, and an
+      `observe-state` that throws: each call returns its anomaly (`provider-threw`, or
+      `provider-interrupted` with the flag set again), the failed receipt comes first, then one batch
+      with the spans that ended and the thrown ones marked `:threw`, each a valid `Span`, then a summary
+      counting one snapshot;
+   7. the existing tests are unchanged: their controllers have no `:spans!`.
+2. `latency` `interface_test`: a thunk that throws returns its span, ended at the throw and marked
+   `:threw`, valid as a `Span`, with the throwable and no value.
+3. Mutations, one at a time in one JVM, each reverted byte-identical: 24 mutants, each caught. They send the
    spans without the call span and summary, sum the snapshot spans into the summary, drop the attempt, the
    anomaly's reason or a check's name and kind, send the batch before the receipt or on the calling thread,
    let a throwing `:spans!` escape, leave a returned anomaly or the last failure uncounted, time the parts or
    the call without a port, leave the read, check or pause untimed, count one snapshot, and accept any
-   `:spans!`.
-3. The component's whole suite: 245 tests, 1050 assertions, no failures.
-4. clj-kondo and stratum-lint are clean.
+   `:spans!`. For the throw path they send nothing, drop the part that threw, swallow the throw in the
+   call or a part, leave the thrown span unmarked, let `latency/timed` leave no span, or take
+   `:span/outcome` out of `Span`.
+4. The component's whole suite: 251 tests, 1087 assertions, no failures. The latency
+   and agent-worker tests: 27 tests, 137 assertions, no failures.
+5. clj-kondo and stratum-lint are clean.
 
 ## Design note: a faster judge without a weaker verdict
 
@@ -139,12 +156,13 @@ Nothing deploys. The components are opt-in; only the fake implements the readine
 
 ## Related Issues/PRs
 
-Issue #2511. Stacked on #2775; merges the latency component's PR, #2783.
+Issue #2511. Stacked on #2775; builds on the latency component, #2783.
 
 ## Checklist
 
 - [x] Spans for the call, snapshots, reads, checks and pauses, on the controller's clock, only with `:spans!`
 - [x] One batch per call through `:spans!`, after its receipt, on the settlement thread
 - [x] A failing `:spans!` counted in `telemetry-failures`, never failing the judge
+- [x] A provider throw still sends the spans before it, and the thrown ones, after the receipt
 - [x] Design note from the spans
 - [ ] CI green, Copilot threads resolved, squash-merged
