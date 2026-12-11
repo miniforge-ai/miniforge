@@ -26,12 +26,14 @@
      (e) prune anomaly path                → shared/exit! 1
      (f) nil-author path                   → shared/exit! 1
      (g) fresh --author path               → run-monitor!, no work-list load
+     (h) relative --repo                   → the monitor gets the canonical path
    Both paths that start a monitor hand it a generate-fn, the
    --trusted-authors set and the operator logger; the LLM client is a
    mock, never the host's config."
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.app-config :as app-config]
@@ -180,6 +182,26 @@
       (is (fn? (:generate-fn @monitor-opts-seen)) "fixes need a generate-fn")
       (is (= #{"jane" "bob"} (:trusted-authors @monitor-opts-seen)))
       (is (= ::operator-logger (:logger @monitor-opts-seen)) "refusals reach the operator"))))
+
+(deftest ^{:stratum 1} relative-repo-reaches-the-monitor-canonical-test
+  (testing "(h) --repo relative to the cwd: the monitor, and so each fix session, gets the canonical path"
+    (let [dir  (fs/canonicalize (fs/create-temp-dir {:prefix "pr-monitor-repo-"}))
+          rel  (str (fs/relativize (fs/canonicalize (fs/cwd)) dir))
+          seen (atom nil)]
+      (with-redefs [pr-lifecycle/create-pr-monitor    (fn [opts] (reset! seen opts) (fake-monitor))
+                    pr-lifecycle/run-pr-monitor-loop  (fn [& _] {:comments-received 0})
+                    pr-lifecycle/stop-pr-monitor-loop (fn [_] nil)
+                    prim/operator-logger              (constantly ::operator-logger)
+                    context/create-llm-client         mock-llm-client
+                    config/load-config                (constantly {})
+                    app-config/pr-monitor-config      (constantly cli-cfg)
+                    display/print-info                (fn [_] nil)
+                    display/print-error               (fn [_] nil)
+                    messages/t                        noop-t
+                    process/sh                        (fn [& _] {:exit 0 :out "posting-bot\n" :err ""})]
+        (run-cmd {:author "alice" :repo rel}))
+      (is (not (fs/absolute? rel)))
+      (is (= (str dir) (:worktree-path @seen))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

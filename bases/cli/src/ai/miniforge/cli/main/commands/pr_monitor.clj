@@ -24,6 +24,7 @@
      Layer 1  work-list resume (resume-from-worklist!)
      Layer 2  entry point (pr-monitor-cmd)"
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.app-config :as app-config]
@@ -88,9 +89,13 @@
   "Create a PR monitor from `mon-opts` plus the generate-fn and trusted
    authors built from `cmd-opts` and the operator logger, install a
    shutdown hook, run the loop. Single implementation shared by the
-   fresh-monitor and resume paths."
+   fresh-monitor and resume paths. The monitor gets the canonical
+   `:worktree-path`: the implementer starts its session there and passes
+   the path on to the MCP server and the hook, which would read a
+   relative one against that directory a second time."
   [mon-opts author cmd-opts]
-  (let [monitor (pr-lifecycle/create-pr-monitor
+  (let [mon-opts (update mon-opts :worktree-path #(.getCanonicalPath (io/file %)))
+        monitor (pr-lifecycle/create-pr-monitor
                  (merge mon-opts (pr-agent/monitor-agent-opts cmd-opts)
                         {:logger (prim/operator-logger)}))
         ;; Guard nil: create-pr-monitor may not populate [:config :poll-interval-ms]
