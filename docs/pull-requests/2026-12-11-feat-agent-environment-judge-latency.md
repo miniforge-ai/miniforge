@@ -103,7 +103,7 @@ a change worth making; one that stays in its bucket is not.
    `:spans!`. For the throw path they send nothing, drop the part that threw, swallow the throw in the
    call or a part, leave the thrown span unmarked, let `latency/timed` leave no span, or take
    `:span/outcome` out of `Span`.
-4. The component's whole suite: 251 tests, 1087 assertions, no failures. The latency
+4. The component's whole suite: 252 tests, 1088 assertions, no failures. The latency
    and agent-worker tests: 27 tests, 137 assertions, no failures.
 5. clj-kondo and stratum-lint are clean.
 
