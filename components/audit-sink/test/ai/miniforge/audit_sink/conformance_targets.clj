@@ -12,13 +12,26 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} sink-id
+  "The sink id the in-memory target keys its ledger checkpoint by. Any id
+   works: each target has a ledger of its own."
+  "conformance")
+
+(def ^{:stratum 0} stand-in-digest
+  "A digest for the stand-in sinks, which compute none. The fixture checks
+   only that digests are non-empty strings, distinct per entry."
+  "d")
+
+(def ^{:stratum 0} thrown-message
+  "What the throwing target's sink throws, so a test can find it in each
+   check's detail."
+  "sink down")
+
 (defn ^{:stratum 0} previous-digest
   "The digest of the entry before `sequence` among `texts`; nil for the
    first."
   [texts sequence]
   (some-> (get texts (dec sequence)) entry/text-receipt :audit/digest))
-
-(defn ^{:stratum 0} own-digest [n] (str "d" n))
 
 (defn ^{:stratum 0} map-sink
   "A sink over the sorted map in `held` that reads back whatever the map
@@ -38,13 +51,15 @@
 (defn ^{:stratum 0} next-after [held]
   #(inc (count @held)))
 
-(defn ^{:stratum 0} throwing-target []
-  (let [sink (reify audit/AuditSink
-               (append! [_ _] (throw (ex-info "sink down" {})))
-               (read-range [_ _ _] (throw (ex-info "sink down" {}))))]
-    {:open (constantly sink) :rewrite! (fn [_ _]) :delete! (fn [_])}))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} own-digest [n] (str stand-in-digest n))
+
+(defn ^{:stratum 1} throwing-target []
+  (let [sink (reify audit/AuditSink
+               (append! [_ _] (throw (ex-info thrown-message {})))
+               (read-range [_ _ _] (throw (ex-info thrown-message {}))))]
+    {:open (constantly sink) :rewrite! (fn [_ _]) :delete! (fn [_])}))
 
 (defn ^{:stratum 1} memory-target
   "The in-memory sink as a conformance target. Its rewrite stores a
@@ -53,12 +68,20 @@
   (let [entries (sut/memory-entries)
         ledger (agent-environment/memory-ledger)
         texts (:texts entries)]
-    {:open #(sut/chained-sink entries ledger "conformance")
+    {:open #(sut/chained-sink entries ledger sink-id)
      :rewrite! (fn [sequence record]
                  (swap! texts #(assoc % sequence (entry/encode sequence (previous-digest % sequence) record))))
      :delete! (fn [sequence] (swap! texts dissoc sequence))}))
 
-(defn ^{:stratum 1} trusting-target
+(defn ^{:stratum 1} one-digest-target
+  "A target whose entries last, each given the same digest."
+  []
+  (let [held (atom (sorted-map))]
+    {:open #(map-sink held (next-after held) (constantly stand-in-digest))}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} trusting-target
   "A target whose one sink reads back whatever it holds."
   []
   (let [held (atom (sorted-map))
@@ -67,14 +90,14 @@
      :rewrite! (fn [sequence record] (swap! held assoc sequence record))
      :delete! (fn [sequence] (swap! held dissoc sequence))}))
 
-(defn ^{:stratum 1} renumbering-target
+(defn ^{:stratum 2} renumbering-target
   "A target whose entries last, but whose every opening numbers its
    appends from 1 again."
   []
   (let [held (atom (sorted-map))]
     {:open #(map-sink held (let [counter (atom 0)] (fn [] (swap! counter inc))) own-digest)}))
 
-(defn ^{:stratum 1} split-storage-target
+(defn ^{:stratum 2} split-storage-target
   "A target whose first opening appends to storage that lasts, while each
    later opening appends to a copy of its own, which a restart loses."
   []
@@ -82,14 +105,6 @@
         openings (atom 0)]
     {:open #(let [held (if (= 1 (swap! openings inc)) kept (atom @kept))]
               (map-sink held (next-after held) own-digest))}))
-
-(defn ^{:stratum 1} one-digest-target
-  "A target whose entries last, each given the same digest."
-  []
-  (let [held (atom (sorted-map))]
-    {:open #(map-sink held (next-after held) (constantly "d"))}))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} caching-target
   "The in-memory target, each opening serving reads from what it appended

@@ -5,6 +5,7 @@
   (:require
    [ai.miniforge.audit-sink.conformance-targets :as targets]
    [ai.miniforge.audit-sink.interface :as sut]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -71,7 +72,7 @@
   (testing "given a sink that throws → each check fails with what it threw, and every check still runs"
     (let [results (sut/run-conformance {:make-target targets/throwing-target})]
       (is (= (every-check :check/failed) (outcomes results)))
-      (is (every? #(re-find #"sink down" (get-in % [:check/detail :thrown] "")) results)))))
+      (is (every? #(str/includes? (get-in % [:check/detail :thrown] "") targets/thrown-message) results)))))
 
 (deftest ^{:stratum 2} a-sink-that-caches-its-writes-passes-every-check-test
   (testing "given a sink that serves reads from its own writes until a restart → every check passes"
