@@ -123,10 +123,11 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    compliance scanner's repo index (`git ls-tree`) does not enter submodules either.
 2. A tracked path is read only when it is a regular file reached through no symlink. Git tracks a link, not its
    target, so a tracked link to an ignored `.env`, or a tracked file under a directory later replaced by a link,
-   would otherwise carry an untracked file's content. `judge/analyze-file-in-repo` then opens the selected file
-   with `NOFOLLOW_LINKS`. A file replaced by a link after selection is not read or sent: it gets a `:symlink`
-   judge-failure violation, which blocks the rule like any file the judge did not judge. Any other I/O error is
-   rethrown.
+   would otherwise carry an untracked file's content. `judge/analyze-file-in-repo` then reads the selected file
+   with `compliance-scanner/read-in-repo`, which checks again at read time (Symlinks Are Not Read or Written,
+   item 4). A file that is, or sits under, a link put in after selection is not read or sent: it gets a
+   `:symlink` judge-failure violation, which blocks the rule like any file the judge did not judge. Any other I/O
+   error is rethrown.
 3. An unmerged path, which `git ls-files` lists once per stage, is selected once.
 4. Git runs without the variables that bind it to one repository (`git rev-parse --local-env-vars`), so a git
    hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index. The listing starts from the
@@ -266,10 +267,14 @@ effect for every file under it.
    the `:compliance-execute` phase counts as PRs opened. `scan --execute` prints each refused file. Committing and
    opening the PR moved into `commit-and-open-pr!` first, in a commit with no
    behavior change.
-4. The scan's read and the patch's read and write open the file with `NOFOLLOW_LINKS`. A final link swapped in
-   between the check and the open fails the open instead of being followed. `patch-file!` returns the same
-   `:invalid-input` anomaly for it as for a link the check found. JDK 21 and Babashka raise a plain
-   `IOException` here, not a `FileSystemException`, so the catch matches the system's ELOOP text
+4. The scan's read, the patch's read and write, and the semantic judge's read check again when they run, in one
+   helper: `symlink/read-in-repo` and `symlink/write-in-repo!`. Each resolves the file's real path and requires
+   it to equal the repo root's real path joined with the file's repo path. A link at the file or at any
+   directory between the root and it makes the two differ, and the file is treated as a link: `:linked`, which
+   the scan reads as no content, `patch-file!` as the same `:invalid-input` anomaly as for a link the first check
+   found, and the judge as a `:symlink` failure. The file is then opened with `NOFOLLOW_LINKS`, so a final link
+   swapped in after the recheck fails the open and gives `:linked` too. JDK 21 and Babashka raise a plain
+   `IOException` there, not a `FileSystemException`, so the catch matches the system's ELOOP text
    (`Too many levels of symbolic links`) and rethrows any other I/O error. No atomic-write
    helper fits this case. `file-durability` publishes through a temporary file and an atomic rename; its
    interface does not expose the rename alone, and a rename would give the patched file a new inode and the
@@ -486,11 +491,16 @@ effect for every file under it.
     and `-main` over them writes the pack without exiting.
 22. After this round: the suites of item 18 with `compile_standards_test`: 532 tests, 5327 assertions, all passing.
 23. `judge_test` selects a repo's tracked `build.clj`, judges it once, then replaces it with a link to the ignored
-    `.env`. The second call returns one `:symlink` judge failure for `build.clj` and does not call the judge, so no
+    `.env`. A second test selects `sub/build.clj` and replaces `sub` with a link to a directory outside the repo
+    before the read; the judge is not called. The second call returns one `:symlink` judge failure for `build.clj` and
+    does not call the judge, so no
     request carries the secret; a missing file still throws. Two mutants, loaded the same way and run against
     `judge_test`, `parsing_test` and `core_test`, were killed: reading the file with `slurp` again, and taking
     any I/O error for a link. The judge's source SHA-256 matched before and after. The semantic-analyzer suites
-    with the cli `scan-test`: 48 tests, 279 assertions, all passing.
+    with the cli `scan-test`: 48 tests, 279 assertions, all passing. With the real-path recheck, the compliance-scanner,
+    workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 786 assertions, all
+    passing. Three mutants are killed: dropping the recheck from `read-in-repo`, dropping it from `write-in-repo!`, and
+    the judge reading the file directly.
 
 ## Deployment Plan
 
@@ -498,15 +508,25 @@ No configuration or data change. The shipped pack already carries `:exclude-glob
 judge sends more files for rules with no file globs (Behavior Changes item 1). To narrow that, declare file globs
 on those rules upstream.
 
+## Known Limits
+
+1. The real-path recheck and the open are two steps. A directory above the file swapped for a link between them
+   is still followed: the JVM has no `openat`, so a path cannot be opened relative to a directory already
+   checked. `NOFOLLOW_LINKS` covers only the final component. The window is the time between two system calls in
+   one thread. A pull request cannot use it, since a committed link is caught at selection, and a process that
+   can swap directories in the working tree as the same user can read the files itself.
+2. The recheck compares paths exactly. On a case-insensitive filesystem, such as the macOS default, a file whose
+   name on disk differs in case from the path Git lists, for example after a case-only rename, gives a different
+   real path and is treated as a link. It is refused, not read through.
+
 ## Follow-ups
 
 1. Locale of the refusal messages (rule 050). The compile refusals' text lives in policy-pack's `system.edn`, its
    only catalog, and reaches `miniforge scan` output as is. It is not in the CLI's locale catalog.
 2. Other readers that meet a tracked link. repo-index counts the lines of a link's target. The semantic pass and
    the exceptions-as-data linter already leave linked files out, but do not list them as skipped. The scan's own
-   read of a final link swapped in after the check gives that file no findings and does not list it as skipped.
-3. `NOFOLLOW_LINKS` covers only the final path component. A directory swapped for a link between the check and
-   the open is still followed.
+   read of a link swapped in after the check, at the file or at a directory above it, gives that file no findings
+   and does not list it as skipped.
 
 ## Related Issues/PRs
 
