@@ -172,14 +172,16 @@
         (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
 
 (defn ^{:stratum 1} parsed
-  "The JSON a successful call printed, keys as keywords; nil for a failed
-   call or empty output; `output-unparseable` when a successful call
-   printed something that is not JSON, so its answer confirms nothing."
+  "The JSON object a successful `-o json` call printed, keys as keywords;
+   nil for a failed call; `output-unparseable` when a successful call
+   printed anything else, nothing included, so its answer confirms nothing."
   [result]
   (when (ok? result)
-    (try+
-      (json/parse-string (:kubectl/out result) true)
-      (catch Exception _
+    (let [value (try+
+                  (json/parse-string (:kubectl/out result) true)
+                  (catch Exception _ nil))]
+      (if (map? value)
+        value
         (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/output-unparseable
                              (msg/t :anomalies.agent-environment-kubernetes/output-unparseable) {})))))
 

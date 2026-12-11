@@ -40,9 +40,11 @@
 
 (defn- ^{:stratum 0} sequenced
   "A runner answering each call by the first `answers` entry whose argument prefix it starts with, taking that
-   entry's answers in turn and repeating the last; unmatched calls succeed with no output. Records every call."
+   entry's answers in turn and repeating the last; an unmatched create prints a pod, as `-o json` does, and other
+   unmatched calls succeed with no output. Records every call."
   [calls answers]
-  (let [queues (atom (mapv (fn [[prefix replies]] [prefix (vec replies)]) answers))]
+  (let [created [["create"] [(fx/result 0 (json/generate-string {:kind "Pod"}))]]
+        queues (atom (mapv (fn [[prefix replies]] [prefix (vec replies)]) (conj (vec answers) created)))]
     (fn [args stdin]
       (swap! calls conj {:args args :stdin stdin})
       (if-let [i (first (keep-indexed (fn [i [prefix]] (when (= prefix (take (count prefix) args)) i)) @queues))]
@@ -86,7 +88,7 @@
   "Run `spec` for `timeout-ms` under `settings` over `answers`: the answer and every call made."
   [settings timeout-ms answers]
   (let [calls (atom [])]
-    [(check-pod/ran (sequenced calls answers) settings placed spec timeout-ms check-pod/system-clock) @calls]))
+    [(check-pod/ran (sequenced calls answers) settings placed spec timeout-ms (fake-clock)) @calls]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -172,10 +174,11 @@
             deleted [(fx/result 0 "") lost]]
       (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [created]] [["delete"] [deleted]]])]
         (is (= [subtype true [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)])))))
-  (testing "a create that succeeded but printed no JSON → output-unparseable, marked, after a delete; no read"
-    (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [(fx/result 0 "pod/check-x created")]]])]
-      (is (= [:anomalies.agent-environment-kubernetes/output-unparseable true [["create" "-f"] ["delete" "pod"]]]
-             [(anomaly/subtype answer) (marked? answer) (verbs calls)])))))
+  (testing "a create that succeeded but printed no JSON object, or nothing → output-unparseable, marked, after a delete"
+    (doseq [out ["pod/check-x created" ""]]
+      (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [(fx/result 0 out)]]])]
+        (is (= [:anomalies.agent-environment-kubernetes/output-unparseable true [["create" "-f"] ["delete" "pod"]]]
+               [(anomaly/subtype answer) (marked? answer) (verbs calls)]))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-stops-the-wait-and-deletes-without-waiting
   (let [calls (atom [])

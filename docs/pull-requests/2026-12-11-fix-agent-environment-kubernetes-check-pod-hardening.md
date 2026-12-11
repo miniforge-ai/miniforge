@@ -16,8 +16,8 @@ merges directly after #2829, before any release.
    as one whose pod may still run.
 2. The HTTP script accepts a status only from a first line ended by LF or CRLF.
 3. The HTTP script reports timed out only when its watchdog fired, not whenever `nc` died by a kill.
-4. A successful kubectl call that printed something other than JSON gives an `output-unparseable`
-   anomaly instead of a throw, and a check pod create answered that way counts as uncertain.
+4. A successful kubectl call that printed no JSON object gives an `output-unparseable` anomaly instead
+   of a throw or an empty answer, and a check pod create answered that way counts as uncertain.
 
 API surface class 1: in-process EDN. No new cluster access. Base branch: #2829
 (`feat/agent-environment-kubernetes-http-checks`).
@@ -70,8 +70,10 @@ Each gap gave the judge a wrong reading:
    3. the watchdog is killed before `nc`, which narrows the window where a line that ended just as
       the watchdog fired reads as timed out.
 3. `checks/unanswered-marker`'s docstring says "before its timeout".
-4. `cluster/parsed` gives the new `output-unparseable` for a successful call whose output is not JSON,
-   by a slingshot `try+` at this boundary; empty output is still nil. What each caller does with it:
+4. `cluster/parsed` gives the new `output-unparseable` for a successful call whose output is not a
+   JSON object: not JSON, by a slingshot `try+` at this boundary; empty; or JSON such as `null`, a
+   number or a list. Every caller reads `-o json`, which prints an object on success. What each caller
+   does with it:
    1. `check-pod/ran`: a create answered that way is uncertain: the pod is deleted, then the anomaly is
       given marked;
    2. `check-pod/awaited`: a pod read answered that way ends the wait with the anomaly, after the
@@ -87,10 +89,8 @@ Each gap gave the judge a wrong reading:
    8. `cluster/pod-state`, with no code change: a pod that cannot be read is not ready, as its
       docstring says.
 
-   Each of the last three threw before.
-
-   Two direct parses outside `parsed`, `access/server-version` and `cluster/runtime-class-scheduling`,
-   still throw on output that is not JSON; they are not changed here.
+   On output that is not JSON, each of the last three threw before; on empty output each gave the same
+   answer as now.
 
 What each response shape gives now:
 
@@ -122,15 +122,21 @@ status.
 2. A cancel's label delete sees only the check pods that exist when it lists them. A lost create that
    commits later is not deleted by it; its `activeDeadlineSeconds`, the check's timeout plus
    `:kubernetes/check-start-ms` rounded up to a second, bounds how long that pod runs.
-3. When the enforcement check's namespace create is answered with output that is not JSON, the
+3. When the enforcement check's namespace create is answered with no JSON object, the
    namespace may exist under a generated name the check never learns, so it is not deleted.
-4. `cluster/refused?`, unchanged here, reads `AlreadyExists` as a refusal. A check pod's name is random,
+4. Two parses outside `parsed`, `access/server-version` and `cluster/runtime-class-scheduling`, still
+   throw on output that is not JSON from a call that exited 0. On JSON that is not an object, the first
+   gives `server-unsupported` and the second reads the class as one with no scheduling of its own.
+   Both run during the install, which makes no check pod; they are not changed here.
+5. `parsed` reads the first JSON value and ignores text after it, so an object followed by other text
+   is read as that object.
+6. `cluster/refused?`, unchanged here, reads `AlreadyExists` as a refusal. A check pod's name is random,
    so that answer could only come from a create retried after its first attempt committed; the pod
    would then run unreported until its deadline. Not seen; the rule is shared with other creates.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for the component: 118 tests, 633 assertions, no failures;
+1. Unit tests (`clojure -M:dev:test`) for the component: 120 tests, 643 assertions, no failures;
    `clj-kondo` and the stratum lint are clean. `check_pod_test`:
    1. a create whose answer was lost, or that failed without a refusal, then a delete that found no
       pod or failed: the create's anomaly or `check-pod-unconfirmed`, marked, after one delete;
@@ -138,20 +144,26 @@ status.
       of 17 s; each of the five image-error reasons ends the wait; the deadline fixture uses the literal
       reason, not the constant under test; a window that passed with the interrupt set, so the delete
       did not wait, gives `check-pod-interrupted`, marked;
-   3. a create, and a pod read, that succeeded but printed no JSON: `output-unparseable`, after a
-      delete, the create's marked.
+   3. a create that printed no JSON object or nothing, and a pod read that printed no JSON object:
+      `output-unparseable`, after a delete, the create's marked;
+   4. creates the scripted runners leave unanswered, here and in `checks_test`, now print a pod, as
+      `-o json` does. The scripted cases run on #2829's fake clock; only the first interrupt case uses
+      the system clock, since it checks that an interrupt ends a real pause.
 
-   `cluster_test` parses JSON, nil for a failed call or empty output, and `output-unparseable` for
-   other output; `access_test`, `enforcement_test` and `readiness_port_test` each give their caller output
-   that is not JSON and get the anomaly.
+   `cluster_test` reads a JSON object, nil for a failed call, and `output-unparseable` for other text,
+   empty output, `null`, a number, a string and a list; `access_test`, `enforcement_test` and
+   `readiness_port_test` each give their caller output that is not JSON and get the anomaly.
 
    The script is shell. `checks_test` compares the probe's argv with `http-script` itself, so it would
    pass for any script; the script's behaviour is tested on the kind cluster (items 3 to 5).
-2. Unit mutants, each reverted byte-identical, 10 of 10 killed. On the first version of the fix: the
+2. Unit mutants, each reverted byte-identical, 18 of 18 killed. On the first version of the fix: the
    lost create's anomaly left unmarked, and its pod not deleted. On this head: an unconfirmed create
    given as a refusal, not deleted, left unmarked, or marked only when its delete answered; a timed-out
    answer whose delete did not wait given as it is; the deadline rounded down; `ErrImagePull` dropped
-   from the image errors; the deadline reason misspelled.
+   from the image errors; the deadline reason misspelled. For output with no JSON object: `parsed`
+   throwing again, accepting JSON that is not an object, or reading empty output as nil; a pod read's
+   anomaly not ended on; a create's read as applied; and the anomaly dropped by `managed-namespaces`,
+   `enforcement/failure` and `observe-state`.
 3. The rendered script in check-pod-shaped pods on the kind cluster (user 65534, read-only root, an
    emptyDir at /tmp, the pinned image), with only images already on the node; the rendered source is
    byte-identical to the script run:
@@ -184,12 +196,14 @@ Nothing deploys.
 
 Issue #2511; parent tracker issue #2439. Fixes three Copilot threads on #2829: the lost create
 (4892763829), the unterminated status line (4892763909), and the timeout read from `nc`'s exit
-(4892763944). Builds on #2827 and #2829. Next: the cluster tests for HTTP checks, stacked on this PR.
+(4892763944), and the `check-pod-unconfirmed` wording thread here (4893708447). Builds on PRs #2827
+and #2829. Next: the cluster tests for HTTP checks, stacked on this PR.
 
 ## Checklist
 
 - [x] A lost create reported as may still run
 - [x] A status only from a line ended by LF or CRLF
 - [x] Timed out only when the watchdog fired
+- [x] Output with no JSON object an anomaly, a create answered that way uncertain
 - [ ] Cluster cases run against this head
 - [ ] CI green, Copilot threads resolved, squash-merged

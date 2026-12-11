@@ -74,10 +74,11 @@
       (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (scheduling-of fx/unreachable)))))))
 
 (deftest ^{:stratum 0} test-only-json-is-parsed
-  (testing "given JSON → its value; a failed call or empty output → nil; other output → output-unparseable"
+  (testing "given a JSON object → it; a failed call → nil; any other output, or none → output-unparseable"
     (is (= {:kind "Pod"} (cluster/parsed (fx/result 0 "{\"kind\":\"Pod\"}"))))
-    (is (= [nil nil] [(cluster/parsed fx/unreachable) (cluster/parsed (fx/result 0 ""))]))
-    (is (= :anomalies.agent-environment-kubernetes/output-unparseable (anomaly/subtype (cluster/parsed (fx/result 0 "pod/x created")))))))
+    (is (nil? (cluster/parsed fx/unreachable)))
+    (is (= (repeat 6 :anomalies.agent-environment-kubernetes/output-unparseable)
+           (mapv #(anomaly/subtype (cluster/parsed (fx/result 0 %))) ["pod/x created" "" "null" "5" "\"x\"" "[{}]"])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

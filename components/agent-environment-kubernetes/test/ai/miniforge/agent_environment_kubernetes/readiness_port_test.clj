@@ -81,6 +81,7 @@
         timeouts (atom #{})
         {:kubernetes/keys [check-grace-ms check-start-ms]} (fx/settings)
         run (fx/provider-runner calls (into [[["get" "service"] (fx/result 0 (str "ClusterIP/" fx/service-ip))]
+                                             [["create"] (fx/result 0 (json/generate-string {:kind "Pod"}))]
                                              [["get" "pod"] answered-200]]
                                             answers))
         recording (fn [settings args stdin]
