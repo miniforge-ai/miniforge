@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-run.schema
-  "Schemas of the run model's bundled definition, of a run's admission and
-   of the events that move a run."
+  "Schemas of the run model's bundled definition, of a run's admission, of
+   a run and of the events that move a run."
   (:require
    [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.job-contract.interface :as contract]))
@@ -40,6 +40,14 @@
    [:run/workflow contract/WorkflowRef]
    [:run/created-at contract/Timestamp]
    [:run/policy-revision caller-identity/PolicyRevision]])
+
+(defn- ^{:stratum 0} instance
+  "A machine instance in one of `states`, with the first time it entered each."
+  [states]
+  (let [state (into [:enum] states)]
+    [:map {:closed true}
+     [:state state]
+     [:entered-at [:map-of state contract/Timestamp]]]))
 
 (defn ^{:stratum 0} machines
   "Every machine of `definition`, keyed by the dimension it runs."
@@ -67,6 +75,20 @@
          (= candidate? (contains? event :event/candidate-hash)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} Run
+  "A run as `admit` makes it and `transition` keeps it."
+  (into Admission
+        [[:run/revision [:int {:min 0}]]
+         [:run/attempt [:int {:min 0}]]
+         [:run/history-hash contract/Sha256Hex]
+         [:run/candidate-hash {:optional true} contract/Sha256Hex]
+         [:run/dimensions (into [:map {:closed true}]
+                                (for [[dimension states] (dissoc contract/run-states :control)]
+                                  [dimension (instance states)]))]
+         [:run/controls [:map-of :uuid (conj (instance (:control contract/run-states))
+                                             [:kind contract/ControlKind]
+                                             [:decision {:optional true} contract/Decision])]]]))
 
 (def ^{:stratum 1} Machine
   "An fsm machine definition whose events are named by the state they enter."

@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-run.transition-test
   "Each machine allows exactly the transitions `transitions` restates by
-   hand; a refusal names the transition. Admission and events are checked
-   at the interface, and a recorded event moves the revision and history."
+   hand; a refusal names the transition. Admission, runs and events are
+   checked at the interface, and a recorded event moves the revision and history."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
@@ -70,7 +70,11 @@
                  (f/control :cancel :applied :event/decision :approve) (f/event :tenant :running)
                  (dissoc (f/queue :approve) :event/decision) (f/queue :cancel :event/decision :approve)
                  (f/event :execution :running :event/at "2026-12-11T09:00:00Z")]]
-      (is (= :invalid-input (:anomaly/type (job-run/transition (job-run/admit f/admission) bad))) (pr-str bad)))))
+      (is (= :invalid-input (:anomaly/type (job-run/transition (job-run/admit f/admission) bad))) (pr-str bad))))
+  (testing "given a run missing its revision, or in a state its dimension lacks → invalid"
+    (doseq [bad [(dissoc (job-run/admit f/admission) :run/revision)
+                 (assoc-in (job-run/admit f/admission) [:run/dimensions :execution :state] :queued)]]
+      (is (= :invalid-input (:anomaly/type (job-run/transition bad (f/queue :cancel))))))))
 
 (deftest ^{:stratum 0} test-controls-are-addressed-by-id
   (let [queued (f/run-through [(f/queue :cancel)])]

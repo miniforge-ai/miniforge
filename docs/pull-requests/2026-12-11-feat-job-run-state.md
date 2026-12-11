@@ -30,14 +30,15 @@ held the state values open until that definition existed.
 1. `job-run/resources/config/job-run/model.edn`: one `fsm` machine per dimension (execution, environment, domain,
    delivery) and one for controls, plus nine invariants across them. An event is named by the state it enters.
 2. `job-run` namespaces:
-   1. `schema`: the model's schema, the admission `{:run/id :run/workflow :run/created-at :run/policy-revision}`
-      and the event `{:event/dimension :event/to :event/at ...}`.
+   1. `schema`: the model's schema, the admission `{:run/id :run/workflow :run/created-at :run/policy-revision}`,
+      the run `admit` makes and `transition` keeps, and the event `{:event/dimension :event/to :event/at ...}`.
    2. `model`: reads the bundled model and checks it against its schema and against `job-contract`'s run states.
       A model that fails either check is a `:fault` anomaly, which `admit` and `transition` return.
    3. `invariant`: reads one invariant against a run.
    4. `transition`: `admit` and `transition`. A refused event leaves the run as it was.
    5. `refusal`: anomalies whose messages come from the component's catalog.
-   6. `interface`: `admit` and `transition`, each checking its input first.
+   6. `interface`: `admit` and `transition`, each checking its inputs first: the admission; the run, then the
+      event.
 3. `job-contract`:
    1. `run-states`: each dimension's state values, gathered from the record's existing sets.
    2. `decisions`, `Decision` and `decision-kind?`. `ControlPayload` builds its decision enum from `decisions`.
@@ -91,10 +92,13 @@ held the state values open until that definition existed.
    hash. The hashes do not depend on the caller's `*print-namespace-maps*`: `content-hash` pins it since #2757,
    which this branch merges from `main`, so every caller gets one form. A local binding here would have given
    this component a second form.
-7. Refusals: `:invalid-input` for an admission or event of the wrong shape, `:not-found` for a control the run lacks,
-   `:conflict` for a missing transition (data `:from` and `:event`) or broken invariants (data `:invariants`).
+7. Refusals: `:invalid-input` for an admission, run or event of the wrong shape, `:not-found` for a control the run
+   lacks, `:conflict` for a missing transition (data `:from` and `:event`) or broken invariants (data
+   `:invariants`).
 8. The projection onto `job-contract`'s `Job` record is the next PR, stacked on this one. With it this PR measured
-   about 700 reportable lines, over the 600-line PR budget; without it, 591.
+   about 700 reportable lines, over the 600-line PR budget; without it, 581 at open and 591 after the first Copilot
+   round. The second round adds the `Run` schema and its check at the interface, which takes the PR to 620 reportable
+   lines. The PR body carries `MINIFORGE_PR_BUDGET_OVERRIDE` with that reason.
 
 ## Not settled here
 
@@ -111,18 +115,19 @@ held the state values open until that definition existed.
    each a `:fault`, as is a typo in a condition's states, its `:entered` states, a control pattern's states, its
    kind or its decision.
 2. `transition_test`: every ordered pair of states in each machine, 129 pairs, is taken exactly when a hand-written
-   table lists it, and a refusal names the state it left. Admission and events are checked at the interface; a
-   control the run lacks is not found; a control id cannot be queued twice; revision, attempt, candidate hash and
-   history hash move as described; a model fault reaches the caller. The admission and a replayed history hash
-   the same with `*print-namespace-maps*` bound true and bound false.
+   table lists it, and a refusal names the state it left. Admission, runs and events are checked at the interface:
+   a run missing its revision, or in a state its dimension lacks, is invalid. A control the run lacks is not found;
+   a control id cannot be queued twice; revision, attempt, candidate hash and history hash move as described; a
+   model fault reaches the caller. The admission and a replayed history hash the same with
+   `*print-namespace-maps*` bound true and bound false.
 3. `invariant_test`: each of the nine invariants refuses the event that would break it and names itself, and the
    orders they ask for are taken: approval, delivery and publication; cancel after the execution is cancelled. A
    candidate is refused after admission, and after a run failed or was cancelled without starting.
 4. `property_test`: 300 seeded walks of 80 random events each, allowed or not, from an admitted, a validated and an
    accepted run. No run reached breaks an invariant, checked by an oracle written apart from the model, nor
    accepts without validating or verifies without applying. The oracle reads a start from the entered states.
-   The walks reach every state of every machine.
-5. Mutant checks, 21 of 21 caught, each run in its own JVM with the file restored byte-identical after:
+   The walks reach every state of every machine, and every run they reach is a valid `Run`.
+5. Mutant checks, 24 of 24 caught, each run in its own JVM with the file restored byte-identical after:
    1. Removing any one of the nine invariants from `model.edn` fails `test-each-invariant-refuses-its-breach` and
       the walk test.
    2. Adding a `candidate` to `accepted` edge, or a `queued` to `verified` edge, fails `test-every-transition` and
@@ -134,7 +139,10 @@ held the state values open until that definition existed.
    5. Letting condition states, control-pattern states, kinds or decisions be any keyword fails
       `test-a-broken-definition-is-a-fault`.
    6. Removing the `*print-namespace-maps*` pin from `content-hash` fails `test-recorded-events`.
-6. `job-run`: 11 tests and 190 assertions pass, with the `job-contract` tests, the new `decision-kind?` assertion
+   7. Removing the run check from `interface/transition` (an error and a failure), or letting an instance's state be
+      any keyword, fails `test-events-are-checked`. Letting `transition` lower `:run/attempt` fails the walk test,
+      `test-recorded-events` and the invariant tests.
+6. `job-run`: 11 tests and 193 assertions pass, with the `job-contract` tests, the new `decision-kind?` assertion
    among them. clj-kondo and stratum-lint are clean, and the stratum autofix leaves every file unchanged.
 
 ## Deployment Plan
