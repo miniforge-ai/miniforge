@@ -75,7 +75,7 @@
 
 (defn- ^{:stratum 0} resume-phase
   "The phase a resume starts at, printed in `Resuming from phase: X` and
-   named in its :workflow/resumed event: the FSM machine snapshot's
+   named in its `:resume-from` facts: the FSM machine snapshot's
    recorded `:execution/current-phase`, where the run parked, else the
    first remaining-pipeline phase (a snapshot-less or failed-checkpoint
    resume). nil when neither names one."
@@ -348,6 +348,17 @@
   [status]
   (contains? terminal-statuses status))
 
+(defn- ^{:stratum 1} resume-facts
+  "The `:resume-from` facts the runner publishes as the resume's
+   :workflow/resumed: the state and phase it continues from and the
+   `pipeline` phases before that phase. With no phase left to run, the run
+   continues from the pipeline's last phase."
+  [machine-snapshot pipeline resumed-at]
+  (let [phase (or resumed-at (:phase (last pipeline)))]
+    {:from-state (resumed-from-state machine-snapshot)
+     :from-phase phase
+     :skipping (skipped-phases pipeline phase)}))
+
 (defn- ^{:stratum 1} apply-from-phase
   "Rewind to `from-phase` when one was requested. A phase the run never
    recorded is refused, not guessed at, and so is a rewind the shared
@@ -559,16 +570,7 @@
                                     (wr/extract-workspace-checkpoints (read-event-file workflow-id))
                                     from-phase
                                     (:completed-phases reconstructed))]
-                  (es/publish! event-stream (es/workspace-persisted event-stream run-id checkpoint))))
-              ;; Skipped phases come from the full workflow pipeline: the
-              ;; trimmed remaining-pipeline no longer holds them. With no
-              ;; phase left to name, the event would not validate.
-              (when resumed-at
-                (es/publish! event-stream
-                             (es/workflow-resumed event-stream run-id
-                                                  (resumed-from-state machine-snapshot)
-                                                  resumed-at
-                                                  (skipped-phases (:workflow/pipeline workflow) resumed-at)))))]
+                  (es/publish! event-stream (es/workspace-persisted event-stream run-id checkpoint)))))]
 
         (try
           ;; Governed control path: the resumed run gets the same
@@ -588,6 +590,12 @@
                                       ;; the same id the control plane tracks this run as.
                                       :workflow-id resume-run-id
                                       :on-run-owned publish-as-owner!
+                                      ;; Published as the run's :workflow/resumed, in place of
+                                      ;; :workflow/started (N3 §3.21). Skipped phases come from the
+                                      ;; full pipeline: the trimmed one no longer holds them.
+                                      :resume-from (resume-facts machine-snapshot
+                                                                 (:workflow/pipeline workflow)
+                                                                 resumed-at)
                                       :origin-id origin-id
                                       :workflow-run/correlation-id correlation-id
                                       :event-stream event-stream

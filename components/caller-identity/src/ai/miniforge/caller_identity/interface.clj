@@ -19,12 +19,16 @@
   "API surface class 1 (internal EDN). The identity ports (`interface.protocol`): which
    caller is calling and which principal, in which tenant, it acts for; and whether an
    acting context may take a run action. An identity adapter supplies the identity model,
-   and `check-adapter` checks one against the conformance scenario. Functions return a
-   value or an anomaly; none throws."
+   and `check-adapter` checks one against the conformance scenario; the reference
+   adapter, for local use and tests, reads a static directory. Functions return a value
+   or an anomaly; none throws."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.conformance :as conformance]
    [ai.miniforge.caller-identity.conformance-scenario :as scenario]
    [ai.miniforge.caller-identity.port :as port]
+   [ai.miniforge.caller-identity.reference.adapter :as adapter]
+   [ai.miniforge.caller-identity.reference.directory :as directory]
    [ai.miniforge.caller-identity.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -69,3 +73,18 @@
    `(g caller-id principal-id)` returns that caller's authentication material."
   [harness]
   (conformance/check-adapter harness))
+
+(defn ^{:stratum 0} reference-adapter
+  "The reference adapter over a static `directory`, or an anomaly naming each problem in
+   it. Its material is `:material/caller-id` and `:material/principal-id`, and it trusts
+   the caller id as given."
+  [directory]
+  (adapter/reference-adapter directory))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} load-reference-adapter
+  "`reference-adapter` over the directory in the EDN file at `path`."
+  [path]
+  (anomaly/let-ok [directory (directory/read-edn path)]
+    (reference-adapter directory)))

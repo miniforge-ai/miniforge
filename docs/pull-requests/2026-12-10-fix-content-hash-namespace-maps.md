@@ -219,6 +219,10 @@ keep matching. "Compatibility" lists what was checked.
 
 1. PR #2760: pinned the other five printer vars and recorded this decision as open.
 2. PR #2540: added the agent-environment request digests that `content-hash-flat-maps` keeps.
+3. PR #2757: merged to main first and pinned the var true in `pinned-pr-str` alone, so on main the
+   agent-environment ledger's `plain-content-hash` no longer prints the false form its stored request digests
+   were computed in. Merging main kept this PR's `namespace-maps?` parameter and `content-hash-flat-maps`, which
+   restore those digests, and #2757's golden test of the released CLI's digest, which still passes.
 
 ## Checklist
 

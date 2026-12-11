@@ -277,9 +277,8 @@
 
 (defn- ^{:stratum 0} resume-with
   "Run `resume-workflow` over `reconstructed` with every runtime seam
-   stubbed; returns what reached `run-pipeline`, the events published by
-   the time its phases would run (`:events-at-run`), and the control
-   registration. Like the runner, the stub calls `:on-run-owned` with the
+   stubbed; returns what reached `run-pipeline`, the event stream and the
+   control registration. Like the runner, the stub calls `:on-run-owned` with the
    run id; with `::owner-busy` it refuses the run first, as the owner lock
    does for a live run, and the result has `:refused? true`. The workflow
    id is `::workflow-id` in `opts`, else fresh; the workflow's pipeline is
@@ -309,8 +308,7 @@
                                      (when (::owner-busy opts)
                                        (throw (ex-info "run is live" {::refused true})))
                                      ((:on-run-owned run-opts) (:workflow-id run-opts))
-                                     (swap! captured assoc :workflow workflow :input input :opts run-opts
-                                            :events-at-run (es/get-events (:stream @captured)))
+                                     (swap! captured assoc :workflow workflow :input input :opts run-opts)
                                      {:execution/status :completed})]
       (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (assoc opts :quiet true))
            (catch clojure.lang.ExceptionInfo e
@@ -322,18 +320,27 @@
   [events]
   (filterv #(= :workflow/resumed (:event/type %)) events))
 
-(defn- ^{:stratum 0} resume-summary
-  "What a :workflow/resumed event says about the resume."
-  [event]
-  (select-keys event [:from-state :from-phase :skipping]))
+(defn- ^{:stratum 0} resume-facts
+  "The `:resume-from` facts a resume handed `run-pipeline`."
+  [captured]
+  (get-in captured [:opts :resume-from]))
 
-(defn- ^{:stratum 0} valid-resumed-event?
-  "True when `event` meets the :workflow/resumed contract, checked as the
-   current-write draft it would be: workflow scope, no sequence number."
-  [event]
-  (not (anomaly/any-anomaly?
-        (es/prepare-current-publication
-         (-> event (dissoc :event/sequence-number) (assoc :scope/type :workflow))))))
+(defn- ^{:stratum 0} resumed-event
+  "The :workflow/resumed event the runner publishes from `facts`."
+  [stream run-id {:keys [from-state from-phase skipping]}]
+  (es/workflow-resumed stream run-id from-state from-phase skipping))
+
+(defn- ^{:stratum 0} valid-resume-facts?
+  "True when `facts` make a :workflow/resumed event that meets its contract,
+   checked as the current-write draft it would be: workflow scope, no
+   sequence number."
+  [{:keys [from-state from-phase skipping]}]
+  (let [stream (es/create-event-stream {:sinks []})]
+    (not (anomaly/any-anomaly?
+          (es/prepare-current-publication
+           (-> (es/workflow-resumed stream (random-uuid) from-state from-phase skipping)
+               (dissoc :event/sequence-number)
+               (assoc :scope/type :workflow)))))))
 
 (def ^{:stratum 0} ^:private five-phase-pipeline
   "The spec's example pipeline: explore, plan, implement, verify, release."
@@ -717,51 +724,45 @@
       (is (= 0 (get-in opts [:resume-machine-snapshot :execution/metrics :tokens]))))
     (testing "a rewind of that attempt restores a workspace from a phase it keeps"
       (is (= "after-implement" (:branch (:resume-workspace (:opts (resume attempt-events {:from-phase :verify})))))))
-    (testing "a resume under the run's own id records only the resume and keeps its metrics"
+    (testing "a resume under the run's own id publishes nothing itself and keeps its metrics"
       (with-running-run (get-in history [:machine-snapshot :execution/id])
         #(let [{:keys [opts stream]} (resume (mapv persisted [["after-plan" :plan]]) {})]
-           (is (= [:workflow/resumed] (map :event/type (es/get-events stream))))
+           (is (empty? (es/get-events stream)))
+           (is (some? (:resume-from opts)))
            (is (= 9 (get-in opts [:resume-machine-snapshot :execution/metrics :tokens]))))))))
 
-(deftest ^{:stratum 1} an-accepted-resume-publishes-one-resumed-event-test
-  (testing "given no snapshot and explore, plan and verify completed → one event, before the
-            pipeline runs, resuming at implement and skipping explore and plan"
-    (let [{:keys [stream events-at-run]}
+(deftest ^{:stratum 1} an-accepted-resume-hands-the-runner-its-resume-facts-test
+  (testing "given no snapshot and explore, plan and verify completed → the runner resumes at
+            implement, skipping explore and plan; the CLI publishes no :workflow/resumed itself"
+    (let [{:keys [stream] :as captured}
           (resume-with {:completed-phases [:explore :plan :verify]
                         :phase-results {:explore {} :plan {} :verify {}}}
                        {::pipeline five-phase-pipeline})
-          [event :as published] (resumed-events (es/get-events stream))]
-      (is (= 1 (count published)))
-      (is (= {:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]}
-             (resume-summary event)))
-      (is (valid-resumed-event? event))
-      (is (= published (resumed-events events-at-run)) "published before the phases run")))
+          facts (resume-facts captured)]
+      (is (= {:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]} facts))
+      (is (valid-resume-facts? facts))
+      (is (empty? (resumed-events (es/get-events stream))))))
   (testing "given a failed implement result → implement is the resume phase, not a skipped one"
-    (is (= [{:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]}]
-           (map resume-summary
-                (resumed-events
-                 (es/get-events
-                  (:stream (resume-with {:completed-phases [:explore :plan]
-                                         :phase-results {:explore {} :plan {}
-                                                         :implement {:status :failed}}}
-                                        {::pipeline five-phase-pipeline}))))))))
+    (is (= {:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]}
+           (resume-facts (resume-with {:completed-phases [:explore :plan]
+                                       :phase-results {:explore {} :plan {}
+                                                       :implement {:status :failed}}}
+                                      {::pipeline five-phase-pipeline})))))
   (testing "given --from-phase plan → plan is the resume phase and explore the one skipped"
-    (is (= [{:from-state :checkpointed :from-phase :plan :skipping [:explore]}]
-           (map resume-summary
-                (resumed-events
-                 (es/get-events
-                  (:stream (resume-with {:completed-phases [:explore :plan :implement]
-                                         :phase-results {:explore {} :plan {} :implement {}}
-                                         :machine-snapshot {:execution/id (random-uuid)
-                                                            :execution/current-phase :verify
-                                                            :execution/fsm-state {:_state :running}}}
-                                        {::pipeline five-phase-pipeline :from-phase :plan}))))))))
-  (testing "given every phase completed in a run not marked completed → no phase to name, no event"
-    (is (empty? (resumed-events
-                 (es/get-events
-                  (:stream (resume-with {:completed-phases [:plan :implement :verify]
-                                         :phase-results {:plan {} :implement {} :verify {}}}
-                                        {}))))))))
+    (is (= {:from-state :checkpointed :from-phase :plan :skipping [:explore]}
+           (resume-facts (resume-with {:completed-phases [:explore :plan :implement]
+                                       :phase-results {:explore {} :plan {} :implement {}}
+                                       :machine-snapshot {:execution/id (random-uuid)
+                                                          :execution/current-phase :verify
+                                                          :execution/fsm-state {:_state :running}}}
+                                      {::pipeline five-phase-pipeline :from-phase :plan})))))
+  (testing "given every phase completed in a run not marked completed → the last phase, so the
+            run still starts as a resume and never as :workflow/started"
+    (let [facts (resume-facts (resume-with {:completed-phases [:plan :implement :verify]
+                                            :phase-results {:plan {} :implement {} :verify {}}}
+                                           {}))]
+      (is (= {:from-state :checkpointed :from-phase :verify :skipping [:plan :implement]} facts))
+      (is (valid-resume-facts? facts)))))
 
 (deftest ^{:stratum 1} a-resume-continues-the-runs-sequence-test
   (let [run-id (random-uuid)
@@ -777,8 +778,11 @@
                                           "~:workflow/id" (str "~u" run-id)
                                           "~:event/timestamp" "~t2026-04-20T00:00:02.000Z"
                                           "~:event/sequence-number" n}))
-                         (->> (resume-with history opts) :stream es/get-events
-                              resumed-events first :event/sequence-number))]
+                         ;; Then publish what the runner's admission publishes.
+                         (let [{:keys [stream] :as captured} (resume-with history opts)
+                               attempt (get-in captured [:opts :workflow-id])]
+                           (es/publish! stream (resumed-event stream attempt (resume-facts captured)))
+                           (->> (es/get-events stream) resumed-events first :event/sequence-number)))]
     (testing "given a resume under the run's own id → numbered after its saved events, not from 0"
       (with-running-run run-id #(is (= events-already-saved (resumed-number {})))))
     (testing "given a new attempt → numbered from 0 under its own id, not after the run's events"
@@ -796,14 +800,12 @@
 (deftest ^{:stratum 1} a-snapshot-resume-names-its-fsm-state-and-full-phase-test
   (testing "given a snapshot parked in a namespaced phase → the snapshot's state keyword and
             the phase with its namespace, so the phases before it are the ones skipped"
-    (let [{:keys [stream]}
-          (resume-with {:completed-phases [:plan]
-                        :phase-results {:plan {}}
-                        :machine-snapshot {:execution/id (random-uuid)
-                                           :execution/current-phase :opsv/verify
-                                           :execution/fsm-state {:_state :running :redirect-count 1}}}
-                       {::pipeline [{:phase :plan} {:phase :opsv/verify} {:phase :release}]})
-          [event] (resumed-events (es/get-events stream))]
-      (is (= {:from-state :running :from-phase :opsv/verify :skipping [:plan]}
-             (resume-summary event)))
-      (is (valid-resumed-event? event)))))
+    (let [facts (resume-facts
+                 (resume-with {:completed-phases [:plan]
+                               :phase-results {:plan {}}
+                               :machine-snapshot {:execution/id (random-uuid)
+                                                  :execution/current-phase :opsv/verify
+                                                  :execution/fsm-state {:_state :running :redirect-count 1}}}
+                              {::pipeline [{:phase :plan} {:phase :opsv/verify} {:phase :release}]}))]
+      (is (= {:from-state :running :from-phase :opsv/verify :skipping [:plan]} facts))
+      (is (valid-resume-facts? facts)))))

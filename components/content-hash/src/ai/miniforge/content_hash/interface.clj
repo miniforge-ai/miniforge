@@ -53,7 +53,8 @@
 
    Example:
      (canonical-edn {:b 2 :a 1}) ;; => \"{:a 1, :b 2}\"
-     (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\""
+     (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\"
+     (canonical-edn {:a/x 1})    ;; => \"#:a{:x 1}\""
   [x]
   (digest/canonical-edn x))
 

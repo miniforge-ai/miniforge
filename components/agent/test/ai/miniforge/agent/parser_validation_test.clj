@@ -23,7 +23,7 @@
    map whose strings quote fenced code."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest testing is]]
-            [ai.miniforge.agent.planner :as planner]
+            [ai.miniforge.agent.planner.plan :as planner-plan]
             [ai.miniforge.agent.releaser :as releaser]
             [ai.miniforge.agent.reviewer.llm-response :as llm-response]
             [ai.miniforge.agent.implementer.code :as impl-code]))
@@ -65,37 +65,37 @@
     
     (testing "returns nil for Symbol"
       (let [response "Create"]  ; Parses as Symbol
-        (is (nil? (planner/parse-plan-response response)))))
+        (is (nil? (planner-plan/parse-plan-response response)))))
     
     (testing "returns nil for List"
       (let [response "(+ 1 2)"]  ; Parses as List
-        (is (nil? (planner/parse-plan-response response)))))
+        (is (nil? (planner-plan/parse-plan-response response)))))
     
     (testing "returns nil for Keyword"
       (let [response ":my-keyword"]  ; Parses as Keyword
-        (is (nil? (planner/parse-plan-response response)))))
+        (is (nil? (planner-plan/parse-plan-response response)))))
     
     (testing "returns nil for String literal"
       (let [response "\"hello\""]  ; Parses as String
-        (is (nil? (planner/parse-plan-response response)))))
+        (is (nil? (planner-plan/parse-plan-response response)))))
     
     (testing "returns nil for Number"
       (let [response "42"]  ; Parses as Number
-        (is (nil? (planner/parse-plan-response response)))))
+        (is (nil? (planner-plan/parse-plan-response response)))))
     
     (testing "returns map when valid EDN map"
       (let [response "{:plan/id #uuid \"123e4567-e89b-12d3-a456-426614174000\" :plan/name \"test\"}"]
-        (is (map? (planner/parse-plan-response response)))
-        (is (= "test" (:plan/name (planner/parse-plan-response response))))))
+        (is (map? (planner-plan/parse-plan-response response)))
+        (is (= "test" (:plan/name (planner-plan/parse-plan-response response))))))
     
     (testing "returns map from code block"
       (let [response "```clojure\n{:plan/id #uuid \"123e4567-e89b-12d3-a456-426614174000\" :plan/name \"test\"}\n```"]
-        (is (map? (planner/parse-plan-response response)))
-        (is (= "test" (:plan/name (planner/parse-plan-response response))))))
+        (is (map? (planner-plan/parse-plan-response response)))
+        (is (= "test" (:plan/name (planner-plan/parse-plan-response response))))))
     
     (testing "returns nil for unparseable content"
       (let [response "{:invalid edn"]  ; Missing closing brace and value for :invalid
-        (is (nil? (planner/parse-plan-response response)))))))
+        (is (nil? (planner-plan/parse-plan-response response)))))))
 
 (deftest ^{:stratum 0} parse-code-response-validation-test
   (testing "parse-code-response validates result is a map"

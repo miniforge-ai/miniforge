@@ -105,7 +105,30 @@
     (binding [*print-length* 1]
       (is (= digest (ch/content-hash keyed))))))
 
+(def ^{:stratum 0} ^:private one-namespace
+  "A map whose keys share one namespace, built out of key order."
+  {:a/y 2
+   :a/x 1})
+
+(def ^{:stratum 0} ^:private two-namespaces
+  "A map whose keys are in two namespaces, which prints without a prefix."
+  {:b/y 2
+   :a/x 1})
+
+(def ^{:stratum 0} ^:private released-cli-digest
+  "The digest of `one-namespace` from the released CLI, which runs under
+   babashka with `*print-namespace-maps*` true on every thread."
+  "25a105f1313fd600fbc8be092daeea3bb3adc98b690c4eb269896685087c2009")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-namespace-maps-print-as-the-released-cli-printed-them
+  (doseq [setting [true false]]
+    (testing (str "given *print-namespace-maps* " setting " → the #:ns{...} form and the released CLI's digest")
+      (binding [*print-namespace-maps* setting]
+        (is (= "#:a{:x 1, :y 2}" (ch/canonical-edn one-namespace)))
+        (is (= released-cli-digest (ch/content-hash one-namespace)))
+        (is (= "{:a/x 1, :b/y 2}" (ch/canonical-edn two-namespaces)))))))
 
 (deftest ^{:stratum 1} caller-printer-bindings-do-not-reach-the-digest
   (let [bare   (pr-str sample)

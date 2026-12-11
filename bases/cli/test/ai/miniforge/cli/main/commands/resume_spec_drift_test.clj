@@ -86,10 +86,10 @@
           (is (nil? run-opts))
           (is (empty? event-types))
           (is (str/includes? (ex-message thrown) "--force"))))
-      (testing "with --force it runs, after a warning, and publishes the resume"
-        (let [{:keys [run-opts out event-types]} (resume-with events-only manifest {:force true})]
+      (testing "with --force it runs, after a warning, as a resume"
+        (let [{:keys [run-opts out]} (resume-with events-only manifest {:force true})]
           (is (some? run-opts))
-          (is (= [:workflow/resumed] event-types))
+          (is (some? (:resume-from run-opts)))
           (is (str/includes? out "--force"))))
       (testing "an unchanged spec resumes without a word"
         (let [{:keys [run-opts out]} (resume-with events-only (manifest-for spec "edited") {})]
