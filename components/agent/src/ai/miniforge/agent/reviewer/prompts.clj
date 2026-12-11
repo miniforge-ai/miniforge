@@ -39,7 +39,8 @@
    Localization rule 050 applies to UI/log text, not LLM prompts. The
    system prompt lives in `resources/prompts/reviewer.edn`; this namespace
    only orchestrates loading + per-call template substitution."
-  (:require [ai.miniforge.agent.prompts :as prompts]
+  (:require [ai.miniforge.agent.gate-findings :as gate-findings]
+            [ai.miniforge.agent.prompts :as prompts]
             [ai.miniforge.agent.reviewer.scope :as scope]
             [clojure.string :as str]))
 
@@ -92,18 +93,6 @@
     tests
     (pr-str (cond-> tests
               (map? (get tests :metrics)) (update :metrics dissoc :test-output)))))
-
-(defn- ^{:stratum 0} format-gate-warnings
-  "Gate warnings as prompt text: one `- [gate] message` line per warning of
-   each `{:gate :warnings}` entry."
-  [gate-warnings]
-  (str/join "\n"
-            (for [{:keys [gate warnings]} gate-warnings
-                  warning warnings]
-              ;; An entry built from a gate result with no :gate holds
-              ;; :gate nil, and :or does not replace an explicit nil.
-              (str "- [" (name (or gate :unknown)) "] "
-                   (or (:message warning) (pr-str warning))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -175,7 +164,7 @@
        "has_codex" (not (str/blank? (str codex-landings)))
        "codex_landings" (str codex-landings)
        "has_gate_warnings" (boolean (seq gate-warnings))
-       "gate_warnings" (format-gate-warnings gate-warnings)}))))
+       "gate_warnings" (gate-findings/results->text gate-warnings)}))))
 
 ;; Enumeration retry
 (defn ^{:stratum 1} enumeration-retry-prompt

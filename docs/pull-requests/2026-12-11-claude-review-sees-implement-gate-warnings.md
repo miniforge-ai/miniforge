@@ -53,40 +53,49 @@ sections start to appear once the stale-references split lands.
    writes them to the gate history. Nothing else reads them.
 2. Counted warnings by phase in the gate history of the dogfood runs on this
    machine.
-3. Added the reviewer section and the implementer section, reusing the
-   implementer's gate-denial formatter, with tests for each.
+3. Added the reviewer section and the implementer section, with tests for
+   each. Both render gate results through one formatter, moved out of the
+   implementer's prompt namespace.
 
 ## Changes in Detail
 
 1. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/review_task.clj`:
    `build-review-task` sets `:task/gate-warnings` from implement's
    `:phase/gate-warnings` when there are any.
-2. `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj`: a new
-   `format-gate-warnings` renders one `- [gate] message` line per warning,
-   with `unknown` for an entry whose `:gate` is nil, as the implementer's
-   formatter does; `build-review-prompt` passes it and `has_gate_warnings`
-   to the template.
-3. `components/agent/resources/prompts/reviewer.edn`: the user template's
+2. `components/agent/src/ai/miniforge/agent/gate_findings.clj` (new):
+   `finding->text` renders one finding as a `- [gate] message` line with
+   its files, matching lines and failing tests; `results->text` renders
+   every error and warning of a list of gate results. The body is the
+   implementer's gate-denial formatter, moved here unchanged except that a
+   nil `:gate` renders as `unknown` through `or`.
+3. `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj`:
+   `build-review-prompt` passes `results->text` of the warnings and
+   `has_gate_warnings` to the template, so the reviewer sees each warning's
+   files and matching lines even when its message omits them. A
+   stale-references message already lists both, so for that gate they
+   appear twice, as they already do in the implementer's denials.
+4. `components/agent/resources/prompts/reviewer.edn`: the user template's
    "Gate Warnings" section, between the Codex section and "Code to Review".
-4. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_context.clj`:
+5. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_context.clj`:
    a new `prior-gate-warnings` returns the warnings implement's own gates
    raised on its previous attempt, whether they passed or denied it.
-5. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj`:
+6. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj`:
    `build-implement-task` sets `:task/gate-warnings` from it.
-6. `components/agent/src/ai/miniforge/agent/implementer/prompt.clj`:
+7. `components/agent/src/ai/miniforge/agent/implementer/prompt.clj`:
    `format-gate-failures-section` is renamed `format-gate-results-section`
-   and renders each error and each warning of an entry, so a
+   and renders its entries through `gate-findings/results->text`, so a
    `{:gate :warnings}` entry renders as a denial does, with its files and
    lines. `task-sections` claims `:task/gate-warnings`, and `task->text`
    renders it after the earlier denials.
-7. `components/repo-index/resources/config/repo-index/messages/en-US.edn`
+8. `components/repo-index/resources/config/repo-index/messages/en-US.edn`
    (the catalog the implementer prompt reads): the new section's header and
    intro.
-8. Tests: the reviewer prompt renders the section before the code, renders
-   a nil gate as `unknown`, and omits the section without warnings; the review task carries implement's warnings; the
-   implementer section is claimed, ordered and rendered with files and
-   lines; a stored implement warning reaches the rendered implementer prompt
-   and a verify warning does not.
+9. Tests: the reviewer prompt renders the section before the code, renders
+   a bare-message warning's files and matching lines, renders a nil gate as
+   `unknown`, and omits the section without warnings; the review task
+   carries implement's warnings; the implementer section is claimed,
+   ordered and rendered with files and lines; a stored implement warning
+   reaches the rendered implementer prompt and a verify warning does not.
 
 ## What this does not change
 
@@ -106,7 +115,7 @@ sections start to appear once the stale-references split lands.
    `ai.miniforge.phase-software-factory.implement-retry-test`,
    `ai.miniforge.phase-software-factory.review-artifact-resolution-test` and
    `ai.miniforge.phase-software-factory.review-repair-loop-test`: 173 tests,
-   817 assertions, 0 failures, 0 errors. clj-kondo on the changed files:
+   819 assertions, 0 failures, 0 errors. clj-kondo on the changed files:
    0 errors, 0 warnings.
 2. After the stale-references split lands, a dogfood run whose change drops
    a keyword another file reads will show the section in the reviewer's

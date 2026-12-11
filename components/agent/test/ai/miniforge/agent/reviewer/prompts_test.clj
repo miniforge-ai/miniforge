@@ -214,6 +214,15 @@
         (is (str/includes? prompt "- [lint] unused binding x"))
         (is (< (.indexOf ^String prompt "## Gate Warnings")
                (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given a warning whose message is the bare word → its files and
+              matching lines still render, as in the implementer's prompt"
+      (let [prompt (prompt-with
+                     [{:gate :stale-references
+                       :warnings [{:message "stale"
+                                   :files ["src/b.clj"]
+                                   :hits [{:file "src/b.clj" :line 3 :text "(:a/key m)"}]}]}])]
+        (is (str/includes? prompt "- [stale-references] stale"))
+        (is (str/includes? prompt "src/b.clj:3: (:a/key m)"))))
     (testing "given a warning from a result with no gate → it renders as unknown"
       (is (str/includes? (prompt-with [{:gate nil :warnings [{:message "orphan"}]}])
                          "- [unknown] orphan")))

@@ -21,6 +21,7 @@
    verify, gate-failure, gate-warning, prior-attempt and phase-handoff
    sections, the user prompt, and the submission-retry prompt."
   (:require
+   [ai.miniforge.agent.gate-findings :as gate-findings]
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
    [ai.miniforge.repo-index.interface :as messages]
@@ -94,27 +95,7 @@
   [header-key intro-key gate-results]
   (str "\n\n## " (messages/t header-key) "\n\n"
        (messages/t intro-key) "\n\n"
-       (str/join "\n"
-                 (for [{:keys [gate errors warnings]} gate-results
-                       finding (concat errors warnings)]
-                   ;; The file list and matching lines ride structurally,
-                   ;; not only inside :message: when a catalog entry was
-                   ;; missing, :message was the bare word "stale" and five
-                   ;; trap-bench reps never saw the file they had to fix.
-                   (str "- [" (name (or gate :unknown)) "] "
-                        (or (:message finding) (pr-str finding))
-                        (when-let [files (seq (:files finding))]
-                          (str "\n  " (messages/t :prompt/gate-failure-files)
-                               " " (str/join ", " files)))
-                        (str/join ""
-                                  (for [{:keys [file line text]} (:hits finding)]
-                                    (str "\n  - " file ":" line ": " text)))
-                        ;; :tests-pass carries verify's failing tests here so
-                        ;; the denial names what to fix, not only how many.
-                        (str/join ""
-                                  (for [{:keys [test location]} (:failures finding)]
-                                    (str "\n  - " test
-                                         (when location (str " (" location ")"))))))))
+       (gate-findings/results->text gate-results)
        "\n"))
 
 (defn- ^{:stratum 0} format-prior-attempts-section
