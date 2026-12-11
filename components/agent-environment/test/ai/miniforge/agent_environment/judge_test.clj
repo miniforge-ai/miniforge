@@ -308,6 +308,24 @@
         (is (= 0 (:exec/exit (exec))))
         (is (= [:outcome/failed :outcome/applied] (fx/outcomes w :environment/exec)))))))
 
+(deftest ^{:stratum 2} test-an-interrupt-while-a-judge-settles-loses-nothing
+  (doseq [[kind make-store] (remove (comp #{:memory} first) ledger-kinds)
+          [label answer expected receipted unseen]
+          [["ready" exit-0 [true nil 0] :outcome/applied []]
+           ["its end unseen" (constantly (anomaly/sub-anomaly :unavailable :anomalies.agent-environment/check-interrupted
+                                                              "unseen" {:call/may-still-run? true}))
+            :anomalies.agent-environment/check-interrupted :outcome/failed [true]]]]
+    (testing (str "given a " (name kind) " ledger, a check " label " and the caller interrupted from another thread"
+                  " during the settling write → settled, receipted, the flag set")
+      (let [faults (atom {:reads? true})
+            caller (Thread/currentThread)
+            arm (fn [command] (swap! faults assoc :before-write #(.interrupt caller)) (answer command))
+            w (leased-world (faked {:fake/exec-fn (once-then arm exit-0)}) {:ledger (faults/flaky (make-store) faults)})
+            result (judge w one-check)
+            flag (Thread/interrupted)]
+        (is (= [expected true] [(if (anomaly/anomaly? result) (anomaly/subtype result) (outcome result)) flag]))
+        (is (= [[receipted] unseen] [(fx/outcomes w :environment/judge) (unseen-marks w)]))))))
+
 (deftest ^{:stratum 2} test-a-check-counts-in-flight-until-it-ends
   (let [during (promise)
         w (leased-world (faked {:fake/exec-fn (fn [_] (@during) {:exec/exit 0 :exec/stdout "" :exec/stderr ""})}) {})

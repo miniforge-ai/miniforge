@@ -51,6 +51,25 @@
     result
     {:call/value result :call/steps []}))
 
+;; Plain try: this component has no slingshot dependency (rule 211).
+(defn ^{:stratum 0} uninterruptible
+  "`(f)`'s value, or what it threw, run on a thread of its own that nothing
+   else can reach, while this one waits. An interrupt aimed at this thread
+   can close a file channel it opens even after the flag was consumed: JDK
+   21 sets the flag first and closes the target's open channel after. So
+   `f`'s files are not this thread's. An interrupt pending or arriving while
+   this thread waits is kept and set again once `f` has returned."
+  [f]
+  (let [answer (promise)
+        run (bound-fn [] (deliver answer (try [:value (f)] (catch Throwable t [:thrown t]))))]
+    (doto (Thread. ^Runnable run "agent-environment-settle") (.setDaemon true) .start)
+    (loop [interrupted? false]
+      (let [[kind value] (try (deref answer) (catch InterruptedException _ [:interrupted]))]
+        (case kind
+          :interrupted (recur true)
+          (do (when interrupted? (.interrupt (Thread/currentThread)))
+              (if (= :thrown kind) (throw value) value)))))))
+
 (defn ^{:stratum 0} environment
   [request target uid]
   (when uid

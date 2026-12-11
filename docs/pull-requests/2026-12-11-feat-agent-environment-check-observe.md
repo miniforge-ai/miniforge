@@ -42,12 +42,18 @@ mistake.
    Both refuse a target whose UID is not the environment's. Neither throws on an interrupt: each returns
    an anomaly (`observe-interrupted`, or `check-interrupted` marked as an unseen end) with the thread's
    interrupt flag set again, so the judge's admission and receipt settle as for any provider anomaly.
-   `leased`, where every leased call settles, clears that flag once the call returns (from a provider's
-   answer or a retry's pause cut short by an interrupt) and sets it again in a `finally` after the
-   settlement and receipt are written: the file and journal ledgers write through `FileChannel`, which
-   closes on an interrupted thread. Without this, an interrupted call's settlement write failed with
-   both durable ledgers (verified below). This also fixes exec, whose Kubernetes boundary answers
-   `kubectl-interrupted` with the flag set and settled the same way on main.
+   `leased`, where every leased call settles, writes the settlement and receipt on a thread of its own
+   and waits for it (`support/uninterruptible`). The file and journal ledgers write through
+   `FileChannel`, which closes when its thread is interrupted. An interrupt aimed at the calling thread,
+   the one the call returned with (a provider's answer or a retry's pause cut short) or one that lands
+   meanwhile, is kept and set again once both are written. Clearing the flag on the calling thread is
+   not enough: JDK 21's `Thread.interrupt` sets the flag first and closes the target's open channel
+   after. A thread that consumed the interrupt and went on to its settlement write can have that
+   write's channel closed by the same, slower `interrupt` call. Linux CI hit this on d01e664bf: the
+   journal ledger lost an interrupted check's unseen mark. It reproduced on macOS under CPU load as
+   `ClosedByInterruptException` in the write's `force`, with the flag clear before and after. This also
+   fixes exec, whose Kubernetes boundary answers `kubectl-interrupted` with the flag set and settled the
+   same way on main.
    The boundary is the provider's, as for `exec!`; the Kubernetes provider's kubectl boundary already
    turns an interrupt into `kubectl-interrupted` this way. A separate protocol leaves the Kubernetes
    provider working unchanged until it implements the port in PR 3.
@@ -200,15 +206,21 @@ Open questions:
       receipted applied, with its admission cleared. Each returns with the interrupt flag set, and the
       next judge on the same ledger settles and is receipted applied. An exec its provider answered with an interrupt
       (as `kubectl-interrupted`) is marked unseen in each ledger, returns with the flag set, and the
-      next exec runs.
+      next exec runs;
+   15. with the file and journal ledgers, another thread interrupts the caller while the settling write
+      runs: a ready check is receipted applied with its admission cleared, a check whose end is unseen
+      is receipted failed with its mark written, and the caller returns with the flag set. Before the
+      fix both writes failed.
 4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check. A provider whose read overruns a short budget fails the bounded-read
    check.
-5. The component's whole suite, run in one JVM: 224 tests, 971 assertions, no failures. The
+5. `lifecycle_test`: `uninterruptible` runs its work on another thread with the caller's bindings,
+   returns its value, and passes on what it throws.
+6. The component's whole suite, run in one JVM: 226 tests, 981 assertions, no failures. The
    existing tests pass unchanged.
-6. Mutations, one at a time in one JVM, each reverted byte-identical: 54 mutants, each caught. In
+7. Mutations, one at a time in one JVM, each reverted byte-identical: 57 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -223,11 +235,11 @@ Open questions:
    the deadline, read with no budget, have the fake ignore or wait past its read budget, multiply
    before clamping, let the suite ignore a read's time, and type `observe-timeout` as a fault. For the
    second review they let an interrupt escape a read or a check, clear the restored flag, mark an
-   interrupted check as seen, and skip counting a check in flight or uncounting it. For settlement
-   they set the flag again before the ledger write, never clear it, or never set it again (dropping
-   the `finally`); the first two fail only with the file and journal ledgers, which confirms the
-   channel closes. One drops the namespace comparison.
-7. clj-kondo and stratum-lint are clean.
+   interrupted check as seen, and skip counting a check in flight or uncounting it. One drops the
+   namespace comparison. For settlement they settle on the calling thread with the flag cleared, as
+   d01e664bf did, run the work in place, drop setting the flag again after the wait, forget an
+   interrupt that lands during the wait, return what the work threw, and drop the caller's bindings.
+8. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
 
