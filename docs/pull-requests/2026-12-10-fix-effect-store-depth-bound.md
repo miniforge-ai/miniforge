@@ -53,7 +53,9 @@ effect's report or a reconciliation probe's answer carries a value nested that d
 
 1. It must be at least 64. A record the runtime signs nests no deeper than that encoder accepts, and the store
    must store it. On #2275's branch, `bind` checks the whole record against 64, the record at depth 0, and the
-   store counts the same way, so every record `bind` accepts passes the store's check.
+   store counts the same way, so every record `bind` accepts passes the store's depth check. The part count
+   is a separate bound: a shallow signed record holding more than `max-parts` parts is still refused as
+   `too-large`.
 2. It should be well under the depth at which the walk overflows. Measured on JDK 21 (Temurin 21.0.6, macOS
    aarch64), one value per run on a fresh thread:
 
@@ -173,8 +175,9 @@ No migration. A record already on disk deeper than 64 levels still reads; its ne
    2. The refusals stay distinct: `too-deep` and `too-large` for any write past a bound, `unstorable` for a
       create whose bytes would read back changed.
    3. #2275's `within-depth?` and this PR's `past-bound` count maps, sets and sequences the same way and share
-      the bound 64, so every record `bind` accepts passes the store's check. This one also counts Java maps and
-      collections, which the signer refuses outright.
+      the bound 64, so every record `bind` accepts passes the store's depth check. The signer has no part
+      count, so a signed record past `max-parts` is still refused as `too-large`. This one also counts Java maps
+      and collections, which the signer refuses outright.
    4. The catalog entries sit on different lines: `:store/too-deep` after `:store/lock-conflict`, #2275's
       `:store/unstorable` after `:store/write-failed`.
 

@@ -55,8 +55,9 @@
   "Deepest nesting the store writes, counted as `past-bound` counts it:
    a record is depth 0, its proposal map depth 1. Not configuration: it
    guards the stack, and a larger value brings the overflow back. It equals
-   runtime-signing's `max-depth`, so every record the runtime can sign can
-   be stored. Measured on JDK 21, the walk overflowed a 256 KiB thread
+   runtime-signing's `max-depth`, so every record the runtime can sign
+   passes the depth check; `max-parts` is a separate bound, which a signed
+   record can still pass. Measured on JDK 21, the walk overflowed a 256 KiB thread
    stack at about 80 levels of nested maps before the JIT compiled it. At
    that cost, 64 levels take about a fifth of a 1 MiB stack."
   64)
