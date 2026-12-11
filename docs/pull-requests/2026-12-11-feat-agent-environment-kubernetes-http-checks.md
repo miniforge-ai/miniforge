@@ -66,7 +66,8 @@ needs nothing from the requester's image, and nothing in the workload can reach 
       timeout, in whole seconds. It writes the status code when the line is an HTTP/1.0 or 1.1 status
       line; `miniforge-check-timed-out` when no line came and `nc` was killed (exit 137); otherwise
       `miniforge-check-unanswered`. Without one of the four programs it writes
-      `miniforge-check-unsupported`. It always exits 0 once it has written. The status line is cut with
+      `miniforge-check-unsupported`. It exits 0 once it has written, and 1 when it cannot make the
+      FIFO. The status line is cut with
       parameter expansions, never split into words, so nothing in it is globbed;
    2. `http-result` maps the pod's end: a status from 100 to 599 to `:result/status`; unanswered to
       `:result/connected? false`; timed out to `:result/timed-out? true`; unsupported to
@@ -94,9 +95,10 @@ needs nothing from the requester's image, and nothing in the workload can reach 
 ## Design Notes
 
 The result travels in the termination message, not in stdout or the pod log. The provider then needs
-only `get` on pods, which it has, and no log read. The script exits 0 every time, so a non-zero exit
-can only come from the pod (out of memory, a kill), which `http-result` reports as
-`check-probe-failed` rather than as anything the server said.
+only `get` on pods, which it has, and no log read. The script exits 0 once it has written, and 1,
+writing nothing, only when it cannot make its FIFO in /tmp. Any other non-zero exit comes from the pod
+(out of memory, a kill). `http-result` reports each as `check-probe-failed`, never as anything the
+server said.
 
 One request to one address. The script connects to the cluster IP the API gives, never to a name, and
 follows no redirect: a 302 is the status 302. The Host header names the Service and port, as a client

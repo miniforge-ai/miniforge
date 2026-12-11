@@ -210,12 +210,13 @@
    nothing and writes `unsupported-marker`. `nc` writes into a FIFO in
    /tmp, `head` reads its first line, and `nc` is killed as soon as `head`
    returns, so a server holding its connection open after the status line
-   does not hold the check; a watchdog kills `nc` after $1 seconds. Only
-   `head` opens and reads the FIFO: the shell's own open or `read` of it
-   ends early whenever a background process exits. It exits 0 once it has
-   written, so any other end is the pod's, not the check's. No argument is
-   part of the script, and nothing follows a redirect: one request to one
-   address."
+   does not hold the check; a watchdog kills `nc` after $1 seconds. The
+   FIFO is opened and read only in the command substitution that runs
+   `head`: the shell's own open or `read` of it ends early whenever a
+   background process exits. It exits 0 once it has written, and 1, having
+   written nothing, when it cannot make the FIFO; any other end is the
+   pod's. No argument is part of the script, and nothing follows a
+   redirect: one request to one address."
   (str "m=/dev/termination-log; f=/tmp/response; for b in nc mkfifo sleep head; do command -v \"$b\" >/dev/null || "
        "{ printf %s " unsupported-marker " > $m; exit 0; }; done; mkfifo \"$f\" || exit 1; "
        "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$4\" \"$5\" | "
