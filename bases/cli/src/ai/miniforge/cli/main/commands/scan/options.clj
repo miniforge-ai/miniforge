@@ -1,0 +1,97 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.cli.main.commands.scan.options
+  "Pack, repo-config and rule-selector resolution for the scan command,
+   split out of `commands.scan` (rule 210: that namespace measured 6
+   layers, max 3). Nothing here prints; a file that does not parse comes
+   back as an anomaly for `commands.scan` to report.
+
+   Layer 0: EDN reading, the rules selector
+   Layer 1: one pack by name or path, the repo config
+   Layer 2: the packs a repo config declares"
+  (:require
+   [babashka.fs :as fs]
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]
+   [ai.miniforge.anomaly.interface :as anomaly]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private repo-config-path ".miniforge/config.edn")
+
+(defn- ^{:stratum 0} safe-read-edn
+  "Read and parse an EDN string. Returns the parsed value on success,
+   or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
+   on failure; does not print diagnostics. Source label is stored under
+   `:anomaly/data :source`."
+  [source-label content]
+  (try
+    (edn/read-string content)
+    (catch Exception e
+      (anomaly/sub-anomaly :invalid-input :anomalies.scan/edn-parse-error
+                           (ex-message e)
+                           {:source source-label}))))
+
+(defn ^{:stratum 0} resolve-rules-selector
+  "Parse the --rules option into a selector value."
+  [rules-opt]
+  (cond
+    (nil? rules-opt)           :all
+    (= "all" rules-opt)        :all
+    (= "always-apply" rules-opt) :always-apply
+    :else                      (keyword rules-opt)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} resolve-pack
+  "Resolve a pack by name or path. Returns the loaded pack map, nil when not
+   found, or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
+   when the file exists but is malformed."
+  [pack-ref]
+  (cond
+    (fs/exists? pack-ref)
+    (safe-read-edn (str pack-ref) (slurp (str pack-ref)))
+
+    :else
+    (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
+      (when-let [url (io/resource resource-path)]
+        (safe-read-edn resource-path (slurp url))))))
+
+(defn ^{:stratum 1} load-repo-config
+  "Load .miniforge/config.edn from the repo root. Returns nil if absent,
+   or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
+   if the file exists but is malformed."
+  [repo-path]
+  (let [path (fs/path repo-path repo-config-path)]
+    (when (fs/exists? path)
+      (safe-read-edn (str path) (slurp (str path))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} resolve-packs-from-config
+  "Load all packs declared in :repo/packs.
+   Returns merged pack map, nil (no packs declared / no rules), or
+   the first parse-error anomaly if any declared pack failed to parse."
+  [repo-config]
+  (let [pack-names (get repo-config :repo/packs [])]
+    (when (seq pack-names)
+      (let [results (mapv resolve-pack pack-names)]
+        (if-let [err (some #(when (anomaly/anomaly? %) %) results)]
+          err
+          (let [rules (vec (mapcat :pack/rules (remove nil? results)))]
+            (when (seq rules) {:pack/rules rules})))))))

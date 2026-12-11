@@ -1,0 +1,89 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.cli.main.commands.scan.semantic
+  "The scan command's semantic pass: behavioral rules judged by an LLM,
+   split out of `commands.scan` (rule 210: that namespace measured 6
+   layers, max 3).
+
+   Layer 0: per-rule result printing, the matching-files check
+   Layer 1: the pass over every behavioral rule"
+  (:require
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]
+   [ai.miniforge.cli.main.display :as display]
+   [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.policy-pack.interface :as policy-pack]
+   [ai.miniforge.semantic-analyzer.interface :as semantic]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} print-rule-result
+  "Print a single rule's analysis result."
+  [result]
+  (let [rule-name (name (get result :rule/id :unknown))
+        status    (get result :status :completed)]
+    (case status
+      :timeout  (display/print-info (messages/t :scan/rule-timeout {:rule rule-name}))
+      :error    (display/print-info (messages/t :scan/rule-error
+                                                {:rule rule-name
+                                                 :message (get result :error)}))
+      (display/print-info
+       (messages/t :scan/rule-findings
+                   {:rule        rule-name
+                    :count       (count (:violations result))
+                    :files       (:files-analyzed result)
+                    :duration-ms (:duration-ms result)})))))
+
+(defn- ^{:stratum 0} rule-has-matching-files?
+  "True when a rule's file globs match at least one file in the repo."
+  [repo-path rule]
+  (seq (semantic/select-files-for-rule repo-path rule)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} run-semantic-analysis
+  "Run LLM-based semantic analysis on behavioral rules in parallel.
+   Only runs rules that have matching files in the repo."
+  [repo-path standards-path]
+  (try
+    (let [compile-result (let [r (policy-pack/compile-standards-pack standards-path)]
+                           (if (:success? r)
+                             r
+                             (when-let [url (io/resource "packs/miniforge-standards.pack.edn")]
+                               {:success? true :pack (edn/read-string (slurp url))})))]
+      (when (:success? compile-result)
+        (let [all-rules   (semantic/behavioral-rules (get-in compile-result [:pack :pack/rules]))
+              ;; Only run rules that have matching files — skip wrong-language rules
+              rules       (filterv #(rule-has-matching-files? repo-path %) all-rules)
+              skipped     (- (count all-rules) (count rules))]
+          (when (pos? skipped)
+            (display/print-info (messages/t :scan/semantic-skipped {:count skipped})))
+          (when (seq rules)
+            (let [client  (llm/create-client)
+                  _       (display/print-info
+                           (messages/t :scan/semantic-analyzing {:count (count rules)}))
+                  results (semantic/analyze-rules-parallel
+                           client llm/complete repo-path rules
+                           {:timeout-ms 120000 :max-parallel 4})]
+              (doseq [r results] (print-rule-result r))
+              (vec (mapcat :violations results)))))))
+    (catch Exception e
+      (display/print-info (messages/t :scan/semantic-unavailable
+                                      {:message (.getMessage e)}))
+      [])))
