@@ -20,7 +20,7 @@
    layer there is the signal to split it).
 
    Layer 0: Line/prepend/append violation helpers (pure); writing a file
-            without following a final link
+            without following a final link; the error a final link raises
    Layer 1: Whole-file content patching (pure)
    Layer 2: On-disk file patching (I/O)"
   (:require [ai.miniforge.anomaly.interface         :as anomaly]
@@ -28,7 +28,8 @@
             [ai.miniforge.compliance-scanner.symlink  :as symlink]
             [clojure.java.io                          :as io]
             [clojure.string                           :as str])
-  (:import [java.nio.file Files LinkOption OpenOption StandardOpenOption]))
+  (:import [java.io IOException]
+           [java.nio.file Files LinkOption OpenOption StandardOpenOption]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -85,6 +86,14 @@
                    (msg/t :execute/symlink-refused {:file file})
                    {:file file :reason :symlink}))
 
+(defn- ^{:stratum 0} final-link-error?
+  "True when `e` is the error an open with NOFOLLOW_LINKS raises because the
+   path's last component is a symbolic link (ELOOP). JDK 21 and Babashka
+   raise a plain `IOException`, not a `FileSystemException`, so the match
+   is on the system's ELOOP text."
+  [^IOException e]
+  (boolean (re-find #"ELOOP|Too many levels of symbolic links" (str (.getMessage e)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} write-nofollow!
@@ -125,13 +134,21 @@
    Returns the absolute file path. When `file`, or a directory between
    `repo-path` and it, is a symbolic link, nothing is read or written and an
    `:invalid-input` anomaly naming `file` is returned: the link can point
-   outside the repo."
+   outside the repo. A link put in place of `file` after that check makes
+   the read or write fail on the link, and gives the same anomaly."
   [repo-path file violations]
   (if (symlink/symlinked? repo-path file)
     (symlink-refusal file)
-    (let [f       (io/file (str repo-path) file)
-          content (symlink/read-nofollow f)
-          patched (patch-file-content content violations)]
-      (when-not (= content patched)
-        (write-nofollow! (.toPath f) patched))
-      (str repo-path "/" file))))
+    ;; rule 211: plain try, as compliance-scanner has no slingshot. Only the
+    ;; final-link error becomes data; any other I/O error is rethrown.
+    (try
+      (let [f       (io/file (str repo-path) file)
+            content (symlink/read-nofollow f)
+            patched (patch-file-content content violations)]
+        (when-not (= content patched)
+          (write-nofollow! (.toPath f) patched))
+        (str repo-path "/" file))
+      (catch IOException e
+        (if (final-link-error? e)
+          (symlink-refusal file)
+          (throw e))))))

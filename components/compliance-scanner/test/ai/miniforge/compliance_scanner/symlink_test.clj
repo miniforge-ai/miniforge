@@ -20,7 +20,9 @@
    the link can point outside the repo. The fixture repo commits a regular
    file, a root-level `linked.clj -> ../outside.clj`, and `sub/inner.clj`,
    whose directory the working tree then replaces with a link to a
-   directory outside the repo. Each of the three files holds a violation."
+   directory outside the repo. Each of the three files holds a violation.
+   The last test puts a link in place of a file after the check, as a race
+   would."
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -28,7 +30,9 @@
             [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.execute-git :as git]
-            [ai.miniforge.compliance-scanner.scan :as scan])
+            [ai.miniforge.compliance-scanner.execute-patch :as execute-patch]
+            [ai.miniforge.compliance-scanner.scan :as scan]
+            [ai.miniforge.compliance-scanner.symlink :as symlink])
   (:import [java.nio.file FileVisitOption Files Path]
            [java.nio.file.attribute FileAttribute]))
 
@@ -143,3 +147,28 @@
             (is (= [] (:prs result)) "a rule that opened no PR is not listed as one")
             (is (= 0 (:files-changed result)))
             (is (= [file] (mapv #(get-in % [:anomaly/data :file]) (:files-refused result))))))))))
+
+(deftest ^{:stratum 2} patch-file-refuses-a-link-put-in-after-the-check-test
+  (with-fixture
+    (fn [{:keys [repo outside]}]
+      (let [target  (first outside)
+            before  (vec (Files/readAllBytes target))
+            fix     (:task/violations (task "regular.clj"))
+            relink! #(let [p (.toPath (io/file repo "regular.clj"))]
+                       (Files/delete p)
+                       (Files/createSymbolicLink p (.toPath (io/file "../outside.clj"))
+                                                 (make-array FileAttribute 0)))
+            refused (fn [file result]
+                      (is (anomaly/anomaly? result))
+                      (is (= [file :symlink] ((juxt :file :reason) (:anomaly/data result))))
+                      (is (= before (vec (Files/readAllBytes target)))))]
+        (with-redefs [symlink/symlinked? (constantly false)]
+          (testing "a link the check did not see fails the read, and is refused as data"
+            (refused "linked.clj" (execute-patch/patch-file! repo "linked.clj" fix)))
+          (testing "a link put in between the read and the write fails the write the same way"
+            (let [read-file symlink/read-nofollow]
+              (with-redefs [symlink/read-nofollow #(let [content (read-file %)] (relink!) content)]
+                (refused "regular.clj" (execute-patch/patch-file! repo "regular.clj" fix)))))
+          (testing "any other I/O error is rethrown, not reported as a link"
+            (is (thrown? java.nio.file.NoSuchFileException
+                         (execute-patch/patch-file! repo "missing.clj" fix)))))))))
