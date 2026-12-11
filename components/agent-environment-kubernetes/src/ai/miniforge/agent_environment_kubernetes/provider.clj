@@ -19,18 +19,23 @@
   "The Kubernetes environment provider: one namespace and one pod per
    environment. An acquire returns once the workload and every declared
    service are ready, or fails at the bound. Every later call first checks
-   the cluster and namespace UID the handle names, and the profile for exec
-   and file calls; an unreadable namespace is an anomaly, never absent."
+   the cluster and namespace UID the handle names, and the profile for exec,
+   file and check calls; an unreadable namespace is an anomaly, never absent.
+   For the readiness judge it reads the namespace's objects in one list and
+   runs checks in the workload container."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.files :as files]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-kubernetes.observation :as observation]
    [ai.miniforge.agent-environment-kubernetes.readiness :as readiness]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
@@ -153,6 +158,40 @@
         ready? (and (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
     {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
 
+(defn- ^{:stratum 0} namespace-read
+  "Through `run`, the observed state of `placed`'s namespace for `target`,
+   from one list of its objects and one of the nodes' architectures; or the
+   first read's anomaly."
+  [settings target run placed]
+  (let [namespace (:target/namespace placed)
+        listed (run ["get" observation/listed-kinds "-n" namespace "-o" "json"] nil)
+        nodes (when (cluster/ok? listed) (run observation/node-query nil))]
+    (cond
+      (not (cluster/ok? listed)) (cluster/unreadable listed)
+      (not (cluster/ok? nodes)) (cluster/unreadable nodes)
+      :else (observation/observed-state (:target/uid target) namespace (:kubernetes/cluster-domain settings)
+                                        (observation/node-architectures (:kubectl/out nodes)) (cluster/parsed listed)))))
+
+(defn- ^{:stratum 0} observe-answer
+  "A namespace read's `state` as the port promises: `observe-interrupted`
+   while the thread's interrupt is set, which stays set; `observe-timeout`
+   for an anomaly once `deadline` has passed; else as it is."
+  [state timeout-ms deadline]
+  (cond
+    (.isInterrupted (Thread/currentThread)) (env/port-anomaly :anomalies.agent-environment/observe-interrupted {})
+    (and (anomaly/anomaly? state) (<= deadline (System/nanoTime)))
+    (env/port-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms timeout-ms})
+    :else state))
+
+(defn- ^{:stratum 0} check-answer
+  "A check's `result` as the port promises: `check-interrupted`, marked as a
+   call whose end was unseen, while the thread's interrupt is set, which
+   stays set; else as it is."
+  [result]
+  (if (.isInterrupted (Thread/currentThread))
+    (env/port-anomaly :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})
+    result))
+
 (defn- ^{:stratum 0} dispatched
   "A call's result once it was sent into the pod, told apart from a refusal
    before dispatch."
@@ -198,17 +237,18 @@
       :else :outcome/failed)))
 
 (defn- ^{:stratum 1} guarded
-  "`(f run placed)` only while a read on the target's cluster shows its
-   namespace UID and, for `:checks/profile`, the current profile hash;
-   `placed` is the target with that namespace UID. Otherwise the read's
-   anomaly, `target-missing`, `cluster-mismatch` or `profile-changed`.
+  "`(f run placed)` only while a read through `run` on the target's cluster
+   shows its namespace UID and, for `:checks/profile`, the current profile
+   hash; `placed` is the target with that namespace UID. Otherwise the
+   read's anomaly, `target-missing`, `cluster-mismatch` or `profile-changed`;
+   a target whose namespace is not a string is missing, read by no call.
    Cancel passes `:checks/identity`, so work under old settings can be stopped."
-  [{:keys [settings] :as provider} target timeout-ms checks f]
-  (let [run (runner-for provider timeout-ms)
-        uid (:target/uid target)
+  [{:keys [settings]} target run checks f]
+  (let [uid (:target/uid target)
         bound (handle/parts uid)
-        known (cluster/namespace-identity run (:target/namespace target))]
+        known (when (string? (:target/namespace target)) (cluster/namespace-identity run (:target/namespace target)))]
     (cond
+      (nil? known) (missing target)
       (anomaly/anomaly? known) known
       (nil? uid) (missing target)
       (not= (:handle/cluster-uid bound) (:cluster/uid known)) (cluster-mismatch target known)
@@ -279,14 +319,27 @@
   (provision! [this target request] (provision this target request))
   (observe [this target] (observe this target))
   (exec! [this target command]
-    (guarded this target (:exec/timeout-ms command) :checks/profile
+    (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile
              #(exec-result (workload-exec %1 %2 (:exec/argv command) (:exec/stdin command)))))
   (write-file! [this target path text]
-    (or (files/scope-refusal path) (guarded this target nil :checks/profile #(files/written %2 path text %1))))
+    (or (files/scope-refusal path) (guarded this target (runner-for this nil) :checks/profile #(files/written %2 path text %1))))
   (read-file [this target path]
-    (or (files/scope-refusal path) (guarded this target nil :checks/profile #(files/read-back %2 path %1))))
+    (or (files/scope-refusal path) (guarded this target (runner-for this nil) :checks/profile #(files/read-back %2 path %1))))
   (cancel! [this target]
-    (let [stopped (guarded this target nil :checks/identity
+    (let [stopped (guarded this target (runner-for this nil) :checks/identity
                            #(dispatched (workload-exec %1 %2 ["sh" "-c" cancel-script "sh" proc-root] nil)))]
       {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome stopped))]}))
-  (deprovision! [this target] (deprovision this target)))
+  (deprovision! [this target] (deprovision this target))
+
+  ;; A read of the namespace ends within its budget, all its calls on one
+  ;; deadline. A check is stopped in the pod at its timeout; its call, the
+  ;; identity read included, may take `:kubernetes/check-grace-ms` longer.
+  protocol/ReadinessProvider
+  (observe-state [this target timeout-ms]
+    (let [deadline (kubectl/deadline-in timeout-ms)]
+      (observe-answer (guarded this target (runner-for this timeout-ms :operation) :checks/identity
+                               (partial namespace-read settings target))
+                      timeout-ms deadline)))
+  (run-check! [this target check timeout-ms]
+    (check-answer (guarded this target (runner-for this (+ timeout-ms (:kubernetes/check-grace-ms settings)) :operation)
+                           :checks/profile #(checks/ran %1 %2 check timeout-ms)))))

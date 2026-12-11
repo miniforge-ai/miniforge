@@ -370,6 +370,19 @@
       (doseq [{:check/keys [id outcome detail]} results]
         (is (= :check/passed outcome) (str id " " detail))))))
 
+(deftest ^{:stratum 2} test-provider-passes-the-readiness-suite-on-the-cluster
+  (when target-cluster
+    (let [execs (atom {})
+          counting (fn [run-settings args stdin]
+                     (when (= "exec" (first args)) (swap! execs update (nth args 3) (fnil conj []) args))
+                     (pinned-kubectl run-settings args stdin))
+          results (env/run-readiness-conformance {:make-provider #(kubernetes/create-provider (settings) counting)
+                                                  :checks-run (fn [_provider namespace] (get @execs namespace []))
+                                                  :await-ready await-ready})]
+      (is (some #(= :check/cleanup-confirmed (:check/id %)) results) "the suite reports a cleanup verdict")
+      (doseq [{:check/keys [id outcome detail]} results]
+        (is (= :check/passed outcome) (str id " " detail))))))
+
 (deftest ^{:stratum 2} test-dedicated-kernel-never-falls-back-to-the-node-default
   (when target-cluster
     (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
