@@ -43,13 +43,6 @@
    :output-limit :kubernetes/exec-output-limit
    :interrupted :kubernetes/exec-interrupted})
 
-(defn ^{:stratum 0} call-deadline
-  "When `timeout-ms` sets a deadline, where it falls (System/nanoTime units)
-   for a call that began at `started`; nil otherwise."
-  [started timeout-ms]
-  (when (env-deadline/bounded? timeout-ms)
-    (+ started (* timeout-ms deadline/nanos-per-ms))))
-
 (defn ^{:stratum 0} exec-argv
   [kubectl namespace pod-name timeout-ms command]
   (-> [kubectl "exec" pod-name "-n" namespace]
@@ -87,8 +80,8 @@
    `started` (System/nanoTime units), so time the caller spent first,
    finding the pod, comes out of the command's budget."
   [kubectl-path namespace pod-name command opts started]
-  (let [close-at (call-deadline started (:timeout-ms opts))
-        timeout-ms (some->> close-at deadline/remaining-ns deadline/ceil-ms (max 1))
+  (let [close-at (env-deadline/call-deadline started (:timeout-ms opts))
+        timeout-ms (some-> close-at env-deadline/budget-ms)
         bound-ms (host-ms timeout-ms)
         argv (exec-argv (client/executable kubectl-path) namespace pod-name timeout-ms command)
         start (System/currentTimeMillis)

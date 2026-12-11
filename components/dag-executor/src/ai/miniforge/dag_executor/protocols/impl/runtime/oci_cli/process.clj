@@ -22,6 +22,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-input :as input]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [clojure.string :as str]))
@@ -135,6 +136,13 @@
     close-stdin-at (input/hold! process close-stdin-at)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} exec-deadline
+  "Where the deadline of an exec that began at `started` falls
+   (System/nanoTime units): `(:timeout-ms opts)`, else
+   `default-exec-timeout-ms`, after it. nil when that sets none."
+  [started opts]
+  (env-deadline/call-deadline started (get opts :timeout-ms default-exec-timeout-ms)))
 
 (defn ^{:stratum 1} run-runtime-timed
   "Execute a runtime CLI command with an optional deadline over the whole

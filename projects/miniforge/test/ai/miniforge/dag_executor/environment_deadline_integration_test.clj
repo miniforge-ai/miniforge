@@ -257,7 +257,7 @@
 
 (defn ^{:stratum 1} exec-in-container-via [cli command]
   (let [runtime (descriptor/make-descriptor {:runtime-kind :podman :executable (str cli)})]
-    (oci-ctr/exec-in-container runtime "c" command {:timeout-ms short-deadline-ms})))
+    (oci-ctr/exec-in-container runtime "c" command {:timeout-ms short-deadline-ms} (System/nanoTime))))
 
 (defn ^{:stratum 1} exec-in-pod-via [cli command]
   (kubernetes-exec/exec-in-pod (str cli) "ns" "p" command {:timeout-ms short-deadline-ms}
@@ -399,7 +399,7 @@
           runtime (descriptor/make-descriptor {:runtime-kind :podman
                                                :executable (str (runtime-running-on-host dir))})
           reply (oci-ctr/exec-in-container runtime "c" (term-ignoring-child-command pid-file)
-                                           {:timeout-ms short-deadline-ms})]
+                                           {:timeout-ms short-deadline-ms} (System/nanoTime))]
       (is (result/ok? reply))
       (is (= process/timeout-exit-code (:exit-code (:data reply))))
       (is (< (:duration-ms (:data reply)) sut/host-grace-ms) "the supervisor, not the host bound, ended it")

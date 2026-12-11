@@ -37,6 +37,7 @@
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-settings :as settings]
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
@@ -198,7 +199,7 @@
           (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started)
           ;; Not cached: the lookup runs within the call's deadline, and the
           ;; command gets what is left of it.
-          (let [until (kubernetes-exec/call-deadline started (:timeout-ms opts))
+          (let [until (env-deadline/call-deadline started (:timeout-ms opts))
                 pod-result (client/get-pod-for-job kubectl-path namespace environment-id until)]
             (if (result/ok? pod-result)
               (let [pod-name (:pod-name (:data pod-result))]

@@ -23,6 +23,7 @@
    supervisor's stdin at that deadline, so time the runtime CLI takes to
    start the supervisor counts; the supervisor's own timer is the fallback."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [clojure.string :as str])
   (:import
@@ -61,7 +62,20 @@
   [timeout-ms]
   (and (number? timeout-ms) (pos? timeout-ms)))
 
+(defn ^{:stratum 0} budget-ms
+  "The whole milliseconds left before `close-at` (System/nanoTime units), at
+   least 1."
+  [close-at]
+  (max 1 (deadline/ceil-ms (deadline/remaining-ns close-at))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} call-deadline
+  "When `timeout-ms` sets a deadline, where it falls (System/nanoTime units)
+   for a call that began at `started`; nil otherwise."
+  [started timeout-ms]
+  (when (bounded? timeout-ms)
+    (+ started (* timeout-ms deadline/nanos-per-ms))))
 
 (defn ^{:stratum 1} deadline-seconds
   "`timeout-ms` as decimal seconds to the millisecond, rounded up. The
@@ -90,7 +104,9 @@
    is the caller's, and the script writes no files. Before any `kill` it
    checks each pid it read: one that is empty, not a number, 0 or 1 makes it
    exit `supervisor-failure-exit-code` without signalling, since
-   `kill -KILL -1` would reach every process the user owns.
+   `kill -KILL -1` would reach every process the user owns. Shell options
+   the caller exported, errexit among them, change nothing: each status the
+   script expects to be nonzero is tested.
 
    A timer and a reader of the host's stdin each run under a background
    subshell, and the command in the foreground, since a background job
@@ -109,13 +125,14 @@
     "{"
     ;; A `sleep` that takes no fractions fails at once; the timer then sleeps whole seconds.
     "  ( exec 3<&- 4>&- 5>&-; d=$1; sleep 0.001 || d=$2"
-    "    sleep \"$d\" >/dev/null & echo \"t $!\"; wait \"$!\"; echo deadline ) &"
+    "    sleep \"$d\" >/dev/null & echo \"t $!\"; wait \"$!\" || :; echo deadline ) &"
     "  shift 2"
-    "  ( exec 4>&- 5>&-; cat <&3 >/dev/null 3<&- & exec 3<&-; echo \"r $!\"; wait \"$!\"; echo eof ) &"
+    "  ( exec 4>&- 5>&-; cat <&3 >/dev/null 3<&- & exec 3<&-; echo \"r $!\"; wait \"$!\" || :; echo eof ) &"
     ;; setsid makes the command a group leader, which no job is without job control.
-    ;; Unquoted, so a host without one leaves no word.
-    "  $(command -v setsid >/dev/null && echo setsid) sh -c 'echo \"c $$\"; exec \"$@\" </dev/null 3<&- >&4 2>&5 4>&- 5>&-' sh \"$@\""
-    "  echo \"x $?\""
+    ;; Unquoted, so a host without one leaves no word. The status is taken in an `if`,
+    ;; where an inherited errexit does not stop the shell.
+    "  if $(command -v setsid >/dev/null && echo setsid) sh -c 'echo \"c $$\"; exec \"$@\" </dev/null 3<&- >&4 2>&5 4>&- 5>&-' sh \"$@\""
+    "  then echo \"x 0\"; else echo \"x $?\"; fi"
     "  exec 3<&- 4>&- 5>&-"
     ;; Reap the subshells here: PID 1 in a container may not.
     "  wait"
@@ -130,12 +147,13 @@
     "  done"
     (str "  for p in \"$c\" \"$t\" \"$r\"; do case $p in ''|*[!0-9]*|0|1) exit "
          supervisor-failure-exit-code ";; esac; done")
-    ;; The timer and the stdin reader have nothing to clean up.
-    "  kill -KILL \"$t\" \"$r\""
-    "  case $e in x*) kill -KILL -\"$c\"; exit \"${e#x}\";; esac"
-    "  kill -TERM -\"$c\" || kill -TERM \"$c\""
+    ;; The timer and the stdin reader have nothing to clean up. A `kill` fails when its
+    ;; target has already ended.
+    "  kill -KILL \"$t\" \"$r\" || :"
+    "  case $e in x*) kill -KILL -\"$c\" || :; exit \"${e#x}\";; esac"
+    "  kill -TERM -\"$c\" || kill -TERM \"$c\" || :"
     (str "  sleep " stop-grace-seconds)
-    "  kill -KILL -\"$c\" || kill -KILL \"$c\""
+    "  kill -KILL -\"$c\" || kill -KILL \"$c\" || :"
     (str "  exit " process/timeout-exit-code)
     "}"]))
 
