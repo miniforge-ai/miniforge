@@ -88,6 +88,7 @@ judge's snapshot with an anomaly and fail the suite.
       An event lasts an hour, and a controller that has since been fixed or deleted has no current
       refusal. A Job is short while it is unfinished and its active pods are fewer than
       `min(parallelism, completions - succeeded)`, or than its parallelism when it sets no completions.
+      A suspended Job wants no pods and is never short.
 7. `checks` (new): a check runs through kubectl exec in the workload container under `bounded-script`.
    The script starts the check with `setsid`, so the check leads one process group with every process
    it starts. A watchdog kills that group at the check's timeout. When the check exits first, the
@@ -179,9 +180,9 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       still ready, a pod that cannot start, one killed for memory, a StatefulSet behind its spec and
       left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet whose
       spec generation is past its template generation with a ready old pod and an unready new one on
-      one node, pods no controller owns, a Job's pod, five Jobs, Services of every shape, and current
-      and stale refusals. The stale ones include a Job running its one pod and a Job running a pod for
-      each completion left. The result validates as an `ObservedState`. The architecture error
+      one node, pods no controller owns, a Job's pod, six Jobs, Services of every shape, and current
+      and stale refusals. The stale ones include a Job running its one pod, a Job running a pod for
+      each completion left, and a suspended Job. The result validates as an `ObservedState`. The architecture error
       names the container and source; the secret printed in the fixture's message appears nowhere in
       the state or the verdict; and the error alone decides `image-architecture-mismatch`. A failed
       service container in the provider's own pod gives `dependency-unready` while the command check
@@ -234,11 +235,11 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       source enum; the cause naming the container and source;
    5. `manifests`: the termination message policy on workload and service containers, and its value.
 
-   The review fixes added a seventh round of 27 unit mutants and 2 cluster mutants, all killed:
+   The review fixes added a seventh round of 29 unit mutants and 2 cluster mutants, all killed:
    the revision match for each kind, the template generation against `metadata.generation`, the Ready
    condition, the seen-generation rule, an unknown revision, the controller check, pods no controller
    owns, a succeeded pod, the Job shortfall (`min`, completions left, active pods, finished Jobs,
-   default parallelism), each controller's shortfall, a late state, and in `bounded-script`, run on
+   default parallelism, suspension), each controller's shortfall, a late state, and in `bounded-script`, run on
    the cluster, the group kill after the check exits and the newline before the marker.
 
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the

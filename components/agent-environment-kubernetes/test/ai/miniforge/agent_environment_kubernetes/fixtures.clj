@@ -242,7 +242,7 @@
    DaemonSet at template generation 2 though its spec is at 3, one node
    holding a ready old pod and an unready new one, another a ready new pod,
    and short of a pod for a third node; pods no controller owns, the
-   provider's own among them; five Jobs, one with a pod; Services of every
+   provider's own among them; six Jobs, one with a pod; Services of every
    shape; and refusals both current and stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
@@ -295,6 +295,8 @@
    {:kind "Job" :metadata {:name "steady" :uid "j4"} :spec {:parallelism 1} :status {:active 1}}
    {:kind "Pod" :metadata {:name "steady-a" :ownerReferences (controlled-by "Job" "j4")} :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "batch" :uid "j5"} :spec {:parallelism 2 :completions 3} :status {:active 1 :succeeded 2}}
+   {:kind "Job" :metadata {:name "paused" :uid "j6"} :spec {:suspend true}
+    :status {:conditions [{:type "Suspended" :status "True"}]}}
    {:kind "Service" :metadata {:name "api"} :spec {:ports [{:port 80} {:port 9090}]}}
    {:kind "Service" :metadata {:name "outside"} :spec {:type "ExternalName" :ports [{:port 80}]}}
    {:kind "Service" :metadata {:name "bare"} :spec {:clusterIP "None"}}
@@ -311,6 +313,7 @@
    (failed-create "j1" "stale: the Job has finished")
    (failed-create "j4" "stale: the Job runs the one pod it wants")
    (failed-create "j5" "stale: the Job runs a pod for each completion left")
+   (failed-create "j6" "stale: the Job is suspended")
    (failed-create "gone" "stale: the controller was deleted")
    {:kind "Event" :reason "BackOff" :involvedObject {:uid "a1"} :message "not a refusal"}])
 

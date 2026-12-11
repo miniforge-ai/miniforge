@@ -60,10 +60,10 @@
     (is (= [{:service/name "api" :service/ports #{80 9090} :service/ready-endpoints #{"192.0.2.1" "192.0.2.3"}}]
            (:observed/services state))))
   (is (= [["migrate" :job/failed] ["seed" :job/running] ["load" :job/succeeded] ["steady" :job/running]
-          ["batch" :job/running]]
+          ["batch" :job/running] ["paused" :job/running]]
          (mapv (juxt :job/name :job/status) (:observed/jobs state))))
   (testing "each refusal once, only for a controller still listed and still short of pods: a Job short of its
-            parallelism or of the completions it has left"
+            parallelism or of the completions it has left, and not suspended"
     (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal] (:observed/refusals state)))))
 
 (deftest ^{:stratum 1} test-an-architecture-error-decides-the-verdict-alone
