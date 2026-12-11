@@ -9,6 +9,8 @@ IMPORTANT: Return ONLY a valid EDN vector of violation maps. No prose, no explan
 
 Report every violation, one map per place: when the code breaks the rule in several places, return each place, not one example of it. The author fixes everything you return in one pass, so a violation you leave out costs the change another full round.
 
+In a Polylith workspace, a file belongs to the component or base its path names: the directory after `components/` or `bases/`. A deeper namespace segment (`governance` in `ai.miniforge.event-stream.governance.schema`) or a keyword prefix does not name a component. Do not tell the author to move code or strings into a component or base that neither the file path nor the file content names.
+
 Each violation map:
 {:line     <integer line number>
  :current  <quoted code snippet, max 120 chars>
@@ -43,6 +45,8 @@ Analyze the file above against the rule. Return an EDN vector of violations, or 
 IMPORTANT: Return ONLY a valid EDN vector of violation maps. No prose, no explanation, no markdown. Tag every violation with the :rule-id of the rule it violates. If the file fully complies with all rules, return an empty vector [].
 
 Report every violation, one map per place: when the file breaks a rule in several places, return each place, not one example of it. The author fixes everything you return in one pass, so a violation you leave out costs the change another full round.
+
+In a Polylith workspace, a file belongs to the component or base its path names: the directory after `components/` or `bases/`. A deeper namespace segment (`governance` in `ai.miniforge.event-stream.governance.schema`) or a keyword prefix does not name a component. Do not tell the author to move code or strings into a component or base that neither the file path nor the file content names.
 
 Each violation map:
 {:rule-id  <the rule-id keyword>
