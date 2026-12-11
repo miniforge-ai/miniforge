@@ -102,6 +102,8 @@ PAODO's design where it goes further than miniforge's.
    acquisition's policies carry no owner reference the garbage collector could act on (`N11D2.EG.29`). They alone
    hold any verb on exec, attach, port-forward, the proxy subresources and ephemeral containers in the task's
    namespace, and on `nodes/proxy` on any node. Every kubelet must authorize through the API server (`N11D2.EG.30`).
+   Only they may run a pod that the Baseline Pod Security level forbids on the task's nodes, and the configuration
+   states how the substrate enforces that (`N11D2.EG.31`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -207,6 +209,16 @@ alone, and `get` on `nodes/proxy` allows exec. The configuration must state that
 since its default mode allows every request (`N11D2.EG.30`, Test Obligation 25). These claims were checked against the
 Kubernetes kubelet authorization and RBAC good-practice pages and the `AuthorizePodWebsocketUpgradeCreatePermission`
 feature gate entry.
+
+Review of those fixes found two more points. A pod that the Baseline Pod Security level forbids, such as a privileged
+or `hostPID` pod, can reach the proxy pod's processes or files from the node without any right item 14 restricts. RBAC
+cannot limit a pod's spec, so §10 item 15 has the configuration state how the substrate keeps such pods off the task's
+nodes, for example Pod Security Admission at `baseline` or stricter, and fails the acquisition when it does not. When
+that relies on namespace labels, only item 9's principals may create, update or patch a Namespace (`N11D2.EG.31`,
+Test Obligation 26). Item 14 also notes that a cluster whose metrics scraper holds `get` on `nodes/proxy` fails
+acquisition. The kubelet authorizes `/metrics` and `/stats` as `nodes/metrics` and `nodes/stats`, which a scraper can
+hold instead, and scrapers get no exemption. These claims were checked against the Kubernetes Pod Security Standards,
+Pod Security Admission and kubelet authorization pages.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
