@@ -35,7 +35,9 @@
    spec.
 
    The programmatic entry point is `run-pr-review!`, called from
-   `commands.pr`'s `pr-review-cmd`."
+   `commands.pr`'s `pr-review-cmd`. The table layout and the posted
+   summary body live in `pr-review.render` (rule 210: this namespace
+   measured 5 layers)."
   (:require
    [babashka.fs :as fs]
    [cheshire.core :as json]
@@ -43,6 +45,7 @@
    [clojure.java.io :as io]
    [clojure.pprint :as pprint]
    [clojure.string :as str]
+   [ai.miniforge.cli.main.commands.pr-review.render :as render]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.compliance-scanner.interface :as scanner]
@@ -52,17 +55,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private default-standards-path ".standards")
-
-;; ── Table layout for emit-table ──────────────────────────────────────
-;; Column widths (chars). Tuned for 100-col terminals: file paths get
-;; the bulk, line is 6 (covers up to a million-line file), severity is
-;; 12 (longest keyword name like ":warning" plus padding), rule trails
-;; with no fixed width.
-(def ^{:stratum 0} ^:private file-col-width      60)
-
-(def ^{:stratum 0} ^:private line-col-width      6)
-
-(def ^{:stratum 0} ^:private severity-col-width  12)
 
 (defn- ^{:stratum 0} resolve-pack
   "Resolve a pack by name or path; returns the loaded pack map or nil."
@@ -120,34 +112,7 @@
   [comments]
   (println (json/generate-string comments {:key-fn name})))
 
-(defn- ^{:stratum 0} review-summary-body
-  "Build the markdown body for the posted PR review from the
-   pr-review result's summary."
-  [{:pr-review/keys [summary]}]
-  (messages/t :pr/review-summary
-              {:total        (:total summary)
-               :auto-fixable (:auto-fixable summary)
-               :needs-review (:needs-review summary)
-               :files        (:files-affected summary)
-               :rules        (:rules-violated summary)}))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} ^:private table-header-fmt
-  (str "%-" file-col-width "s %-" line-col-width "s %-" severity-col-width "s %s%n"))
-
-(def ^{:stratum 1} ^:private table-row-fmt
-  (str "%-" file-col-width "s %-" line-col-width "d %-" severity-col-width "s %s%n"))
-
-(defn- ^{:stratum 1} separator-row
-  "Build the dashed underline row used between header and body."
-  []
-  (let [dashes (fn [n] (apply str (repeat n "-")))]
-    (str (dashes file-col-width) " "
-         (dashes line-col-width) " "
-         (dashes severity-col-width) " ----")))
-
-(defn- ^{:stratum 1} maybe-post-review!
+(defn- ^{:stratum 0} maybe-post-review!
   "When the operator opted in via `--post`, batch-post the rendered
    comments to the PR via `pr-lifecycle.interface/post-review!`.
 
@@ -175,7 +140,7 @@
        (messages/t :pr/review-post-commit-id-required))
 
       :else
-      (let [body (review-summary-body result)
+      (let [body (render/review-summary-body result)
             r    (pr-lifecycle/post-review! repo-path pr-number commit-id body comments)]
         (if (dag/ok? r)
           (display/print-info
@@ -187,25 +152,23 @@
                        {:code    (str (get-in r [:error :code]))
                         :message (get-in r [:error :message])})))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} emit-table
+(defn- ^{:stratum 0} emit-table
   "Print a human-readable table of comments."
   [comments]
   (when (seq comments)
     (println)
-    (printf table-header-fmt "FILE" "LINE" "SEVERITY" "RULE")
-    (println (separator-row))
+    (printf render/table-header-fmt "FILE" "LINE" "SEVERITY" "RULE")
+    (println (render/separator-row))
     (doseq [c comments]
-      (printf table-row-fmt
+      (printf render/table-row-fmt
               (:comment/path c)
               (:comment/line c)
               (name (or (get-in c [:comment/payload :violation/severity]) :info))
               (str (get-in c [:comment/payload :violation/rule-id]))))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 3} run-pr-review!
+(defn ^{:stratum 1} run-pr-review!
   "Run a PR-scoped standards review against an existing repo checkout.
 
    Arguments:
@@ -265,9 +228,9 @@
                           result))
     result))
 
-;------------------------------------------------------------------------------ Layer 4
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 4} run-pr-review-by-path-cmd
+(defn ^{:stratum 2} run-pr-review-by-path-cmd
   "CLI entry point for `miniforge pr review --repo <path> --base <ref>`.
 
    For when the operator already has a checkout — useful in dogfood and
