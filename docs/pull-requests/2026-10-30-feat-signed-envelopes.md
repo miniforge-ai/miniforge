@@ -98,6 +98,19 @@ never looked at the envelope, so the record did not show that the runtime ever d
   message `:store/unreadable-name`. `persist!` and `bind` run this check first, so creates, lifecycle writes and
   binding all refuse such a name. A string prints quoted, so the same brackets in a string are still stored. The
   helpers `proposal-holding` and `propose-in-new-store!` move from `depth_bound_test` to the shared `fixtures`.
+15. Review fix: `past-bound` also returns `:plain` for a part that is not plain EDN data. Plain data is nil, a boolean,
+  string, character, symbol, keyword, UUID, `inst?` value or number. It also covers the maps and collections the walk
+  descends into, Java ones included. The walk counted an atom, an exception or a tagged literal as one part, but the
+  printer writes each as nested forms. A bracket symbol inside one overflowed the reader, as in item 14. Numbers are
+  limited to the classes the reader also makes, since any other Number prints its own `toString`. A record is refused
+  too: it prints as `#name{...}`, which the store never reads back. The refusal is `:invalid-input` with subtype
+  `:anomalies.effect-transaction/not-plain-data` and catalog message `:store/not-plain-data`. No proposal or
+  observation built in the calling components holds such a value; their suites pass unchanged (Testing item 8).
+16. Review fix: `read-file` catches StackOverflowError and returns the existing `read-failed` anomaly. The store bounds
+  what it writes, but a foreign or tampered file can nest deep enough to overflow the EDN reader. Before, the error
+  escaped `read-record`, `list-records` and every transition that reads the current record. This is the component's
+  one StackOverflowError catch, at the parser boundary for bytes from disk. `lossless` reads back only bytes the store
+  just printed from checked data, so it has no such catch.
 
 ## Testing Plan
 
@@ -150,6 +163,17 @@ never looked at the envelope, so the record did not show that the runtime ever d
   assertions, 0 failures. Every test namespace in opsv-actuation, opsv-provider-github, phase-deployment, phase-opsv,
   pr-lifecycle and release-executor: 1462 tests, 0 failures. event-stream reads only `effect/states`; its component
   classpath lacks `phase`, which its tests load, so CI's run covers it.
+8. `plain_data_test`: `past-bound` refuses five values as `:plain`. They are an atom and an ex-info holding the bracket
+  symbol, a tagged literal with a bracket tag, a record and an `AtomicLong`. Each, proposed with and without an
+  envelope, returns `:invalid-input` with subtype `not-plain-data` and records nothing. Each, in a lifecycle write,
+  gets the same refusal and leaves the stored record unchanged. One of each plain scalar, every number class included,
+  passes inside a Java map and a sorted map. `depth_bound_test/store-file-nested-far-past-the-bound-reads-as-corrupt-test`
+  writes a file of 100,000 nested vectors; `read-record` and `list-records` return `read-failed`. With the plain-data
+  clause removed: 13 failures and 4 errors, each error a StackOverflowError, all in `plain_data_test`. With the read
+  catch removed: 2 errors, both StackOverflowError, in the file test. Ran locally after the fix: effect-transaction
+  123 tests, 543 assertions, 0 failures. The six component suites in item 7: the same 1462 tests, 0 failures. The 36
+  miniforge project integration namespaces that use effect-transaction, directly or through a fixture: 236 tests, 0
+  failures.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
@@ -162,12 +186,10 @@ Note for review: the round-trip check runs on new records only. Before #2753, ru
 failed `phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test`: its effect
 reports an anomaly, whose `:anomaly/at` is an Instant, as `:effect/observed`, which printed as `#object[...]`. That
 Instant now reads back. Refusing a lifecycle write for any other such value would still leave a fired effect's
-outcome unrecorded, so that change is left for a separate decision. Since item 14, lifecycle writes refuse one kind
-of such value. That is a symbol or keyword whose printed text does not read back as itself, `nil`, `true` and `1`
-included. Values the depth walk treats as one part are not covered: an atom, an exception's data and a tagged
-literal's tag print as nested forms. A bad name inside one still overflows the reader, on a proposal with no envelope
-and on any read after a lifecycle write. With an envelope, `bind` refuses them, since the signer refuses those types.
-That gap is left for the same separate decision.
+outcome unrecorded, so that change is left for a separate decision. Since items 14 and 15, lifecycle writes refuse
+two kinds of such value. One is a symbol or keyword whose printed text does not read back as itself, `nil`, `true` and
+`1` included. The other is a value that is not plain EDN data. A plain value that reads back changed, such as a Float
+or a lone surrogate, is still written; that is the decision left open.
 
 ## Deployment Plan
 
