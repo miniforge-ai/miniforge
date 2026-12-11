@@ -16,10 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references-prose-test
-  "A producer's docstrings and comments are not its contract. Dogfood
-   run 14: deleting a no-op function whose docstring named a shared key
-   was denied as removing the key, and the agent copied the keys into
-   code to get past the gate."
+  "A producer's docstrings, comments, rich comments and discarded forms
+   are not its contract. Dogfood run 14: deleting a no-op function whose
+   docstring named a shared key was denied as removing the key, and the
+   agent copied the keys into code to get past the gate. Dogfood
+   2026-12-06: deleting example lines from a rich comment was denied as
+   removing the keys they named."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
@@ -39,6 +41,35 @@
 (def ^{:stratum 0} consumer
   "A file outside the change that imports or reads the producer."
   "tasks/runner.clj")
+
+(deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms
+  (testing "given a discarded def or tagged literal, or a top-level rich
+            comment after `v'`, headed past `#_` or metadata, or whose head
+            a character literal ends, deleted → no token is removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n#_(def workflow {:workflow/id 1})"] ["(ns a)"])))
+    (is (= [] (stale/removed-tokens ["(ns a)\n#_# #_ x ^:m my/config (def workflow {})"] ["(ns a)"])))
+    (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
+    (doseq [head ["#_ :ignored comment" "^:m comment" "#^:m comment" "comment\\a"]]
+      (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
+  (testing "given a comment list nested in a form: quoted data, a quote a
+            reader conditional supplies, a fn, a call to a local named
+            comment, or a case clause a splicing conditional supplies → its
+            key is still produced, so removing it is removed"
+    (doseq [nested ["'[(comment {:ledger/skipped 0})]" "' (comment {:ledger/skipped 0})"
+                    "(quote [(comment {:ledger/skipped 0})])" "(^:m quote [(comment {:ledger/skipped 0})])"
+                    "(#^:m quote [(clojure.core/comment {:ledger/skipped 0})])"
+                    "(#?(:clj quote :cljs quote) [(clojure.core/comment {:ledger/skipped 0})])"
+                    "(fn [] (clojure.core/comment {:ledger/skipped 0}))" "(fn [comment] (comment {:ledger/skipped 0}))"
+                    "(fn [x] (case x #?@(:clj (clojure.core/comment {:ledger/skipped 0})) {}))"]]
+      (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " nested ")")]
+                                                       ["(ns a)\n(def defaults '[])"])))))
+  (testing "given a key a reader reads after a discarded number, in the
+            form a tag holding `#_` takes, or after a `#!` comment naming
+            `#_` → removing it is removed"
+    (doseq [live ["[#_0:ledger/skipped]" "[#_1':ledger/skipped]" "#my/config#_ {:ledger/skipped 0}"
+                  "#! #_\n{:ledger/skipped 0}" "[#_#! #_\n:ignored\n{:ledger/skipped 0}]"]]
+      (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " live ")")]
+                                                       ["(ns a)\n(def defaults '[])"]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -107,6 +138,16 @@
       (is (= "\"\" :kept/after"
              (stale/code-text (str "\"" body "\" :kept/after")))))))
 
+(deftest ^{:stratum 1} code-text-blanks-unevaluated-forms
+  (testing "given a rich comment holding a long string literal, then a
+            discarded form → both are blanked without overflowing the
+            stack, and the code after them is kept"
+    (is (= #{":kept/after"}
+           (stale/content-tokens
+            (stale/code-text
+             (str "(comment \"" (apply str (repeat long-literal-length "a")) "\")\n"
+                  "#_:gone/key :kept/after")))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} check-passes-when-a-docstring-naming-a-key-is-deleted
@@ -155,3 +196,43 @@
                  {consumer "(ns runner (:require [producer :as p]))\n(alength p/ledger-bytes)"})
                 :errors
                 (mapv (juxt :token :files)))))))
+
+(deftest ^{:stratum 2} check-passes-when-rich-comment-examples-are-deleted
+  (testing "given deleted rich-comment lines that alone name keys and a def
+            an importer reads → nothing was removed"
+    (is (= {:passed? true}
+           (check-producer-change
+            (str "(ns producer)\n(defn run [ctx] ctx)\n"
+                 "(comment\n"
+                 "  (run {:gates [:syntax :no-secrets]})\n"
+                 "  (def workflow {:workflow/id :test})\n"
+                 "  :leave-this-here)")
+            "(ns producer)\n(defn run [ctx] ctx)\n(comment\n  :leave-this-here)"
+            {consumer (str "(ns runner (:require [producer :as p]))\n"
+                           "(p/run {:workflow/id p/workflow :gates [:no-secrets]})")})))))
+
+(deftest ^{:stratum 2} check-warns-on-a-removal-an-unevaluated-form-still-names
+  (doseq [[shows kept] {"a rich comment" "(comment\n  {:ledger/skipped 0})"
+                        "a discarded form" "#_{:ledger/skipped 0}"}]
+    (testing (str "given a renamed key " shows " still names → the consumer
+                   is listed, and the key survives nowhere")
+      (is (= [[":ledger/skipped" [consumer] []]]
+             (->> (check-producer-change
+                   "(ns producer)\n(defn read-ledger [] {:ledger/skipped 0})"
+                   (str "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})\n" kept)
+                   {consumer "(ns runner)\n(get {} :ledger/skipped)"})
+                  :warnings
+                  (mapv (juxt :token :files :survives-in))))))))
+
+(deftest ^{:stratum 2} check-reads-the-code-after-a-rich-comment
+  (testing "given a rich comment whose string and character literal hold
+            unbalanced parens, ahead of code that renames a key → the
+            consumer is listed"
+    (let [example "(comment\n  (str \"(\" \\( :example))\n"]
+      (is (= [[":ledger/skipped" [consumer]]]
+             (->> (check-producer-change
+                   (str "(ns producer)\n" example "(defn read-ledger [] {:ledger/skipped 0})")
+                   (str "(ns producer)\n" example "(defn read-ledger [] {:ledger/torn 0})")
+                   {consumer "(ns runner)\n(get {} :ledger/skipped)"})
+                  :warnings
+                  (mapv (juxt :token :files))))))))

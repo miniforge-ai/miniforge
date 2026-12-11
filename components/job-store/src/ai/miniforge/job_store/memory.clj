@@ -99,7 +99,7 @@
       (history/not-found run-id)))
   (list-runs [_ scope]
     (let [now @state]
-      (mapv #(get-in now [:runs % :job-store/run]) (get-in now [:scopes scope] []))))
+      (history/oldest-first (map #(get-in now [:runs % :job-store/run]) (get-in now [:scopes scope] [])))))
   (append-event! [_ run-id revision event]
     (swapped! state appended run-id revision event))
   (run-history [_ run-id]

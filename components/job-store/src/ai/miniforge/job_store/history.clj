@@ -35,6 +35,13 @@
   [prefix scope]
   (= prefix (take (count prefix) scope)))
 
+(defn ^{:stratum 0} oldest-first
+  "`runs` in the order every listing returns: oldest first by
+   `:run/created-at`, ties by run id. The order comes from the runs alone,
+   not from when a scope's list took each id."
+  [runs]
+  (vec (sort-by (juxt :run/created-at :run/id) runs)))
+
 (defn ^{:stratum 0} not-found
   [run-id]
   (refusal/refusal :not-found :anomalies.job-store/run-not-found {:run/id run-id}))

@@ -22,9 +22,9 @@ store measured 697 reportable lines.
 
 ## Layer
 
-Domain port. One new opt-in component, `job-store`, added to the `job-service` project. Base branch:
-`refactor/ledger-store` (#2804), at its merge with main, to keep the store PRs in one line. This PR does not
-use `ledger-store`; its base moves to `main` when #2804 merges. Outside the new component, job-run's interface
+Domain port. One new opt-in component, `job-store`, added to the `job-service` project. Base branch: `main`. It was
+stacked on #2804, the `ledger-store` extraction, until that merged; this PR does not use `ledger-store`. Outside the
+new component, job-run's interface
 exports its `Admission` and `Event` schemas, and a job-contract test names its locale.
 
 ## Changes in Detail
@@ -38,6 +38,9 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    3. The stored events replay from the admission through `job-run/transition` to the stored run, history
       hash included.
    4. A run is listed under its scope and each outer part of it. The store does no authorization.
+
+   A replay returns the stored run as it is now, not the run as admitted. `list-runs` returns runs oldest first by
+   `:run/created-at`, ties by run id.
 2. `limits` and `config/job-store/limits.edn`: the scope's maximum depth and element length and the
    idempotency key's maximum length, checked against a schema when the file loads. The `:scope` and `:submission`
    schemas are built from them; a submission's admission must be a `job-run/Admission`. The element pattern joins its
@@ -46,7 +49,8 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    most 1024 characters. `read-limits` returns the `unreadable-limits` fault for a missing resource or text that is not
    EDN, instead of throwing.
 3. `history`: the rules adapters share. The claim's digest check, the revision check, the prefixes a scope
-   is listed under, and `verified`, which replays a stored history and refuses one that does not reproduce
+   is listed under, `oldest-first`, the order every listing returns, and `verified`, which replays a stored history and
+   refuses one that does not reproduce
    the stored run (`history-broken`).
 4. `memory`: the in-memory adapter. One atom; each operation is one compare-and-set of the whole state, so
    no write is half done.
@@ -98,27 +102,36 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
   bounds (depth 16, 1024 characters), make every interface call return the `invalid-limits` fault, as job-run's model
   does for a bad model; a missing or unreadable file, the `unreadable-limits` fault. The outer bounds keep every pattern
   built from the limits valid, so loading the namespace never throws on a configured value.
-9. The ledger adapter's design (claim key, run compare-and-set as the commit point, events keyed by history
-   hash, the per-scope index and what a crash leaves) is in the next PR's design notes.
+9. **Listing order comes from the runs.** Every listing sorts by `[:run/created-at :run/id]`. The order in which a
+   scope's index took each id does not count: in the ledger adapter two creates that interleave can leave the tenant
+   index as `[A B]` and the caller index as `[B A]`. `:run/created-at` is the admission time the service stamps, which
+   is what a caller means by oldest. The run id breaks ties, so the order is total and stable, and a later paged
+   listing can use the pair as its cursor. This PR does not add paging.
+10. The ledger adapter's design (claim key, run compare-and-set as the commit point, events keyed by history
+    hash, the per-scope index and what a crash leaves) is in the next PR's design notes.
 
 ## Testing Plan
 
 1. `conformance_test`:
-   1. The memory adapter passes all 17 checks:
+   1. The memory adapter passes all 19 checks:
       1. Create: admit, replay with the same digest, replay with another digest, a replay after that refusal
-         still returning the run, the same key in another scope, a run id another submission holds, retries
-         after that refusal in a third scope (the same id refused again, a fresh id admitted, and only the
-         fresh run listed), and three creates at once, two of them one key.
+         still returning the run, a replay after appends returning the current run (equal to what `read-run`
+         returns), the same key in another scope, a run id another submission holds, retries after that refusal in
+         a third scope (the same id refused again, a fresh id admitted, and only the fresh run listed), and three
+         creates at once, two of them one key: one of the two admits, both get the same run, and every run a racer
+         got back is what reading its id returns.
       2. Read: the run with its scope, and an unknown run refused by read, history, uncommitted events and
          append.
       3. Update: appends in order, a stale revision, a model refusal that changes nothing, and two writers on one
         revision with exactly one success, after which the run is at revision 1, its history holds only the winner's
         event, and the stored run is the one the winner got back.
       4. History: the stored events replay to the stored history hash; refusals leave nothing uncommitted.
-      5. List: by tenant, by caller, an element holding `/`, another tenant, and an unknown scope.
+      5. List: by tenant, by caller, an element holding `/`, another tenant, and an unknown scope. Three runs created
+         newest first, alternating between two callers of one tenant, list oldest first in the tenant's listing and
+         in each caller's.
    2. A test adapter that loses history, knows every run id, and lists a caller's runs as its tenant's fails exactly the
-     four checks that cover those: the history replay, the race (its history lacks the winner's event), unknown runs,
-     and scoped listing.
+     five checks that cover those: the history replay, the race (its history lacks the winner's event), unknown runs,
+     scoped listing, and the listing order (a caller's listing holds the other caller's run).
 2. `interface_test`: inputs of the wrong shape are `:invalid-input`. Scope elements that are empty, blank,
    spaced, control, non-ASCII or a lone surrogate are refused, as are lists, keywords and UUIDs. A scope at
    the configured depth and element length is accepted and one past either is refused, with the bounds read
@@ -134,11 +147,12 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 5. Counts: 7 tests, 50 assertions, 0 failures for `job-store` (`poly test project:js
   brick:job-store:job-run:job-contract`); `job-run` 17 tests, 226 assertions; `job-contract` 29 tests,
    249 assertions; poly check OK; the opt-in profile test 2 tests, 7 assertions.
-6. Mutants: 27 of 27 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
-   file byte-identically, checked by SHA-256. They ran in three groups, each on the code as it stood: mutants 1 to 20
+6. Mutants: 31 of 31 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
+   file byte-identically, checked by SHA-256. They ran in five groups, each on the code as it stood: mutants 1 to 20
    on 18efbcbc7, with a passing baseline (6 tests, 41 assertions); mutant 21, from the admission fix, on its own on
-   b8647764e; and mutants 22 to 27, from the overview fixes, on b0a2c9b69's tree, with a passing baseline (7 tests,
-   50 assertions). Twenty-four mutants failed an assertion. Three raised an error instead:
+   b8647764e; mutants 22 to 27, from the overview fixes, on b0a2c9b69's tree, with a passing baseline (7 tests,
+   50 assertions); mutants 28 and 29, from the second overview, on fb974a902; and mutants 30 and 31, from the listing
+   order, on 910640052. Twenty-eight mutants failed an assertion. Three raised an error instead:
    1. Mutant 14, in `invalid-input-test`, where a keyword reaches the adapter as a store.
    2. Mutant 20, in `non-ascii-digit-locale-test`, where reloading `limits` under `ar-EG` throws
       `PatternSyntaxException`, the fault the test exists for.
@@ -146,6 +160,9 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 
    Mutants 26 and 27 change the memory adapter so a race is lost silently: one stores the loser's event after
    refusing it, the other reports an append without writing it. Both fail `:update/one-of-two-racing-writers`.
+   Mutant 28 returns the admitted run on a replay and fails the replay checks, the new one after appends included.
+   Mutant 29 returns a created run without storing it and fails most checks, `:create/at-once-admits-each-key-once`
+   among them. Mutants 30 and 31 fail `:list/oldest-first-in-every-scope`.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -176,28 +193,35 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 | 25 | limits: an unreadable source throws | `ai/miniforge/job_store/limits.clj` | caught |
 | 26 | memory: a stale append's event is stored after it is refused | `ai/miniforge/job_store/memory.clj` | caught |
 | 27 | memory: an append reports success but writes nothing | `ai/miniforge/job_store/memory.clj` | caught |
+| 28 | memory: a replay returns the submission's admitted run | `ai/miniforge/job_store/memory.clj` | caught |
+| 29 | memory: a create returns its run without storing it | `ai/miniforge/job_store/memory.clj` | caught |
+| 30 | memory: list-runs returns the scope list's order | `ai/miniforge/job_store/memory.clj` | caught |
+| 31 | history: oldest-first sorts by run id alone | `ai/miniforge/job_store/history.clj` | caught |
 
 1. Other checks: poly check, clj-kondo, stratum-lint and the stratum autofix dry run are clean; the
    opt-in profile test passes with `job-store` in the opt-in brick list.
 
 ## Size
 
-`bb pr-budget` counts 654 reportable lines, over the 600 ceiling, measured from its merge base with
-`refactor/ledger-store` (#2804). It was 544 when the PR opened. Review found five boundary faults:
+`bb pr-budget` counts 685 reportable lines, over the 600 ceiling, measured from its merge base with `main`
+after #2804 merged. It was 544 when the PR opened. Review found these faults in the port and its checks:
 
 1. The scope pattern failed to load under a locale whose digits are not ASCII.
 2. The interface did not check the event against job-run's shape.
 3. The interface did not check the admission against job-run's shape.
 4. An oversized or unreadable limits config threw while the namespace loaded.
 5. The race check passed an adapter that stored the wrong outcome.
+6. The replay and concurrent-create checks passed an adapter that returned a stale or unstored run.
+7. `list-runs` promised an order that the ledger adapter's per-scope indexes cannot keep.
 
-Their fixes, tests and the two job-run schema exports added 110 lines. They guard the port's own inputs and
+Their fixes, tests and the two job-run schema exports added 141 lines. They guard the port's own inputs and
 checks, so they stay with the port rather than in a later PR. The whole store measured 697, so the ledger
 adapter follows in its own PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 654 reportable lines. The lines over 600 are boundary-validation fixes from review (the
-locale-safe scope pattern, the event and admission checks with job-run's Admission and Event exports, the limits' outer
-bounds and read fault, and the race check's stored-state assertions) that belong with the port they guard.
+MINIFORGE_PR_BUDGET_OVERRIDE: 685 reportable lines. The lines over 600 are fixes from review to the port's contract and
+boundary checks (the locale-safe scope pattern, the event and admission checks with job-run's Admission and Event
+exports, the limits' outer bounds and read fault, the race, replay and concurrent-create checks' stored-state
+assertions, and the listing order) that belong with the port they define.
 
 ## Deployment Plan
 
@@ -206,7 +230,7 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 ## Related Issues/PRs
 
 1. Issue #2508: authenticated durable job API for consuming applications.
-2. Base: #2804, `refactor/ledger-store`.
+2. Base: `main`. #2804, the `ledger-store` extraction, merged first.
 3. Next: the ledger adapter, `feat/job-store-ledger`, stacked on this PR.
 
 ## Checklist

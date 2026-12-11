@@ -19,8 +19,8 @@
   "Atomic filesystem publication and per-transaction locking."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.effect-transaction.codec :as codec]
    [ai.miniforge.effect-transaction.messages :as msg]
+   [ai.miniforge.effect-transaction.stored-bytes :as stored-bytes]
    [ai.miniforge.effect-transaction.wire-text :as wire-text]
    [clojure.java.io :as io])
   (:import
@@ -66,18 +66,12 @@
                        (msg/t :proposal/id-conflict)
                        {:effect/id (:effect/id record)}))
 
-(defn- ^{:stratum 0} bound-refusal
-  "The `:invalid-input` refusal for `record`, which passes `bound`, one of
-   the bounds `wire-text/past-bound` names."
-  [record bound]
-  (let [[subtype message] (case bound
-                            :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
-                            :parts [:anomalies.effect-transaction/too-large :store/too-large])
-        bounds {:max-depth wire-text/max-depth :max-parts wire-text/max-parts}]
-    (anomaly/sub-anomaly :invalid-input subtype (msg/t message bounds)
-                         {:effect/id (:effect/id record)
-                          :effect/max-depth wire-text/max-depth
-                          :effect/max-parts wire-text/max-parts})))
+(defn- ^{:stratum 0} unstorable
+  [record]
+  (anomaly/sub-anomaly :invalid-input
+                       :anomalies.effect-transaction/unstorable
+                       (msg/t :store/unstorable)
+                       {:effect/id (:effect/id record)}))
 
 (defn- ^{:stratum 0} lock-conflict
   [id]
@@ -102,40 +96,51 @@
                           [StandardCopyOption/ATOMIC_MOVE
                            StandardCopyOption/REPLACE_EXISTING])))
 
-(defn- ^{:stratum 0} write-record!
-  "Write `record`, every instant in it an Instant, to `tmp` and publish it as
-   `target` through `publish!`. Returns the record as written."
-  [^File tmp ^File target record publish!]
-  (let [stored (wire-text/normalize-instants record)]
-    (io/make-parents target)
-    (spit tmp (wire-text/print-wire (codec/->wire stored)) :encoding "UTF-8")
-    (publish! tmp target)
-    stored))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-file
+  "The record `file` holds, or a `read-failed` anomaly when its bytes do not
+   read as one. The store bounds what it writes (`wire-text/past-bound`), but
+   a file it did not write can nest deep enough to overflow the EDN reader."
   [^File file]
   ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
   (try
-    (codec/<-wire (wire-text/read-wire (slurp file :encoding "UTF-8")))
+    (stored-bytes/decode (Files/readAllBytes (.toPath file)))
     (catch Exception ex
-      (read-failure file ex))))
+      (read-failure file ex))
+    ;; Rule 211: the one StackOverflowError catch in this component. These
+    ;; bytes come from disk, not from data `past-bound` checked, so a file
+    ;; nested this deep is corrupt input. The reader's frames have unwound
+    ;; by the time this runs, so the store can return the anomaly.
+    ;; Matched by name: Babashka 1.12.215 cannot resolve the class symbol.
+    (catch Throwable t
+      (if (= "java.lang.StackOverflowError" (.getName ^Class (class t)))
+        (read-failure file t)
+        (throw t)))))
 
 (defn- ^{:stratum 1} persist!
-  "Publish `record` through `publish!`. Returns it with every instant an
-   Instant, as a later read gives it back, so it can be the next
-   transition's expected value. A record nested past
-   `wire-text/max-depth`, or holding more than `wire-text/max-parts` parts,
-   is refused as `:invalid-input` and nothing is written: writing it could
-   overflow the stack or never end."
+  "Write the bytes of `record`, with every instant an Instant as a later
+   read gives it back, through `publish!`. Returns that record, so it can
+   be the next transition's expected value. Refuses as `:invalid-input`,
+   writing nothing, a record nested past `wire-text/max-depth`, holding
+   more than `wire-text/max-parts` parts, holding a symbol or keyword whose
+   printed text does not read back as itself, text with an unpaired
+   surrogate, or a value that is not plain EDN data, which could overflow
+   the stack or never end, checked before anything walks it; and one whose
+   bytes would read back as another record or not at all."
   [^File target record publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
       (if-let [bound (wire-text/past-bound record)]
-        (bound-refusal record bound)
-        (write-record! tmp target record publish!))
+        (wire-text/bound-refusal record bound)
+        (let [stored (wire-text/normalize-instants record)]
+          (if-let [bs (stored-bytes/lossless stored)]
+            (do (io/make-parents target)
+                (io/copy bs tmp)
+                (publish! tmp target)
+                stored)
+            (unstorable record))))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex
@@ -175,10 +180,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} create!
+  "Publish a new record, refusing one whose bytes would not read back
+   unchanged: commit checks the proposal it reads, so it must read back
+   as it was proposed."
   [dir record]
   (persist! (record-file dir (:effect/id record)) record link-target!))
 
 (defn ^{:stratum 2} replace!
+  "Replace a record with a lifecycle change, refusing one whose bytes would
+   not read back unchanged, as `create!` does, so a later read gives back
+   the record this one returns. A refused change writes nothing, so the
+   record keeps its last state. A fired effect whose outcome is refused
+   stays `:committing`, which `reconcile!` can still settle."
   [dir record]
   (persist! (record-file dir (:effect/id record)) record move-target!))
 

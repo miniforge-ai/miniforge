@@ -259,10 +259,11 @@
         agent-status (:status result)
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
         ;; A parse-error or output-capture failure's message carries
-        ;; test output, which can hold any text: it is never read as a
-        ;; timeout or a rate limit.
+        ;; test output, as does an uncounted run's list of compile errors,
+        ;; which can hold any text: it is never read as a timeout or a
+        ;; rate limit.
         output-text? (some #(true? (get-in result [:metrics %]))
-                           [:parse-error? :output-limit? :output-unsettled?])
+                           [:parse-error? :output-limit? :output-unsettled? :compile-errors?])
         ;; A run that counted failing tests reports their names and
         ;; counts, never a provider's reply: a test named for rate limits,
         ;; or 429 failures, is not a rate limit. The timeout check stays
@@ -535,6 +536,11 @@
                      ;; tells it apart from a run that counted no tests.
                      (:no-tests? test-results)
                      (assoc :no-tests? true)
+                     ;; The summary quotes the run's compile errors, which can
+                     ;; hold any text; a timed-out run's summary never does.
+                     (and (seq (:compile-errors test-results))
+                          (not (:timed-out? test-results)))
+                     (assoc :compile-errors? true)
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?

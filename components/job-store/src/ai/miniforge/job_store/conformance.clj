@@ -22,7 +22,9 @@
   (:require
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.conformance-scenario :as sc]
-   [ai.miniforge.job-store.interface.protocol :as store]))
+   [ai.miniforge.job-store.interface.protocol :as store])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,13 +49,19 @@
                  (:job-store/events (store/run-history s run-id)) (= (some :job-store/run results) stored)]}))
 
 (defn- ^{:stratum 0} created-at-once
-  "Whether each submission under `scope`, `[key digest n]` in `specs`,
-   created at once, was admitted by its call."
+  "Each submission under `scope`, `[key digest n]` in `specs`, created at
+   once: whether its call admitted it, and the run its call returned."
   [s scope specs]
   (let [gate (promise)
-        racers (mapv #(future @gate (store/create-run! s (apply sc/submission scope %))) specs)]
-    (deliver gate true)
-    (mapv #(sc/outcome :job-store/created? (deref %)) racers)))
+        racers (mapv #(future @gate (store/create-run! s (apply sc/submission scope %))) specs)
+        results (do (deliver gate true) (mapv deref racers))]
+    {:at-once/created (mapv #(sc/outcome :job-store/created? %) results)
+     :at-once/runs (mapv :job-store/run results)}))
+
+(defn- ^{:stratum 0} stored-as-returned?
+  "Whether each of `runs` is what reading its id returns."
+  [s runs]
+  (= runs (mapv #(:job-store/run (store/read-run s (:run/id %))) runs)))
 
 (defn- ^{:stratum 0} created
   "`[created? run]` for a submission made from `args`, or the refusal."
@@ -71,6 +79,15 @@
 (defn ^{:stratum 0} listed-ids
   [s scopes]
   (mapv #(mapv :run/id (store/list-runs s %)) scopes))
+
+(defn- ^{:stratum 0} listed-in-order
+  "Three runs created newest first, alternating between two callers of one
+   tenant, as the tenant's and each caller's listing return them."
+  [s]
+  (doseq [[caller n seconds] [["gina" 14 2] ["hal" 15 1] ["gina" 16 0]]]
+    (store/create-run! s (assoc-in (sc/submission ["tenant-f" caller] (str "key-" n) :a n)
+                                   [:submission/admission :run/created-at] (.plusSeconds ^Instant sc/t0 seconds))))
+  (mapv #(mapv :run/id (store/list-runs s %)) [["tenant-f"] ["tenant-f" "gina"] ["tenant-f" "hal"]]))
 
 (defn- ^{:stratum 0} listing-summary
   "How many runs `scope` lists, and whether `run-id` is one of them."
@@ -102,15 +119,19 @@
         refused-event (sc/event :execution :admitted)
         stale (store/append-event! s (sc/id 1) 0 sc/cancel)
         refused (store/append-event! s (sc/id 1) 4 refused-event)
+        replayed (conj (created s ["tenant-a" "alice"] "key-1" :a 1) (:job-store/run (store/read-run s (sc/id 1))))
         {:job-store/keys [admission events]} (store/run-history s (sc/id 1))
         scopes [["tenant-a"] ["tenant-a" "alice"] ["tenant-a/alice"] ["tenant-b"] ["tenant-c"]]
         listed (listed-ids s scopes)
+        ordered (listed-in-order s)
         race (raced s (sc/id 4) 0 [(first sc/path) sc/cancel])
-        at-once (created-at-once s ["tenant-d"] [["key-1" :a 7] ["key-1" :a 8] ["key-2" :a 9]])
+        {admitted-at-once :at-once/created runs-at-once :at-once/runs}
+        (created-at-once s ["tenant-d"] [["key-1" :a 7] ["key-1" :a 8] ["key-2" :a 9]])
         not-found [:refused :anomalies.job-store/run-not-found]
         stale-refusal [:refused :anomalies.job-store/stale-revision]]
     [(sc/check :create/admits [true admitted] (made 0))
      (sc/check :create/replay-returns-the-run [false admitted] (made 1))
+     (sc/check :create/replay-after-appends-returns-the-current-run [false (peek walked) (peek walked)] replayed)
      (sc/check :create/replay-with-another-digest [:refused :anomalies.job-store/idempotency-conflict] (made 2))
      (sc/check :create/conflict-changes-nothing [false admitted] (made 7))
      (sc/check :create/same-key-in-another-scope true (first (made 3)))
@@ -119,8 +140,9 @@
                [[:refused :anomalies.job-store/run-id-taken] [:refused :anomalies.job-store/run-id-taken]
                 [true (job-run/admit (sc/admission 12))] [[(sc/id 12)]]]
                (conj collided (listed-ids s [["tenant-e"]])))
-     (sc/check :create/at-once-admits-each-key-once [#{true false} true [2 true]]
-               [(set (take 2 at-once)) (peek at-once) (listing-summary s ["tenant-d"] (sc/id 9))])
+     (sc/check :create/at-once-admits-each-key-once [#{true false} true [2 true] true true]
+               [(set (take 2 admitted-at-once)) (peek admitted-at-once) (listing-summary s ["tenant-d"] (sc/id 9))
+                (apply = (take 2 runs-at-once)) (stored-as-returned? s runs-at-once)])
      (sc/check :read/run-and-scope [(peek walked) ["tenant-a" "alice"]]
                ((juxt :job-store/run :job-store/scope) (store/read-run s (sc/id 1))))
      (sc/check :read/unknown-run (vec (repeat 4 not-found)) (unknown-run-outcomes s (sc/id 404)))
@@ -134,4 +156,6 @@
      (sc/check :history/replays-to-the-hash [sc/path (:run/history-hash (peek walked))]
                [events (replayed-hash admission events)])
      (sc/check :history/refusals-leave-nothing-uncommitted [] (store/uncommitted-events s (sc/id 1)))
-     (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)]))
+     (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)
+     (sc/check :list/oldest-first-in-every-scope [[(sc/id 16) (sc/id 15) (sc/id 14)] [(sc/id 16) (sc/id 14)] [(sc/id 15)]]
+               ordered)]))

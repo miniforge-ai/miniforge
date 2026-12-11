@@ -35,6 +35,8 @@
     (is (= (:opsv/experiment (:effect/proposal result)) (:opsv/experiment issuance)))
     (is (= [:opsv/recovery-effect-gate] (get-in decision [:envelope/pins :pins/rule-ids])))
     (is (= (:effect/envelope-id result) (:envelope/id decision)))
+    (is (= (:envelope/id decision) (get-in result [:effect/envelope :envelope/id])))
+    (is (effect/envelope-signed? (:effect/envelope result)) "the record carries the signed decision")
     (is (= [true] (mapv :gate/passed? (:opsv/gate-results admitted))))
     (is (= (:effect/proposal result) (:effect/proposal admitted)))
     (is (true? (:stopped? (actuation/mutation-status (:fence runtime)))))

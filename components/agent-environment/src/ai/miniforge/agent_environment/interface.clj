@@ -59,7 +59,7 @@
 
 (defn ^{:stratum 0} create-controller
   "A controller over `:provider` that keeps its leases in `:ledger`, a
-   `LedgerStore` (see `interface.ledger`); controllers sharing one store
+   `LedgerStore` (see ledger-store); controllers sharing one store
    share its leases. `:clock` returns the current Instant, `:emit!`
    receives every receipt, and `:persist!` stores one artifact
    `(persist! lease path text)` outside the environment, returning its reference or

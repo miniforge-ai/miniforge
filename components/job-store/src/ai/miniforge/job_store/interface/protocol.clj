@@ -39,7 +39,8 @@
   (read-run [store run-id]
     "`{:job-store/run r :job-store/scope s}`, or `run-not-found`.")
   (list-runs [store scope]
-    "The runs listed under `scope`, oldest first.")
+    "The runs listed under `scope`, oldest first by `:run/created-at`, ties
+     by run id.")
   (append-event! [store run-id revision event]
     "`{:job-store/run r}` after `event`, when the run is still at
      `revision`: else `stale-revision`, or the run model's refusal.")

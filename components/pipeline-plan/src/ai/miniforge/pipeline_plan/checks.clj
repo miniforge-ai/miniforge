@@ -236,7 +236,8 @@
   "True when `plan` as a whole passes the value checks a request passes:
    plain data that reads back from its canonical EDN, no collection map
    keys, numbers in their one spelling, no keys or set elements mixing a
-   ratio and a decimal or equal numbers of two types. A record, a mutable number or
+   ratio and a decimal or equal numbers of two types, no set whose
+   vectors mix kinds in one position. A record, a mutable number or
    another spelling anywhere in it, its hashes and version included,
    fails. Equality with a rebuilt plan does not catch these: a record of
    hashes equals itself, and an AtomicLong of 1 equals 1."
@@ -245,7 +246,8 @@
        (reads-back? plan)
        (not (collection-keyed? plan))
        (not (numbers-spelled-apart? plan))
-       (not (numbers-unordered? plan))))
+       (not (numbers-unordered? plan))
+       (not (columns-mixed? plan))))
 
 (comment
   (request-problem {:request/key "k" :request/pipeline {:pipeline/name "p" :pipeline/stages []}}))
