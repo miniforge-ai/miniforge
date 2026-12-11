@@ -46,8 +46,9 @@
    A pattern that does not compile, such as an unclosed or nested `{`
    group, a trailing `\\` or a class containing `/`, matches no path. In
    `excludeGlobs` that silently scans the files it names, so a rule
-   carrying one is refused when it loads: the rule schema and the `.mdc`
-   compiler both test each pattern with `valid?`.
+   carrying one is refused: the rule schema and the `.mdc` compiler test
+   each pattern with `valid?` when the rule loads, and the callers that
+   apply a rule's path scope test it again before they do.
 
    One deliberate difference from `java.nio.file.PathMatcher`: `**/x`
    matches a root-level `x` here, because `**/` stands for *zero* or more
@@ -191,8 +192,10 @@
 
    A pattern that cannot be compiled matches nothing rather than
    throwing. Loading refuses a rule that carries one: the rule schema and
-   the `.mdc` compiler both apply `valid?`. A rule that skipped both, such
-   as one from an EDN pack read without schema validation, still gets here.
+   the `.mdc` compiler both apply `valid?`. For a rule read without either,
+   such as one from an EDN pack read without schema validation, each caller
+   that applies a rule's path scope first refuses it through
+   `applicability/scope-glob-anomaly`, so such a pattern is not applied.
 
    Arguments:
    - pattern - Glob pattern

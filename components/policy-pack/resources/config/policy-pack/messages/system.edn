@@ -56,6 +56,9 @@
   :mdc/invalid-glob
   "frontmatter {key} has '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). It would match no path, so the rule is not compiled."
 
+  :scope/invalid-glob
+  "rule {rule} has {key} pattern '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). Its path scope cannot be applied, so the rule is refused."
+
   :schema/invalid-glob
   "'{pattern}' is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class); it would match no path"
 
