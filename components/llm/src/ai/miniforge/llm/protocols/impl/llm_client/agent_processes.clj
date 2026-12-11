@@ -22,6 +22,7 @@
    An agent started in a session of its own also has what is left of its
    process group stopped when it exits, however it exits."
   (:require
+   [ai.miniforge.llm.protocols.impl.llm-client.group-stops :as group-stops]
    [ai.miniforge.llm.protocols.impl.llm-client.process-registry :as process-registry]
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.subprocess.interface :as subprocess]
@@ -45,15 +46,6 @@
     (when (some-> launcher first fs/which)
       launcher)))
 
-(defn- ^{:stratum 0} group-stop-thread!
-  "Stop what is left of the group `leader` led (`subprocess/stop-group!`)
-   on a plain thread, not a `future`: as `process-registry`'s tree stop,
-   it can run while the agent pool is shut down."
-  [leader grace-ms]
-  (doto (Thread. ^Runnable #(subprocess/stop-group! leader grace-ms)
-                 "llm-agent-group-stop")
-    (.start)))
-
 (defn- ^{:stratum 0} in-own-session
   "`builder` run through `launcher` (`session-launcher`), when there is
    one. A terminal's Ctrl-C signals miniforge's whole process group; an
@@ -68,16 +60,17 @@
 
 (defn- ^{:stratum 1} stop-group-on-exit!
   "When `process`, started in a session of its own, exits, stop what is
-   left of its group (`group-stop-thread!`)."
+   left of its group (`group-stops/start!`)."
   [^Process process]
   (let [leader (subprocess/group-leader process)
         grace  (exit-stop-grace-ms)]
-    (.thenRun (.onExit process) ^Runnable #(group-stop-thread! leader grace))))
+    (.thenRun (.onExit process) ^Runnable #(group-stops/start! leader grace))))
 
 (defonce ^{:stratum 1 :private true} exit-hook
   (delay
     (.addShutdownHook (Runtime/getRuntime)
-                      (Thread. ^Runnable #(process-registry/stop-registered! registry (exit-stop-grace-ms))
+                      (Thread. ^Runnable #(do (process-registry/stop-registered! registry (exit-stop-grace-ms))
+                                              (group-stops/await! (exit-stop-grace-ms)))
                                "llm-agent-exit-stop"))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -90,7 +83,7 @@
 
    Started in a session of its own, the agent leads a process group, and
    when it exits, normally or not, what is left in that group is stopped
-   (`group-stop-thread!`): once it has exited, its children are no longer
+   (`group-stops/start!`): once it has exited, its children are no longer
    listed as its descendants, so the failure paths' tree stop does not
    reach them. A child that started a session of its own is not stopped."
   ^Process [builder]
