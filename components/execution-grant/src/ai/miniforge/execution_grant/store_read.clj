@@ -62,9 +62,6 @@
        (cond (absent? file) nil
              may-retry? (read-record file identity-key id record-schema on-error false protected?)
              :else (on-error)))
-     (catch InterruptedException interrupted
-       (.interrupt (Thread/currentThread))
-       (throw interrupted))
      (catch Exception _ (on-error)))))
 
 (comment
