@@ -142,6 +142,10 @@
 
 (def ^{:stratum 0} quota-refusal "pods \"seed-x\" is forbidden: exceeded quota: room")
 
+(def ^{:stratum 0} ready-conditions [{:type "Ready" :status "True"}])
+
+(defn- ^{:stratum 0} controlled-by [kind owner-uid] [{:kind kind :uid owner-uid :controller true}])
+
 (defn- ^{:stratum 0} failed-create [uid message]
   {:kind "Event" :reason "FailedCreate" :involvedObject {:uid uid} :message message})
 
@@ -228,28 +232,55 @@
                     (when digest (str "; this policy reads the placement parameter with digest " digest)))))
 
 (def ^{:stratum 1} namespace-items
-  "A namespace as kubectl lists it: a Deployment mid-rollout whose status
-   counts an old pod, still ready, beside two new ones, one that cannot
-   start and one once killed for memory; a StatefulSet whose controller has not seen its latest spec and
-   whose replicas are left to the default of 1; a DaemonSet admission
-   refused a pod for; three Jobs; Services of every shape; and refusals
-   both current and stale."
-  [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2}
-    :spec {:replicas 2} :status {:observedGeneration 2 :replicas 3 :readyReplicas 2 :updatedReplicas 2}}
-   {:kind "ReplicaSet" :metadata {:name "api-1" :uid "r1" :ownerReferences [{:uid "d1"}]} :spec {:replicas 2} :status {:replicas 2}}
-   {:kind "Pod" :metadata {:name "api-1-a" :ownerReferences [{:uid "r1"}]} :spec {:nodeName "node-a"}
-    :status {:containerStatuses [{:name "api" :state {:waiting {:reason "CrashLoopBackOff" :message "back-off 10s"}}
+  "A namespace as kubectl lists it: a Deployment mid-rollout, an old pod
+   still ready beside two new ones, one that cannot start and one once
+   killed for memory; a StatefulSet whose controller has not seen its latest
+   spec and whose replicas are left to the default of 1; a StatefulSet with
+   a ready pod at an old revision; a DaemonSet at template generation 2
+   though its spec is at 3, one node holding a ready old pod and an unready
+   new one, another a ready new pod, and short of a pod for a third node; a
+   pod no controller owns; three Jobs; Services of every shape; and
+   refusals both current and stale."
+  [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
+    :spec {:replicas 2} :status {:observedGeneration 2}}
+   {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
+                                  :annotations {:deployment.kubernetes.io/revision "1"}}
+    :spec {:replicas 0} :status {:replicas 1}}
+   {:kind "ReplicaSet" :metadata {:name "api-1" :uid "r1" :ownerReferences (controlled-by "Deployment" "d1")
+                                  :annotations {:deployment.kubernetes.io/revision "2"}}
+    :spec {:replicas 2} :status {:replicas 2}}
+   {:kind "Pod" :metadata {:name "api-0-a" :ownerReferences (controlled-by "ReplicaSet" "r0")} :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "api-1-a" :ownerReferences (controlled-by "ReplicaSet" "r1")} :spec {:nodeName "node-a"}
+    :status {:conditions [{:type "Ready" :status "False"}]
+             :containerStatuses [{:name "api" :state {:waiting {:reason "CrashLoopBackOff" :message "back-off 10s"}}
                                   :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
-   {:kind "Pod" :metadata {:name "api-1-b" :ownerReferences [{:uid "r1"}]} :spec {:nodeName "node-b"}
-    :status {:initContainerStatuses [{:state {:terminated {:reason "Completed"}}}]
+   {:kind "Pod" :metadata {:name "api-1-b" :ownerReferences (controlled-by "ReplicaSet" "r1")} :spec {:nodeName "node-b"}
+    :status {:conditions ready-conditions
+             :initContainerStatuses [{:state {:terminated {:reason "Completed"}}}]
              :containerStatuses [{:name "api" :state {:running {}}
                                   :lastState {:terminated {:reason "OOMKilled" :exitCode 137 :message "out of memory"}}}]}}
    {:kind "Pod" :metadata {:name "unowned"} :status {:containerStatuses [{:state {:waiting {:reason "ErrImagePull"}}}]}}
    {:kind "StatefulSet" :metadata {:name "db" :uid "s1" :generation 3}
-    :spec {} :status {:observedGeneration 2 :replicas 1 :readyReplicas 1 :updatedReplicas 1}}
-   {:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 1}
-    :status {:observedGeneration 1 :desiredNumberScheduled 2 :currentNumberScheduled 1 :numberReady 1
-             :updatedNumberScheduled 1}}
+    :spec {} :status {:observedGeneration 2 :replicas 1 :updateRevision "db-2"}}
+   {:kind "Pod" :metadata {:name "db-0" :labels {:controller-revision-hash "db-2"} :ownerReferences (controlled-by "StatefulSet" "s1")}
+    :status {:conditions ready-conditions}}
+   {:kind "StatefulSet" :metadata {:name "cache" :uid "s2" :generation 1}
+    :spec {:replicas 3} :status {:observedGeneration 1 :replicas 2 :updateRevision "cache-2"}}
+   {:kind "Pod" :metadata {:name "cache-0" :labels {:controller-revision-hash "cache-2"}
+                           :ownerReferences (controlled-by "StatefulSet" "s2")}
+    :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "cache-1" :labels {:controller-revision-hash "cache-1"}
+                           :ownerReferences (controlled-by "StatefulSet" "s2")}
+    :status {:conditions ready-conditions}}
+   {:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 3 :annotations {:deprecated.daemonset.template.generation "2"}}
+    :status {:observedGeneration 3 :desiredNumberScheduled 3 :currentNumberScheduled 2 :numberReady 2
+             :updatedNumberScheduled 2}}
+   {:kind "Pod" :metadata {:name "agent-old" :labels {:pod-template-generation "1"} :ownerReferences (controlled-by "DaemonSet" "a1")}
+    :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "agent-new" :labels {:pod-template-generation "2"} :ownerReferences (controlled-by "DaemonSet" "a1")}
+    :status {}}
+   {:kind "Pod" :metadata {:name "agent-b" :labels {:pod-template-generation "2"} :ownerReferences (controlled-by "DaemonSet" "a1")}
+    :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
    {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
    {:kind "Job" :metadata {:name "load" :uid "j3"} :status {:conditions [{:type "Complete" :status "True"}]}}

@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.observation-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.agent-environment-kubernetes.observation :as observation]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [clojure.string :as str]
@@ -37,11 +38,14 @@
   (is (= ["cluster-1/ns-1" "mf-env-a" "cluster.local"]
          ((juxt :observed/environment-uid :observed/namespace :observed/cluster-domain) state))))
 
-(deftest ^{:stratum 1} test-workloads-count-only-pods-at-the-current-revision
-  (is (= [["deployment" "api" 2 1] ["statefulset" "db" 1 0] ["daemonset" "agent" 2 1]]
+(deftest ^{:stratum 1} test-workloads-count-only-ready-pods-at-the-current-revision
+  (is (= [["deployment" "api" 2 1] ["statefulset" "db" 1 0] ["statefulset" "cache" 3 1] ["daemonset" "agent" 3 1]]
          (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state))))
-  (testing "a Deployment's pods through its ReplicaSet, with reasons from every container and an exec format error"
-    (is (= [{:pod/name "api-1-a" :pod/node-architecture "arm64" :pod/images []
+  (is (not (objects/matches? nil nil)) "an unknown revision matches no pod")
+  (testing "a Deployment's pods through its ReplicaSets, with reasons from every container and an exec format error"
+    (is (= [{:pod/name "api-0-a" :pod/node-architecture nil :pod/images []
+             :pod/waiting-reasons #{} :pod/terminated-reasons #{}}
+            {:pod/name "api-1-a" :pod/node-architecture "arm64" :pod/images []
              :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"Error"}
              :pod/architecture-errors #{{:error/container "api" :error/source :source/message}}}
             {:pod/name "api-1-b" :pod/node-architecture nil :pod/images []

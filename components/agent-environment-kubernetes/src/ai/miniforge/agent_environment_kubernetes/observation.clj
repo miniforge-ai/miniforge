@@ -42,13 +42,32 @@
   "The controllers that create pods, whose refused creations admission reports as events."
   #{"ReplicaSet" "StatefulSet" "DaemonSet" "Job"})
 
-(defn- ^{:stratum 0} counts
-  "A workload's desired pods, ready pods, pods at the current revision and pods in all."
+(defn- ^{:stratum 0} desired
+  "How many pods a workload wants: a DaemonSet one on each node it should run on."
   [{:keys [kind spec status]}]
-  (if (= "DaemonSet" kind)
-    [(get status :desiredNumberScheduled 0) (get status :numberReady 0) (get status :updatedNumberScheduled 0)
-     (get status :currentNumberScheduled 0)]
-    [(get spec :replicas 1) (get status :readyReplicas 0) (get status :updatedReplicas 0) (get status :replicas 0)]))
+  (if (= "DaemonSet" kind) (get status :desiredNumberScheduled 0) (get spec :replicas 1)))
+
+(defn- ^{:stratum 0} pod-owners
+  "The UIDs that own a workload's pods, and of them the ones that own its pods at the current revision. A
+   Deployment's pods belong to its ReplicaSets, the current ones to the ReplicaSet at the Deployment's revision; any
+   other workload owns its pods itself."
+  [items {:keys [kind] :as workload}]
+  (if (= "Deployment" kind)
+    (let [sets (filter #(objects/owned-by? #{(objects/uid-of workload)} %) (objects/of-kind "ReplicaSet" items))
+          revision (objects/annotation workload objects/revision-annotation)
+          current (filter #(objects/matches? revision (objects/annotation % objects/revision-annotation)) sets)]
+      [(set (map objects/uid-of sets)) (set (map objects/uid-of current))])
+    [#{(objects/uid-of workload)} #{(objects/uid-of workload)}]))
+
+(defn- ^{:stratum 0} at-revision?
+  "True when `pod` carries the revision a StatefulSet or DaemonSet now makes pods at. A Deployment's revision is its
+   ReplicaSet's, which `pod-owners` picks, so its pods pass here."
+  [{:keys [kind status] :as workload} pod]
+  (case kind
+    "StatefulSet" (objects/matches? (:updateRevision status) (objects/label pod objects/revision-hash-label))
+    "DaemonSet" (objects/matches? (objects/annotation workload objects/template-generation-annotation)
+                                  (objects/label pod objects/template-generation-label))
+    true))
 
 (defn- ^{:stratum 0} short-of-pods?
   "True while a pod-making controller has made fewer pods than it wants, or a Job has not finished."
@@ -105,22 +124,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} workload-of
-  "A workload with its pods, a Deployment's through its ReplicaSets. Ready counts only pods at the current revision:
-   the ready pods less the pods of older revisions, which may be the ready ones. None count until the controller
-   has seen the latest spec."
+  "A workload with its pods, a Deployment's through its ReplicaSets. Ready counts its pods at the current revision
+   whose Ready condition is true, and none until the controller has seen the latest spec."
   [architectures items {:keys [kind metadata status] :as workload}]
-  (let [owners (if (= "Deployment" kind)
-                 (into #{} (comp (filter #(objects/owned-by? #{(:uid metadata)} %)) (map objects/uid-of)) (objects/of-kind "ReplicaSet" items))
-                 #{(:uid metadata)})
-        [desired ready updated total] (counts workload)
-        current? (<= (get metadata :generation 0) (get status :observedGeneration 0))
-        ready-current (if current? (min updated (max 0 (- ready (max 0 (- total updated))))) 0)
-        pods (into [] (comp (filter #(objects/owned-by? owners %)) (map #(pod-of architectures %))) (objects/of-kind "Pod" items))]
+  (let [[all current] (pod-owners items workload)
+        pods (filter #(objects/owned-by? all %) (objects/of-kind "Pod" items))
+        current? #(and (objects/owned-by? current %) (at-revision? workload %))
+        current-ready (filter #(and (current? %) (objects/condition? % "Ready")) pods)
+        seen? (<= (get metadata :generation 0) (get status :observedGeneration 0))
+        ready (if seen? (count current-ready) 0)]
     {:workload/name (:name metadata)
      :workload/kind (str/lower-case kind)
-     :workload/desired desired
-     :workload/ready ready-current
-     :workload/pods pods}))
+     :workload/desired (desired workload)
+     :workload/ready ready
+     :workload/pods (mapv #(pod-of architectures %) pods)}))
 
 (defn- ^{:stratum 1} refusals
   "What admission said each time it refused a pod a controller made, for each controller still in the read and still

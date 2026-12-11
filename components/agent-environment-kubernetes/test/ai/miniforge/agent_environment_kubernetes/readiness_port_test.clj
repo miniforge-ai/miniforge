@@ -38,11 +38,13 @@
   [[["config" "view"] (fx/result 0 fx/server)]
    [["get" "namespace"] (fx/namespace-read fx/uid)]
    [["get" observation/listed-kinds]
-    (fx/result 0 (json/generate-string {:kind "List" :items [{:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 1}
+    (fx/result 0 (json/generate-string {:kind "List" :items [{:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 1
+                                                                                     :annotations {:deprecated.daemonset.template.generation "1"}}
                                                               :status {:observedGeneration 1 :desiredNumberScheduled 1 :currentNumberScheduled 1
                                                                        :numberReady 1 :updatedNumberScheduled 1}}
-                                                             {:kind "Pod" :metadata {:name "agent-0" :ownerReferences [{:uid "a1"}]}
-                                                              :spec {:nodeName "node-a"}}]}))]
+                                                             {:kind "Pod" :metadata {:name "agent-0" :labels {:pod-template-generation "1"}
+                                                                                     :ownerReferences [{:kind "DaemonSet" :uid "a1" :controller true}]}
+                                                              :spec {:nodeName "node-a"} :status {:conditions fx/ready-conditions}}]}))]
    [["get" "nodes"] (fx/result 0 "node-a\tarm64\n")]
    [["exec"] (fx/result 0 "")]])
 
