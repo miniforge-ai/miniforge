@@ -26,7 +26,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} core-checks
-  #{:create/admits :create/replay-returns-the-run :create/replay-with-another-digest
+  #{:create/admits :create/replay-returns-the-run :create/replay-after-appends-returns-the-current-run
+    :create/replay-with-another-digest
     :create/conflict-changes-nothing :create/same-key-in-another-scope :create/run-id-taken
     :create/retry-after-a-taken-run-id :create/at-once-admits-each-key-once
     :read/run-and-scope :read/unknown-run :update/applies :update/stale-revision :update/model-refusal-changes-nothing
