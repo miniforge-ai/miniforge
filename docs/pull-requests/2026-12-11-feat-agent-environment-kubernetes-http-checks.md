@@ -155,16 +155,20 @@ Contract for image checks (3c), recorded here because they will run in the same 
    design; see the follow-up below on two judge calls at once.
 
 This PR is where HTTP checks first appear, so on its own it would ship the three gaps below. Each is
-fixed in the hardening PR, #HARDENING:
+fixed in the hardening PR, #2840:
 
-1. A check pod create whose answer was lost is deleted, and when that delete finds no pod the create's
-   anomaly comes back unmarked, though the create may still commit and its pod run. #HARDENING merges
-   directly after this PR, before any release.
+1. A check pod create whose answer was lost, or that failed without a refusal (a server timeout or an
+   internal error), is deleted, and when that delete finds no pod the create's anomaly comes back
+   unmarked, as `check-pod-refused` saying the check did not run, though the create may still commit
+   and its pod run. #2840 merges directly after this PR, before any release.
 2. A first line with no line end reads as a status: a server that sends `HTTP/1.1 200 OK` and then
-   stalls reads as 200 at the timeout. #HARDENING merges directly after this PR, before any release.
-3. A bare `\r\n` on a held-open connection reads as timed out at once, since the script takes `nc`'s
-   exit 137 from its own kill for the watchdog's. #HARDENING merges directly after this PR, before any
-   release.
+   stalls reads as 200 at the timeout, and one that then closes reads as 200 at once. A fragment that
+   is not a status line, cut off at the timeout, reads as unanswered rather than timed out. #2840
+   merges directly after this PR, before any release.
+3. An empty first line (`\r\n` or `\n`) on a held-open connection reads as timed out at once, since
+   the script takes `nc`'s exit 137 from its own kill for the watchdog's; followed by a close, it reads
+   as unanswered or timed out depending on which ends `nc` first. #2840 merges directly after this
+   PR, before any release.
 
 ## Testing Plan
 
@@ -215,7 +219,7 @@ fixed in the hardening PR, #HARDENING:
    reverted byte-identical: 4 of 4 killed. They dropped the kill of `nc` after `head`, made the
    watchdog never fire within the check, read a killed `nc` as timed out even after a line, and wrote
    the whole rest of the status line in place of the code.
-5. Cluster cases for HTTP checks through the provider are in the cluster-test PR, stacked on #HARDENING.
+5. Cluster cases for HTTP checks through the provider are in the cluster-test PR, stacked on #2840.
    Their results will be recorded here.
 
 ## Deployment Plan
@@ -225,7 +229,7 @@ Nothing deploys. The first part's install grants everything this part uses.
 ## Related Issues/PRs
 
 Issue #2511; parent tracker issue #2439. Builds on #2809 (PR 3a) and #2827 (3b, first part). Next: the
-hardening PR #HARDENING, which merges directly after this PR; then the cluster tests for HTTP checks,
+hardening PR #2840, which merges directly after this PR; then the cluster tests for HTTP checks,
 then TCP checks moved onto the check pod, then image checks (3c).
 
 Follow-up, its own question: two judge calls can run at once on one lease, because `admitted!` does not
