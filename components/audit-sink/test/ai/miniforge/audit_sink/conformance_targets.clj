@@ -97,6 +97,16 @@
           (filterv #(<= start (:audit/sequence %) (dec end)) @appended)
           (audit/read-range sink start end))))))
 
+(defn ^{:stratum 0} subtype-only-sink
+  "`sink`, giving back for each anomaly a map holding only its subtype,
+   which `anomaly/anomaly?` rejects."
+  [sink]
+  (reify audit/AuditSink
+    (append! [_ record] (audit/append! sink record))
+    (read-range [_ start end]
+      (let [read (audit/read-range sink start end)]
+        (cond-> read (map? read) (select-keys [:anomaly/subtype]))))))
+
 (defn ^{:stratum 0} failure-caching-sink
   "`sink`, giving back for every read the anomaly an earlier read through
    this same sink gave."
@@ -263,6 +273,12 @@
    the range's end."
   []
   (reading-through (partial prefix-only-sink (atom [])) (memory-target)))
+
+(defn ^{:stratum 2} subtype-only-target
+  "The in-memory target, its sinks giving back malformed anomalies that
+   hold only the chain-broken subtype."
+  []
+  (reading-through subtype-only-sink (memory-target)))
 
 (defn ^{:stratum 2} faultless-target
   "The in-memory target, its sinks' anomalies carrying no chain fault."

@@ -116,6 +116,11 @@
     (is (= (every-check :check/failed)
            (outcomes (sut/run-conformance {:make-target targets/refusing-endless-target}))))))
 
+(deftest ^{:stratum 2} a-malformed-chain-broken-anomaly-fails-detection-test
+  (testing "given a sink whose anomalies are maps holding only the chain-broken subtype → every detection check fails"
+    (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
+           (outcomes (sut/run-conformance {:make-target targets/subtype-only-target}))))))
+
 (deftest ^{:stratum 2} a-chain-broken-anomaly-without-a-fault-passes-detection-test
   (testing "given a sink whose chain-broken anomalies name no fault → every check passes"
     (is (= (every-check :check/passed)

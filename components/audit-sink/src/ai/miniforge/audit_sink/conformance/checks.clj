@@ -57,9 +57,11 @@
 
 (defn ^{:stratum 0} chain-broken?
   "True when `read` is the anomaly `read-range` promises for a chain that
-   does not verify. Its `:chain/fault` is optional detail."
+   does not verify: one `anomaly/anomaly?` accepts, of that subtype. Its
+   `:chain/fault` is optional detail."
   [read]
-  (= :anomalies.audit-sink/chain-broken (anomaly/subtype read)))
+  (and (anomaly/anomaly? read)
+       (= :anomalies.audit-sink/chain-broken (anomaly/subtype read))))
 
 (defn ^{:stratum 0} read-back?
   "True when `entries` carry `receipts`' numbers and digests, and

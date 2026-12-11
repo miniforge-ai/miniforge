@@ -51,8 +51,8 @@ itself.
       `:check/deleted-newest-entries-detected`: after the tampering, two
       reads, each the first through a sink opened for it. One ends at the
       middle entry, before any tampered one; the other reads every entry.
-      Both must be `chain-broken` anomalies, since `read-range` checks the
-      whole chain for any range. A sink of its own keeps a failure the
+      Both must be `chain-broken` anomalies that `anomaly/anomaly?`
+      accepts, since `read-range` checks the whole chain for any range. A sink of its own keeps a failure the
       full read found from answering the bounded one.
       `:chain/fault` is detail only, since `read-range` does not promise
       one.
@@ -86,7 +86,7 @@ itself.
 
 ## Testing Plan
 
-1. `conformance_test.clj` runs the fixture against eighteen targets,
+1. `conformance_test.clj` runs the fixture against nineteen targets,
    most defined in `conformance_targets.clj`.
    1. The in-memory sink passes every check. Each detection comes from its
       own fault: `:chain/unlinked` for the middle entry,
@@ -123,8 +123,10 @@ itself.
    14. A sink whose bounded reads stop at the end, and which repeats a
        failure an earlier read through it found, fails every detection
        check.
+   15. A sink whose anomalies are maps holding only the chain-broken
+       subtype fails every detection check.
 2. Mutations of the fixture, each run once against both test namespaces.
-   All twenty-one are caught:
+   All twenty-two are caught:
    1. A detection check passing without a chain-broken read.
    2. A missing hook passed instead of unrun.
    3. No catch around a check, or a target made outside it.
@@ -139,7 +141,8 @@ itself.
       reads through one sink.
    10. A refusal ignored, or accepted without either read-back.
    11. One deletion refused taken as both refused.
-   12. A chain fault required.
+   12. A chain fault required, or a map holding only the subtype
+       accepted.
    13. The bounded read not required to be chain-broken.
 3. The existing `interface_test.clj` passes unchanged.
 
