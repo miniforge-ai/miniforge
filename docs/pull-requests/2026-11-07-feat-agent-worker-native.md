@@ -51,7 +51,9 @@ expose real capability differences.
    neither, so a spend grant with a cost ceiling refuses it.
    `--max-budget-usd` bounds one run, so a resumed Claude turn gets the configured budget less
    the cost the attempt's earlier turns reported; it is refused when an earlier turn reported no
-   cost (`spend-unknown`) or nothing is left (`budget-exhausted`).
+   cost (`spend-unknown`) or nothing is left (`budget-exhausted`). The stream is written inside
+   the environment, so a cost that is negative, NaN or infinite counts as unreported; an agent can
+   still understate an earlier turn's cost, which gives at most the configured budget again.
 5. Preflight checks the CLI, a credential and `setsid` (not POSIX) inside the environment; any one
    missing fails the selected worker. The harness runs under `setsid` as its own process group,
    whose id the wrapper writes to `pgid` before waiting outside the group; cancel sends TERM to the

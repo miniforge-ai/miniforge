@@ -19,7 +19,9 @@
   "Read a native harness's stream file with that backend's own llm parser:
    the native session id, and usage only as reported."
   (:require
-   [clojure.string :as str]))
+   [ai.miniforge.agent-worker.schema :as schema]
+   [clojure.string :as str]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,7 +60,9 @@
   "The final usage, else (a cancelled or crashed turn) the tokens its calls
    billed, summed per message; and the reported cost. Input counts every
    billed input token, cache included (`with-billed-input`). A quantity
-   nobody reported is absent."
+   nobody reported is absent, and so is a cost that is not a `schema/Cost`:
+   the stream is written inside the environment, where a negative or NaN
+   cost could raise the budget a resumed turn is given."
   [chunks]
   (let [final (last (keep :usage chunks))
         frames (seq (map #(update % :message-usage with-billed-input) (filter :message-usage chunks)))
@@ -68,7 +72,7 @@
     (cond-> {}
       (number? (:input-tokens usage)) (assoc :usage/input-tokens (:input-tokens usage))
       (number? (:output-tokens usage)) (assoc :usage/output-tokens (:output-tokens usage))
-      (number? cost) (assoc :usage/cost-usd cost))))
+      (m/validate schema/Cost cost) (assoc :usage/cost-usd cost))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

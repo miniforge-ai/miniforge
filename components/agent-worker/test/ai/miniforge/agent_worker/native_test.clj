@@ -177,10 +177,11 @@
       (let [[steered scripts] (steer (str/replace claude-result "0.25" "1.0"))]
         (is (= :anomalies.agent-worker/budget-exhausted (reason steered)))
         (is (= 1 (count scripts)))))
-    (testing "given a first turn that reported no cost → refused as unknown spend"
-      (let [[steered scripts] (steer (str claude-init "\n"))]
-        (is (= :anomalies.agent-worker/spend-unknown (reason steered)))
-        (is (= 1 (count scripts)))))))
+    (testing "given a first turn that reported no cost, or a negative one → refused as unknown spend"
+      (doseq [stream [(str claude-init "\n") (str/replace claude-result "0.25" "-5")]]
+        (let [[steered scripts] (steer stream)]
+          (is (= :anomalies.agent-worker/spend-unknown (reason steered)))
+          (is (= 1 (count scripts))))))))
 
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed
