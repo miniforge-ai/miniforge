@@ -866,6 +866,30 @@
                 "the phase retries the turn within its iteration budget")
             (is (nil? (get-in final-result [:phase :verdict])))))))))
 
+(deftest ^{:stratum 2} implement-does-not-curate-a-stopped-session-test
+  ;; A session the context's session check stopped leaves its files on
+  ;; disk. The curator would run git on them and promote them as a
+  ;; degraded handoff; the implementer's error stands instead.
+  (testing "a stopped session with files on disk: no curator, no handoff, the error stands"
+    (let [curated (atom false)]
+      (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                    agent/invoke (fn [_ _ _]
+                                   (response/error "Session stopped"
+                                                   {:data {:implementer/stopped-by :session-check
+                                                           :session-check {:changed ["core.fsmonitor"]}}}))
+                    agent/curate-implement-output
+                    (fn [_]
+                      (reset! curated true)
+                      (response/success {:code/files [{:path "src/core.clj" :content "(ns core)" :action :create}]}
+                                        {:metrics {:tokens 25 :duration-ms 50}}))]
+        (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+              enter-result ((:enter interceptor)
+                            (assoc (create-base-context) :phase-config {:phase :implement}))]
+          (is (false? @curated))
+          (is (= "Session stopped" (get-in enter-result [:phase :result :error :message])))
+          (is (not (get-in enter-result [:phase :result :degraded-handoff?])))
+          (is (nil? (get-in enter-result [:phase :result :output :code/files]))))))))
+
 (deftest ^{:stratum 2} implement-handles-agent-exception-test
   (testing "implement phase handles agent exceptions gracefully"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})

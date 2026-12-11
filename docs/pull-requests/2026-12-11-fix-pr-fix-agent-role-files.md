@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 2 of 14 that replace PR #2263. Based on PR 1 (`fix/pr-fix-agent-config-files`). A host session with an explicit
+PR 2 of 17 that replace PR #2263. Based on PR 1 (`fix/pr-fix-agent-config-files`). A host session with an explicit
 worktree now reads only the `.miniforge/<role>.edn` files it wrote, and its cleanup puts them back as they were,
 never through a link. The implementer leaves its session checkpoint out of the files it collects, and stops a turn
 when the caller's check after the session (`:execution/session-check-fn`) returns a value. These change the
@@ -106,27 +106,42 @@ cleanup's link check and its move.
 ## Known Limits
 
 The link check and the move are not one step (see Security Considerations). Capsule sessions do not restore their
-role files.
+role files. This PR's review found four ways the session check could be bypassed or ignored: a `false` result, a
+second call, a recovery session it stopped, and the phase's curator. PR 2b (`fix/pr-fix-session-check-once`) fixes
+them. Main has no session check at all.
 
 ## Related Issues/PRs
 
-Part of a stack of 14 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
-budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14. This is PR 2.
+Part of a stack of 17 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
+budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14, with review fixes
+added. This is PR 2.
 
-0. `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone.
-1. `fix/pr-fix-agent-config-files`: agent CLI config files restored byte for byte, never through a link.
-2. `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session (this PR).
-3. `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused.
-4. `fix/pr-fix-push-by-id`: the checked fix commit is pushed by its id; host-side git refuses ext.
-5. `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-6. `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-7. `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the commit and push.
-8. `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-9. `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-10. `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-11. `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-12. `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-13. `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone.
+2. PR 1, `fix/pr-fix-agent-config-files`: agent CLI config files restored byte for byte, never through a link.
+3. PR 1b, `fix/pr-fix-cursor-launch-dir`: Cursor runs only where a session installed its allowlist; calls outside a
+   session refuse it.
+4. PR 1c, `fix/pr-fix-tester-workdir`: the tester's agent CLI starts in the task worktree.
+5. PR 2, `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session
+   (this PR).
+6. PR 2b, `fix/pr-fix-session-check-once`: the session check runs once per session and any result stops the turn; no
+   curator for it.
+7. PR 3, `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused.
+8. PR 4, `fix/pr-fix-push-by-id`: the checked fix commit is pushed by its id; host-side git refuses ext.
+9. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+10. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read
+    (library).
+11. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the commit and
+    push.
+12. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its
+    config.
+13. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are
+    digested.
+14. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix
+    lock.
+15. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+16. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+17. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and
+    --approve-config.
 
 ## Checklist
 

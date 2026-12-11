@@ -128,6 +128,14 @@
   [result]
   (some? (get-in result [:error :data :implementer/cut-by])))
 
+(defn ^{:stratum 0} session-stopped-in-result?
+  "True when the implementer stopped a turn because the context's session
+   check stopped it (`:implementer/stopped-by`). The working tree holds
+   what the stopped session left, so the curator must not read or
+   promote it."
+  [result]
+  (some? (get-in result [:error :data :implementer/stopped-by])))
+
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."
   [result default-msg]

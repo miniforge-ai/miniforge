@@ -16,7 +16,7 @@
  ;; on the 2026-05-04 event-log-tool-visibility dogfood.
  :prompt/max-turns 20
 
- ;; Main-turn progress monitor. The reviewer sees the full implement
+ ;; Review progress monitor. The reviewer sees the full implement
  ;; artifact (often 8+ files of newly-created or modified source) plus
  ;; the spec; on real planner-decomposed tasks that's typically a 50-
  ;; 100k-token first turn. Opus then does heavy Read/Grep before
@@ -24,10 +24,18 @@
  ;; mid-think on the 2026-05-04 event-log-tool-visibility dogfood
  ;; (review #1: 4/4 gates passed but :rejected with the only blocking
  ;; issue being "Stagnation timeout: no progress for 120119ms"). 180s
- ;; matches the planner threshold; 600s overall covers heavy reviews.
+ ;; matches the planner threshold.
+ ;;
+ ;; :max-total-ms bounds a whole review: the monitor is built once per
+ ;; review, so split sessions and the enumeration retry share its clock.
+ ;; It is a backstop for a reviewer that keeps writing but never finishes;
+ ;; a silent CLI is caught by the stream line timeout
+ ;; (client-defaults.edn :stream :line-timeout-ms). One turn at the
+ ;; 32,000-token output cap takes about 540s, so a 600s ceiling cut reviews
+ ;; that were still writing. 1200s fits two such turns.
  :prompt/progress-monitor
  {:stagnation-threshold-ms     180000
-  :max-total-ms                600000
+  :max-total-ms                1200000
   :min-activity-interval-ms    3000}
 
  ;; Headroom reserved below the model's context window when deciding whether

@@ -1,0 +1,10 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; The most workflows the service's catalog may hold. Discovery asks the
+;; Authorizer once per workflow, so this bounds the calls one discovery
+;; request makes. Left out, it is 100; a deployment that publishes more
+;; raises it here.
+{:job-service/catalog
+ {:max-workflows 100}}

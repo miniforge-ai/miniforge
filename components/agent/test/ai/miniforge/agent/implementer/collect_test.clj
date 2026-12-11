@@ -84,16 +84,16 @@
         (testing "given no ignore rule for .miniforge/ → git does not ignore the checkpoint"
           (is (= "" (:out (git! dir "check-ignore" impl-session/session-checkpoint-path)))))
         (testing "given a session that wrote its checkpoint and one file → only that file"
-          (is (= [task-file] (:code/files (sut/collect-session-artifact {} :local dir pre)))))
+          (is (= [task-file] (:code/files (sut/collect-session-artifact {} :local dir pre nil)))))
         (testing "given the same session in a capsule → only that file"
           (is (= [task-file]
                  (:code/files (sut/collect-session-artifact
-                               {:execution/execute-fn local-exec} :capsule dir pre))))))
+                               {:execution/execute-fn local-exec} :capsule dir pre nil))))))
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} checkpoint-alone-is-no-artifact-test
   (testing "given a session that wrote only its checkpoint → no artifact"
     (let [dir (repo)]
       (try
-        (is (nil? (sut/collect-session-artifact {} :local dir (session! dir []))))
+        (is (nil? (sut/collect-session-artifact {} :local dir (session! dir []) nil)))
         (finally (fs/delete-tree dir))))))

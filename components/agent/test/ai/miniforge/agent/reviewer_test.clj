@@ -48,9 +48,11 @@
   180000)
 
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the reviewer main-turn :max-total-ms. Below this, long
-   but legitimate reviews are killed mid-turn."
-  600000)
+  "Floor for the reviewer's :max-total-ms, which bounds a whole review.
+   Below this, long but legitimate reviews are killed mid-turn: one
+   turn at the 32,000-token output cap takes about 540s, and a review
+   that reaches the cap needs a second turn."
+  1200000)
 
 (def ^{:stratum 0} ^:private unparseable-output-token-count
   42)
@@ -148,6 +150,14 @@
                               :response response}])]]
       (is (= {:tokens 3} (:response combined))
           (str "normalized " (pr-str response))))))
+
+(deftest ^{:stratum 0} split-review-refusal-wins-test
+  (testing "an unparseable split and a later refused split combine to the refusal"
+    (let [refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused"}}
+          combined (r-combine/combine-normalized-review-results
+                    [{:parsed-content nil :content "junk" :response {:success true :content "junk"}}
+                     {:parsed-content nil :content nil :response refusal}])]
+      (is (artifact-session/allowlist-refused? (:response combined))))))
 
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
@@ -959,6 +969,39 @@
              "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
       (is (true? (:over-after-shed? r))))))
+
+(deftest ^{:stratum 1} test-split-review-refusal-skips-the-retry
+  (testing "split 1 unparseable, split 2 refused: the review fails with the refusal, with no retry and no other LLM call"
+    (let [checks (atom [])
+          calls (atom 0)
+          refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused: no allowlist"}}
+          call! (fn [& _] (swap! calls inc) (mock-llm-response "not a review" :tokens 1))
+          addendum "\n\n## Policy Rules — Required Behaviors\n\n1. RULE-1: a.\n\n2. RULE-2: b.\n\n3. RULE-3: c."]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/context-window-for-model-id (fn [_] 200)
+                    llm/prompt-size-telemetry
+                    (fn [system user-prompt]
+                      {:estimated-input-tokens
+                       (+ 40 (* 30 (count (re-seq #"RULE-" system)))
+                          (if (str/includes? user-prompt "_File bodies omitted") 5 80))})
+                    ;; The first session may run; every later check refuses.
+                    artifact-session/cursor-allowlist-refusal
+                    (fn [session _ _]
+                      (swap! checks conj (some? session))
+                      (when (or (nil? session) (< 1 (count @checks))) refusal))
+                    llm/chat call!
+                    llm/chat-stream call!
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                             :gates [(passing-gate :policy-check)]})
+                                  {} (assoc (review-input (code-artifact 1 5000))
+                                            :task/behavior-addendum addendum))]
+          (is (< 1 (count @checks)) "the review was split")
+          (is (every? true? @checks) "no check outside a session, so no retry ran")
+          (is (= 1 @calls))
+          (is (= :error (:status result)))
+          (is (str/includes? (str (get-in result [:error :message])) "refused: no allowlist")))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
