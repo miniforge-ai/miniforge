@@ -34,7 +34,9 @@ Base branch: `main`.
    the session id read is not the pid: the launcher's `setsid` can run just after the JVM's start returns.
    It keeps `:session` only when the id read is the pid. Any other id is the session the child was started
    in, the JVM's or its caller's, whose processes are not the agent's, so after 5 reads that never give the
-   pid it leaves `:session` out. Where ps gives no session ids, `:session` is left out too.
+   pid it leaves `:session` out. Where ps gives no session ids, `:session` is left out too. The start time is
+   read before the session listing, which can take up to its timeout per read, so an agent that exits during
+   the listing keeps its start time.
 2. `stop-group!` runs once the leader has exited. It lists every process's group with
    `ps -A -o pid= -o pgid=` (output to a temp file, bounded wait; a temp file that cannot be made gives no
    listing), makes a `ProcessHandle` for each process
@@ -216,7 +218,8 @@ own still holds the pipe until the stream's timeout, as before.
    0, none, or no listing is nil. `group-leader-session-test`, with the session listing stubbed: a session
    id that is never the leader's pid leaves `:session` out after 5 listings, and that leader's stop is
    refused as `:session-unknown`, even for a member in the session that was read; the pid read on the third
-   listing is kept; with no session ids, one listing and no `:session`.
+   listing is kept; with no session ids, one listing and no `:session`. `group-leader-start-before-listing-test`:
+   a handle that has no start time once the stubbed listing has run keeps the one read before it.
    `termination-group-test/an-exited-leaders-group-is-stopped-test` also checks that where ps gives session
    ids, the real leader's `:session` is its own pid.
 10. `subprocess.config-test/load-termination-config-test`: the margin loads as 1000 ms and as the default
@@ -224,7 +227,7 @@ own still holds the pipe until the stream's timeout, as before.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 366 tests, 1994 assertions, 0 failures.
+Every test namespace of `llm` and `subprocess` (35 namespaces): 367 tests, 1995 assertions, 0 failures.
 
 ### Mutants
 
@@ -238,9 +241,10 @@ removed.
 The ownership, margin and session checks have 7 mutants: the ownership check is dropped; the margin is
 ignored in `ownership-shown?`; the schema takes a margin below 1000 ms; the session check is dropped; a
 recorded session with a listing that gives no session ids counts as a match; `process-sessions` keeps a
-listing that gives this process no session id; and `group-leader` keeps the last session id read when none
-was its pid. Their tests stub every lookup and handle, or only load config, so they ran here. All 7 were
-killed. An earlier mutant that set the margin in `termination.edn` to
+listing that gives this process no session id; `group-leader` keeps the last session id read when none
+was its pid; and `group-leader` reads the start time after the session listing. Their tests stub every
+lookup and handle, or only load config, so they ran here. All 8 were killed. An earlier mutant that set the margin in
+`termination.edn` to
 0 now fails at load, which the schema mutant covers.
 
 The handoff mutants edit code that sends no signal, and their tests stub `stop-group!`, so they ran here.
