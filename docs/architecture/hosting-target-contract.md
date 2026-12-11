@@ -154,18 +154,20 @@ Where the key that signs miniforge's runtime authority lives.
 Where miniforge sends the events it must keep outside its own process.
 
 1. Port: `AuditSink`, in the `audit-sink` component, with an in-memory
-   fake. The directory adapter is planned.
+   fake. The directory adapter is `chained-sink` over `directory-entries`
+   and a durable ledger.
 2. Operations: `append!` (a record to a receipt naming its sequence number
    and digest), and `read-range` (appended records back, with their chain
    verified).
-3. Local adapter: a directory on local disk. Each record is a new file
-   written create-only through `file-durability`, and names the digest of
-   the record before it, so a rewritten or missing record breaks the
-   chain. A chain alone cannot show that its newest records were deleted
-   or its last record rewritten. So miniforge also keeps a checkpoint in
-   its ledger (`LedgerStore`): the newest receipt, and the next record
-   while it is being appended. `read-range` checks the chain up to that
-   receipt, after a restart too.
+3. Local adapter: a directory on local disk. Each record is a new file,
+   written whole through `file-durability` and then linked into place,
+   which fails if the file exists. It names the digest of the record
+   before it, so a rewritten or missing record breaks the chain. A chain
+   alone cannot show that its newest records were deleted or its last
+   record rewritten. So miniforge also keeps a checkpoint in its ledger
+   (`LedgerStore`): the newest receipt, and the next record while it is
+   being appended. `read-range` checks the chain up to that receipt,
+   after a restart too.
 4. The event-stream journal is not the local adapter. It accepts only its
    declared record families (chain, intervention, spec snapshot, OPSV,
    workflow lifecycle), and its listeners are best effort.

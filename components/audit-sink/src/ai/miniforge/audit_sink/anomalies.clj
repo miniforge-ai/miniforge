@@ -46,6 +46,22 @@
                        (msg/t :sequence/taken {:sequence sequence})
                        {:audit/sequence sequence}))
 
+(defn ^{:stratum 0} store-unavailable
+  "The entry store could not `operation` (`:read`, `:write` or
+   `:confirm`) `file`, for reason `detail`."
+  [operation file detail]
+  (anomaly/sub-anomaly :unavailable :anomalies.audit-sink/store-unavailable
+                       (msg/t :store/unavailable)
+                       {:store/operation operation
+                        :store/path (str file)
+                        :store/detail detail}))
+
+(defn ^{:stratum 0} invalid-directory
+  "`dir` names no directory: it is neither a non-blank path nor a File."
+  [dir]
+  (anomaly/sub-anomaly :invalid-input :anomalies.audit-sink/invalid-directory
+                       (msg/t :directory/invalid) {:store/directory dir}))
+
 (comment
   (chain-broken 3 :chain/unlinked)
   (sequence-taken? (sequence-taken 3)))
