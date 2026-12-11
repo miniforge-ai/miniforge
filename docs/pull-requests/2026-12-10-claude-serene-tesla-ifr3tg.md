@@ -61,13 +61,15 @@ which added `code-text`. This PR extends `code-text`.
 ## Changes in Detail
 
 1. `stale-references.lexical` (new, 3 strata). It holds `prose-pattern`,
-   moved from `stale-references` with `#!` added as a line comment where
-   a form may begin, and `masked-text`, which replaces each prose match
+   moved from `stale-references` with `#!` added as a line comment right
+   after whitespace, a comma or a delimiter, where a form always begins,
+   and `masked-text`, which replaces each prose match
    with text of the same length: spaces for a line comment (`;` or `#!`),
    and `x`s inside quotes for a string or character
    literal, which ends a token right before it as the reader's `\` does.
    Every delimiter left is code, and offsets agree with the original.
-   `form-head` finds where the form at an index starts and the kind of
+   `form-head` finds where the form at an index starts, past whitespace,
+   commas and `#!` comments (`space-pattern`), and the kind of
    its head (`form-heads`): `#_`, metadata (`^` or the older `#^`), a
    quote or syntax quote, an
    unquote or deref, a dispatch (`#(`, `#{`, `#?(`), a tag, a collection,
@@ -84,7 +86,7 @@ which added `code-text`. This PR extends `code-text`.
    stack. A comment list nested in a form is kept, because whether it
    is evaluated rests on the forms around it: a quote, `case`, a local
    named `comment`, a reader conditional supplying `quote`, a splicing
-   conditional, or any macro. The repo's 1,915 rich comments are all top
+   conditional, or any macro. The repo's 1,937 rich comments are all top
    level.
 
    `evaluated-text` blanks each span in one pass (`blank-spans`), keeping
@@ -186,13 +188,21 @@ reader conditional, or nested in any form.
   reproduced against the three readers:
   - `#!` is a line comment, so a `#_` written in one, as in
     `#! #_\n(def defaults {...})`, discarded the live def on the next
-    line. `prose-pattern` now masks `#!` to the end of the line where no
-    symbol char but a quote is right before it: `a#!b` is a symbol, and
-    `'#! ...` is a comment.
+    line. `prose-pattern` masked `#!` to the end of the line where no
+    symbol char but a quote was right before it.
   - A tag may sit after whitespace, commas or a comment (`# my/config
     {...}`), so `#_# my/config {...}` discards the tag and its payload.
     Only `#_#` was blanked, and deleting that example reported its keys
     as removed.
+- Copilot's review of ca3dc85 found that the char before `#!` cannot
+  tell whether a form begins there. After `#_`, in
+  `[#_#! #_\n:ignored\n{...}]`, the readers read a comment and keep the
+  map, which was blanked. After a quote inside a symbol, in
+  `(def value'#! 1)`, they read the symbol `value'#!`, and masking erased
+  the `)`. `space-pattern`, which the walk applies only where a form
+  begins, now skips `#!` comments, and `prose-pattern` masks `#!` only
+  right after whitespace, a comma or a delimiter, where a form always
+  begins.
 - edamame can report locations (`:location?`, `:end-location`) and calls an
   `:uneval` hook for `#_`. miniforge-ai/miniforge#2724 used the locations
   for top-level comments. A reader-based version needs row/column to
@@ -207,8 +217,8 @@ reader conditional, or nested in any form.
    - `stale-references-lexical-test`: `masked-text`, `form-head`'s kind
      for each head (`#^` among them) and where a number before a reader
      macro or `:`, and a tag holding `#` or apart from its `#`, end,
-     `#!` masked where a form begins or after a quote but not inside a
-     symbol, and `form-end` on a token,
+     `#!` masked after a line break but not after a quote or inside a
+     symbol, `form-head` past a `#!` comment, and `form-end` on a token,
      a string or character literal holding a paren, a collection, each
      prefix kind, `#_`, metadata, a tagged literal (one whose tag holds
      `#_` too), a reader conditional, a closing delimiter and an unclosed
@@ -218,7 +228,8 @@ reader conditional, or nested in any form.
      tag apart from its `#` among them), and keeps the code on both
      sides. It keeps 17 look-alikes and nested comment lists: quoted
      data, a fn, a map value, a reader conditional, a call to a local
-     named `comment`, a tag holding `#_`, a `#!` comment naming `#_`. It blanks only
+     named `comment`, a tag holding `#_`, a `#!` comment naming `#_`, the
+     symbol `value'#!`. It skips `#!` after `#_` or a number. It blanks only
      the number a `#_` discards before a reader macro or `:`, and a run of
      50,000 `#_` forms at top level and in a rich comment. It runs an
      unclosed rich comment
@@ -250,7 +261,7 @@ reader conditional, or nested in any form.
        `comment`, and in a `case` clause a splicing conditional supplies.
        So is a key a reader reads after a discarded number (`#_0:k`,
        `#_1':k`), in the form a tag holding `#_` takes, or after a `#!`
-       comment naming `#_`. Deleting `#_# my/config {...}` removes
+       comment naming `#_`, at a line's start or after `#_`. Deleting `#_# my/config {...}` removes
        nothing.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
      also deletes a rich comment holding a char outside the BMP.
@@ -260,12 +271,13 @@ reader conditional, or nested in any form.
    conditional `quote`, a fn and a splicing `case` fail (3). On 802b41e,
    13 of the 16 number, tag and run assertions fail; the other three pin
    ends it already had (`@`, `~`, `##Inf`). On b84d70b, all 7 `#!` and
-   spaced-tag assertions fail. The
+   spaced-tag assertions fail. On ca3dc85, the 5 `#!` assertions for
+   `#_`, a number, a quote and a symbol fail. The
    rich-comment deletion test passes on main since
    miniforge-ai/miniforge#2724 and failed before it. The unbalanced-paren
    test passes on main too: it guards the new scanner, not the old gate.
 3. Mutants, each killed (failures in brackets):
-   - no prose masking (12);
+   - no prose masking (10);
    - `form-end` stopping a `#_` at the form it discards (2);
    - `form-end` (1) or `form-spans` (1) recursing on a run of `#_`;
    - `#^` read as a token, not metadata (3);
@@ -274,29 +286,30 @@ reader conditional, or nested in any form.
    - nested comment lists blanked too (21);
    - no rich comment blanked (34), only unqualified ones (1), or only
      qualified ones (33);
-   - line breaks blanked too (2);
-   - a nested `#_` kept (3);
+   - line breaks blanked too (3);
+   - a nested `#_` kept (4);
    - a tag stopping at `#` (4), starting with one (1), not after
      whitespace (4), or after spaces but not commas (1);
-   - no `#!` comment (3), one anywhere, inside a symbol too (1), none
-     after a quote (1), or one masked as a string (1);
-   - no number arm (7); a number not ending at `:` (3), `'` (2), `#` (2)
+   - the walk not skipping `#!` (3); no `#!` masked (1), one masked
+     anywhere (2) or after a quote (2), or one masked as a string (1);
+   - no number arm (8); a number not ending at `:` (3), `'` (2), `#` (3)
      or `%` (1); a number without a sign (1);
    - `stack-overflow?` matching every Error (1) or none (1 error).
-4. Repo-wide oracle over 4,278 `.clj`, `.cljc`, `.cljs` and `.bb` files
+4. Repo-wide oracle over 4,334 `.clj`, `.cljc`, `.cljs` and `.bb` files
    under `bases`, `components`, `projects`, `development`, `tasks`, `scripts`
    and `test`:
    - `evaluated-text` keeps each file's length and line breaks, and running
      it twice gives the same text.
    - edamame reads each result as exactly the original's forms without its
-     top-level rich comments, 1,915 in all. Forms are compared printed,
+     top-level rich comments, 1,937 in all. Forms are compared printed,
      with auto-gensym numbers normalized.
-   - All 4,278 files agree.
+   - All 4,334 files agree.
 5. Cost: `evaluated-text` on a 780,000-character file holding 40,000
-   unevaluated forms takes 651 to 790 ms over three runs, and it grows linearly with the file.
+   unevaluated forms takes 0.9 to 1.15 s on this machine, as does the
+   previous head timed alongside it, and it grows linearly with the file.
    A first version blanked one span at a time by copying the whole text
    and took 25 s on that file.
-6. Every gate test namespace: 341 tests, 1,378 assertions, 0 failures
+6. Every gate test namespace: 338 tests (main moved some lint tests out), 1,368 assertions, 0 failures
    (`LANG=C.UTF-8`). Without a UTF-8 locale, two existing tests fail on
    main and here because their `café.clj` fixture name is mangled.
 7. `clj-kondo --lint` on the changed files: 0 errors, 0 warnings.
@@ -318,8 +331,9 @@ reader conditional, or nested in any form.
 - A rich comment nested in a form, or a top-level one inside a reader
   conditional or with metadata on it, is kept, as on main. Its keys and
   names still count. The repo has none.
-- `#!` right after a number (`1#!`) or a symbol char is read as code; the
-  readers read it after a number as a comment.
+- A `#!` comment the walk skips but the masking does not (after a quote,
+  `#_` or a number) is masked as code, so an unclosed `"` in it opens a
+  string.
 - `form-spans` and `form-end` recurse once per nesting level. They handle
   1,000 levels; deeper text comes back unchanged. edamame, on the producer
   path, overflows at 1,000 already.

@@ -67,7 +67,7 @@
             form a tag holding `#_` takes, or after a `#!` comment naming
             `#_` → removing it is removed"
     (doseq [live ["[#_0:ledger/skipped]" "[#_1':ledger/skipped]" "#my/config#_ {:ledger/skipped 0}"
-                  "#! #_\n{:ledger/skipped 0}"]]
+                  "#! #_\n{:ledger/skipped 0}" "[#_#! #_\n:ignored\n{:ledger/skipped 0}]"]]
       (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " live ")")]
                                                        ["(ns a)\n(def defaults '[])"]))))))
 

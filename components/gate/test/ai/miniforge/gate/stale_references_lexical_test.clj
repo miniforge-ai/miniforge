@@ -60,7 +60,8 @@
   (testing "given a number before a reader macro or `:`, or a tag holding `#`
             or apart from its `#` → the number ends there, as the readers
             end it, and the tag holds the `#` and runs past the whitespace"
-    (doseq [[text end] {"1':k" 1 "0:k" 1 "-1#_ a" 2 "1.5e3%a" 5 "0x1F@x" 4 "2r101~x" 5 "#my/config#_ {}" 12 "# my/c 1" 6 "#,\nmy/c 1" 7}]
+    (doseq [[text end] {"1':k" 1 "0:k" 1 "-1#_ a" 2 "1.5e3%a" 5 "0x1F@x" 4 "2r101~x" 5 "#my/config#_ {}" 12 "# my/c 1" 6 "#,\nmy/c 1" 7
+                        "#! c\n:k" 7}]
       (is (= end (nth (lexical/form-head text 0) 2)) text))))
 
 (deftest ^{:stratum 0} masked-text-hides-prose-delimiters
@@ -69,9 +70,9 @@
             delimiters are kept"
     (is (= "(f \"x\" \"\"     \n)"
            (lexical/masked-text "(f \")\" \\( ;; )\n)"))))
-  (testing "given `#!` where a form begins, after a quote, and inside a
-            symbol → the first two are line comments, the third is kept"
-    (is (= "       \n'       \n(f a#!b)" (lexical/masked-text "#! #_ a\n'#! #_ b\n(f a#!b)")))))
+  (testing "given `#!` after a line break, after a quote, and inside
+            symbols → the first is a line comment; the walk reads the rest"
+    (is (= "       \n'#! #_ b\n(f a#!b c'#! 1)" (lexical/masked-text "#! #_ a\n'#! #_ b\n(f a#!b c'#! 1)")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

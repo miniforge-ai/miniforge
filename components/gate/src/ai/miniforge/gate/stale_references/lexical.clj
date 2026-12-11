@@ -25,8 +25,9 @@
 
 (def ^{:stratum 0} prose-pattern
   "The prose in Clojure source: a string literal (docstrings and regex
-   literals included) and a line comment, `;`, or `#!` where no symbol
-   char but a quote is right before it, which ends at a newline or a
+   literals included) and a line comment, `;`, or `#!` right after
+   whitespace, a comma or a delimiter, where a form always begins (the
+   walk skips the others, `space-pattern`), which ends at a newline or a
    carriage return as the reader's does. An escape is a backslash and the
    character after it, a line terminator included (`(?s)`): a regex
    literal may escape a newline. A character literal is matched whole, as
@@ -35,11 +36,12 @@
    terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
    character opens neither, and no part of its name is left as a token.
    Possessive, so a long string literal cannot overflow the stack."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|(?:;|(?<![^\p{javaWhitespace},\";@^`~()\[\]{}\\'])#!)[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|(?:;|(?<![^\p{javaWhitespace},\";@^`~()\[\]{}\\])#!)[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
 
 (def ^{:stratum 0} space-pattern
-  "The whitespace and commas the reader skips between forms."
-  #"[\p{javaWhitespace},]*")
+  "The whitespace, commas and `#!` line comments the reader skips before
+   a form."
+  #"[\p{javaWhitespace},]*+(?:#![^\r\n]*+[\p{javaWhitespace},]*+)*+")
 
 (def ^{:stratum 0} form-heads
   "How a form begins in `masked-text`, in the order tried, by kind:

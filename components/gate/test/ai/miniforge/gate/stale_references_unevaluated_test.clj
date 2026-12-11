@@ -132,6 +132,12 @@
     (let [run (apply str (repeat 50000 "#_ :gone/key "))]
       (is (= (str (blanked run) ":kept/key") (unevaluated/evaluated-text (str run ":kept/key"))))
       (is (= (blanked (str "(comment " run ")")) (unevaluated/evaluated-text (str "(comment " run ")"))))))
+  (testing "given `#!` after `#_` or a number, and inside a symbol → the
+            comment is skipped and the symbol kept, as the reader reads them"
+    (is (= (str "[" (blanked "#_#! #_\n:gone/a") "\n1#! #_\n{:kept/b 0}]")
+           (unevaluated/evaluated-text "[#_#! #_\n:gone/a\n1#! #_\n{:kept/b 0}]")))
+    (is (= (str "(def value'#! 1)\n" (blanked "(comment :gone/key)"))
+           (unevaluated/evaluated-text "(def value'#! 1)\n(comment :gone/key)"))))
   (testing "given a local named comment → a nested call to it is kept, and a
             top-level rich comment is still blanked"
     (is (= (str "(fn [comment] (comment :kept/key))\n" (blanked "(comment :gone/key)"))
