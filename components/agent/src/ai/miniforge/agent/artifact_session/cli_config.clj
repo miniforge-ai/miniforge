@@ -100,6 +100,22 @@
   (when (fs/regular-file? path)
     (fs/read-all-bytes path)))
 
+(defn ^{:stratum 0} cleanup-cursor-permissions!
+  "Put .cursor/cli.json at `path` back as it was before the session,
+   whatever the session left in it: its pre-session bytes `original`,
+   kept in memory (`:mcp-config-restore`), written to a temp file moved
+   over `path` (`readers/replace-file!`), or no file when `original` is
+   nil. User and project rules come back byte for byte, even where they
+   overlap a managed rule. The caller first checks the path for a link
+   (`artifact-session/linked-config?`); the move replaces a link and never
+   writes through it."
+  [path original]
+  (try+
+   (if original
+     (readers/replace-file! path original)
+     (fs/delete-if-exists path))
+   (catch Exception _ nil)))
+
 (defn- ^{:stratum 0} read-cursor-mcp-config
   "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
    a blank file, or nil when the content is not a JSON object (unparseable
@@ -147,11 +163,6 @@
    Cursor cannot express a partial write restriction, so disallowing any one
    of these drops the whole write permission."
   #{:Write :Edit :MultiEdit})
-
-(def ^{:stratum 0} ^:private cursor-permissions-backup-suffix
-  "Suffix for the pre-session .cursor/cli.json snapshot used to restore the
-   user's exact file on cleanup."
-  ".mf-bak")
 
 (def ^{:stratum 0} mcp-tools
   "Tools the inner agent is auto-approved to call, as generic data.
@@ -439,21 +450,6 @@
          distinct
          vec)))
 
-(defn ^{:stratum 1} backup-cursor-permissions!
-  "Snapshot a pre-existing .cursor/cli.json once, before miniforge mutates
-   it, so cleanup can restore it byte-for-byte.
-
-   No-op when the file is absent (cleanup then just deletes the file we
-   generate) or when a snapshot already exists (so mid-session rewrites never
-   clobber the original). Returns the backup path or nil."
-  [config-root]
-  (let [root        (or config-root (System/getProperty "user.dir"))
-        config-file (cursor-permissions-file root)
-        backup-file (io/file root ".cursor" (str "cli.json" cursor-permissions-backup-suffix))]
-    (when (and (.exists config-file) (not (.exists backup-file)))
-      (io/copy config-file backup-file)
-      (str backup-file))))
-
 (defn ^{:stratum 1} restore-config!
   "Put a project config file the session wrote back as it was before the
    session: its pre-session bytes (`original`), or no file when there was
@@ -473,26 +469,6 @@
            true)
        false))
    (catch Exception _ false)))
-
-(defn ^{:stratum 1} cleanup-cursor-permissions!
-  "Restore .cursor/cli.json to its exact pre-session contents.
-
-   If `backup-cursor-permissions!` captured a snapshot (the file pre-existed),
-   move it back over our generated file; otherwise delete the file miniforge
-   created. Fully non-destructive — user/project rules are byte-preserved
-   regardless of any overlap with managed rules."
-  [path]
-  (try
-    (let [config-file (io/file path)
-          backup-file (io/file (str path cursor-permissions-backup-suffix))]
-      (cond
-        (.exists backup-file)
-        (do (io/copy backup-file config-file)
-            (.delete backup-file))
-
-        (.exists config-file)
-        (.delete config-file)))
-    (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -538,10 +514,11 @@
 
    Authoritative over the rules miniforge manages: any prior managed entry
    is stripped before the role-scoped set is re-added, so rewriting with a
-   narrower `disallowed-tools` correctly shrinks the allowlist. The exact
-   pre-session file is captured by `backup-cursor-permissions!` and restored
-   on cleanup, so user/project rules survive byte-for-byte even when they
-   overlap a managed rule. Returns the path to the config file."
+   narrower `disallowed-tools` correctly shrinks the allowlist. The session
+   keeps the exact pre-session bytes in memory (`:mcp-config-restore`) and
+   cleanup puts them back (`cleanup-cursor-permissions!`), so user/project
+   rules survive byte-for-byte even when they overlap a managed rule.
+   Returns the path to the config file."
   [config-root allowed-tools disallowed-tools]
   (let [root          (or config-root (System/getProperty "user.dir"))
         dir           (io/file root ".cursor")

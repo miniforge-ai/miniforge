@@ -19,11 +19,14 @@
   "An agent CLI config file reached through a symbolic link in the
    worktree is not written when the session starts, and is not restored,
    rewritten or deleted when it ends: each would follow the link out of
-   the worktree. A restore replaces the file, never writing through it."
+   the worktree. A restore replaces the file, never writing through it,
+   and .cursor/cli.json's pre-session bytes are kept in memory, never in
+   a file in the worktree."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [babashka.fs :as fs]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.nio.file Files)))
@@ -53,17 +56,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} cleanup-through!
-  "Clean up a session that wrote .codex/config.toml in a temp worktree
-   (pre-session bytes `original`) after the agent pointed it at a file
-   outside holding `content`: by a link at the file (`:final`) or at
-   .codex (`:parent`). Returns {:outside (that file now) :link? (the
-   linked entry is still a link)}."
-  [where original content]
+  "Clean up a session that wrote `file` (.codex/config.toml for `:codex`,
+   .cursor/cli.json for `:perms`) in a temp worktree (pre-session bytes
+   `original`) after the agent pointed it at a file outside holding
+   `content`: by a link at the file (`:final`) or at its directory
+   (`:parent`). Returns {:outside (that file now) :link? (the linked entry
+   is still a link)}."
+  [file where original content]
   (let [wt (temp-dir "link-wt-")
         out (temp-dir "link-out-")
-        target (str (fs/path out "config.toml"))
-        path (str (cli-config/codex-config-file wt))
-        entry (if (= :final where) path (str (fs/path wt ".codex")))]
+        path (str (if (= :codex file)
+                    (cli-config/codex-config-file wt)
+                    (cli-config/cursor-permissions-file wt)))
+        target (str (fs/path out (fs/file-name path)))
+        entry (if (= :final where) path (str (fs/parent path)))]
     (spit target content)
     (link! entry (if (= :final where) target out))
     (session/cleanup-session! {:dir (temp-dir "link-session-") :config-root wt
@@ -71,6 +77,31 @@
                                :mcp-config-restore {path {:original (some-> original .getBytes)
                                                           :written (.getBytes written)}}})
     {:outside (slurp target) :link? (Files/isSymbolicLink (fs/path entry))}))
+
+(deftest ^{:stratum 1} cli-json-cleanup-replaces-a-link-test
+  (testing "cleanup-cursor-permissions! puts the bytes in a new file in place of a link, never through it"
+    (let [out (str (fs/path (temp-dir "link-out-") "cli.json"))
+          path (str (cli-config/cursor-permissions-file (temp-dir "link-wt-")))]
+      (spit out "{}\n")
+      (link! path out)
+      (cli-config/cleanup-cursor-permissions! path (.getBytes "{\"user\": 1}\n"))
+      (is (= "{}\n" (slurp out)))
+      (is (= "{\"user\": 1}\n" (slurp path)))
+      (is (not (Files/isSymbolicLink (fs/path path)))))))
+
+(deftest ^{:stratum 1} session-keeps-cli-json-in-memory-test
+  (testing "a session over an existing cli.json, with a role's rewrite: no copy in the worktree, and the bytes come back"
+    (let [wt (temp-dir "link-wt-")
+          cursor (str (fs/path wt ".cursor"))
+          original "{\"permissions\": {\"allow\": [\"Shell(git)\"]}}\n"]
+      (fs/create-dirs cursor)
+      (spit (str (fs/path cursor "cli.json")) original)
+      (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+        (session/write-cursor-permissions-for-session! s [:Write])
+        (is (= #{"cli.json" "mcp.json"} (set (.list (io/file cursor)))))
+        (session/cleanup-session! s))
+      (is (= original (slurp (str (fs/path cursor "cli.json")))))
+      (is (= ["cli.json"] (vec (.list (io/file cursor))))))))
 
 (deftest ^{:stratum 1} restore-replaces-a-link-test
   (testing "restore-config! puts the bytes in a new file in place of a link, never through it"
@@ -102,9 +133,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} cleanup-leaves-linked-configs-test
-  (doseq [where [:final :parent]]
-    (testing (str "a link at the " (name where) " entry: the outside file keeps its bytes and the link stays")
+  (doseq [file [:codex :perms]
+          where [:final :parent]]
+    (testing (str (name file) ", a link at the " (name where) " entry: the outside file keeps its bytes and the link stays")
       (testing "where the restore would run"
-        (is (= {:outside written :link? true} (cleanup-through! where "model = \"y\"\n" written))))
+        (is (= {:outside written :link? true} (cleanup-through! file where "model = \"y\"\n" written))))
       (testing "where the fallback cleanup would run"
-        (is (= {:outside rewritten :link? true} (cleanup-through! where nil rewritten)))))))
+        (is (= {:outside rewritten :link? true} (cleanup-through! file where nil rewritten)))))))

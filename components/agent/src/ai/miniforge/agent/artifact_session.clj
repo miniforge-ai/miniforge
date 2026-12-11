@@ -298,10 +298,6 @@
   "Alias of `parsing/capsule-output-boundary`."
   parsing/capsule-output-boundary)
 
-(def ^{:stratum 0} backup-cursor-permissions!
-  "Alias of `cli-config/backup-cursor-permissions!`."
-  cli-config/backup-cursor-permissions!)
-
 (defn ^{:stratum 0} linked-config?
   "True when an entry on the way from `config-root` (default: the
    process's working directory, as for the config files) down to the
@@ -476,10 +472,10 @@
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,
-   .cursor/cli.json) in :mcp-cleanup-files for teardown. For
-   .codex/config.toml and .cursor/mcp.json it keeps, in
-   :mcp-config-restore, the bytes each had before (nil when absent) and
-   the bytes it wrote, so teardown can restore them exactly. A project
+   .cursor/cli.json) in :mcp-cleanup-files for teardown. For each it
+   keeps, in :mcp-config-restore, the bytes it had before (nil when
+   absent) and the bytes it wrote, so teardown can restore them exactly;
+   nothing is copied into the worktree for that. A project
    file with a link on its path (`linked-config?`) is not written: the
    agent CLI then runs without miniforge's entry in it.
 
@@ -498,7 +494,7 @@
               (cli-config/cursor-mcp-file config-root)
               (cli-config/cursor-permissions-file config-root)])
         originals     (into {} (map (juxt str cli-config/file-bytes))
-                            (remove nil? [codex-file cursor-file]))
+                            (remove nil? [codex-file cursor-file perms-file]))
         mcp-config    {"mcpServers" {"context" {"command" (:command srv-cmd)
                                                 "args"    (:args srv-cmd)}}}
         _             (spit (:mcp-config-path session)
@@ -506,9 +502,7 @@
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
         codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
         cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
-        cursor-perms  (when perms-file
-                        (backup-cursor-permissions! config-root)
-                        (write-cursor-permissions! config-root mcp-tools nil))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
@@ -533,9 +527,10 @@
    a change the implementer collects. If the agent changed one, removes
    only the [mcp_servers.artifact] block or the artifact entry
    (preserving the agent's change). Restores .cursor/cli.json to its
-   exact pre-session contents from the backup snapshot (or deletes it if
-   miniforge created it). Puts the `.miniforge/<role>.edn` files of an
-   explicit worktree back as they were before the session
+   exact pre-session bytes from :mcp-config-restore, whatever the session
+   left there (or deletes it if miniforge created it). Puts the
+   `.miniforge/<role>.edn` files of an explicit worktree back as they
+   were before the session
    (`readers/restore-role-files!`); `run-session` has read them by then.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
@@ -554,7 +549,8 @@
       (cond
         (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
         (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
-        (str/ends-with? path "cli.json") (cleanup-cursor-permissions! path))))
+        (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
+                                           path (get-in (:mcp-config-restore session) [path :original])))))
   ;; Delete temp session directory
   (try
     (let [dir (io/file (:dir session))]
