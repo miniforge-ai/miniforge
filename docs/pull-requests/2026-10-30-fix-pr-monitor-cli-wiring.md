@@ -125,9 +125,10 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     the session still gets the entry-removing cleanup, which keeps the agent's change.
 15. A fix passes the gate component's `:syntax` and `:no-secrets` gates before it is written
     (`fix-loop/check-fix`). Both read the content of each `:code/files` entry and, given the worktree
-    path, the worktree's changes, where the agent wrote its files, measured from HEAD. The inner loop's built-in
-    gates read only `:artifact/content`, which an implementer's fix does not carry, so a file holding a credential
-    reached commit and push unread. A failed gate fails the attempt as `:fix-rejected`, logged with each error's
+    path, the worktree's changes, where the agent wrote its files, measured from the commit HEAD named before the
+    session (change 18). The inner loop's built-in gates read only `:artifact/content`, which an implementer's fix
+    does not carry, so a file holding a credential reached commit and push unread. A failed gate fails the attempt as
+    `:fix-rejected`, logged with each error's
     file and line; nothing is written, committed or pushed. The loop's lint gate only warns, so it is not added.
     The workflow's own callers of the inner loop are unchanged: the workflow runs `gate/outgoing-secrets` before
     it commits or pushes a phase's work.
@@ -141,6 +142,26 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     by then. In a repo that does not ignore `.miniforge/`, an `implement.edn` submission stayed untracked: the fix
     committed only the files it listed, and the guard then refused every later fix as `:worktree-dirty`.
     Change 13 still keeps a role file that was there before the session from being read as its result.
+18. The fix gates read the fix worktree, from the commit the session started on:
+    1. `check-fix` gives the gates `:execution/git-env`, the `release/local-git-env` that `run-fix-loop` reads once
+       and also uses for the checks in item 19. The gate component's `git-change/run` passes it to `sh` as the whole
+       environment of each host git call. Change 12's binding ended with the session, so the gates inherited
+       `GIT_DIR` and `GIT_WORK_TREE`: they could read another checkout, where a credential already committed at the
+       same path reads as unchanged, while the commit and push used the fix worktree. The guard, the gates and the
+       commit now all run git in the one worktree path without the repository variables.
+    2. The gates measure from the commit HEAD named before the session (`:execution/task-base-refs`), so a commit
+       made after item 19's check is still read. The artifact's own `:code/base-refs` are dropped: the implementer
+       keeps the keys of a role-file submission, so an agent could name a commit that already holds its credential
+       as the base.
+19. A fix session must leave HEAD (its commit and the ref it names) and the PR branch where they were
+    (`fix-head/state`, read before and after each session). The push sends the PR branch, while the gates read only
+    the changes from the commit the session started on. An agent that committed a credential and removed it in a
+    second commit left a clean tree; the gates passed it, and the push carried the credential in its history. Now
+    a moved HEAD or branch refuses the fix as `:fix-head-moved`, naming the commits the session added, with no
+    further attempt on top of them; nothing is committed or pushed, and the commits stay for the operator. When
+    git cannot read HEAD, no session starts (`:fix-head-unreadable`). The fix loop refuses rather than scanning
+    the session's commits: the implementer returns file changes, from the worktree or its role file, and
+    `commit-fix` makes the only commit the loop needs, so nothing in the fix path uses an agent commit.
 
 ## Testing Plan
 
@@ -208,6 +229,28 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
 
     `pr-monitor-test/relative-repo-reaches-the-monitor-canonical-test`: a `--repo` relative to the cwd reaches the
     monitor as the canonical directory; without change 16 it stays relative.
+13. `fix-loop-head-test` runs `run-fix-loop` in temporary repositories with the session and the push stubbed. The
+    credential is an obviously fake `FAKE_TEST_TOKEN` assignment that the secret gate's `_TOKEN` pattern flags.
+    1. `uncommitted-fix-is-committed-and-pushed-test`: a session that only writes a file gets one commit, on the
+       recorded head, and a push.
+    2. `gates-read-the-fix-worktree-under-inherited-git-env-test`: with `GIT_DIR` and `GIT_WORK_TREE` of a
+       repository that already commits the credential at the same path, a fix adding it is not committed or pushed.
+    3. `session-commits-are-refused-test`: a session that commits the credential, removes it in a second commit and
+       leaves a harmless fix is refused as `:fix-head-moved`, naming both commits, and nothing is pushed. A session
+       commit with no credential is refused too.
+    4. `session-moving-the-pr-branch-is-refused-test`: a session that points the PR branch at a commit holding the
+       credential and puts HEAD back is refused, and nothing is pushed. `session-switching-head-is-refused-test`: a
+       session that checks out another branch at the same commit is refused, so no fix lands on a ref the push does
+       not send.
+    5. `artifact-base-refs-do-not-move-the-gate-base-test`: an artifact naming a commit that holds the credential
+       as its base is not committed or pushed.
+    6. `gates-measure-from-the-recorded-head-test`: with the session check stubbed to see no change, commits that
+       add and remove the credential are still read by the gates, and nothing is pushed.
+    7. `unreadable-head-starts-no-session-test`: outside a git repository no session runs.
+
+    Each of 2 to 7 fails with its guard removed, one mutant at a time: the env not passed to `sh`, only the branch
+    compared, the branch or HEAD's ref not recorded, the artifact's base refs kept, the gates measured from HEAD,
+    the session run without a readable HEAD.
 
 ## Deployment Plan
 
@@ -215,7 +258,8 @@ No migration. Operators who want LLM classification and answers configure an HTT
 `anthropic-api` needs no `llm.model`; `openai-api`, `gemini-api`, `openrouter` and `openai-compat`
 still do, because the model policy has no default for them. Change-request fixes need the monitor to
 run in a clean checkout of the PR's head. Only one monitor fixes in a checkout at a time; while it does, another
-monitor's change requests for that checkout are refused and not retried.
+monitor's change requests for that checkout are refused and not retried. After a fix refused as `:fix-head-moved`,
+the checkout stays as the session left it, and the guard refuses later fixes until the operator restores it.
 
 ## Related Issues/PRs
 
@@ -229,7 +273,8 @@ monitor's change requests for that checkout are refused and not retried.
   `file-artifacts` still inherit the repository variables (`file_artifacts.clj` needs a split first); a
   `.cursor/mcp.json.unparseable.bak` copy the session makes of a non-JSON `mcp.json` stays in the worktree;
   capsule sessions do not yet restore their role files; the inner loop's built-in gates still read only
-  `:artifact/content`.
+  `:artifact/content`; change 19 covers what `commit-fix` pushes, not a push the agent's own tools make during the
+  session.
 
 ## Checklist
 
