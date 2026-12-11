@@ -1,0 +1,200 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-loop-trust-test
+  "A fix loop starts only in a worktree that is not quarantined and whose
+   git configuration is the approved one, before any git command that can
+   run a program the configuration names. A refusal the operator must
+   inspect quarantines the worktree until they approve it. The config a
+   PR monitor is created on is the approved one. A change after
+   the session check stops the fix before staging and before the commit,
+   and the user's attributes file is part of the configuration. Real git
+   repositories with a bare origin; the session is stubbed; the miniforge
+   home is a temp dir."
+  (:require
+   [ai.miniforge.pr-lifecycle.fix-loop :as fix]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! run-fix! with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
+   [ai.miniforge.pr-lifecycle.monitor-state :as monitor-state]
+   [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
+   [babashka.process :as process]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+(use-fixtures :each with-temp-home)
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} unreachable-origin
+  "An ssh URL for origin: ls-remote then runs core.sshCommand."
+  "ssh://git@example.invalid/fake.git")
+
+(defn- ^{:stratum 0} touching-ssh-command
+  "A core.sshCommand that only creates `marker`."
+  [marker]
+  (str "sh -c \"touch '" marker "'\" --"))
+
+(defn- ^{:stratum 0} unchanged?
+  "True when the checkout and origin are both still at `head`."
+  [{:keys [dir remote head]}]
+  (and (= head (git! dir "rev-parse" "HEAD"))
+       (= head (git! remote "rev-parse" "fix/x"))))
+
+(defn- ^{:stratum 0} counting
+  "`f`, counting its calls in `calls`."
+  [f calls]
+  (fn [& args]
+    (swap! calls inc)
+    (apply f args)))
+
+(defn- ^{:stratum 0} then-configure
+  "`f`, then core.sshCommand set in `dir`: what a process the session
+   left running could do while that step runs."
+  [f dir]
+  (fn [& args]
+    (let [result (apply f args)]
+      (git! dir "config" "core.sshCommand" "fake")
+      result)))
+
+(deftest ^{:stratum 0} a-quarantined-worktree-runs-no-fix-until-approved-test
+  (testing "a session that commits quarantines the worktree; a reset branch is not enough, an approval is"
+    (let [{:keys [base dir remote head]} (checkout!)
+          sessions (atom 0)
+          session #(swap! sessions inc)
+          committing #(do (session)
+                          (spit (io/file dir "extra.txt") "extra\n")
+                          (git! dir "add" "extra.txt")
+                          (git! dir "commit" "-q" "-m" "session"))]
+      (try
+        (is (= :fix-head-moved (:reason (run-fix! dir committing {}))))
+        (git! dir "reset" "-q" "--hard" head)
+        (fs/delete (fs/path dir "fix.txt"))
+        (is (= :fix-quarantined (:reason (run-fix! dir session {}))))
+        (is (= 1 @sessions))
+        (is (= :fix-head-moved (get-in (fix-trust/approve! dir) [:cleared :reason])))
+        (let [result (run-fix! dir session {})]
+          (is (:success? result))
+          (is (= 2 @sessions))
+          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 0} an-approved-fsmonitor-never-runs-test
+  (testing "core.fsmonitor names a program in the approved config: the fix commits and pushes, and it never runs"
+    (let [{:keys [base dir remote marker]} (checkout!)
+          hook (str (fs/path base "fsmonitor"))]
+      (try
+        (spit hook (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
+        (fs/set-posix-file-permissions hook "rwx------")
+        (git! dir "config" "core.fsmonitor" hook)
+        (let [result (run-fix! dir (fn []) {})]
+          (is (:success? result))
+          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x"))))
+        (is (not (fs/exists? marker)))
+        (testing "git status without the override runs it: the check above can fail"
+          (process/sh {:dir dir :env (release/local-git-env)} "git" "status" "--porcelain")
+          (is (fs/exists? marker)))
+        (finally (fs/delete-tree base))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-poisoned-config-stops-the-next-loop-before-ls-remote-test
+  (testing "a session points origin at an ssh URL and sets a core.sshCommand; no later loop runs it"
+    (let [{:keys [base dir marker]} (checkout!)
+          poison #(do (git! dir "remote" "set-url" "origin" unreachable-origin)
+                      (git! dir "config" "core.sshCommand" (touching-ssh-command marker)))]
+      (try
+        (is (= :fix-git-config-changed (:reason (run-fix! dir poison {}))))
+        (is (not (fs/exists? marker)))
+        (testing "the next loop is refused as quarantined"
+          (is (= :fix-quarantined (:reason (run-fix! dir (fn []) {}))))
+          (is (not (fs/exists? marker))))
+        (testing "the quarantine record deleted by hand: refused, the config is not the approved one"
+          (fs/delete (fix-trust/state-file (fix-trust/canonical-path dir) fix-trust/quarantine-file-name))
+          (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {}))))
+          (is (not (fs/exists? marker))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-monitor-approves-the-config-it-starts-on-test
+  (testing "the config a monitor is created on is approved; a change after it, across a restart, is refused before ls-remote"
+    (let [{:keys [base dir marker]} (checkout!)
+          start! #(monitor-state/create-monitor {:worktree-path dir :repo-slug "fake/repo"})]
+      (try
+        (start!)
+        (git! dir "remote" "set-url" "origin" unreachable-origin)
+        (git! dir "config" "core.sshCommand" (touching-ssh-command marker))
+        (start!)
+        (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {}))))
+        (is (not (fs/exists? marker)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-config-change-before-staging-stops-the-fix-test
+  (testing "core.sshCommand set while check-fix runs: nothing is staged, committed or pushed"
+    (let [{:keys [base dir] :as co} (checkout!)
+          stages (atom 0)]
+      (try
+        (let [result (run-fix! dir (fn []) {#'fix/check-fix (then-configure fix/check-fix dir)
+                                            #'fix-stage/stage-files! (counting fix-stage/stage-files! stages)})]
+          (is (= :fix-git-config-changed (:reason result)))
+          (is (= ["core.sshcommand"] (:changed result)))
+          (is (zero? @stages))
+          (is (unchanged? co)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-config-change-before-the-commit-stops-the-fix-test
+  (testing "core.sshCommand set while the fix is staged: no commit, the staged index discarded"
+    (let [{:keys [base dir] :as co} (checkout!)
+          commits (atom 0)]
+      (try
+        (let [result (run-fix! dir (fn []) {#'fix-stage/stage-files! (then-configure fix-stage/stage-files! dir)
+                                            #'release/commit-changes! (counting release/commit-changes! commits)})]
+          (is (= :fix-git-config-changed (:reason result)))
+          (is (zero? @commits))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock"))))
+          (is (unchanged? co)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-session-editing-the-user-attributes-file-is-refused-test
+  (testing "the file core.attributesFile names: refused before the commit"
+    (let [{:keys [base dir] :as co} (checkout!)
+          attributes (str (fs/path base "attributes"))]
+      (try
+        (spit attributes "")
+        (git! dir "config" "core.attributesFile" attributes)
+        (let [result (run-fix! dir #(spit attributes "fix.txt filter=fake\n") {})]
+          (is (= :fix-git-config-changed (:reason result)))
+          (is (= ["attributes-file"] (:changed result)))
+          (is (unchanged? co)))
+        (finally (fs/delete-tree base)))))
+  (testing "core.attributesFile unset: $XDG_CONFIG_HOME/git/attributes, refused before the commit"
+    (let [{:keys [base dir] :as co} (checkout!)
+          attributes (io/file base "xdg" "git" "attributes")
+          user-config (str (fs/path base "user.gitconfig"))
+          env (assoc (release/local-git-env)
+                     "XDG_CONFIG_HOME" (str (fs/path base "xdg"))
+                     "GIT_CONFIG_GLOBAL" user-config
+                     "GIT_CONFIG_NOSYSTEM" "1")]
+      (try
+        (spit user-config "")
+        (let [result (run-fix! dir #(do (io/make-parents attributes)
+                                        (spit attributes "fix.txt filter=fake\n"))
+                               {#'release/local-git-env (constantly env)})]
+          (is (= :fix-git-config-changed (:reason result)))
+          (is (= ["attributes-file"] (:changed result)))
+          (is (unchanged? co)))
+        (finally (fs/delete-tree base))))))
