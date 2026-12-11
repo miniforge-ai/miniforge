@@ -186,18 +186,21 @@ own still holds the pipe until the stream's timeout, as before.
       exits 0: `stop-group!` stops both, the child by SIGKILL (`{:stopped? true :members 2}`). The leader
       exits only once both started more than the ownership margin ago, by their own start times, as
       after an agent that ran a while; the llm tests that reach a real group stop wait the same way.
-   2. A live leader is refused as `:leader-alive` and keeps running.
-   3. A process started without a session of its own exits, leaving a child in this process's group:
+   2. A leader in its own session starts a child through the session launcher, so it leads a session and
+      group of its own, and a child that stays in its group, then exits: `stop-group!` stops the one
+      member (`{:stopped? true :members 1}`), and the child that left the group keeps running, unsignalled.
+   3. A live leader is refused as `:leader-alive` and keeps running.
+   4. A process started without a session of its own exits, leaving a child in this process's group:
       there are no members, and the child keeps running.
-   4. `stop-group!` with no leader is refused as `:no-leader`, and with pid 0 as `:not-a-group`, before the
+   5. `stop-group!` with no leader is refused as `:no-leader`, and with pid 0 as `:not-a-group`, before the
       pid is looked up. 0 is the one pid written by hand in these tests: the request for this case asked
       for 0 or below through `stop-group!`, and 0 is the least risky value; no negative value appears.
-   5. A second listing that is empty, or lacks this process, injected with `with-redefs`: refused as
+   6. A second listing that is empty, or lacks this process, injected with `with-redefs`: refused as
       `:unlisted`, and the members keep running.
-   6. `termination-guard-test/an-unwritable-temp-dir-gives-no-listing-test`: with a read-only directory
+   7. `termination-guard-test/an-unwritable-temp-dir-gives-no-listing-test`: with a read-only directory
       (skipped when running as root, which can still write there) and a missing one passed in, the listing
       is nil.
-   7. `termination-guard-test/interrupted-listing-test`: with this thread interrupted, the listing is nil and
+   8. `termination-guard-test/interrupted-listing-test`: with this thread interrupted, the listing is nil and
       the interrupt is set again. That the ps is stopped is not asserted: `ps -A` exits within milliseconds
       on its own, so the check would pass either way.
 3. `llm.agent-process-exit-test/test-an-exited-agent-leaves-nothing-in-its-group` starts a stub agent
