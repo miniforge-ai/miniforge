@@ -58,10 +58,12 @@
       (spit f content))))
 
 (defn ^{:stratum 0} check
-  "Run the :lint gate on DIR, measured from the commit BASE."
+  "Run the :lint gate on DIR, measured from the commit BASE; ARTIFACT adds
+   to the artifact that names BASE."
   ([dir base] (check dir base {}))
-  ([dir base ctx]
-   (gate/check-gate :lint {:code/base-refs [base]}
+  ([dir base ctx] (check dir base ctx {}))
+  ([dir base ctx artifact]
+   (gate/check-gate :lint (merge {:code/base-refs [base]} artifact)
                     (merge {:execution/worktree-path dir} ctx))))
 
 (defn ^{:stratum 0} host-executor
@@ -166,6 +168,17 @@
     (testing "given an over-budget file at the base that the change leaves alone → passes"
       (write! dir {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
       (is (true? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 2} test-an-artifact-naming-a-file-is-linted-alone
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-of dir)]
+    (write! dir {"src/wide.clj" wide-src "src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
+    (testing "given a policy rule's per-file artifact for a clean file → passes"
+      (is (true? (:passed? (check dir base {} {:artifact/path "src/narrow.clj"})))))
+    (testing "given one for the over-budget file → denied for that file only"
+      (is (= ["src/wide.clj"] (-> (check dir base {} {:artifact/path "src/wide.clj"}) :errors first :files))))
+    (testing "given one for a file the change leaves alone → nothing to lint"
+      (is (true? (:passed? (check dir base {} {:artifact/path "lint.sh"})))))))
 
 (deftest ^{:stratum 2} test-an-earlier-committed-attempt-is-still-linted
   (let [dir  (git-fixture/temp-git-repo declared-base)

@@ -61,15 +61,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} declared-result
-  "Every declared linter run over the files changed against BASE. All of
-   them run, so one denial carries every failing linter's findings. When
-   git cannot list those files, the declared check cannot run: denied."
-  [ctx base linters]
-  (let [paths  (declaration/changed-paths ctx base)
-        errors (if paths
-                 (into [] (keep #(linter-error ctx paths %)) linters)
-                 [{:type    :lint-unlisted-changes
-                   :message (messages/t :lint/no-changes)}])]
+  "Every declared linter run over the files changed against BASE (only
+   NAMED among them, when given). All of them run, so one denial carries
+   every failing linter's findings. When git cannot list the changed
+   files, the declared check cannot run: denied."
+  [ctx base linters named]
+  (let [changed (declaration/changed-paths ctx base)
+        paths   (if (and changed named) (filterv #{named} changed) changed)
+        errors  (if paths
+                  (into [] (keep #(linter-error ctx paths %)) linters)
+                  [{:type    :lint-unlisted-changes
+                    :message (messages/t :lint/no-changes)}])]
     (if (seq errors)
       {:passed? false :errors errors}
       {:passed? true})))
@@ -78,7 +80,9 @@
 
 (defn ^{:stratum 2} check-lint
   "Run the linters the repository declares at the task's base commit over
-   the files the change touches. See the ns doc for each outcome."
+   the files the change touches, or over the one file an artifact names
+   as `:artifact/path` (a policy rule's per-file check). See the ns doc
+   for each outcome."
   [artifact ctx]
   (let [inspectable? (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
         base         (when inspectable?
@@ -89,7 +93,8 @@
       (nil? base)                  (skipped :lint/no-base)
       (= :unlisted (:status decl)) (skipped :lint/no-listing)
       (= :absent (:status decl))   {:passed? true}
-      (= :declared (:status decl)) (declared-result ctx base (:linters decl))
+      (= :declared (:status decl)) (declared-result ctx base (:linters decl)
+                                                     (get artifact :artifact/path))
       :else                        (declaration-denial decl))))
 
 ;------------------------------------------------------------------------------ Rich Comment
