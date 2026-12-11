@@ -21,7 +21,7 @@
    Runs the test suite directly inside the executor environment.
    No tester agent: the implementer wrote both source and test files;
    this phase validates them by running the test suite.
-   Default gates: [:pre-verify-lint :tests-pass :policy-verify]"
+   Default gates: [:lint :tests-pass :policy-verify]"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]

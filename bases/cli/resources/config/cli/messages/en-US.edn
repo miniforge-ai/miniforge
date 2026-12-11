@@ -608,6 +608,16 @@
   :pr/policy-respond-escalated "pr policy-respond: comment {cid} escalated — {reason}"
   :pr/policy-respond-failed "pr policy-respond: PR #{n} — [{code}] {message}"
 
+  ;; Webhook intake
+  :webhook/triggers-required "--triggers <file.edn> is required: the trigger rules that decide which events start which workflows."
+  :webhook/triggers-invalid "{path} is not a readable trigger file. Every rule is a map with :on (one of :pr/merged :pr/opened :pr/ci-failed), :repo \"owner/name\" and :run {:workflow-id <keyword>}. When given, :branch-pattern must compile, and :match and :run :input-from-event must be maps."
+  :webhook/secret-required "--secret-file <file> is required: a readable file holding the webhook secret, without which no delivery can be verified."
+  :webhook/start-refused "mf webhook serve did not start: {reason}"
+  :webhook/listening "Receiving GitHub webhooks at {url} with {count} trigger rule(s). Press Ctrl+C to stop."
+  :webhook/stopping "Stopping webhook intake..."
+  :webhook/run-failed "Triggered run of {workflow-id} failed: {reason}"
+  :webhook/runs-unfinished "Stopped with {count} triggered run(s) still running: {workflows}. Their worktree, capsule or artifact cleanup may not have finished."
+
   ;; PR Monitor
   :pr/monitor-starting "Starting PR monitor for author: {author}"
   :pr/monitor-polling "Polling every {seconds}s in {dir}"

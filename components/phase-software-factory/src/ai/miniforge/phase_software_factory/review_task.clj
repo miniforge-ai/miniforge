@@ -169,7 +169,11 @@
                behavior-addendum
                (assoc :task/behavior-addendum behavior-addendum)
                codex-landings
-               (assoc :task/codex-landings codex-landings))]
+               (assoc :task/codex-landings codex-landings)
+               ;; Implement's gates passed with these; a warning never
+               ;; denies, so review is where one is judged against the code.
+               (seq (:phase/gate-warnings implement-phase-result))
+               (assoc :task/gate-warnings (vec (:phase/gate-warnings implement-phase-result))))]
     {:task task
      :rules-manifest manifest
      :codex-outcome codex-outcome}))

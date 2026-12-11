@@ -66,7 +66,7 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Bind policy-pack :lint and :format capabilities to clj-kondo and cljfmt | correctness+observation+dogfoodenabler |
-| high | ● | policy-enforcement | `repo-lint-stratum-declaration.spec.edn` — Declare this repo's stratum-lint for the :repo-lint gate | correctness+tokenconservation+dogfoodenabler |
+| high | ● | policy-enforcement | `lint-stratum-declaration.spec.edn` — Declare this repo's stratum-lint for the :lint gate | correctness+tokenconservation+dogfoodenabler |
 
 ## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
 

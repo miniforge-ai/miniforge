@@ -380,7 +380,7 @@
       (testing "given a provision forced past preflight → the API refuses the pod; nothing runs on runc"
         (let [provisioned (protocol/provision! provider target request)
               cleanup (protocol/deprovision! provider (assoc target :target/uid (:provision/uid provisioned)))]
-          (is (= [:outcome/applied :outcome/failed] (mapv :step/outcome (:provision/steps provisioned))))
+          (is (= [:outcome/applied :outcome/applied :outcome/failed] (mapv :step/outcome (:provision/steps provisioned))))
           (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps cleanup)))))))))
 
 (deftest ^{:stratum 2} test-a-recreated-namespace-is-never-deleted-as-the-old-one
@@ -495,7 +495,7 @@
               provisioned (protocol/provision! serving target (shared-request))
               leased (assoc target :target/uid (:provision/uid provisioned))]
           (try
-            (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/up :step/pod-ready]
+            (is (= [:step/namespace :step/pod-access :step/workload :step/workload-ready :service-ready/up :step/pod-ready]
                    (mapv :step/name (:provision/steps provisioned))))
             (is (every? #{:outcome/applied} (map :step/outcome (:provision/steps provisioned))))
             (is (true? (:observed/ready? (protocol/observe serving leased))))
@@ -511,7 +511,7 @@
               waited-seconds (/ (- (System/nanoTime) started) 1e9)
               leased (assoc target :target/uid (:provision/uid provisioned))]
           (try
-            (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed :outcome/failed]
+            (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed :outcome/failed]
                    (mapv :step/outcome (:provision/steps provisioned))))
             (is (<= stuck-wait-seconds waited-seconds) "the acquire waited the whole bound")
             (is (container-running? pinned-kubectl stuck-settings leased (:service/name stuck-up)) "the stuck service is running")

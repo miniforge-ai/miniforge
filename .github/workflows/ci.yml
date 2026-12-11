@@ -203,6 +203,9 @@ jobs:
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
+          # The :lint gate's integration test runs the clj-kondo that
+          # .miniforge/config.edn declares for this repo.
+          clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
 
       - name: Cache Clojure dependencies
         uses: actions/cache@v4
