@@ -339,6 +339,16 @@ matches the escaped spellings of those characters in it.
 Other transformations are not covered, such as a reversed or encrypted echo. The credential host already holds
 the value, and it is trusted not to return it in another form.
 
+Redaction covers every part of a response the upstream writes:
+
+1. The status line. The proxy MUST write each status line itself, interim ones included. It uses the phrase the IANA
+   HTTP Status Code Registry gives the code, or an empty phrase for a code with none. It never forwards the upstream's
+   reason phrase. Only HTTP/1.x responses carry one; HTTP/2 and HTTP/3 have none.
+2. Every header name and value, in interim `1xx` responses as in the final one. A redirect target in `Location` is a
+   header value, and its percent-encoded form above catches a credential inside the URL.
+3. The body and the trailers. The proxy frames the body itself (below), so an upstream chunk extension never reaches the
+   capsule.
+
 A token can differ in length from the value or envelope it replaces, so redaction can change a body's length. The
 proxy MUST therefore remove `Content-Length` from every intercepted response that has a body, and frame that body
 with chunked transfer coding (the client side is HTTP/1.1 only, §5.3 item 2). A response that has no body keeps its
@@ -442,6 +452,11 @@ The proxy answers a refusal in HTTP when the connection can carry one. That cove
 `200`, a plain HTTP request, and a request on an intercepted connection. The answer is HTTP `403` with header
 `X-Miniforge-Egress-Refused` set to the reason. The plain-text body names the refused host and the reason in one
 sentence. A response refused under §5.4 before its headers are sent is replaced by `502` with the same header.
+
+Every response the proxy generates carries only its own text: the host the capsule named and, for a refusal, the reason.
+That covers a refusal and a `502` for an upstream it could not reach or verify (§5.3 item 5). The proxy MUST NOT quote
+upstream text in one. It relays no reason phrase, header, body, TLS alert, certificate field, connection error message
+or HTTP/2 `GOAWAY` debug data.
 
 A plain tunnel refused after `200` (§3.3 item 3) cannot carry HTTP. The proxy closes it, and MAY first send a
 TLS `access_denied` alert. A response that fails to decode after its headers are sent is cut short (§5.4).
@@ -701,6 +716,7 @@ moves on to the next substrate (§2.4).
 | N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
 | N11D2.EG.26 | MUST | Substitute only a credential made of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`; fail any other with `:egress/credential-charset` unless the operator lists it under `:escaped-credentials` (§5.4). |
 | N11D2.EG.27 | MUST | On Kubernetes, allow only item 9's principals to create, update or patch pods, or write pod-creating objects, in the task's namespace; select pods in the task's namespace by podSelector alone and other namespaces only by `kubernetes.io/metadata.name`; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
+| N11D2.EG.28 | MUST | Write every status line with the registered reason phrase, or none, never the upstream's; redact header names and values in interim and final responses; forward no upstream chunk extension; quote no upstream text in a response the proxy generates (§5.4, §7.1). |
 
 ### Test Obligations
 
@@ -794,7 +810,11 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     echoes the value raw, JSON-escaped and percent-encoded, in each base64 variant at each offset inside a longer
     encoded string, and in hex. The capsule receives none of these forms, also when one is split across two chunks. The
     token appears in its place, in the same encoding. Without the listing, the same credential fails the acquisition
-    with `:egress/credential-charset`.
+    with `:egress/credential-charset`. A stub `401` whose reason phrase echoes the value arrives as `401 Unauthorized`.
+    A `599` with the value as its phrase arrives with an empty phrase. A `103` response with the value in a `Link`
+    header and a `302` with it percent-encoded in `Location` each arrive with the token there. A chunk extension holding
+    the value does not arrive. Where the proxy speaks HTTP/2 upstream, a `GOAWAY` whose debug data holds the value
+    yields a `502` without it.
 
 ---
 

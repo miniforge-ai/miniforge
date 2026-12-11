@@ -53,6 +53,8 @@ PAODO's design where it goes further than miniforge's.
    minus one byte. A substituted credential may hold only `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`, which
    JSON escaping and percent-encoding leave unchanged. Any other fails with `:egress/credential-charset` unless the
    operator lists it under `:escaped-credentials` (`N11D2.EG.26`, Test Obligation 23).
+   It writes every status line itself with the registered reason phrase, never the upstream's. It also redacts interim
+   `1xx` headers and forwards no upstream chunk extension (`N11D2.EG.28`).
    A token can differ in length from the value it replaces, so every intercepted response with a body is sent chunked
    without `Content-Length`; a response with no body keeps its headers. `N11D2.EG.9` and Test Obligation 13 cover this.
    The proxy also removes `Range` and `If-Range` from
@@ -69,11 +71,12 @@ PAODO's design where it goes further than miniforge's.
    treated as a static bearer token.
 6. **CA trust (§6).** A per-capsule CA generated in the sidecar, plus a combined bundle and per-backend trust
    declarations. Codex trust must be shown by test before Codex runs under the delta.
-7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for an
-   SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the connection
-   closes before the final chunk. A `206` gets a `502` with `response-partial`, an upgrade request a `403` with
-   `upgrade-refused`, and an inner `CONNECT` a `403` with `inner-connect`. A table names the reason for each
-   refusal, and every refusal is recorded. The agent context lists allowed hosts and says a refusal is final.
+7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for an SNI
+   refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the connection closes before
+   the final chunk. A `206` gets a `502` with `response-partial`, an upgrade request a `403` with `upgrade-refused`, and
+   an inner `CONNECT` a `403` with `inner-connect`. A table names the reason for each refusal, and every refusal is
+   recorded. The agent context lists allowed hosts and says a refusal is final. A response the proxy generates, a
+   refusal or a `502` for an upstream it could not reach or verify, quotes no upstream text.
 8. **Registry (§8).** Two new capabilities and `:flags` vectors, including the ownership label vectors; no
    `:runtime/kind` branches, no daemon API.
 9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account token.
@@ -175,6 +178,15 @@ a pod, or creating one with the proxy's labels, changed what the policies select
 restricts who may write pods and pod-creating objects in the task's namespace. The policies select the proxy by
 podSelector alone. That holds for the whole run, while a count of matching pods holds only when read (`N11D2.EG.27`,
 Test Obligation 20). The label claim was checked against the Kubernetes NetworkPolicy and well-known labels pages.
+
+The eleventh round found that an HTTP/1.1 reason phrase, such as `401 invalid API key <value>`, could echo a credential
+past redaction, which covered headers, bodies and trailers only. The proxy now writes every status line itself with the
+IANA-registered phrase, or an empty one; HTTP/2 and HTTP/3 carry no phrase. The other places upstream text could reach
+the capsule were checked too. Interim `1xx` headers and header names are now named, and an upstream chunk extension is
+never forwarded. Trailers were already redacted, and `Location` is a header value whose percent-encoded form the tenth
+round covers. A response the proxy generates now quotes no upstream text, including TLS alerts, connection errors and
+HTTP/2 `GOAWAY` debug data (`N11D2.EG.28`, Test Obligation 23). The grammar and registry claims were checked against RFC
+9112, RFC 9113, RFC 9114 and the IANA HTTP Status Code Registry.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
