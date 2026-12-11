@@ -64,7 +64,8 @@ language and are upgraded on their own schedule.
 9. Responses are closed on the server: a record that does not match its schema is never sent. Clients must ignore
    response fields they do not know and treat an unknown enum value as unknown, not as an error.
 10. Idempotency: a submit's request hash is the content hash of its decoded EDN value, tagged with the request
-    kind. The same key with the same hash returns the same run; with another hash it gets 409 and nothing starts.
+    kind. Every number in it takes one exact form first, so `2`, `2.0` and `20e-1` hash alike. The same key with the
+    same hash returns the same run; with another hash it gets 409 and nothing starts.
 11. Errors share one body, `{"error": <code>, "message": <text>}`, whose codes are a closed list in
     `job-contract`.
 
