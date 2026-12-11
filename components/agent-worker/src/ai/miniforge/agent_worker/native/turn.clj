@@ -41,6 +41,15 @@
 
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
+(defn- ^{:stratum 0} write-inputs!
+  "Write the turn's prompt and, for a settings-file backend, its settings and empty MCP server list."
+  [native handle dir text]
+  (anomaly/let-ok [prompt (command/write! handle (shell/turn-file dir "prompt.txt") text)]
+    (if (:native/settings-file? native)
+      (anomaly/let-ok [_ (command/write! handle (shell/turn-file dir "settings.json") (command/settings-json native))]
+        (command/write! handle (shell/turn-file dir "mcp.json") command/no-mcp-servers))
+      prompt)))
+
 (defn- ^{:stratum 0} stream-text
   "The turn's stream text; a stream not written yet is empty, and any other read failure is returned."
   [handle session]
@@ -52,17 +61,18 @@
 
 (defn ^{:stratum 1} launch!
   "Write the turn's prompt (and settings), start the harness, and return its
-   native references; a launch that printed no pid failed."
+   native references; a launch that printed no pid failed. A turn launches
+   once: when an earlier launch recorded its pid (its reply may have been
+   lost), this returns that pid and writes and starts nothing."
   [native handle config attempt turn text native-id]
   (let [workdir (:config/workdir config)
         dir (shell/run-dir workdir attempt turn)
-        prompt (command/write! handle (shell/turn-file dir "prompt.txt") text)
-        written (if (and (not (anomaly/anomaly? prompt)) (:native/settings-file? native))
-                  (anomaly/let-ok [_ (command/write! handle (shell/turn-file dir "settings.json") (command/settings-json native))]
-                    (command/write! handle (shell/turn-file dir "mcp.json") command/no-mcp-servers))
-                  prompt)
-        script (shell/launch-script workdir dir (command/argv native config dir native-id))
-        launched (if (anomaly/anomaly? written) written (run-script! handle script))
+        recorded (command/read-text handle (shell/turn-file dir shell/launch-pid))
+        launched (cond
+                   (not (anomaly/anomaly? recorded)) {:exec/exit 0 :exec/stdout recorded}
+                   (not= :not-found (:anomaly/type recorded)) recorded
+                   :else (anomaly/let-ok [_ (write-inputs! native handle dir text)]
+                           (run-script! handle (shell/launch-script workdir dir (command/argv native config dir native-id)))))
         pid (when (succeeded? launched) (re-matches #"\d+" (str/trim (str (:exec/stdout launched)))))]
     (if pid
       {:native/id native-id :native/process-ref (shell/process-ref dir pid)}

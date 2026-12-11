@@ -49,10 +49,15 @@ expose real capability differences.
    read, so the default product's resume and tool-call events are unchanged.
 4. Capabilities differ: Claude steers between turns (`--resume`) and observes a budget; Codex does
    neither, so a spend grant with a cost ceiling refuses it.
+   `--max-budget-usd` bounds one run, so a resumed Claude turn gets the configured budget less
+   the cost the attempt's earlier turns reported; it is refused when an earlier turn reported no
+   cost (`spend-unknown`) or nothing is left (`budget-exhausted`).
 5. Preflight checks the CLI, a credential and `setsid` (not POSIX) inside the environment; any one
    missing fails the selected worker. The harness runs under `setsid` as its own process group,
    whose id the wrapper writes to `pgid` before waiting outside the group; cancel sends TERM to the
    whole group, so tools the harness started stop with it, and the wrapper still records the exit.
+   The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read as a group; an
+   empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far more than the turn.
    A turn is running while its wrapper lives and is not a zombie; the exit file counts only after
    that, since the harness can write files and could write that one early. The state comes from
    `/proc/<pid>/stat`, not `kill -0`, because an orphaned wrapper under a PID 1 that never reaps
@@ -60,6 +65,9 @@ expose real capability differences.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
    written yet (`:not-found`) reads as empty.
+   A turn launches once. The launch line claims the turn by making `launch/` and records the
+   wrapper's pid in it; a retry after a lost reply returns that pid and writes and starts nothing,
+   so it cannot overwrite a running turn's stream, exit or `pgid` files.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
@@ -74,17 +82,22 @@ A scripted fake environment answers the worker's shell lines: Claude and Codex c
 prompt, settings and MCP files, the `--tools` list (a tool left out, and an empty list), Claude cache tokens counted as
 input and Codex's not added twice, Claude usage and resume from
 its stream, per-message tokens from a
-cut Claude turn and its resume from the init frame, Codex tokens without cost and no steering, a
+cut Claude turn and its resume from the init frame, a resumed turn's remaining budget and both
+refusals, Codex tokens without cost and no steering, a
 missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
 status mapping, credential-name filtering, the turn directory of a workdir with a trailing slash,
 and the launch and cancel lines for the harness process group are unit-tested. The group cancel was
 run in the pinned busybox image: a harness that started a child process, cancelled through the
-recorded group id, left neither running, and the wrapper recorded exit 143. The shipped native settings validate; a bad
+recorded group id, left neither running, and the wrapper recorded exit 143. Against a decoy group,
+`kill -s TERM -<id>` sent nothing under dash (exit 2) or bash 3.2 (exit 1), while `kill -TERM -<id>`
+stopped it under all three; a unit test runs the cancel line under dash, bash and, where installed,
+busybox against a decoy group checked to be its own. The shipped native settings validate; a bad
 timeout and a missing capability are
 refused with the key named, and so are Codex settings that claim a budget or steering, and
 Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. A timed-out
 status line and a failed stream read reach the
-caller as those failures. In the pinned
+caller as those failures. A steer whose launch reply is lost is
+retried without a second launch: the retry returns the pid the first recorded. In the pinned
 busybox image, an unreaped
 wrapper read `running` under `kill -0` and its recorded exit under the `/proc` state. The llm parser
 test checks the

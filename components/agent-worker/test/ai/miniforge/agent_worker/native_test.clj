@@ -152,6 +152,17 @@
         (is (= :unavailable (:anomaly/type (worker/usage (:wc w) (:acting w) session))))
         (is (= :unavailable (:anomaly/type (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))))
 
+(deftest ^{:stratum 1} test-a-turn-whose-launch-reply-was-lost-launches-once
+  (testing "given a steer whose launch reply is lost after dispatch → the retry returns the recorded pid and starts nothing"
+    (let [w (nf/native-world :worker/claude :launch-reply)
+          session (fx/start! w (fx/config :worker/claude) 1 prompt)
+          steer (partial worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on.")]
+      (nf/write-stream! w claude-result)
+      (is (anomaly/anomaly? (steer)))
+      (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/launch/pid") "4343\n")
+      (is (= (str nf/second-turn-dir "#4343") (:session/process-ref (steer))))
+      (is (= 1 (count (filter #(str/includes? % nf/second-turn-dir) (nf/launched-scripts w))))))))
+
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed
          (reason (fx/start! (nf/native-world :worker/claude :pid) (fx/config :worker/claude) 1 prompt)))))

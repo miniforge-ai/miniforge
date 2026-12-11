@@ -19,7 +19,8 @@
   "A fake environment that answers a native worker's shell lines: tools and
    credentials present unless a check is named missing (`:cli`,
    `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
-   and a turn whose status script reports a clean exit unless `:status` is, when it times out."
+   and a turn whose status script reports a clean exit unless `:status` is, when it times out.
+   `:launch-reply` loses the reply to the second turn's launch after dispatch."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.fixtures :as fx]
@@ -37,6 +38,8 @@
 
 (def ^{:stratum 0} turn-dir "/work/.miniforge/worker/1-1")
 
+(def ^{:stratum 0} second-turn-dir "/work/.miniforge/worker/1-2")
+
 (def ^{:stratum 0} ok {:exec/exit 0 :exec/stdout "" :exec/stderr ""})
 
 (def ^{:stratum 0} not-found {:exec/exit 1 :exec/stdout "" :exec/stderr ""})
@@ -53,6 +56,9 @@
   [missing command]
   (let [script (script-of command)]
     (cond
+      (and (= :launch-reply missing) (str/includes? script (str second-turn-dir "/launch")))
+      (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true})
+
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "& echo $!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))

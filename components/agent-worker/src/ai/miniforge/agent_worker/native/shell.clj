@@ -44,6 +44,10 @@
 
 (defn ^{:stratum 0} process-ref [dir pid] (str dir "#" pid))
 
+(def ^{:stratum 0} launch-pid
+  "Where a turn's first launch records the wrapper's pid, under the `launch/` directory that claims the turn."
+  "launch/pid")
+
 (def ^{:stratum 0} group-tool
   "What starts the harness as the leader of its own process group, so a
    cancel signals every process the harness started. It is not POSIX, so
@@ -111,11 +115,15 @@
   "Run `argv` in `workdir` in the background with the turn's prompt on stdin,
    its stream and errors in files; print the wrapper's pid. The harness runs
    under `group-tool` as its own process group, whose id goes to `pgid`; the
-   wrapper waits outside that group and writes the exit status when it ends."
+   wrapper waits outside that group and writes the exit status when it ends.
+   Making `launch/` claims the turn, so a rerun starts nothing and prints the
+   pid the first run recorded."
   [workdir dir argv]
-  (str "cd " (quote-arg workdir) " && ( " (quote-arg group-tool) " " (command-line argv)
+  (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then ( "
+       (quote-arg group-tool) " " (command-line argv)
        " < " (quote-arg (turn-file dir "prompt.txt"))
        " > " (quote-arg (turn-file dir "out.jsonl"))
        " 2> " (quote-arg (turn-file dir "err.log"))
        " & h=$!; echo \"$h\" > " (quote-arg (turn-file dir "pgid"))
-       "; wait \"$h\"; echo $? > " (quote-arg (turn-file dir "exit")) " ) > /dev/null 2>&1 & echo $!"))
+       "; wait \"$h\"; echo $? > " (quote-arg (turn-file dir "exit")) " ) > /dev/null 2>&1 & echo $! > "
+       (quote-arg (turn-file dir launch-pid)) "; fi; cat " (quote-arg (turn-file dir launch-pid))))

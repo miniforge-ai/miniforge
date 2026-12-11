@@ -35,6 +35,8 @@
         launch (shell/launch-script "/w" dir ["claude" "-p"])]
     (is (str/includes? launch "( 'setsid' 'claude' '-p' <"))
     (is (str/includes? launch (str "> '" dir "/pgid'")))
+    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then")))
+    (is (str/ends-with? launch (str "; fi; cat '" dir "/launch/pid'")))
     (is (str/includes? (shell/cancel-script dir) (str "kill -s TERM -\"$(cat '" dir "/pgid')\"")))))
 
 (deftest ^{:stratum 0} test-a-workdir-with-a-trailing-slash-gives-no-empty-segment
