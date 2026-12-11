@@ -284,21 +284,42 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        `pager.*` and `interactive.diffFilter`; `gpg.program`, `gpg.*.program` and `gpg.ssh.defaultKeyCommand`;
        credential helpers, URL-scoped ones included; `diff.external`, diff `textconv` and `command`; merge drivers;
        a remote's `receivepack` and `uploadpack`, and `uploadpack.packObjectsHook`, which a push or fetch over a
-       local path runs here. A git boolean in `core.fsmonitor` or `pager.*` is not a command.
+       local path runs here; `alias.*`, checked only as a `!` command. A git boolean in `core.fsmonitor` or
+       `pager.*` is not a command.
     2. A program-key value holding shell syntax is refused outright: `$`, a backtick, `;`, `|`, `&`, `(`, `)`, `<`,
        `>`, a newline, quotes, a backslash, glob characters and braces. Git's leading `!` is removed first.
     3. The first word must resolve to a file whose real path is outside the worktree and its git dirs: `~` expanded;
        an absolute path resolved with `toRealPath`; a path with a `/` from the worktree, where git runs helpers; a
-       bare name from git's exec path, then PATH, with `git-credential-<name>` tried first for a credential helper
-       without `!`. A bare name is refused when it resolves nowhere. `~user` is not resolved, so it is refused.
+       bare name from git's exec path, then PATH. A credential helper that is neither a `!` command nor an absolute
+       path resolves only as `git-credential-<name>`, never as the bare name, since git runs `git credential-<name>`.
+       A name is refused when it resolves nowhere. `~user` is not resolved, so it is refused.
     4. Every other word, as written, without a `-x` or `--opt=` prefix, and after an `=`, with `~` expanded and a
        relative path taken from the worktree, is refused when it names an existing file whose real path is in the
        worktree or a git dir. That covers `node x.js` and `-i./key` without naming interpreters. A file the session
        creates later changes the named set, which the after-session comparison refuses.
-    5. A remote URL or push URL on the `ext::` transport, or an insteadOf rule whose base is one, is refused.
+    5. A remote URL or push URL on the `ext::` transport, or an insteadOf rule whose base is one, is refused. So is
+       any alias named `credential-*`: git runs it when it finds no `git-credential-<name>` program.
     6. While PATH has an empty or relative entry, which git and its helpers resolve in the worktree they run in, or
        an entry in the worktree or a git dir, the snapshot names `PATH` and every configuration is refused: git's
-       default `ssh` and `gpg`, and a remote helper for a `<transport>::` URL, are found on PATH too.
+       default `ssh` and `gpg`, and a remote helper for a `<transport>::` URL, are found on PATH too. An exec path in
+       the worktree or a git dir is named `GIT_EXEC_PATH` and refused the same way, since git runs its own programs
+       from it.
+    7. Git runs helpers in the worktree, so an interpreter can load worktree code without naming an existing path:
+       `python -m mod`, `node x` finding `x.js`, `perl -Ilib`. Every word of the command is checked, by its name
+       as written and as resolved, against the interpreters and launchers in `config/pr-lifecycle/fix-helpers.edn`
+       (shells, python, node, deno, bun, perl, ruby, php, lua, Rscript, pwsh, tclsh, awk, sed, make, expect,
+       osascript, and env, nice, nohup, timeout and xargs). From the first word that matches, the command is
+       refused when a later word is a code or module option (one dash with `c`, `e`, `m`, `r`, `I`, `M` or `p`
+       among its letters, or `--eval`, `--require`, `--import`, `--loader`, `--experimental-loader`, `--print`,
+       `--rcfile`, `--init-file`), when no later word names a script (it would read code from stdin, which for a
+       filter is the file), or when a later word that is not an option is not an absolute path resolving outside
+       the worktree and its git dirs. Because every word is checked, a launcher not on the list, as in
+       `stdbuf -o0 python3 -m mod`, does not get around the rule. That refuses `sh %f`, which git fills in with the
+       worktree file.
+    8. The environment variables that name a command git runs (`GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_ASKPASS`,
+       `SSH_ASKPASS`, `GIT_PROXY_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `GIT_PAGER`)
+       are checked as the config key they stand for; the monitor's git children inherit them. A refused one is named
+       by the variable.
 
     Real paths are compared, so neither a link nor a change of case hides a worktree file. `fix-trust/approve!`
     refuses such a configuration and records nothing; `admission-refusal!` refuses the fix as
@@ -524,7 +545,7 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     fallback cleanup written through a hard link. 12 new mutants; with the earlier ones, 72, all killed.
 19. Changes 33 (revised) and 35 to 38:
     1. `fix-helpers-test/each-bypass-is-refused-test`, on a temp layout standing in for PATH, the exec path and HOME:
-       `$PWD/scripts/x`, `git-lfs filter-process $PWD/x`, a backtick form, `sh ~/repo/scripts/x`, `node x.js`, a
+       `$PWD/scripts/x`, `git-lfs filter-process $PWD/x`, a backtick form, `git-lfs ~/repo/scripts/x`, `node x.js`, a
        case-changed path, a link from outside to a worktree script, `scripts/x`, a script in a git dir outside the
        worktree, `~other/x`, `ssh -i./scripts/key`, `ssh -oIdentityFile=scripts/key`, an unresolved credential
        helper, a `!` credential helper running a worktree script, the added keys, and both `ext::` forms.
@@ -533,21 +554,32 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        stand-in for `/usr/local/bin/gh`), an empty credential helper, `ssh -i ~/.ssh/id_ed25519`, a sibling
        directory with the worktree's name as prefix, git booleans in `core.fsmonitor` and `pager.log`, and keys
        that run nothing.
-    3. `an-unsafe-path-refuses-bare-names-test`: an empty, a relative and a worktree PATH entry each refuse a bare
+    3. Also refused, for the second security review and the round's findings: a credential helper found only as a
+       bare program, `alias.credential-x` as `!sh ./x` and as `status`, a `!` alias running a worktree script,
+       `python3 -m mod`, `node x`, `perl -Ilib x.pl`, `sh -c '. ./x'`, `sh -ec <abs>`, `node --require=<abs> <abs>`,
+       `py -m mod` through a link to python3, `env python3 -m mod`, `sh %f`, a bare `sh` filter, a bare `python3`
+       textconv, `stdbuf -o0 python3 -m mod`, `stdbuf py -m mod` and `xargs -I% %`; accepted:
+       `<abs>/python3 <abs>/helper.py`, standing in for `/usr/bin/python3 /opt/tools/helper.py`, the same behind
+       `<abs>/stdbuf -o0`, `alias.co=checkout` and a `!` alias running a program outside.
+       `fix-loop-trust-test/a-helper-running-a-checkout-file-is-refused-test`: `filter.run.clean=sh %f` is refused
+       at approval and at admission and the file never runs. `fix-loop-config-test/a-helper-in-the-environment-is-checked-test`:
+       `GIT_SSH_COMMAND` naming a worktree file and `GIT_EXEC_PATH` in the worktree are named; an ssh command
+       outside is not.
+    4. `an-unsafe-path-refuses-bare-names-test`: an empty, a relative and a worktree PATH entry each refuse a bare
        name; an absolute program is still accepted. `fix-loop-config-test`: with an empty PATH entry the snapshot
        names `PATH` (`a-path-entry-in-the-worktree-refuses-the-configuration-test`), and `credential.helper=store`,
        found only on git's exec path, is accepted (`a-credential-helper-on-the-exec-path-is-accepted-test`).
-    4. `fix-loop-config-test/an-ext-remote-never-runs-test`: with `protocol.ext.allow=always` in the checkout and an
+    5. `fix-loop-config-test/an-ext-remote-never-runs-test`: with `protocol.ext.allow=always` in the checkout and an
        `ext::` origin, the fix loop's `ls-remote` fails and the command never runs. `git-change-test` and
        `worktree-persist-commit-test` check that the gate's and the persist commit's git calls carry the option.
-    5. `fix-loop-trust-test/a-changed-helper-is-refused-under-truncated-printing-test`: with `*print-length*` 1 at
+    6. `fix-loop-trust-test/a-changed-helper-is-refused-under-truncated-printing-test`: with `*print-length*` 1 at
        approval and at admission, a changed `core.sshCommand` is refused as `:fix-git-config-changed`.
-    6. `git-env-test/push-commit-sends-the-named-commit-test`: with `push.followTags` and an annotated tag on the
+    7. `git-env-test/push-commit-sends-the-named-commit-test`: with `push.followTags` and an annotated tag on the
        pushed history, the remote gets the commit and no tag.
-    7. `artifact-session-restore-test/a-role-file-rewritten-in-place-is-not-stale-test`: an untouched role file is
+    8. `artifact-session-restore-test/a-role-file-rewritten-in-place-is-not-stale-test`: an untouched role file is
        stale; one rewritten with the same size and time, or with the same bytes and a new time, is not.
 
-    One mutant per rule and per fix: 26 new; with the earlier ones, 98, all killed.
+    One mutant per rule and per fix: 17 new; with the earlier ones, 115, all killed.
 
 ## Deployment Plan
 
@@ -604,14 +636,18 @@ Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
 
 ## Known Limits
 
-The helper check of change 33 reads files, not programs. A helper binary outside the worktree that reads the worktree
-itself, such as a script under `$HOME` that changes into the checkout and runs a file there, is not seen. For those the
-operator's approval is the trust boundary: approval prints every program key with its value, and the operator should
-not approve one that runs a file in the checkout. A repo whose helpers run scripts from the checkout cannot use
-automated fixes; that is intended.
+The helper check of change 33 reads files, not programs, so it narrows the risk and does not close it. A helper binary
+outside the worktree that reads the worktree itself is not seen: a script under `$HOME` that changes into the
+checkout and runs a file there, or a program not on the interpreter list that reads its working directory or runs
+an argument's contents as code. The interpreter list and the code options in `config/pr-lifecycle/fix-helpers.edn`
+cover the common interpreters and launchers, not every program that can run code. For the rest the operator's
+approval is the trust boundary: approval prints every program key with its value, and the operator should not
+approve one that runs a file in the checkout. A repo whose helpers run scripts from the checkout cannot use automated
+fixes; that is intended.
 
 The check refuses rather than parse shell, so some working helpers are refused: any value with quotes, a backslash,
-a glob or a variable, an absolute path with spaces, and a bare name the monitor's PATH does not find. Every
+a glob or a variable, an absolute path with spaces, a bare name the monitor's PATH does not find, an interpreter
+helper with a relative script or an option value, and a credential helper installed only as a bare program. Every
 configuration is refused while PATH has an empty, relative or worktree entry. Such a helper or PATH has to be changed
 before the checkout can be approved.
 
