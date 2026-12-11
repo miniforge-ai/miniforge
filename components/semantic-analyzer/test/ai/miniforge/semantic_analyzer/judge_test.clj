@@ -35,6 +35,18 @@
           result     (sut/analyze-file nil mock-complete rule "src/ok.clj" "(defn ok [] :ok)")]
       (is (= [] result)))))
 
+(deftest ^{:stratum 0} judge-calls-request-the-configured-effort-test
+  (testing "single-rule and batched judge calls both ask for limits/judge-effort"
+    (let [efforts  (atom [])
+          complete (fn [_client request]
+                     (swap! efforts conj (:effort request))
+                     {:success true :content "[]"})
+          rule     {:rule/id :std/e :rule/title "E" :rule/category "001"
+                    :rule/severity :info :rule/knowledge-content "K"}]
+      (sut/analyze-file nil complete rule "src/a.clj" "(def a 1)")
+      (sut/analyze-file-batched nil complete [rule] "src/a.clj" "(def a 1)")
+      (is (= [:low :low] @efforts)))))
+
 (def ^{:stratum 0} ^:private rule-t
   {:rule/id :std/test :rule/title "T" :rule/category "001"
    :rule/severity :info :rule/knowledge-content "K"})
