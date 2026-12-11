@@ -39,14 +39,15 @@
 (defn- ^{:stratum 0} scan-file-record
   "Load and scan a single file record against a rule config.
    Returns vector of raw Violation maps, or [] if the file cannot be read.
-   A final link is not followed: `scan-repo` has already dropped linked
-   paths, so one here was swapped in after that check."
+   A link is not read through: `scan-repo` has already dropped linked
+   paths, so one here, at the file or a directory above it, was put in
+   after that check, and `symlink/read-in-repo` gives `:linked`."
   [rule-cfg index file-record]
   (let [path    (:path file-record)
         content (try
-                  (symlink/read-nofollow (str (:repo-root index) "/" path))
+                  (symlink/read-in-repo (:repo-root index) path)
                   (catch Exception _ nil))]
-    (if content
+    (if (string? content)
       (scan-content/scan-file rule-cfg path content)
       [])))
 

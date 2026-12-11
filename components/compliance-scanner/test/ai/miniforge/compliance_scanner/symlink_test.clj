@@ -21,8 +21,8 @@
    file, a root-level `linked.clj -> ../outside.clj`, and `sub/inner.clj`,
    whose directory the working tree then replaces with a link to a
    directory outside the repo. Each of the three files holds a violation.
-   The last test puts a link in place of a file after the check, as a race
-   would."
+   The last test puts a link in place of a file, or of a directory above
+   it, after the check, as a race would."
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -148,27 +148,38 @@
             (is (= 0 (:files-changed result)))
             (is (= [file] (mapv #(get-in % [:anomaly/data :file]) (:files-refused result))))))))))
 
-(deftest ^{:stratum 2} patch-file-refuses-a-link-put-in-after-the-check-test
+(deftest ^{:stratum 2} a-link-put-in-after-the-check-is-not-read-or-written-test
   (with-fixture
     (fn [{:keys [repo outside]}]
-      (let [target  (first outside)
-            before  (vec (Files/readAllBytes target))
-            fix     (:task/violations (task "regular.clj"))
-            relink! #(let [p (.toPath (io/file repo "regular.clj"))]
-                       (Files/delete p)
-                       (Files/createSymbolicLink p (.toPath (io/file "../outside.clj"))
-                                                 (make-array FileAttribute 0)))
-            refused (fn [file result]
-                      (is (anomaly/anomaly? result))
-                      (is (= [file :symlink] ((juxt :file :reason) (:anomaly/data result))))
-                      (is (= before (vec (Files/readAllBytes target)))))]
+      (let [before    (mapv #(vec (Files/readAllBytes %)) outside)
+            unchanged #(is (= before (mapv (fn [p] (vec (Files/readAllBytes p))) outside)))
+            fix       (:task/violations (task "regular.clj"))
+            relink!   (fn [rel target & inside]
+                        (doseq [f (concat inside [rel])] (Files/delete (.toPath (io/file repo f))))
+                        (Files/createSymbolicLink (.toPath (io/file repo rel)) (.toPath (io/file target))
+                                                  (make-array FileAttribute 0)))
+            read-then (fn [& relink-args]
+                        (let [read-file symlink/read-in-repo]
+                          (fn [root path] (let [content (read-file root path)] (apply relink! relink-args) content))))
+            refused   (fn [file result]
+                        (is (anomaly/anomaly? result))
+                        (is (= [file :symlink] ((juxt :file :reason) (:anomaly/data result))))
+                        (unchanged))]
         (with-redefs [symlink/symlinked? (constantly false)]
-          (testing "a link the check did not see fails the read, and is refused as data"
-            (refused "linked.clj" (execute-patch/patch-file! repo "linked.clj" fix)))
-          (testing "a link put in between the read and the write fails the write the same way"
-            (let [read-file symlink/read-nofollow]
-              (with-redefs [symlink/read-nofollow #(let [content (read-file %)] (relink!) content)]
-                (refused "regular.clj" (execute-patch/patch-file! repo "regular.clj" fix)))))
+          (testing "with the first check missing both links, the scan's read still reads neither"
+            (let [result (scan/scan-repo repo repo {:rules #{:std/clojure} :pack every-file-pack})]
+              (is (= #{"regular.clj"} (set (map :file (:violations result)))))))
+          (testing "the patch's read refuses a link at the file or at a directory above it"
+            (refused "linked.clj" (execute-patch/patch-file! repo "linked.clj" fix))
+            (refused "sub/inner.clj" (execute-patch/patch-file! repo "sub/inner.clj" fix)))
+          (testing "a link put in between the read and the write, at the file or at a directory
+                    above it, is refused by the write"
+            (with-redefs [symlink/read-in-repo (read-then "regular.clj" "../outside.clj")]
+              (refused "regular.clj" (execute-patch/patch-file! repo "regular.clj" fix)))
+            (io/make-parents (io/file repo "d/inner.clj"))
+            (spit (io/file repo "d/inner.clj") source)
+            (with-redefs [symlink/read-in-repo (read-then "d" "../outside-dir" "d/inner.clj")]
+              (refused "d/inner.clj" (execute-patch/patch-file! repo "d/inner.clj" fix))))
           (testing "any other I/O error is rethrown, not reported as a link"
             (is (thrown? java.nio.file.NoSuchFileException
                          (execute-patch/patch-file! repo "missing.clj" fix)))))))))

@@ -19,17 +19,13 @@
   "File-patching logic, split out of `execute` (rule 210: a fifth real
    layer there is the signal to split it).
 
-   Layer 0: Line/prepend/append violation helpers (pure); writing a file
-            without following a final link; the error a final link raises
+   Layer 0: Line/prepend/append violation helpers (pure)
    Layer 1: Whole-file content patching (pure)
    Layer 2: On-disk file patching (I/O)"
   (:require [ai.miniforge.anomaly.interface         :as anomaly]
             [ai.miniforge.compliance-scanner.messages :as msg]
             [ai.miniforge.compliance-scanner.symlink  :as symlink]
-            [clojure.java.io                          :as io]
-            [clojure.string                           :as str])
-  (:import [java.io IOException]
-           [java.nio.file Files LinkOption OpenOption StandardOpenOption]))
+            [clojure.string                           :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,10 +70,6 @@
         (str content "\n" template "\n"))
       content)))
 
-(def ^{:stratum 0} ^:private nofollow-write
-  (into-array OpenOption [StandardOpenOption/WRITE StandardOpenOption/TRUNCATE_EXISTING
-                          LinkOption/NOFOLLOW_LINKS]))
-
 (defn- ^{:stratum 0} symlink-refusal
   "The `:invalid-input` anomaly for `file`, which is, or sits under, a
    symbolic link and so is not patched."
@@ -86,22 +78,7 @@
                    (msg/t :execute/symlink-refused {:file file})
                    {:file file :reason :symlink}))
 
-(defn- ^{:stratum 0} final-link-error?
-  "True when `e` is the error an open with NOFOLLOW_LINKS raises because the
-   path's last component is a symbolic link (ELOOP). JDK 21 and Babashka
-   raise a plain `IOException`, not a `FileSystemException`, so the match
-   is on the system's ELOOP text."
-  [^IOException e]
-  (boolean (re-find #"ELOOP|Too many levels of symbolic links" (str (.getMessage e)))))
-
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} write-nofollow!
-  "Replace the contents of existing file `path` with `text`, opened without
-   following a final link, so a link swapped in after the check is refused
-   rather than written through. The file keeps its mode."
-  [path text]
-  (Files/write path (.getBytes ^String text "UTF-8") nofollow-write))
 
 (defn ^{:stratum 1} patch-file-content
   "Apply all violations for one file to its string content. Pure — no I/O.
@@ -134,21 +111,18 @@
    Returns the absolute file path. When `file`, or a directory between
    `repo-path` and it, is a symbolic link, nothing is read or written and an
    `:invalid-input` anomaly naming `file` is returned: the link can point
-   outside the repo. A link put in place of `file` after that check makes
-   the read or write fail on the link, and gives the same anomaly."
+   outside the repo. The read and the write each check again
+   (`symlink/read-in-repo`, `symlink/write-in-repo!`), so a link put in
+   place of `file`, or of a directory above it, after that check gives the
+   same anomaly. Any other I/O error is thrown."
   [repo-path file violations]
   (if (symlink/symlinked? repo-path file)
     (symlink-refusal file)
-    ;; rule 211: plain try, as compliance-scanner has no slingshot. Only the
-    ;; final-link error becomes data; any other I/O error is rethrown.
-    (try
-      (let [f       (io/file (str repo-path) file)
-            content (symlink/read-nofollow f)
-            patched (patch-file-content content violations)]
-        (when-not (= content patched)
-          (write-nofollow! (.toPath f) patched))
-        (str repo-path "/" file))
-      (catch IOException e
-        (if (final-link-error? e)
-          (symlink-refusal file)
-          (throw e))))))
+    (let [content (symlink/read-in-repo repo-path file)]
+      (if (= :linked content)
+        (symlink-refusal file)
+        (let [patched (patch-file-content content violations)]
+          (if (and (not= content patched)
+                   (= :linked (symlink/write-in-repo! repo-path file patched)))
+            (symlink-refusal file)
+            (str repo-path "/" file)))))))
