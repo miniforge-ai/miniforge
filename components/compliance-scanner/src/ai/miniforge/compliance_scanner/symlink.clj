@@ -21,11 +21,14 @@
    point outside the repo.
 
    Layer 0: the per-component link check, the real-path recheck, the
-            error an open raises on a final link
+            error an open raises on a final link, the anomalies a read or
+            write returns
    Layer 1: a read and a write that do not follow a final link
    Layer 2: the recheck and that read or write together, for a file
             under a repo root"
-  (:require [clojure.java.io :as io])
+  (:require [ai.miniforge.anomaly.interface         :as anomaly]
+            [ai.miniforge.compliance-scanner.messages :as msg]
+            [clojure.java.io                          :as io])
   (:import [java.io IOException]
            [java.nio.file Files LinkOption OpenOption Path StandardOpenOption]))
 
@@ -68,6 +71,22 @@
   [^IOException e]
   (boolean (re-find #"ELOOP|Too many levels of symbolic links" (str (.getMessage e)))))
 
+(defn ^{:stratum 0} refusal
+  "The `:invalid-input` anomaly for `file`, which is, or sits under, a
+   symbolic link and so is not read or written. Its message is the patch
+   phase's, the one caller that shows it."
+  [file]
+  (anomaly/anomaly :invalid-input
+                   (msg/t :execute/symlink-refused {:file file})
+                   {:file file :reason :symlink}))
+
+(defn- ^{:stratum 0} io-fault
+  "The `:fault` anomaly for I/O error `e` on `file`, one that is not a link."
+  [file ^IOException e]
+  (anomaly/anomaly :fault
+                   (msg/t :file/io-failed {:file file :error (str (.getMessage e))})
+                   {:file file :reason :io-error :exception (.getName (class e))}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-nofollow
@@ -87,32 +106,30 @@
 
 ;; The recheck and the open are two steps: a directory above the file swapped
 ;; for a link between them is still followed, since the JVM has no `openat`.
-;; rule 211: plain try, as compliance-scanner has no slingshot. Only the
-;; final-link error becomes data; any other I/O error is rethrown.
+;; rule 211: plain try, as compliance-scanner has no slingshot. Every I/O
+;; error becomes an anomaly: a refusal for a link, a fault otherwise.
 (defn ^{:stratum 2} read-in-repo
-  "The UTF-8 text of `rel-path` under `repo-root`, or `:linked` when the
-   file, or a directory between the root and it, is now a symbolic link,
-   so it is not read: its real path is not where it sits, or the open,
-   which does not follow a final link, fails on one. Any other I/O error,
-   such as a missing file, is thrown."
+  "The UTF-8 text of `rel-path` under `repo-root`, or an anomaly. It is the
+   `refusal` when the file, or a directory between the root and it, is now
+   a symbolic link, so it is not read: its real path is not where it sits,
+   or the open, which does not follow a final link, fails on one. Any other
+   I/O error, such as a missing file, gives a `:fault`."
   [repo-root rel-path]
-  (if-not (in-place? repo-root rel-path)
-    :linked
-    (try
+  (try
+    (if (in-place? repo-root rel-path)
       (read-nofollow (io/file (str repo-root) (str rel-path)))
-      (catch IOException e
-        (if (final-link-error? e) :linked (throw e))))))
+      (refusal rel-path))
+    (catch IOException e
+      (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e)))))
 
 (defn ^{:stratum 2} write-in-repo!
   "Replace the contents of existing file `rel-path` under `repo-root` with
-   `text`, after the same recheck as `read-in-repo`. Returns nil, or
-   `:linked`, writing nothing, when the file or a directory above it is now
-   a symbolic link. Any other I/O error is thrown."
+   `text`, after the same recheck as `read-in-repo`. Returns nil, or the
+   same anomalies as `read-in-repo`; a refused file is not written."
   [repo-root rel-path text]
-  (if-not (in-place? repo-root rel-path)
-    :linked
-    (try
-      (write-nofollow! (io/file (str repo-root) (str rel-path)) text)
-      nil
-      (catch IOException e
-        (if (final-link-error? e) :linked (throw e))))))
+  (try
+    (if (in-place? repo-root rel-path)
+      (do (write-nofollow! (io/file (str repo-root) (str rel-path)) text) nil)
+      (refusal rel-path))
+    (catch IOException e
+      (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e)))))

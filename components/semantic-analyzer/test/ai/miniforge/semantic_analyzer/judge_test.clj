@@ -11,7 +11,7 @@
    [ai.miniforge.semantic-analyzer.judge :as sut]
    [ai.miniforge.semantic-analyzer.selection :as selection])
   (:import
-   [java.nio.file Files NoSuchFileException]))
+   [java.nio.file Files]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -100,9 +100,11 @@
             (is (= [:std/test "build.clj" :symlink] ((juxt :rule/id :file :semantic/judge-failure) v)))
             (is (= 1 (count @sent)) "the judge was not called again")
             (is (not-any? #(re-find #"SECRET" (pr-str %)) @sent))))
-        (testing "any other I/O error is rethrown"
-          (is (thrown? NoSuchFileException
-                       (sut/analyze-file-in-repo nil judge repo rule-t (io/file dir "gone.clj")))))))))
+        (testing "a file that cannot be read for another reason is an :unreadable judge failure"
+          (let [[v & more] (sut/analyze-file-in-repo nil judge repo rule-t (io/file dir "gone.clj"))]
+            (is (nil? more))
+            (is (= [:std/test "gone.clj" :unreadable]
+                   ((juxt :rule/id :file :semantic/judge-failure) v)))))))))
 
 (deftest ^{:stratum 1} analyze-file-in-repo-reads-nothing-under-a-directory-linked-after-selection-test
   (testing "a selected file whose directory is replaced by a link to a directory outside the repo is not

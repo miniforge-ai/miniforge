@@ -16,6 +16,11 @@
   :judge/symlink
   "{detail}, or a directory above it, became a symbolic link after it was selected, so it was not read or judged"
 
+  ;; {detail} is the read error's message, which names the file. A selected
+  ;; file that cannot be read is a judgement not given, not a pass.
+  :judge/unreadable
+  "{detail}; it was not judged"
+
   ;; A repo scan whose tracked-file listing failed, such as for a corrupt index
   ;; or a safe.directory refusal. {stderr} is git's own message.
   :selection/listing-failed

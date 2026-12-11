@@ -39,4 +39,8 @@
   :scan/rules-refused       "Scan incomplete: {count} refusal(s), so not every rule ran"
 
   ;; Execute phase — a file reached through a link is not patched
-  :execute/symlink-refused  "{file}: not patched, because it or a directory above it is a symbolic link"}}
+  :execute/symlink-refused  "{file}: not patched, because it or a directory above it is a symbolic link"
+
+  ;; A repo file read or write that failed for a reason other than a link;
+  ;; {error} is the I/O error's message
+  :file/io-failed           "{file} could not be read or written: {error}"}}

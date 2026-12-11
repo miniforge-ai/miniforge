@@ -180,6 +180,7 @@
             (spit (io/file repo "d/inner.clj") source)
             (with-redefs [symlink/read-in-repo (read-then "d" "../outside-dir" "d/inner.clj")]
               (refused "d/inner.clj" (execute-patch/patch-file! repo "d/inner.clj" fix))))
-          (testing "any other I/O error is rethrown, not reported as a link"
-            (is (thrown? java.nio.file.NoSuchFileException
-                         (execute-patch/patch-file! repo "missing.clj" fix)))))))))
+          (testing "any other I/O error is a :fault anomaly, not reported as a link"
+            (let [result (execute-patch/patch-file! repo "missing.clj" fix)]
+              (is (= [:fault "missing.clj" :io-error]
+                     [(:anomaly/type result) (:file (:anomaly/data result)) (:reason (:anomaly/data result))])))))))))

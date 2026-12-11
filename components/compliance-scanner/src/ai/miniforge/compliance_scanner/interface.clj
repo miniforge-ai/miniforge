@@ -124,10 +124,11 @@
   exc-data/rule-id)
 
 (defn ^{:stratum 0} read-in-repo
-  "The UTF-8 text of `rel-path` under `repo-root`, or `:linked` when the
-   file, or a directory between the root and it, is a symbolic link at read
-   time, so it is not read. Any other I/O error, such as a missing file, is
-   thrown. A directory swapped for a link between the recheck and the open
+  "The UTF-8 text of `rel-path` under `repo-root`, or an anomaly: an
+   `:invalid-input` one with `{:reason :symlink}` when the file, or a
+   directory between the root and it, is a symbolic link at read time, so
+   it is not read; a `:fault` for any other I/O error, such as a missing
+   file. A directory swapped for a link between the recheck and the open
    is still followed: the JVM has no `openat`."
   [repo-root rel-path]
   (symlink/read-in-repo repo-root rel-path))

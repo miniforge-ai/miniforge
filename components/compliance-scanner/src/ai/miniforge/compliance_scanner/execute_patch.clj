@@ -23,7 +23,6 @@
    Layer 1: Whole-file content patching (pure)
    Layer 2: On-disk file patching (I/O)"
   (:require [ai.miniforge.anomaly.interface         :as anomaly]
-            [ai.miniforge.compliance-scanner.messages :as msg]
             [ai.miniforge.compliance-scanner.symlink  :as symlink]
             [clojure.string                           :as str]))
 
@@ -70,14 +69,6 @@
         (str content "\n" template "\n"))
       content)))
 
-(defn- ^{:stratum 0} symlink-refusal
-  "The `:invalid-input` anomaly for `file`, which is, or sits under, a
-   symbolic link and so is not patched."
-  [file]
-  (anomaly/anomaly :invalid-input
-                   (msg/t :execute/symlink-refused {:file file})
-                   {:file file :reason :symlink}))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} patch-file-content
@@ -114,15 +105,15 @@
    outside the repo. The read and the write each check again
    (`symlink/read-in-repo`, `symlink/write-in-repo!`), so a link put in
    place of `file`, or of a directory above it, after that check gives the
-   same anomaly. Any other I/O error is thrown."
+   same anomaly. Any other I/O error, such as a missing file, gives a
+   `:fault` anomaly."
   [repo-path file violations]
   (if (symlink/symlinked? repo-path file)
-    (symlink-refusal file)
+    (symlink/refusal file)
     (let [content (symlink/read-in-repo repo-path file)]
-      (if (= :linked content)
-        (symlink-refusal file)
+      (if (anomaly/anomaly? content)
+        content
         (let [patched (patch-file-content content violations)]
-          (if (and (not= content patched)
-                   (= :linked (symlink/write-in-repo! repo-path file patched)))
-            (symlink-refusal file)
-            (str repo-path "/" file)))))))
+          (or (when (not= content patched)
+                (symlink/write-in-repo! repo-path file patched))
+              (str repo-path "/" file)))))))

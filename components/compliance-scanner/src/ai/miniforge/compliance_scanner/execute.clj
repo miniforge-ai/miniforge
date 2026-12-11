@@ -38,7 +38,7 @@
 (defn- ^{:stratum 0} patch-tasks!
   "Patch each task's file with its auto-fixable violations. Returns
    `{:patched [{:file f :violations [...]}] :refused [<anomaly> ...]}`; a
-   refused file was neither read nor written."
+   refused file was not patched."
   [repo-path tasks]
   (reduce (fn [acc task]
             (let [file   (get task :task/file)
@@ -99,7 +99,8 @@
   "Create a branch, apply auto-fixable fixes, write PR doc, commit, push, and open a PR.
    Returns a result map with :branch, :pr-url, :violations-fixed, :files-changed, :pr-doc
    and :files-refused, the anomaly of each file not patched because it is, or
-   sits under, a symbolic link. A refused file is not staged or counted, and
+   sits under, a symbolic link, or could not be read or written. A refused
+   file is not staged or counted, and
    when every file is refused no commit, push or PR is made."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
@@ -131,7 +132,8 @@
 
    Returns map with :prs (vector), :violations-fixed (int), :files-changed (int)
    and :files-refused, the anomaly of each file not patched because it is, or
-   sits under, a symbolic link. :prs holds the result of each rule that opened
+   sits under, a symbolic link, or could not be read or written. :prs holds
+   the result of each rule that opened
    a PR; a rule whose files were all refused opened none and is left out, though
    its refusals are counted."
   [plan repo-path]
