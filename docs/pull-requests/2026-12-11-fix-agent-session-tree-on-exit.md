@@ -164,6 +164,13 @@ own still holds the pipe until the stream's timeout, as before.
     launcher's `setsid` has not run by the fifth read, has no `:session`, and its stop is refused as
     `:session-unknown`. `group-leader` runs ps at each agent launch: once, or up to 5 times while the
     launcher's `setsid` has not yet run; on macOS, once, which fails.
+11. In a container whose pid 1 does not reap orphans, as when miniforge itself is pid 1 with no init, a
+    member killed after its parent exited stays a zombie. A zombie still has a process entry, which the JDK
+    can count as alive; the stop then waits out both grace periods and reports `:stopped? false` although
+    nothing is left running, and miniforge's exit waits that long too. The real-process tests here assume
+    a reaping pid 1, as on a host or a container run with an init (`docker run --init`, tini). Detecting
+    zombies through `/proc` is left out: it is Linux-only, and the members are already dead, so only the
+    report and the wait would change.
 
 ## Testing
 
