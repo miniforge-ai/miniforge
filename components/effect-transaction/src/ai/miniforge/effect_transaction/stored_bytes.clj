@@ -33,12 +33,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} encode
-  "The bytes the store writes for `record`. Throws for an instant field
-   that is not `inst?`."
-  ^bytes [record]
-  (print-wire (codec/->wire record)))
-
 (defn ^{:stratum 1} lossless
   "The bytes the store writes for `record` when they read back as its wire
    form; nil when they would read back as another value or not at all, or

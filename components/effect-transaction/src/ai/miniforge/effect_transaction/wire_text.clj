@@ -42,14 +42,16 @@
    without recursing; the store calls it before it normalizes or prints a record.
    A symbol or keyword prints unescaped, so its text can hold forms nested far
    deeper than the value; `past-bound` also refuses one whose text does not
-   read back as itself, and any value that is not plain EDN data, whose
-   printed form the walk cannot see into."
+   read back as itself, text holding an unpaired surrogate, which UTF-8
+   cannot encode, and any value that is not plain EDN data, whose printed
+   form the walk cannot see into."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
    [clojure.edn :as edn]
    [clojure.walk :as walk])
   (:import
+   [java.nio.charset CharsetEncoder StandardCharsets]
    [java.sql Timestamp]
    [java.time Instant]
    [java.util Collection Map]))
@@ -95,6 +97,15 @@
              (try
                (not= v (edn/read-string text))
                (catch Exception _ true))))))
+
+(defn- ^{:stratum 0} unpaired-surrogate?
+  "True when `v` is a string, character, symbol or keyword whose text holds
+   a UTF-16 surrogate without its pair. UTF-8 cannot encode one, so the
+   store would write `?` in its place."
+  [v]
+  (and (or (string? v) (char? v) (ident? v))
+       (not (.canEncode ^CharsetEncoder (.newEncoder StandardCharsets/UTF_8)
+                        ^CharSequence (str v)))))
 
 (defn- ^{:stratum 0} plain-scalar?
   "True for a value EDN writes as one token or one tagged string: nil, a
@@ -186,6 +197,7 @@
                             :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
                             :parts [:anomalies.effect-transaction/too-large :store/too-large]
                             :name [:anomalies.effect-transaction/unreadable-name :store/unreadable-name]
+                            :surrogate [:anomalies.effect-transaction/unpaired-surrogate :store/unpaired-surrogate]
                             :plain [:anomalies.effect-transaction/not-plain-data :store/not-plain-data])]
     (anomaly/sub-anomaly :invalid-input subtype (msg/t message {:max-depth max-depth :max-parts max-parts})
                          {:effect/id (:effect/id record)
@@ -198,7 +210,9 @@
    0 and its `children` one level below it. `:parts` when it holds more than
    `max-parts` parts, `value` counted as one. `:name` when a part is a symbol
    or keyword whose printed text does not read back as itself, since that
-   text can nest deeper than the part. `:plain` when a part is neither a
+   text can nest deeper than the part. `:surrogate` when a part is text
+   holding an unpaired UTF-16 surrogate, which UTF-8 cannot encode, so the
+   store would write `?` in its place. `:plain` when a part is neither a
    `plain-scalar?` nor a collection `children` walks: an atom, an exception,
    a tagged literal or a record prints as forms the walk does not see. The
    walk keeps, on the heap, one
@@ -216,6 +230,7 @@
         (< max-depth depth) :depth
         (= max-parts taken) :parts
         (unreadable-name? (first parts)) :name
+        (unpaired-surrogate? (first parts)) :surrogate
         (not (or (children (first parts)) (plain-scalar? (first parts)))) :plain
         :else (recur (conj (pop frames)
                            [depth (rest parts)]

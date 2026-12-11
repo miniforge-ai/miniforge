@@ -116,23 +116,23 @@
       (read-failure file ex))))
 
 (defn- ^{:stratum 1} persist!
-  "Write the bytes `encode` makes of `record`, with every instant an
-   Instant as a later read gives it back, through `publish!`. Returns that
-   record, so it can be the next transition's expected value. Refuses as
-   `:invalid-input`, writing nothing, a record nested past
-   `wire-text/max-depth`, holding more than `wire-text/max-parts` parts,
-   holding a symbol or keyword whose printed text does not read back as
-   itself, or holding a value that is not plain EDN data, which could
-   overflow the stack or never end, checked before anything walks it; and
-   one `encode` returns nil for."
-  [^File target record encode publish!]
+  "Write the bytes of `record`, with every instant an Instant as a later
+   read gives it back, through `publish!`. Returns that record, so it can
+   be the next transition's expected value. Refuses as `:invalid-input`,
+   writing nothing, a record nested past `wire-text/max-depth`, holding
+   more than `wire-text/max-parts` parts, holding a symbol or keyword whose
+   printed text does not read back as itself, text with an unpaired
+   surrogate, or a value that is not plain EDN data, which could overflow
+   the stack or never end, checked before anything walks it; and one whose
+   bytes would read back as another record or not at all."
+  [^File target record publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
       (if-let [bound (wire-text/past-bound record)]
         (wire-text/bound-refusal record bound)
         (let [stored (wire-text/normalize-instants record)]
-          (if-let [bs (encode stored)]
+          (if-let [bs (stored-bytes/lossless stored)]
             (do (io/make-parents target)
                 (io/copy bs tmp)
                 (publish! tmp target)
@@ -181,15 +181,16 @@
    unchanged: commit checks the proposal it reads, so it must read back
    as it was proposed."
   [dir record]
-  (persist! (record-file dir (:effect/id record)) record stored-bytes/lossless link-target!))
+  (persist! (record-file dir (:effect/id record)) record link-target!))
 
 (defn ^{:stratum 2} replace!
-  "Replace a record with a lifecycle change. Not checked like `create!`:
-   refusing a change would leave a fired effect's outcome unrecorded. It
-   still gets `persist!`'s refusals, which include a symbol or keyword that
-   does not read back as itself and a value that is not plain EDN data."
+  "Replace a record with a lifecycle change, refusing one whose bytes would
+   not read back unchanged, as `create!` does, so a later read gives back
+   the record this one returns. A refused change writes nothing, so the
+   record keeps its last state. A fired effect whose outcome is refused
+   stays `:committing`, which `reconcile!` can still settle."
   [dir record]
-  (persist! (record-file dir (:effect/id record)) record stored-bytes/encode move-target!))
+  (persist! (record-file dir (:effect/id record)) record move-target!))
 
 (defn ^{:stratum 2} with-record-lock
   [dir id thunk]
