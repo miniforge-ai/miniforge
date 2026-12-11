@@ -37,7 +37,8 @@
                :anomalies.agent-worker/config-digest-mismatch :anomalies.agent-worker/conflicting-submission
                :anomalies.agent-worker/unknown-session :anomalies.agent-worker/turn-in-progress
                :anomalies.agent-worker/turn-unsettled :anomalies.agent-worker/start-in-flight
-               :anomalies.agent-worker/native-session-unknown}
+               :anomalies.agent-worker/native-session-unknown :anomalies.agent-worker/spend-unknown
+               :anomalies.agent-worker/budget-exhausted}
    :unavailable #{:anomalies.agent-worker/worker-unavailable :anomalies.agent-worker/worker-preflight-failed
                   :anomalies.agent-worker/environment-not-ready}
    :unsupported #{:anomalies.agent-worker/steering-unsupported}})

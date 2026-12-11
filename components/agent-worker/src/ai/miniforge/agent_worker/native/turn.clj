@@ -24,6 +24,7 @@
    [ai.miniforge.agent-worker.native.settings :as settings]
    [ai.miniforge.agent-worker.native.shell :as shell]
    [ai.miniforge.agent-worker.native.stream :as stream]
+   [ai.miniforge.agent-worker.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.llm.interface :as llm]
    [clojure.string :as str]))
@@ -51,10 +52,9 @@
       prompt)))
 
 (defn- ^{:stratum 0} stream-text
-  "The turn's stream text; a stream not written yet is empty, and any other read failure is returned."
-  [handle session]
-  (let [[dir _] (shell/split-ref (:session/process-ref session))
-        text (command/read-text handle (shell/turn-file dir "out.jsonl"))]
+  "A turn directory's stream text; a stream not written yet is empty, and any other read failure is returned."
+  [handle dir]
+  (let [text (command/read-text handle (shell/turn-file dir "out.jsonl"))]
     (if (= :not-found (:anomaly/type text)) "" text)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -78,8 +78,8 @@
       {:native/id native-id :native/process-ref (shell/process-ref dir pid)}
       (launch-failed launched))))
 
-(defn ^{:stratum 1} read-stream [native handle session]
-  (let [text (stream-text handle session)]
+(defn- ^{:stratum 1} read-dir [native handle dir]
+  (let [text (stream-text handle dir)]
     (if (anomaly/anomaly? text) text (stream/read-stream (:stream-parser (command/backend native)) text))))
 
 (defn ^{:stratum 1} preflight-failures [native handle]
@@ -103,3 +103,25 @@
 (defn ^{:stratum 1} cancel! [handle session]
   (let [[dir _] (shell/split-ref (:session/process-ref session))]
     {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script dir)))}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} read-stream [native handle session]
+  (read-dir native handle (first (shell/split-ref (:session/process-ref session)))))
+
+(defn ^{:stratum 2} remaining-budget
+  "The config the turn after `turns` runs under: its budget less the cost
+   the attempt's earlier turns reported, since the harness counts only the
+   run it is given. Unchanged without a budget; refused when an earlier
+   turn's cost is unknown or nothing is left."
+  [native handle config attempt turns]
+  (if-let [budget (:config/max-budget-usd config)]
+    (let [reads (mapv #(read-dir native handle (shell/run-dir (:config/workdir config) attempt %)) (range 1 (inc turns)))
+          costs (map #(get-in % [:stream/usage :usage/cost-usd]) reads)
+          spent (when (every? number? costs) (reduce + costs))]
+      (cond
+        (some anomaly/anomaly? reads) (first (filter anomaly/anomaly? reads))
+        (nil? spent) (refusal/reason-anomaly :anomalies.agent-worker/spend-unknown {})
+        (<= budget spent) (refusal/reason-anomaly :anomalies.agent-worker/budget-exhausted {:usage/cost-usd spent})
+        :else (assoc config :config/max-budget-usd (- budget spent))))
+    config))

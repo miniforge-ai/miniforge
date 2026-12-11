@@ -40,13 +40,16 @@
   (inspect [_ handle session] (turn/status handle session))
   (send-input! [_ handle submission session text]
     (let [read (when-not (:session/native-id session) (turn/read-stream native handle session))
-          native-id (or (:session/native-id session) (:stream/native-id read))]
+          native-id (or (:session/native-id session) (:stream/native-id read))
+          attempt (get-in session [:session/binding :worker/attempt])
+          config (when (and native-id (not (anomaly/anomaly? read)))
+                   (turn/remaining-budget native handle (:submission/config submission) attempt (:session/turn session)))]
       (cond
         (anomaly/anomaly? read) read
-        native-id (turn/launch! native handle (:submission/config submission) (get-in session [:session/binding :worker/attempt])
-                                (inc (:session/turn session)) text native-id)
-        :else (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
-                                   (msg/t :anomalies.agent-worker/native-session-unknown) {}))))
+        (nil? native-id) (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
+                                              (msg/t :anomalies.agent-worker/native-session-unknown) {})
+        (anomaly/anomaly? config) config
+        :else (turn/launch! native handle config attempt (inc (:session/turn session)) text native-id))))
   (request-cancel! [_ handle session] (turn/cancel! handle session))
   (artifact-paths [_ _handle session]
     (let [[dir _] (shell/split-ref (:session/process-ref session))]

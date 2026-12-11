@@ -163,6 +163,25 @@
       (is (= (str nf/second-turn-dir "#4343") (:session/process-ref (steer))))
       (is (= 1 (count (filter #(str/includes? % nf/second-turn-dir) (nf/launched-scripts w))))))))
 
+(deftest ^{:stratum 1} test-a-resumed-turn-gets-only-the-budget-earlier-turns-left
+  (let [steer (fn [stream]
+                (let [w (nf/native-world :worker/claude nil)
+                      session (fx/start! w (fx/config :worker/claude :config/max-budget-usd 1) 1 prompt)]
+                  (nf/write-stream! w stream)
+                  [(worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on.") (nf/launched-scripts w)]))]
+    (testing "given a first turn that cost 0.25 of 1 → the second runs with 0.75"
+      (let [[_ scripts] (steer claude-result)]
+        (is (str/includes? (first scripts) "'--max-budget-usd' '1'"))
+        (is (str/includes? (second scripts) "'--max-budget-usd' '0.75'"))))
+    (testing "given a first turn that spent the whole budget → refused, nothing launched"
+      (let [[steered scripts] (steer (str/replace claude-result "0.25" "1.0"))]
+        (is (= :anomalies.agent-worker/budget-exhausted (reason steered)))
+        (is (= 1 (count scripts)))))
+    (testing "given a first turn that reported no cost → refused as unknown spend"
+      (let [[steered scripts] (steer (str claude-init "\n"))]
+        (is (= :anomalies.agent-worker/spend-unknown (reason steered)))
+        (is (= 1 (count scripts)))))))
+
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed
          (reason (fx/start! (nf/native-world :worker/claude :pid) (fx/config :worker/claude) 1 prompt)))))
