@@ -48,14 +48,25 @@
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.display :as display]
+   [ai.miniforge.cli.main.util :as util]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
+
+(defn- ^{:stratum 0} out-refusal
+  "The `:invalid-input` anomaly when `out` is not an output format the
+   review can emit; nil otherwise."
+  [out]
+  (when-not (contains? #{:edn :json :table} out)
+    (anomaly/anomaly :invalid-input
+                     (messages/t :pr/review-unknown-out {:fmt (name out)})
+                     {:out out})))
 
 (defn- ^{:stratum 0} pack-info
   "Best-effort pack-info extraction for the rendered comment payload.
@@ -193,9 +204,9 @@
    The pack and a named `:standards` path are checked here, against the
    tree as it is now: the URL flow checks out the PR after its own check,
    and the PR can change either. A pack that cannot be found or read, is
-   not a pack or does not parse, or a named path that is not a directory,
-   is printed and returned as its anomaly, and nothing is scanned or
-   posted."
+   not a pack or does not parse, a named path that is not a directory, or
+   an `:out` format it cannot emit, is printed and returned as its anomaly,
+   and nothing is scanned or posted."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
@@ -204,7 +215,8 @@
     :as   opts}]
   (let [pack-map (when pack (options/resolve-pack pack))
         refusal  (or (options/standards-refusal opts)
-                     (when (anomaly/anomaly? pack-map) pack-map))]
+                     (when (anomaly/anomaly? pack-map) pack-map)
+                     (out-refusal out))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))
           refusal)
@@ -226,9 +238,7 @@
               (case out
                 :edn   (emit-edn (:pr-review/comments result))
                 :json  (emit-json (:pr-review/comments result))
-                :table (emit-table (:pr-review/comments result))
-                (display/print-error
-                 (messages/t :pr/review-unknown-out {:fmt (name out)})))
+                :table (emit-table (:pr-review/comments result)))
               (when post?
                 (maybe-post-review! repo-path
                                     pr-number
@@ -249,21 +259,29 @@
    `--rules <selector>`, `--out edn|json|table`. The CLI surface in
    `commands.pr` registers `[:url]` as the only positional via
    `:args->opts`, so the repo path comes from the `--repo` flag, not
-   from a positional argument."
+   from a positional argument.
+
+   Returns the review's result. A repo path that does not exist, a
+   missing `--base`, and a review that throws are printed and returned as
+   an anomaly, the last as a `:fault` carrying the exception's message, so
+   the command can exit 1 on any failed review."
   [opts]
   (let [repo-path (get opts :repo (str (fs/cwd)))
-        base-ref  (get opts :base)]
-    (cond
-      (not (fs/exists? repo-path))
-      (display/print-error
-       (messages/t :pr/review-repo-not-found {:path repo-path}))
+        base-ref  (get opts :base)
+        refusal   (cond
+                    (not (fs/exists? repo-path))
+                    (anomaly/anomaly :not-found
+                                     (messages/t :pr/review-repo-not-found {:path repo-path})
+                                     {:repo repo-path})
 
-      (or (nil? base-ref) (= "" base-ref))
-      (display/print-error
-       (messages/t :pr/review-base-required))
-
-      :else
-      (try
+                    (or (nil? base-ref) (= "" base-ref))
+                    (anomaly/anomaly :invalid-input
+                                     (messages/t :pr/review-base-required)
+                                     {:repo repo-path}))]
+    (if refusal
+      (do (display/print-error (:anomaly/message refusal))
+          refusal)
+      (try+
         (run-pr-review! repo-path
                         (cond-> {:base-ref base-ref}
                           (:standards opts) (assoc :standards (:standards opts))
@@ -277,6 +295,11 @@
                                                      :else (try (Long/parseLong (str (:pr-number opts)))
                                                                 (catch Exception _ nil))))
                           (:commit-id opts) (assoc :commit-id (:commit-id opts))))
-        (catch Exception e
-          (display/print-error
-           (messages/t :pr/review-failed {:message (ex-message e)})))))))
+        (catch InterruptedException interrupted
+          (.interrupt (Thread/currentThread))
+          (throw interrupted))
+        (catch Error fatal (throw fatal))
+        (catch Object caught
+          (let [message (util/caught-message caught (:throwable &throw-context))]
+            (display/print-error (messages/t :pr/review-failed {:message message}))
+            (anomaly/anomaly :fault message {:repo repo-path})))))))

@@ -166,7 +166,9 @@
    of the rules asked for could run. The review checks both again, after
    checkout, since the PR can change either. Any failed review exits 1,
    with nothing posted: a refusal there, a pack file that does not parse,
-   or a scan that refused a rule."
+   a scan that refused a rule, an `--out` format it cannot emit, or, by
+   path, a repo that does not exist, a missing `--base`, or a review that
+   threw."
   [opts]
   (let [{:keys [url repo base]} opts
         refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]

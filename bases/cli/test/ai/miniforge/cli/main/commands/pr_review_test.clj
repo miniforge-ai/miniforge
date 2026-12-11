@@ -21,7 +21,8 @@
    and `--pack` in `pr review` and `pr review-monitor`: the default, a
    named path that is not a directory, and a pack that cannot be found or
    read or is not a pack, checked before checkout and again by the review;
-   and the exit code of a review whose scan refused a rule."
+   and the exit code of a review whose scan refused a rule, and of each
+   failure of the by-path flow."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -177,6 +178,37 @@
         (is (= [1] @exits))
         (is (re-find #"is not a map with a :pack/rules list" output))
         (is (zero? @scanned))))))
+
+(deftest ^{:stratum 0} pr-review-by-path-exits-1-on-every-failure-test
+  (let [tmp     (System/getProperty "java.io.tmpdir")
+        scanned (atom 0)
+        run     (fn [scan opts]
+                  (let [exits (atom []) result (atom nil)
+                        output (with-out-str
+                                 (binding [*err* *out*]
+                                   (with-redefs [shared/exit!      #(swap! exits conj %)
+                                                 scanner/pr-review (fn [& _] (swap! scanned inc) (scan))]
+                                     (reset! result (sut/run-pr-review-by-path-cmd opts))
+                                     (pr/pr-review-cmd opts))))]
+                    {:exits @exits :output output :result @result}))]
+    (testing "a review that throws ex-info or another exception is a :fault, printed, and exits 1"
+      (doseq [thrown [(ex-info "boom-info" {:x 1}) (IllegalStateException. "boom-plain")]]
+        (let [{:keys [exits output result]} (run #(throw thrown) {:repo tmp :base "origin/main"})]
+          (is (= [1] exits))
+          (is (= :fault (:anomaly/type result)))
+          (is (= (ex-message thrown) (:anomaly/message result)))
+          (is (re-find (re-pattern (str "pr-review failed: " (ex-message thrown))) output)))))
+    (testing "a repo path that does not exist, a blank --base, and an unknown --out each exit 1"
+      (reset! scanned 0)
+      (doseq [[opts pattern] [[{:repo (str tmp "/no-such-repo-" (random-uuid)) :base "origin/main"}
+                               #"repo path not found"]
+                              [{:repo tmp :base ""} #"--base <git-ref> is required"]
+                              [{:repo tmp :base "origin/main" :out "yaml"} #"unknown --out format: yaml"]]]
+        (let [{:keys [exits output result]} (run (constantly {}) opts)]
+          (is (= [1] exits) (pr-str opts))
+          (is (anomaly/anomaly? result) (pr-str opts))
+          (is (re-find pattern output) (pr-str opts))))
+      (is (zero? @scanned)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
