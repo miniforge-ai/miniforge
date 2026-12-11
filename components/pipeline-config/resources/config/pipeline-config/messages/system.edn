@@ -4,4 +4,5 @@
 
 {:pipeline-config/messages
  {:anomaly/bind-hash-mismatch    "The supplied {field} does not hash to the admitted plan's {field} hash."
-  :rule/unsupported-severity     "Rule severity {severity} is neither :error nor :warning."}}
+  :rule/unsupported-severity     "Rule severity {severity} is neither :error nor :warning."
+  :rule/unchecked-type           "Type-check type {type} is not one data-quality checks; use one of {types}."}}

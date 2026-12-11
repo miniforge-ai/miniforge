@@ -29,6 +29,11 @@
   [field & opts]
   (apply rules/required-rule field opts))
 
+(def ^{:stratum 0} checked-types
+  "The expected types `type-check-rule` checks. A rule for any other type
+   passes every value."
+  (set (keys rules/type-predicates)))
+
 (defn ^{:stratum 0} type-check-rule
   "Create a rule checking field value type against dataset-schema field types.
    Options: :severity (:error | :warning), default :error"

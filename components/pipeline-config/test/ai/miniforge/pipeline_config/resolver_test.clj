@@ -93,6 +93,23 @@
       (is (nil? (:rule/check-fn rule)) (pr-str rule))
       (is (= :rule/invalid-config (get-in rule [:rule/error :error/kind])) (pr-str rule)))))
 
+(deftest ^{:stratum 2} test-unchecked-types-are-invalid
+  (testing "given a type-check for a type data-quality does not check, declared or supplied only by the environment → it stays data with a :rule/error and no check fn"
+    (let [date-check  {:rule/type :type-check :rule/field :d :rule/expected-type :date}
+          env-only    (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)
+          ctx         (pc/create-resolution-context
+                       {:rule-registry (pc/resolve-rules (pc/create-rule-registry))
+                        :stage-configs {"Validate" {:stage/quality-pack {:pack/id    :environment-pack
+                                                                          :pack/rules [date-check]}}}})
+          [env-rule]  (get-in (pc/resolve-pipeline env-only ctx)
+                              [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])
+          [declared string-check] (resolved-rules [date-check
+                                                   {:rule/type :type-check :rule/field :s :rule/expected-type :string}])]
+      (doseq [rule [env-rule declared]]
+        (is (nil? (:rule/check-fn rule)) (pr-str rule))
+        (is (= :rule/invalid-config (get-in rule [:rule/error :error/kind])) (pr-str rule)))
+      (is (fn? (:rule/check-fn string-check))))))
+
 (deftest ^{:stratum 2} test-resolvable-rules-hydrate-beside-unresolvable
   (testing "given one built-in and one unknown rule → the built-in hydrates, the unknown stays data"
     (let [[required unknown] (resolved-rules [{:rule/type :required :rule/field :name}

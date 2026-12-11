@@ -75,6 +75,15 @@ written that admission hashes.
    with a `:rule/error` and no check fn, so preflight refuses it as
    `:quality-rule/invalid` rather than letting a rule data-quality does
    not filter on pass records through.
+7. A type-check for a type data-quality does not check (`:date`,
+   `:instant`) is invalid the same way. data-quality builds such a rule
+   with a check that passes every value, so an environment-only pack that
+   now hydrates would have skipped its declared validation. data-quality's
+   type `case` becomes `type-predicates`, and its interface exports
+   `checked-types`, so the list of checked types lives in one place. The
+   edit armed stratum-lint's autofix on `rules.clj`, which had no layer
+   headings: it added them and `:stratum` metadata, and moved
+   `type-check-rule` below `type-predicates`. No rule changes behavior.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
 runner keeps its `resolve-pipeline` path.
@@ -94,14 +103,16 @@ runner keeps its `resolve-pipeline` path.
    hydrates. Built-in rules keep a declared severity (`:warning` on a
    required rule, `:error` on a pattern rule) and otherwise get the
    constructor's default. A severity of `"error"`, `:info` or `false`
-   leaves the rule invalid, with no check fn. `env-test`: `read-env-config` keeps a
+   leaves the rule invalid, with no check fn, and so does a `:date`
+   type-check, declared or supplied only by the environment; a `:string`
+   type-check still hydrates. `env-test`: `read-env-config` keeps a
    placeholder that `load-env-config` resolves.
 3. The existing `pipeline-config` tests and the ETL base tests pass.
 4. Mutation checks: no hash check, inputs unchecked, hashing after
    interpolation, no interpolation, a reader that interpolates, refs left
    unresolved, the old rule-resolution order, freshly minted stage ids, a
-   `:fault` anomaly, a dropped severity and an unchecked severity each fail
-   a test.
+   `:fault` anomaly, a dropped severity, an unchecked severity and an
+   unchecked type-check type each fail a test.
 
 ## Deployment Plan
 
@@ -110,7 +121,9 @@ resolved with `resolve-pipeline` change only when an environment supplies
 a quality pack for a stage that declares no config; those rules now
 resolve. A built-in rule that declares a severity now has that severity,
 in declared and environment-supplied packs alike; one that declares a
-severity other than `:error` or `:warning` fails preflight.
+severity other than `:error` or `:warning`, or a type-check for a type
+data-quality does not check, fails preflight. Before, such a type-check
+in a declared pack hydrated and passed every value.
 
 ## Related Issues/PRs
 

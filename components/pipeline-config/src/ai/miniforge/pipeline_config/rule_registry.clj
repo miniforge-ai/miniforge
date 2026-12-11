@@ -8,8 +8,18 @@
 (defn- ^{:stratum 0} required-rule [{:rule/keys [field]}]
   (dq/required-rule field))
 
-(defn- ^{:stratum 0} type-check-rule [{:rule/keys [field expected-type]}]
-  (dq/type-check-rule field expected-type))
+(defn- ^{:stratum 0} type-check-rule
+  "A type-check rule for a type data-quality checks. Any other type would
+   build a rule that passes every value, so it throws, and the descriptor
+   stays invalid data."
+  [{:rule/keys [field expected-type]}]
+  (if (contains? dq/checked-types expected-type)
+    (dq/type-check-rule field expected-type)
+    (let [type-text  (pr-str expected-type)
+          types-text (pr-str (sort dq/checked-types))
+          message    (msg/system-t :rule/unchecked-type {:type  type-text
+                                                         :types types-text})]
+      (throw (ex-info message {:rule/expected-type expected-type})))))
 
 (defn- ^{:stratum 0} range-rule [{:rule/keys [field min max]}]
   (dq/range-rule field min max))
