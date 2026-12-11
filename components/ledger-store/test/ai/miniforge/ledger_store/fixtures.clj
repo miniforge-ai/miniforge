@@ -32,12 +32,6 @@
   "How long either side of a paused read or write waits, so a broken pause fails rather than hangs."
   5000)
 
-(def ^{:stratum 0} still-waiting-ms
-  "How long a read or write is given to return while another holds its
-   key's lock. An unlocked read of a local file returns in a few
-   milliseconds, so one still running after this long is waiting."
-  200)
-
 (def ^{:stratum 0} forcing-failed
   "What file-durability returns when it cannot force a file it placed."
   (anomaly/anomaly :unavailable "forcing failed" {}))
@@ -62,7 +56,21 @@
   [dir file]
   (ledger-store/export-ledger-history! dir file))
 
+(defn ^{:stratum 0} arriving
+  "`locked`, shaped like `disk/with-lock` or `disk/with-record-lock`,
+   counting down `arrived` before it takes the key's lock. A test then
+   knows its callers reached the lock without waiting a fixed time."
+  [locked ^CountDownLatch arrived]
+  (fn [& args]
+    (.countDown arrived)
+    (apply locked args)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} arrived?
+  "Whether every caller `arrived` counts has reached its key's lock."
+  [^CountDownLatch arrived]
+  (.await arrived latch-timeout-ms TimeUnit/MILLISECONDS))
 
 (defn ^{:stratum 1} pausing
   "A pause for a write that placed its record: opens `placed`, then waits

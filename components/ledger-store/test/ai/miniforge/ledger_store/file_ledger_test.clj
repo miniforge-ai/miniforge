@@ -20,7 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.ledger-store.disk :as disk]
-   [ai.miniforge.ledger-store.fixtures :refer [failing-placements latch-timeout-ms pausing placed-then-failing still-waiting-ms]]
+   [ai.miniforge.ledger-store.fixtures :refer [arrived? arriving failing-placements latch-timeout-ms pausing placed-then-failing]]
    [ai.miniforge.ledger-store.interface :as env]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
@@ -93,7 +93,7 @@
       (is (= {:ledger/entry entry :ledger/revision 1} (store/read-entry restarted k)))
       (is (= [{:ledger/key k :ledger/entry entry :ledger/revision 1}] (store/entries restarted))))))
 
-(deftest ^{:stratum 2} test-a-write-that-fails-once-placed-is-undone
+(deftest ^{:stratum 2} test-a-replaced-record-not-forced-is-undone
   (let [later (assoc entry :entry/generation 2)]
     (testing "given a record replaced and then not forced → the earlier record is read, at its revision"
       (let [dir (temp-dir)
@@ -102,15 +102,20 @@
             failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k 1 later))]
         (is (= [unavailable nil] [(reason failed) (get-in failed [:anomaly/data :ledger/undo])]))
         (is (= {:ledger/entry entry :ledger/revision 1} (store/read-entry (env/file-ledger dir) k)))
-        (is (= {:ledger/revision 2} (store/write-entry! s k 1 later)))))
-    (testing "given a first record not forced → the key reads as absent"
-      (let [dir (temp-dir)
-            s (env/file-ledger dir)
-            failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k nil entry))]
-        (is (= unavailable (reason failed)))
-        (is (= store/absent (store/read-entry (env/file-ledger dir) k)))
-        (is (= [] (store/entries (env/file-ledger dir))))
-        (is (= {:ledger/revision 1} (store/write-entry! s k nil entry)))))
+        (is (= {:ledger/revision 2} (store/write-entry! s k 1 later)))))))
+
+(deftest ^{:stratum 2} test-a-first-record-not-forced-is-undone
+  (testing "given a first record not forced → the key reads as absent"
+    (let [dir (temp-dir)
+          s (env/file-ledger dir)
+          failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k nil entry))]
+      (is (= unavailable (reason failed)))
+      (is (= store/absent (store/read-entry (env/file-ledger dir) k)))
+      (is (= [] (store/entries (env/file-ledger dir))))
+      (is (= {:ledger/revision 1} (store/write-entry! s k nil entry))))))
+
+(deftest ^{:stratum 2} test-an-undo-not-forced-either-is-named
+  (let [later (assoc entry :entry/generation 2)]
     (testing "given the undo not forced either → the refusal names it, and the earlier record is read"
       (let [dir (temp-dir)
             s (env/file-ledger dir)
@@ -125,14 +130,18 @@
         s (env/file-ledger dir)
         placed (CountDownLatch. 1)
         resume (CountDownLatch. 1)
+        arrived (CountDownLatch. 3) ; the writer, the reader and the lister
         pause (pausing placed resume)]
     (store/write-entry! s k nil entry)
-    (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 pause)]
+    (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 pause)
+                  disk/with-lock (arriving disk/with-lock arrived)
+                  disk/with-record-lock (arriving disk/with-record-lock arrived)]
       (let [writer (future (store/write-entry! s k 1 (assoc entry :entry/generation 2)))
             _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
             reader (future (store/read-entry (env/file-ledger dir) k))
             lister (future (store/entries (env/file-ledger dir)))]
-        (is (= [::waiting ::waiting] [(deref reader still-waiting-ms ::waiting) (deref lister still-waiting-ms ::waiting)]))
+        (is (arrived? arrived))
+        (is (not-any? realized? [reader lister]))
         (.countDown resume)
         (is (= unavailable (reason (deref writer latch-timeout-ms nil))))
         (is (= {:ledger/entry entry :ledger/revision 1} (deref reader latch-timeout-ms nil)))

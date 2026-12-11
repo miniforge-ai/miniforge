@@ -36,12 +36,14 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       removes the file when the key had no record.
    2. `refusal-after-undo`: the write's refusal, with the undo's anomaly data as `:ledger/undo` when the undo
       failed too.
-   3. `withdraw!` and its helper `withdrawn!`: remove a file that was not acknowledged, then force its
-      directory.
-   4. `with-record-lock`: `with-lock` for the key a record file belongs to, for listings that start from
+   3. `withdrawn!`: removes a file that was not acknowledged, then forces its directory.
+   4. `publish-new!`, which only the journal calls, notes when its link holds (`linked-noting!`). A publish
+      that fails after that removes the file again; one that fails before it removes nothing. The decision
+      never asks the filesystem, because `File.exists` also returns false when the lookup itself fails.
+   5. `with-record-lock`: `with-lock` for the key a record file belongs to, for listings that start from
       files.
-   5. The `with-lock` docstring says readers hold the lock too.
-   6. `settled` and `settled-listing`: each open store keeps the set of keys whose undo failed. Reads,
+   6. The `with-lock` docstring says readers hold the lock too.
+   7. `settled` and `settled-listing`: each open store keeps the set of keys whose undo failed. Reads,
       writes and listings refuse such a key with `ledger-unavailable` and detail `:ledger/undo-failed`.
       `settled` checks and notes the key while the caller holds the key's lock. A caller queued behind the
       failing write is therefore refused, not served the write. `settled-listing` checks after the listing,
@@ -55,8 +57,8 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
    1. `read-entry`, `entries` and `history` read and verify each chain under its key's lock.
    2. `history` now verifies inside the lock. The chain listing reads later records lazily, so verifying
       outside the lock would read them unlocked.
-   3. `appended!`: when publishing the next record fails, it removes the chain file if this publish left one
-      behind. A file that existed before the write is never removed.
+   3. A failed append is undone by `disk/publish-new!` (item 1.4). A file that existed before the write is
+      never removed, since the link to it fails.
    4. The `seen` cache still changes only on a successful write.
    5. The store keeps an `unsettled-keys` set, as the file ledger does.
    6. `entries` drops a key whose chain has no record once it holds the lock, as when a first append was
@@ -66,7 +68,9 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
 5. `interface.clj` in `ledger-store`, and `agent-environment`'s copy of the `file-ledger` docstring, say
    reads hold the key's lock.
 6. Test `fixtures.clj`: `placed-then-failing`, `failing-placements` and `pausing` simulate a write that
-   fails after placing its file, and `latch-timeout-ms` moved here from `journal_ledger_test`.
+   fails after placing its file, and `latch-timeout-ms` moved here from `journal_ledger_test`. `arriving`
+   and `arrived?` count callers as they reach a key's lock. A test releases a paused write only once its
+   callers are queued, with no fixed wait.
 
 ## Behavior Changes
 
@@ -85,7 +89,7 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
    the disk directly too.
 2. In the file ledger, a write that fails before its record is placed also runs the undo. That writes the
    stored record again, or removes nothing and forces the directory. The journal removes a file only when
-   the failed publish left one behind.
+   its own link succeeded.
 3. A writer that crashes between placing its record and forcing it may leave the record visible after a
    restart. No caller received an acknowledgement, so the write's outcome was unknown either way.
 4. Journal `entries` and history export find keys by reading each chain's first record, without the lock.
@@ -99,15 +103,15 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
 ### New tests
 
 1. `file_ledger_test`:
-   1. `test-a-write-that-fails-once-placed-is-undone`, three cases. A replaced record not forced reads as
-      the earlier record. A first record not forced reads as absent and is not listed. An undo that is not
-      forced either is named in `:ledger/undo`.
+   1. `test-a-replaced-record-not-forced-is-undone`: the earlier record is read at its revision.
+      `test-a-first-record-not-forced-is-undone`: the key reads as absent and is not listed.
+      `test-an-undo-not-forced-either-is-named`: the refusal carries `:ledger/undo`.
    2. `test-a-read-waits-for-a-write-to-finish-or-undo`: a write pauses after placing its record. A read
       and a listing do not return while it is paused, and afterwards they return the earlier record.
 2. `journal_ledger_test`:
    1. `test-a-record-linked-but-not-forced-is-removed`: the new chain file is gone, the head is unchanged,
-      and the next write appends at that revision. A removal that cannot be forced is named in
-      `:ledger/undo`.
+      and the next write appends at that revision. `test-a-removal-not-forced-either-is-named`: a removal
+      that cannot be forced is named in `:ledger/undo`.
    2. `test-a-read-waits-for-a-write-to-finish-or-undo`: the same pause for `read-entry`,
       `ledger-history`, `entries` and `export-ledger-history!`.
    3. `test-a-failed-write-never-removes-a-record-it-did-not-place`: a listing that misses the newest
@@ -127,14 +131,17 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       write, which fails. The listing is empty.
 
 Each failure is simulated by replacing `durability/publish-bytes!` with one that places and forces the
-file, then reports a forcing failure. `test-a-write-no-reader-would-accept-writes-nothing` also checks
+file, then reports a forcing failure. No test waits a fixed time. A test that queues callers behind a
+paused write releases it once `arrived?` reports every caller at the key's lock.
+`test-a-write-no-reader-would-accept-writes-nothing` also checks
 that a journal write refused before anything is written carries no `:ledger/undo`.
 
 ### Results
 
 One JVM run of `ledger-store`'s five test namespaces and `agent-environment`'s six ledger namespaces
 (`file-ledger-controller`, `journal-ledger-controller`, `history-transfer-controller`, `ledger-transfer`,
-`ledger-seam`, `judge`): 97 tests, 561 assertions, 0 failures, 0 errors.
+`ledger-seam`, `judge`): 100 tests, 569 assertions, 0 failures, 0 errors. Timed one by one after a warm-up
+run, each test this PR adds or changes takes 33 to 74 ms, under the 100 ms limit for component tests.
 
 ### Mutants
 
@@ -144,8 +151,7 @@ One JVM run of `ledger-store`'s five test namespaces and `agent-environment`'s s
    `history`; history export.
 2. Undo removed or weakened: no undo, an undo that always removes the file, a failed undo not reported, a
    removal that deletes nothing, a removal that ignores a failed directory force.
-3. Journal removal: never removing, removing a file that existed before the write, removing when the failed
-   publish left nothing behind.
+3. `publish-new!` removal: never removing, removing a file it did not link, never noting the link.
 4. Unsettled keys: never noted, never refused, a listing that never checks. In each store, a read or write
    that checks before taking the lock and notes after releasing it, and a listing that checks only before it
    starts.

@@ -23,8 +23,9 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
-   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed latch-timeout-ms pausing placed-then-failing
-                                               still-waiting-ms]]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.fixtures :refer [arrived? arriving failing-placements forcing-failed latch-timeout-ms pausing
+                                               placed-then-failing]]
    [ai.miniforge.ledger-store.interface :as sut]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
@@ -119,13 +120,17 @@
       (let [s (open)
             _ (store/write-entry! s k nil {:n 1})
             placed (CountDownLatch. 1)
-            resume (CountDownLatch. 1)]
+            resume (CountDownLatch. 1)
+            arrived (CountDownLatch. 4)] ; the failing writer and the three queued callers
         (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 2 (pausing placed resume))
-                      durability/sync-ancestry! (constantly forcing-failed)]
+                      durability/sync-ancestry! (constantly forcing-failed)
+                      disk/with-lock (arriving disk/with-lock arrived)
+                      disk/with-record-lock (arriving disk/with-record-lock arrived)]
           (let [writer (future (store/write-entry! s k 1 {:n 2}))
                 _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
                 queued [(future (store/read-entry s k)) (future (store/write-entry! s k 1 {:n 3})) (future (store/entries s))]]
-            (is (= [::waiting ::waiting ::waiting] (mapv #(deref % still-waiting-ms ::waiting) queued)))
+            (is (arrived? arrived))
+            (is (not-any? realized? queued))
             (.countDown resume)
             (is (some? (get-in (deref writer latch-timeout-ms nil) [:anomaly/data :ledger/undo])))
             (is (= [:ledger/undo-failed :ledger/undo-failed :ledger/undo-failed]
@@ -136,12 +141,16 @@
     (testing (str kind ": given a listing queued behind a key's first write, which fails → the listing has no row for it")
       (let [s (open)
             placed (CountDownLatch. 1)
-            resume (CountDownLatch. 1)]
-        (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))]
+            resume (CountDownLatch. 1)
+            arrived (CountDownLatch. 2)] ; the writer and the lister
+        (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))
+                      disk/with-lock (arriving disk/with-lock arrived)
+                      disk/with-record-lock (arriving disk/with-record-lock arrived)]
           (let [writer (future (store/write-entry! s k nil {:n 1}))
                 _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
                 lister (future (store/entries s))]
-            (is (= ::waiting (deref lister still-waiting-ms ::waiting)))
+            (is (arrived? arrived))
+            (is (not (realized? lister)))
             (.countDown resume)
             (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
             (is (= [] (deref lister latch-timeout-ms nil)))))))))

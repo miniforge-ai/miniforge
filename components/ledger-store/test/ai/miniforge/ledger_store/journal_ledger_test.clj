@@ -23,8 +23,8 @@
    [ai.miniforge.ledger-store.chain-files :as chain-files]
    [ai.miniforge.ledger-store.codec :as codec]
    [ai.miniforge.ledger-store.disk :as disk]
-   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed latch-timeout-ms pausing placed-then-failing
-                                               restore-ledger-history! still-waiting-ms]]
+   [ai.miniforge.ledger-store.fixtures :refer [arrived? arriving failing-placements forcing-failed latch-timeout-ms pausing
+                                               placed-then-failing restore-ledger-history!]]
    [ai.miniforge.ledger-store.interface :as env]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
@@ -160,12 +160,15 @@
     (let [dir (temp-dir)
           export (str (io/file (temp-dir) "export.edn"))
           placed (CountDownLatch. 1)
-          resume (CountDownLatch. 1)]
-      (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))]
+          resume (CountDownLatch. 1)
+          arrived (CountDownLatch. 2)] ; the writer and the exporter
+      (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))
+                    disk/with-lock (arriving disk/with-lock arrived)]
         (let [writer (future (store/write-entry! (env/journal-ledger dir) k nil (entry-at 1)))
               _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
               exporter (future (env/export-ledger-history! dir export))]
-          (is (= ::waiting (deref exporter still-waiting-ms ::waiting)))
+          (is (arrived? arrived))
+          (is (not (realized? exporter)))
           (.countDown resume)
           (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
           (is (= [0 0] ((juxt :ledger-history/keys :ledger-history/records) (deref exporter latch-timeout-ms nil))))))
@@ -274,13 +277,16 @@
         s (env/journal-ledger dir)
         listed (CountDownLatch. 1)
         resume (CountDownLatch. 1)
+        arrived (CountDownLatch. 2) ; the paused reader and the writer
         real-listing chain-files/listing]
     (store/read-entry s k)
-    (with-redefs [chain-files/listing (partial paused-listing real-listing (atom true) listed resume)]
+    (with-redefs [chain-files/listing (partial paused-listing real-listing (atom true) listed resume)
+                  disk/with-lock (arriving disk/with-lock arrived)]
       (let [reader (future (store/read-entry s k))
             _ (.await listed latch-timeout-ms TimeUnit/MILLISECONDS)
             writer (future (store/write-entry! s k revisions (entry-at (inc revisions))))]
-        (is (= ::waiting (deref writer still-waiting-ms ::waiting)))
+        (is (arrived? arrived))
+        (is (not (realized? writer)))
         (.countDown resume)
         (deref reader latch-timeout-ms nil)
         (is (= {:ledger/revision (inc revisions)} (deref writer latch-timeout-ms nil)))))
@@ -299,7 +305,9 @@
       (is (= {:ledger/entry (entry-at revisions) :ledger/revision revisions} (store/read-entry s k)))
       (is (= {:ledger/revision (inc revisions)} (store/write-entry! s k revisions (entry-at 9))))
       (is (= (conj (mapv entry-at (range 1 (inc revisions))) (entry-at 9))
-             (mapv :ledger/entry (env/ledger-history dir k))))))
+             (mapv :ledger/entry (env/ledger-history dir k)))))))
+
+(deftest ^{:stratum 2} test-a-removal-not-forced-either-is-named
   (testing "given the removal not forced either → the refusal names it"
     (let [dir (written-chain)
           failed (with-redefs [durability/publish-bytes! (failing-placements 1)
@@ -315,15 +323,18 @@
         export (str (io/file (temp-dir) "export.edn"))
         placed (CountDownLatch. 1)
         resume (CountDownLatch. 1)
+        arrived (CountDownLatch. 5) ; the writer and the four readers
         pause (pausing placed resume)]
-    (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 pause)]
+    (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 pause)
+                  disk/with-lock (arriving disk/with-lock arrived)]
       (let [writer (future (store/write-entry! s k revisions (entry-at 9)))
             _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
             reads [(future (store/read-entry (env/journal-ledger dir) k))
                    (future (env/ledger-history dir k))
                    (future (store/entries (env/journal-ledger dir)))
                    (future (env/export-ledger-history! dir export))]]
-        (is (= [::waiting ::waiting ::waiting ::waiting] (mapv #(deref % still-waiting-ms ::waiting) reads)))
+        (is (arrived? arrived))
+        (is (not-any? realized? reads))
         (.countDown resume)
         (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
         (let [[entry history listing exported] (mapv #(deref % latch-timeout-ms nil) reads)]

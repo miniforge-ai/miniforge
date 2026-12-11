@@ -139,7 +139,7 @@
   (when (get-in result [:anomaly/data :ledger/undo]) (swap! unsettled-keys conj k))
   result)
 
-(defn ^{:stratum 0} refusal-after-undo
+(defn- ^{:stratum 0} refusal-after-undo
   "`failed`, a write's refusal, once the write was undone with result
    `undo`: unchanged when the undo held, else carrying the undo's anomaly
    data as `:ledger/undo`, since a read may then return the failed write."
@@ -225,6 +225,14 @@
     (thunk)
     (catch Exception e
       (unavailable operation file (ex-message e)))))
+
+(defn- ^{:stratum 1} linked-noting!
+  "`link-into-place!` of `tmp` as `target`, setting `placed?` once the link
+   holds: from then on a failed publish has left `target` behind."
+  ^File [placed? ^File tmp ^File target]
+  (let [linked (link-into-place! tmp target)]
+    (vreset! placed? true)
+    linked))
 
 (defn- ^{:stratum 1} written-via-temp!
   "Publish `bytes` as `target` through a fresh temporary file, placed by
@@ -346,13 +354,21 @@
   "Write `value` alone as `file`, which must not exist yet, forced to
    stable storage with its directory entry before the SHA-256 of the bytes
    written is returned. An existing `file` is never replaced: the write is
-   refused instead, as is a value that does not read back as written."
+   refused instead, as is a value that does not read back as written. A
+   publish that fails once its link holds removes `file` again, whatever a
+   later lookup says, and only then: a file it did not link stays. When
+   the removal fails too, the refusal says so (`refusal-after-undo`)."
   [^File file value]
-  (let [target (.getAbsoluteFile file)]
-    (with-io-failure :write target
-      #(if-let [bytes (lossless-bytes value)]
-         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)
-         (unavailable :encode target :ledger/round-trip-mismatch)))))
+  (let [target (.getAbsoluteFile file)
+        placed? (volatile! false)
+        published (with-io-failure :write target
+                    #(if-let [bytes (lossless-bytes value)]
+                       (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes)
+                                          (partial linked-noting! placed?))
+                       (unavailable :encode target :ledger/round-trip-mismatch)))]
+    (if (and (anomaly/anomaly? published) @placed?)
+      (refusal-after-undo published (with-io-failure :withdraw target (partial withdrawn! target)))
+      published)))
 
 (defn ^{:stratum 2} directory-entries
   "Every entry directly under `dir`; none when `dir` does not exist, and
@@ -405,13 +421,6 @@
         monitor (monitor-for file)]
     (locking monitor
       (with-io-failure :lock file (partial locked-call file thunk)))))
-
-(defn ^{:stratum 2} withdraw!
-  "Remove `file`, a write that was not acknowledged, and force its
-   directory: nil once that is durable, else the refusal."
-  [^File file]
-  (let [target (.getAbsoluteFile file)]
-    (with-io-failure :withdraw target (partial withdrawn! target))))
 
 (defn ^{:stratum 2} read-record
   "The record in `file`, or the store's absent value when there is none.

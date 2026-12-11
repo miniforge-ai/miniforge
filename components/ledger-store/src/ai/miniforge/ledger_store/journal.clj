@@ -33,9 +33,7 @@
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.refusal :as refusal]
-   [clojure.java.io :as io])
-  (:import
-   [java.io File]))
+   [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,17 +63,6 @@
                    _ (chain/extended k nil on-disk)]
     (mapv (comp chain/hashed second) (:chain/records on-disk))))
 
-(defn- ^{:stratum 0} appended!
-  "Publish `record` as new `file`, or remove what a failed publish linked
-   and return the refusal. Only a file this publish left behind is
-   removed. Runs under the key's lock, so no read sees the failed record."
-  [^File file record]
-  (let [existed? (.exists file)
-        digest (disk/publish-new! file record)]
-    (if (and (anomaly/anomaly? digest) (not existed?) (.exists file))
-      (disk/refusal-after-undo digest (disk/withdraw! file))
-      digest)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} history
@@ -92,7 +79,7 @@
     (if (not= revision (:chain/revision current))
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
       (anomaly/let-ok [record (chain/next-record k current entry)
-                       digest (appended! (chain-files/chain-file dir k (:ledger/revision record)) record)]
+                       digest (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
         (swap! seen update k chain/later (chain/head-of record digest))
         {:ledger/revision (:ledger/revision record)}))))
 
