@@ -49,6 +49,14 @@
   (str "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; "
        "(sleep 30 >/dev/null 2>&1 & echo $!); read x; exit 0"))
 
+(def ^{:stratum 0} leaving-and-staying-script
+  "Run with a session launcher as its arguments: starts a child through
+   the launcher, so it leads a session and group of its own, and a child
+   that stays in this group, prints both pids, and exits 0 once its stdin
+   closes."
+  (str "\"$@\" sleep 30 >/dev/null 2>&1 & echo $!; "
+       "sleep 30 >/dev/null 2>&1 & echo $!; read x; exit 0"))
+
 (defn- ^{:stratum 0} on-path?
   [program]
   (some #(.canExecute (io/file % program))
@@ -155,6 +163,21 @@
           (is (= {:stopped? true :members 2} (sut/stop-group! (assoc leader :exited (Instant/now)) grace-ms)))
           (is (every? exited? left))
           (finally (clean-up! left)))))))
+
+(deftest ^{:stratum 2} a-child-that-left-the-group-is-spared-test
+  (testing "a leader in its own session exits, leaving a child in its group and one that started a session of its own: only the first is stopped"
+    (when-let [launcher (session-launcher)]
+      (let [leader-process (start! (into launcher (into ["sh" "-c" leaving-and-staying-script "sh"] launcher)))
+            leader (sut/group-leader leader-process)
+            [left stayed :as children] (handles (printed-pids leader-process 2))]
+        (try
+          (is (= 2 (count children)))
+          (outlive-margin! children)
+          (is (zero? (exit! leader-process)))
+          (is (= {:stopped? true :members 1} (sut/stop-group! (assoc leader :exited (Instant/now)) grace-ms)))
+          (is (exited? stayed))
+          (is (.isAlive ^ProcessHandle left) "the child that left the group was not signalled")
+          (finally (clean-up! children)))))))
 
 (deftest ^{:stratum 2} a-second-listing-without-this-process-is-refused-test
   (testing "the second listing is empty, or lacks this process: refused as :unlisted, the members run on"
