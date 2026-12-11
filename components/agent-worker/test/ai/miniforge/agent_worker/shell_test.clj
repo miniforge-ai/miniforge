@@ -35,13 +35,13 @@
 
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
   (is (str/ends-with? (shell/cancel-script "/w/1-1" "42")
-                      "kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit ${k:-0}")
+                      "kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit $k")
       "a failed signal removes the mark it made and fails the line; a missing mark fails it too"))
 
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
         launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
-    (is (str/includes? launch (str "'setsid' 'sh' '-c' 'trap \"\" TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
+    (is (str/includes? launch (str "'setsid' 'sh' '-c' 'c=0; trap \"\" TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
                                    dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || { echo 1 > '\\''" dir "/exit'\\''; exit 1; }; "
                                    "trap c=1 TERM; ( { [ -e '\\''" dir "/cancel'\\'' ] || [ -L '\\''" dir "/cancel'\\'' ] || "
                                    "[ \"$c\" = 1 ]; } && exit 143; exec \"$@\" ) <")))
@@ -51,9 +51,9 @@
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
-    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m='" dir "/cancel'; mkdir \"$m\" 2>/dev/null && made=1; "
+    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m='" dir "/cancel'; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; "
                 "[ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; "
-                "exit ${k:-0}")
+                "exit $k")
            (shell/cancel-script dir "42")))))
 
 (deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim
