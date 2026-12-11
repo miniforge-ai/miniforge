@@ -225,7 +225,9 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    exist, a missing `--base` and a review that throws now return an anomaly too and exit 1; each printed an error
    and exited 0 before. The throw is caught with `try+` on `Object`, so an ex-info is caught as well, and returned
    as a `:fault` with the exception's message. An `--out` format the review cannot emit is refused before the scan
-   in every flow; before, it printed an error after the summary and still posted the review.
+   in every flow; before, it printed an error after the summary and still posted the review. A URL that does not
+   parse, a failed checkout or base-ref lookup, and a call with neither a URL nor both `--repo` and `--base`, which
+   prints the usage, also exit 1; each exited 0 before.
 6. The `:compliance-scan` workflow phase fails. `enter-compliance-scan` records an `:error` result carrying the
    scan result and `{:message … :data {:rules-refused [...]}}`. `leave-compliance-scan` then marks the phase
    `:failed` with that error, the same state `error-compliance-scan` sets for an exception, and does not count the
@@ -588,6 +590,11 @@ effect for every file under it.
     Four mutants were killed: the catch returning nil, the catch selecting `Exception` (which misses an ex-info
     under `try+`), a by-path refusal returning nil, and an unknown `--out` not refused. The same cli suites: 89
     tests, 467 assertions, all passing.
+29. `pr-review-test` runs `pr review` with `--repo` and no `--base`, and with no arguments: each prints the usage
+    and exits 1. By URL, a URL that does not parse, a failed checkout, and a failed base-ref lookup each print their
+    error and exit 1 without a review; a URL whose checkout and base ref resolve runs the review and exits 0. Four
+    mutants, each dropping one of those exits, were killed. The same cli suites: 90 tests, 483 assertions, all
+    passing.
 
 ## Deployment Plan
 
@@ -645,5 +652,6 @@ on those rules upstream.
 - [x] `pr review` checks its pack and a named `--standards` path again after checking out the PR
 - [x] `pr review` exits 1 when its scan refused a rule, and posts nothing
 - [x] Every failure of `pr review` by path, including a review that throws, returns an anomaly and exits 1
+- [x] `pr review` exits 1 when it cannot start a review: bad URL, failed checkout or base ref, or usage
 - [x] A pack or repo config that cannot be read, such as a directory, is refused as data, not thrown
 - [x] Suites of touched components and callers green on the merged tree
