@@ -29,7 +29,10 @@ Base branch: `main`.
 
 ### `subprocess`: `group-leader` and `stop-group!`
 
-1. `group-leader` reads the pid and start time of a child once it has started.
+1. `group-leader` reads the pid and start time of a child once it has started, and, while it runs, its
+   session id (`:session`, item 9) from `ps -A -o pid= -o sid=`. It lists again, up to 5 times in all, while
+   the session id read is not the pid: the launcher's `setsid` can run just after the JVM's start returns.
+   Where ps gives no session ids, `:session` is nil.
 2. `stop-group!` runs once the leader has exited. It lists every process's group with
    `ps -A -o pid= -o pgid=` (output to a temp file, bounded wait; a temp file that cannot be made gives no
    listing), makes a `ProcessHandle` for each process
@@ -54,14 +57,15 @@ Base branch: `main`.
       (`:leader-pid-reused`), with the same one the leader has not exited (`:leader-alive`);
    6. members listed, but none that started at least the ownership margin before the leader's `:exited`,
       the instant the exit callback saw the exit (`:ownership-unknown`, item 8). A group with no members is
-      `{:stopped? true :members 0}`.
+      `{:stopped? true :members 0}`;
+   7. a member whose session id is not the leader's `:session`, or is missing (`:session-mismatch`), and a
+      `:session` recorded with a session listing that gives no ids, or the reverse (`:session-unknown`),
+      item 9.
 6. Pid 1 and this process's pid are never members, whatever the listing says.
 7. Why the leader's group is only the agent's processes: POSIX does not give a new process a pid that is
    still the id of an existing process group. The agent got its pid at start, so no group with that id
    existed then; the only group with that id is the one the agent created when the launcher called
-   `setsid`. This also keeps this process's session out of reach: its processes carry other group ids. `ps`
-   has no portable session id column (macOS's `sess` is a kernel address), so the session is not checked by
-   id.
+   `setsid`. This also keeps this process's session out of reach: its processes carry other group ids.
 8. That holds only while the group exists. Once every process holding the id as group or session id has
    exited, another process can take the id. If it then calls `setsid`, forks and exits before the listing,
    its children would be listed in the group. The exit callback therefore records the instant it saw the
@@ -75,7 +79,18 @@ Base branch: `main`.
    started before it. Refusing can leave the agent's own processes running, those that started within the
    margin before the exit included; that is chosen over signalling processes not shown to be its.
    Agent startup is unchanged: an anchor process holding the group would close the window below, but it
-   would change how agents start.
+   would change how agents start. A margin below 1000 ms is refused when the config loads.
+9. A start time shows a member existed before the exit, not that it was in the agent's group then. After the
+   id is freed and taken inside another existing session, an older process of that session can join the new
+   group with `setpgid` and outlive its leader; its start time passes item 8. `setpgid` works only within
+   one session, so `stop-group!` also requires every member to be in the agent's session: a session listing
+   (`process-sessions`, `ps -A -o pid= -o sid=`) taken after the second group listing must give each member
+   the `:session` `group-leader` recorded at launch (`session-refusal`). A group id reused inside another
+   session carries that session's id and is refused. A new session with the agent's id cannot take in an
+   older process, so item 8 covers that case; both checks are kept. Whether the listing gives session ids
+   is read from the listing, not the OS name: ps rejects the `sid` keyword, as macOS's does, or lists this
+   process with no session id above 0. Where it gives none and none was recorded, as on macOS, the start
+   time check stands alone rather than refusing, which would turn the cleanup off there.
 
 ### llm: `agent-processes/start!`
 
@@ -136,6 +151,15 @@ own still holds the pipe until the stream's timeout, as before.
    pid.
 8. When every remaining member was forked after the exit by a process that has since died, the stop is
    refused as `:ownership-unknown`, and those members are not stopped.
+9. On macOS ps gives no session ids (`sid` is not a keyword, and `sess` reads 0), so the session check of
+   item 9 under Changes does not run there. The case it closes remains: the pid space wraps onto the
+   agent's pid, a job-control parent in another session moves an older child of its own into that group
+   with `setpgid`, and the group's new leader exits, all between the agent's exit and the listing. That
+   child passes the start-time check and is signalled.
+10. Where ps gives session ids, an agent that exits before `group-leader` reads its session id leaves
+    `:session` nil, and its stop is refused as `:session-unknown`. `group-leader` runs ps at each agent
+    launch: once, or up to 5 times while the launcher's `setsid` has not yet run; on macOS, once, which
+    fails.
 
 ## Testing
 
@@ -181,10 +205,20 @@ own still holds the pipe until the stream's timeout, as before.
    that boundary included, gives ownership and every member is signalled. A member 1 ms inside the margin,
    one that started at the exit, only late members, a member with no start time beside a late one, or a
    leader with no `:exited` give `:ownership-unknown`, and nothing is signalled.
+9. `termination-guard-test/session-test`, stubbed the same way, with the session listing stubbed too:
+   every member in the leader's recorded session is stopped; a member in another session, even one that
+   started before the exit, or one missing from the session listing gives `:session-mismatch`; with no
+   session ids in the listing and none recorded the start-time check alone decides; a recorded session with
+   a listing that gives no ids, or the reverse, gives `:session-unknown`. Nothing is signalled on a refusal.
+   `process-sessions-test`: a listing that gives this process a session id above 0 is kept; one that gives
+   0, none, or no listing is nil. `termination-group-test/an-exited-leaders-group-is-stopped-test` also
+   checks that where ps gives session ids, the real leader's `:session` is its own pid.
+10. `subprocess.config-test/load-termination-config-test`: the margin loads as 1000 ms and as the default
+    when the key is left out; 999, 0 and a string throw at load.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 362 tests, 1968 assertions, 0 failures.
+Every test namespace of `llm` and `subprocess` (35 namespaces): 365 tests, 1986 assertions, 0 failures.
 
 ### Mutants
 
@@ -195,9 +229,12 @@ temp file that cannot be made throws. All 13 were killed. A thirteenth showed th
 check for a missing listing was redundant, since a missing listing also lacks this process; that check was
 removed.
 
-The ownership check has 3 mutants: the check is dropped, the margin in `termination.edn` is 0, and the
-margin is ignored in `ownership-shown?`. Their test stubs every lookup and handle, so they ran here. All 3
-were killed.
+The ownership, margin and session checks have 6 mutants: the ownership check is dropped; the margin is
+ignored in `ownership-shown?`; the schema takes a margin below 1000 ms; the session check is dropped; a
+recorded session with a listing that gives no session ids counts as a match; and `process-sessions` keeps a
+listing that gives this process no session id. Their tests stub every lookup and handle, or only load
+config, so they ran here. All 6 were killed. An earlier mutant that set the margin in `termination.edn` to
+0 now fails at load, which the schema mutant covers.
 
 The handoff mutants edit code that sends no signal, and their tests stub `stop-group!`, so they ran here.
 There are 4, all killed: the wait drops a pending stop it cannot join (the reported bug), the stop is enrolled
@@ -205,7 +242,8 @@ at exit instead of at launch (the other reported bug), a failed launch leaves it
 returns at once.
 
 Mutants of code that sends signals were not run: the rule for this machine is that they run in a container
-or not at all, and no container runtime was running here (the Docker daemon was down). Not run:
+or not at all. Docker is running now, but the JDK image they need is not pulled yet; that waits on the
+operator. Not run:
 
 1. `stop-group!` ignores the refusal and signals anyway.
 2. `stop-group!` skips the second listing.
