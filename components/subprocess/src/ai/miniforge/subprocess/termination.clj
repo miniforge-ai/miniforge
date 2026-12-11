@@ -91,7 +91,7 @@
    not finish within `timeout-ms`. The output goes to a temp file in
    `dir` (nil: the JVM's temp directory), so the wait is bounded whatever
    ps does; a temp file that cannot be made gives nil too. An interrupt
-   gives nil and is set again."
+   while waiting stops ps, gives nil and is set again."
   [^File dir timeout-ms column]
   (try
     (let [out (File/createTempFile "ps-groups" ".txt" dir)]
@@ -99,16 +99,18 @@
         (let [p (.start (doto (ProcessBuilder. ^java.util.List ["ps" "-A" "-o" "pid=" "-o" (str column "=")])
                           (.redirectOutput out)
                           (.redirectError ProcessBuilder$Redirect/DISCARD)))]
-          (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS) (zero? (.exitValue p)))
-            (into {}
-                  (keep #(let [[pid value] (str/split (str/trim %) #"\s+")]
-                           (when (and pid value) [(parse-long pid) (parse-long value)])))
-                  (str/split-lines (slurp out)))
-            (do (.destroyForcibly p) nil)))
+          (try
+            (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS) (zero? (.exitValue p)))
+              (into {}
+                    (keep #(let [[pid value] (str/split (str/trim %) #"\s+")]
+                             (when (and pid value) [(parse-long pid) (parse-long value)])))
+                    (str/split-lines (slurp out)))
+              (do (.destroyForcibly p) nil))
+            (catch InterruptedException _
+              (.destroyForcibly p)
+              (.interrupt (Thread/currentThread))
+              nil)))
         (finally (.delete out))))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      nil)
     (catch java.io.IOException _ nil)))
 
 (defn ^{:stratum 0} session-refusal

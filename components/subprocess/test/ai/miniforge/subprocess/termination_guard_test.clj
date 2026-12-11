@@ -86,6 +86,14 @@
   (testing "ps lists this process with a group id"
     (is (pos? (get (sut/process-groups nil sut/listing-timeout-ms) (.pid (ProcessHandle/current)) 0)))))
 
+(deftest ^{:stratum 0} interrupted-listing-test
+  (testing "an interrupt while ps runs gives no listing and is set again"
+    (.interrupt (Thread/currentThread))
+    (let [listing (sut/process-groups nil sut/listing-timeout-ms)
+          still-interrupted? (Thread/interrupted)]
+      (is (nil? listing))
+      (is (true? still-interrupted?)))))
+
 (deftest ^{:stratum 0} process-sessions-test
   (let [own (.pid (ProcessHandle/current))
         sessions #(with-redefs [sut/ps-column (constantly %)] (sut/process-sessions nil sut/listing-timeout-ms))]
