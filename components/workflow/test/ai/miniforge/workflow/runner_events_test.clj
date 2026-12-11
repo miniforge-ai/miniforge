@@ -52,10 +52,10 @@
 (defn- ^{:stratum 0} all-events [stream]
   (:events @stream))
 
-;------------------------------------------------------------------------------ publish-workflow-resumed!
 (def ^{:stratum 0} ^:private resume-from
   {:from-state :checkpointed :from-phase :implement :skipping [:plan]})
 
+;------------------------------------------------------------------------------ publish-event!
 (deftest ^{:stratum 0} publish-event-websocket-stream-sends-json-test
   (testing "WebSocket event streams send serialized events to the channel"
     (let [sent (atom nil)
@@ -141,6 +141,7 @@
             (str "operator-initiated workflows omit the field; correlator falls "
                  "back to the heuristic-correlation path (§3.5 case 2)"))))))
 
+;------------------------------------------------------------------------------ publish-workflow-resumed!
 (deftest ^{:stratum 1} publish-workflow-resumed-carries-facts-and-run-fields-test
   (testing "one :workflow/resumed event names where the run continues and carries the run fields"
     (let [stream (create-stream)
