@@ -83,6 +83,14 @@
 
 (def ^{:stratum 0} interrupt-answer-ms "How long an interrupted check may take to return." 5000)
 
+(def ^{:stratum 0} check-answer-ms
+  "How long one readiness check may run, acquire and await included, before the suite fails it and
+   interrupts it: far past every budget the check gives the port, so only a port that never answers
+   reaches it."
+  600000)
+
+(def ^{:stratum 0} no-answer "What `within` returns for a call still running at its bound." :conformance/no-answer)
+
 (def ^{:stratum 0} absent-check "A readiness check on a Service no environment has."
   {:check/name :conformance-absent :check/kind :check/tcp :check/timeout-seconds 5
    :check/service "mf-conformance-absent" :check/port 80})
@@ -139,6 +147,21 @@
        (every? #(= :state/released (:entry/state %)) entries)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211).
+(defn ^{:stratum 1} within
+  "`(f)`'s value, or what it threw, once it returns within `ms` of wall-clock time; else `no-answer`, with
+   the call's thread interrupted. The call runs on a daemon thread, so one that ignores the interrupt
+   cannot keep the JVM alive."
+  [ms f]
+  (let [answer (promise)
+        run (bound-fn [] (deliver answer (try [:value (f)] (catch Throwable t [:thrown t]))))
+        running (doto (Thread. ^Runnable run "conformance-call") (.setDaemon true) .start)
+        [kind value] (deref answer ms [:no-answer])]
+    (case kind
+      :value value
+      :thrown (throw value)
+      (do (.interrupt running) no-answer))))
 
 (def ^{:stratum 1} probe-command
   "A command every environment image can run and exit zero."

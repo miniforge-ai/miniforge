@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.readiness-conformance-test
   (:require
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.fake.world :as world]
@@ -34,6 +35,21 @@
   (into {} (map (juxt :check/id :check/outcome))
         (env/run-readiness-conformance (merge {:make-provider make-provider :checks-run (or checks-run fake/checks)}
                                               options))))
+
+(defn- ^{:stratum 0} suite-within
+  "The suite's results for `make-provider`, or `fx/no-answer` when it has not finished within `ms`."
+  [ms make-provider]
+  (fx/within ms #(env/run-readiness-conformance {:make-provider make-provider :checks-run fake/checks})))
+
+(defn- ^{:stratum 0} hung
+  "Waits until its thread is interrupted, then throws as a blocking call does."
+  [_ms]
+  @(promise))
+
+(defn- ^{:stratum 0} never-returning
+  "Never returns: an interrupt is swallowed and the wait starts again."
+  []
+  (loop [] (when-not (try @(promise) (catch InterruptedException _ false)) (recur))))
 
 (defn- ^{:stratum 0} serving-the-absent-service
   "A fake whose environments have the Service the suite's failing check names."
@@ -53,6 +69,18 @@
                           (into {} (map (juxt :check/id :check/outcome))
                                 (env/run-readiness-conformance {:make-provider env/fake-provider
                                                                 :checks-run checks-run})))))))
+
+(deftest ^{:stratum 0} test-within-answers-or-interrupts-at-its-bound
+  (let [interrupted (promise)
+        daemon (promise)]
+    (testing "given a call that returns in time → its value; one that throws → the throw"
+      (is (= 3 (fx/within 1000 #(+ 1 2))))
+      (is (thrown? IllegalStateException (fx/within 1000 #(throw (IllegalStateException. "no"))))))
+    (testing "given a call still running at the bound → no answer, its daemon thread interrupted"
+      (is (= fx/no-answer
+             (fx/within 50 #(do (deliver daemon (.isDaemon (Thread/currentThread)))
+                                (try @(promise) (catch InterruptedException _ (deliver interrupted true)))))))
+      (is (= [true true] [(deref daemon 1000 false) (deref interrupted 1000 false)])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -147,3 +175,26 @@
   (let [now (atom 0)
         overrunning #(env/fake-provider {:fake/observe-ms 1500 :fake/wait! (fn [_] (swap! now + 1500))})]
     (is (= :check/failed (:check/readiness-observe-bounded (outcomes overrunning nil {:clock-ms #(deref now)}))))))
+
+(deftest ^{:stratum 1} test-a-port-whose-read-never-returns-fails-within-the-bounds
+  (with-redefs [fx/check-answer-ms 500 fx/observe-slack-ms 100]
+    (let [results (suite-within 10000 #(env/fake-provider {:fake/observe-ms 1 :fake/wait! hung}))
+          by-id (into {} (map (juxt :check/id identity)) (when (sequential? results) results))]
+      (testing "given a read that never returns → the bounded read fails at its own bound, budget and slack"
+        (is (= [:check/failed fx/no-answer]
+               ((juxt :check/outcome (comp :answer :check/detail)) (:check/readiness-observe-bounded by-id)))))
+      (testing "given checks that wait on that read → each fails at the suite's bound on a check"
+        (is (= [[:check/failed {:no-answer-ms 500}] [:check/failed {:no-answer-ms 500}]]
+               (map (comp (juxt :check/outcome :check/detail) by-id)
+                    [:check/judge-reads-state-and-runs-checks :check/readiness-port-refuses-another-uid]))))
+      (testing "given those calls still running → every environment is still released"
+        (is (= :check/passed (:check/outcome (:check/cleanup-confirmed by-id))))))))
+
+(deftest ^{:stratum 1} test-a-check-that-never-returns-fails-the-interrupt-check-at-its-bound
+  (with-redefs [fx/interrupt-answer-ms 200]
+    (let [never (fn [{[program] :exec/argv :as command}]
+                  (if (= "sleep" program) (never-returning) (world/echo command)))
+          results (suite-within 10000 #(env/fake-provider {:fake/exec-fn never}))
+          interrupted (some #(when (= :check/readiness-interrupt-unseen (:check/id %)) %)
+                            (when (sequential? results) results))]
+      (is (= [:check/failed :no-answer] [(:check/outcome interrupted) (get-in interrupted [:check/detail :result])])))))

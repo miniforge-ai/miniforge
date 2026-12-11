@@ -438,3 +438,20 @@
         (is (= [[true nil 0] [true nil 0]] verdicts))
         (is (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
         (is (= [2 kind reason] [failures (:anomaly/type last) (anomaly/subtype last)]))))))
+
+(deftest ^{:stratum 2} test-a-judge-call-that-never-answers-blocks-no-cleanup
+  (let [entered (promise)
+        release (promise)
+        answer (promise)
+        w (leased-world (faked {:fake/observe-ms 1 :fake/wait! (fn [_ms] (deliver entered true) @release)}) {})]
+    (doto (Thread. #(deliver answer (judge w one-check))) (.setDaemon true) .start)
+    (deref entered 10000 nil)
+    (testing "given a judge call whose read has not returned → a cancel is unconfirmed, a release applied"
+      (is (= [:environment/judge] (in-flight w)))
+      (is (= {:call/outcome :outcome/uncertain} (env/cancel! (:c w) (:a w) (:lease w))))
+      (is (= {:call/outcome :outcome/applied} (env/release! (:c w) (:a w) (:lease w))))
+      (is (= [:state/released []] [(:entry/state (entry w)) (in-flight w)])))
+    (deliver release true)
+    (testing "given the read returns after the release → the call ends, failed, and is receipted"
+      (is (anomaly/anomaly? (deref answer 10000 :no-answer)))
+      (is (= [:outcome/failed] (fx/outcomes w :environment/judge))))))
