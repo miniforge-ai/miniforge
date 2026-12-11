@@ -89,7 +89,7 @@
    [:controller/current-grant fn?]
    [:controller/claim-ttl-ms pos-int?]
    [:controller/sleep! fn?]
-   [:controller/spans! {:optional true} fn?]
+   [:controller/spans! [:maybe fn?]]
    [:controller/telemetry-failures [:fn #(instance? clojure.lang.IAtom %)]]
    [:controller/judge judge-settings/Settings]])
 

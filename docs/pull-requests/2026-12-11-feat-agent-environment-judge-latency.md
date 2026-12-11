@@ -86,7 +86,7 @@ a change worth making; one that stays in its bucket is not.
    name and kind, send the batch before the receipt or on the calling thread, let a throwing `:spans!`
    escape, leave a returned anomaly or the last failure uncounted, time the parts or the call without a
    port, leave the read, check or pause untimed, count one snapshot, and accept any `:spans!`.
-3. The component's whole suite: 241 tests, 1036 assertions, no failures.
+3. The component's whole suite: 245 tests, 1050 assertions, no failures.
 4. clj-kondo and stratum-lint are clean.
 
 ## Design note: a faster judge without a weaker verdict
