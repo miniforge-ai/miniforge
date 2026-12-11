@@ -25,11 +25,15 @@
 
   ;; Stale-references gate — registry description
   :stale-references/description
-  "Fails when a removed keyword or def'd name is still referenced elsewhere in the repo (contract drift)"
+  "Fails when a removed def'd name is still referenced elsewhere in the repo, and warns when a removed keyword still is (contract drift)"
 
   ;; Stale-references gate — stale token found
   :stale-references/stale
   "'{token}' was removed by this change but is still referenced by: {files}"
+
+  ;; Stale-references gate — a removed keyword still appears (a warning)
+  :stale-references/stale-keyword
+  "'{token}' was removed by this change and still appears in: {files}. Check whether each reads the value this change stopped producing; a same-name key of another map is not stale."
 
   ;; Stale-references gate — the token still appears in another changed file
   :stale-references/survives

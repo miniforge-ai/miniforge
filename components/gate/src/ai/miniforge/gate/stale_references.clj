@@ -116,6 +116,10 @@
   (cond-> [(str "[" family) (str "'" family)]
     (str/includes? (str family) ".") (conj (str "(" family))))
 
+(defn ^{:stratum 0} keyword-token?
+  [token]
+  (str/starts-with? (str token) ":"))
+
 (defn ^{:stratum 0} namespaced-keyword?
   "`:ledger/skipped` -- precise enough to search the whole repo for."
   [token]
@@ -168,7 +172,7 @@
    not as a keyword's name or a qualifier itself. Public for tests."
   [line token]
   (token-present? (cond-> (str line)
-                    (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
+                    (not (keyword-token? token)) (str/replace alias-qualifier "$1"))
                   token))
 
 ;------------------------------------------------------------------------------ Layer 2

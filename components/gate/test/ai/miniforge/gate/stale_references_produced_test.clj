@@ -257,8 +257,7 @@
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content sub-workflow-after :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (true? (:passed? result)))
-      (is (empty? (:errors result))))))
+      (is (= {:passed? true} result)))))
 
 (deftest ^{:stratum 1} check-passes-a-deleted-rich-comment
   (testing "given finding 55b's shape, a deleted rich comment whose keywords and
@@ -269,8 +268,7 @@
           result (check/check-stale-references
                   {:code/files [{:path rich-comment-path :content rich-comment-removed :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (true? (:passed? result)))
-      (is (empty? (:errors result))))))
+      (is (= {:passed? true} result)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -288,15 +286,15 @@
                                     ["(defn render [opts] (let [{:keys [class]} opts] class))"])))))
 
 (deftest ^{:stratum 2} check-reads-destructured-keys
-  (testing "given a renamed destructured key an importer still passes → the gate fails on it"
+  (testing "given a renamed destructured key an importer still passes → the gate warns on it"
     (let [dir    (temp-git-repo {sub-workflow-path check-src
                                  "components/cli/src/cli/run.clj" caller-src})
           _      (spit (str dir "/" sub-workflow-path) check-renamed)
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content check-renamed :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [":status"] (mapv :token (:errors result))))))
+      (is (true? (:passed? result)))
+      (is (= [":status"] (mapv :token (:warnings result))))))
   (testing "given a fn added beside an unchanged destructured key, in a file whose blanked strings repeat → the gate passes"
     (let [dir    (temp-git-repo {sub-workflow-path check-src
                                  "components/cli/src/cli/run.clj" caller-src})
@@ -304,4 +302,4 @@
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content check-extended :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (true? (:passed? result))))))
+      (is (= {:passed? true} result)))))
