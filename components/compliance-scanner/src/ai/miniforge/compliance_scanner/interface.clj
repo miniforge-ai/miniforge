@@ -160,10 +160,11 @@
   [repo-path standards-path opts]
   (scan/scan-repo repo-path standards-path opts))
 
-(defn- ^{:stratum 0} incomplete-scan-anomaly
+(defn ^{:stratum 0} incomplete-scan-anomaly
   "An `:invalid-input` anomaly carrying the scan's `:rules-refused` and the
    scan result when any rule was refused, nil otherwise. A refused rule was
-   not run, so zero violations from such a scan is not a pass."
+   not run, so zero violations from such a scan is not a pass. Every caller
+   that acts on a scan result checks it."
   [scan-result]
   (when-let [refused (seq (get scan-result :rules-refused))]
     (anomaly/anomaly :invalid-input

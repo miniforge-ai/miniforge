@@ -55,7 +55,8 @@
        :terraform-plan  - plan output string for :plan-output rules
 
    Returns ScanResult map. A content-scan rule whose glob does not compile
-   is not run, and a standards file that does not compile defines no rule;
+   is not run, a standards file that does not compile defines no rule, and
+   a standards directory that does not compile as a whole defines none;
    `:rules-refused` lists the anomaly of each. A result carrying it is an
    incomplete scan, so a caller reports the refusals and does not treat the
    violations alone as the outcome."
@@ -83,7 +84,7 @@
 
         ;; Content-scan rules use the detection config format (from pack-rule->detection-config)
         content-cfgs (filterv #(contains? % :detect-mode) all-cfgs)
-        refused      (into (get compile-result :rules-refused [])
+        refused      (into (policy-pack/standards-refusals compile-result)
                            (filter anomaly/anomaly?)
                            all-cfgs)
 

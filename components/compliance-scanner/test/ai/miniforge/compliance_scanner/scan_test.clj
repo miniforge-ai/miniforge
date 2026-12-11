@@ -266,6 +266,25 @@
           (doseq [f (reverse (file-seq tmp-dir))]
             (.delete f)))))))
 
+(deftest ^{:stratum 1} scan-repo-refuses-a-standards-directory-that-does-not-compile
+  (testing "two standards files with one name fail the whole directory; the scan
+            lists the directory's anomaly under :rules-refused instead of running
+            no rule and passing"
+    (let [tmp-dir (doto (io/file (System/getProperty "java.io.tmpdir")
+                                 (str "cs-dir-refusal-" (System/currentTimeMillis)))
+                    .mkdirs)]
+      (try
+        (write-temp-file! tmp-dir "a/dup.mdc" "---\ndewey: \"001\"\n---\nA")
+        (write-temp-file! tmp-dir "b/dup.mdc" "---\ndewey: \"002\"\n---\nB")
+        (let [path    (.getAbsolutePath tmp-dir)
+              refused (:rules-refused (scan/scan-repo path path {:rules :all}))]
+          (is (= [{:standards-dir path :duplicate-slugs ["dup"]}] (mapv :anomaly/data refused)))
+          (is (re-find #"did not compile, so none of its rules ran: more than one file is named dup"
+                       (:anomaly/message (first refused)))))
+        (finally
+          (doseq [f (reverse (file-seq tmp-dir))]
+            (.delete f)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} scan-repo-honours-rule-exclude-globs

@@ -73,6 +73,30 @@
         (is (= [] comments))
         (is (zero? (:total summary)))))))
 
+(deftest ^{:stratum 0} standards-directory-that-does-not-compile-fails-review-and-run
+  (testing "pr-review and compliance-run! on a real scan of a standards directory
+            with two files of one name return the anomaly; no report is written"
+    (let [dir    (doto (java.io.File/createTempFile "cs-dup-standards" nil) (.delete) (.mkdirs))
+          writes (atom [])]
+      (try
+        (doseq [sub ["a" "b"]]
+          (let [f (java.io.File. dir (str sub "/dup.mdc"))]
+            (.mkdirs (.getParentFile f))
+            (spit f "---\ndewey: \"001\"\n---\nBody")))
+        (with-redefs [report-impl/write-report!    (fn [& args] (swap! writes conj args))
+                      report-impl/write-work-spec! (fn [& args] (swap! writes conj args))]
+          (let [path    (str dir)
+                review  (scanner/pr-review path path {:base-ref "HEAD"})
+                run     (scanner/compliance-run! path path {:rules :all})
+                refused (fn [r] (mapv :anomaly/data (get-in r [:anomaly/data :rules-refused])))]
+            (is (anomaly/anomaly? review))
+            (is (= [{:standards-dir path :duplicate-slugs ["dup"]}] (refused review)))
+            (is (anomaly/anomaly? run))
+            (is (= (refused review) (refused run)))
+            (is (empty? @writes))))
+        (finally
+          (doseq [f (reverse (file-seq dir))] (.delete f)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private fake-scan-result
@@ -144,7 +168,7 @@
           (is (anomaly/anomaly? result))
           (is (= :invalid-input (:anomaly/type result)))
           (is (= refused (get-in result [:anomaly/data :rules-refused])))
-          (is (re-find #"1 rule\(s\) refused" (:anomaly/message result)))
+          (is (re-find #"1 refusal\(s\), so not every rule ran" (:anomaly/message result)))
           (is (nil? (:pr-review/comments result))))))))
 
 (deftest ^{:stratum 2} refused-rule-fails-compliance-run
