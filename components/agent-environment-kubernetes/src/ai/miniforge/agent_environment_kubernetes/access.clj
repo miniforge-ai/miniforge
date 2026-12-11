@@ -229,7 +229,7 @@
       [:step/policy-applied #(applied "policy")]
       [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string @placement)))]
       [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]
-      [:step/policy-enforced #(enforcement/failure run settings (get-in @placement [:data "digest"]) pause)]
+      [:step/policy-enforced #(enforcement/failure run settings @found (get-in @placement [:data "digest"]) pause)]
       [:step/pod-access-backfilled #(backfill-failure run)]
       [:step/grant-applied #(applied "grant")]])))
 

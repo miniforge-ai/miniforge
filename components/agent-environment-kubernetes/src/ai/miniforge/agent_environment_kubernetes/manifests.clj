@@ -46,6 +46,12 @@
    its addition to any pod, so no other pod can hide behind it."
   "miniforge.ai/readiness-check")
 
+(def ^{:stratum 0} check-readiness-gate
+  "A readiness gate condition nothing ever sets, so a check pod is never
+   Ready: a Service whose selector matches it lists it as not ready, unless
+   the Service publishes addresses that are not ready."
+  "miniforge.ai/serves-traffic")
+
 (def ^{:stratum 0} work-volume
   "The emptyDir volume holding the workload's files; also its working directory."
   {:volume/name "work" :volume/path "/work"})
@@ -248,9 +254,12 @@
   "A pod that runs one check to its end: `argv` on `image`, named `pod`, in
    `placed`'s namespace, placed as `runtime` places the isolation level
    `placed` names, for at most `deadline-seconds`. It carries only the
-   labels the provider and admission need, never the workload's, so no
-   Service selecting the workload routes to it. It runs non-root on a
-   read-only root with a writable /tmp, under the settings' check limits."
+   labels admission needs, never the workload's or the provider's own, so
+   no Service selecting either matches it; and its readiness gate is never
+   met, so it is never a ready endpoint of a Service that does, unless that
+   Service publishes addresses that are not ready. It runs
+   non-root on a read-only root with a writable /tmp, under the settings'
+   check limits."
   [settings runtime placed pod {:pod/keys [image argv]} deadline-seconds]
   (let [resources (quantities (:kubernetes/check-limits settings))
         isolation (:target/isolation placed)
@@ -266,6 +275,7 @@
               :automountServiceAccountToken false
               :enableServiceLinks false
               :activeDeadlineSeconds deadline-seconds
+              :readinessGates [{:conditionType check-readiness-gate}]
               :securityContext pod-security
               :containers [container]
               :volumes [(volume tmp-volume)]}
@@ -274,8 +284,7 @@
      :kind "Pod"
      :metadata {:name pod
                 :namespace (:target/namespace placed)
-                :labels {"app.kubernetes.io/managed-by" managed-by
-                         "miniforge.ai/isolation" isolation
+                :labels {"miniforge.ai/isolation" isolation
                          check-label "true"}
                 :ownerReferences [owned-by]}
      :spec spec}))

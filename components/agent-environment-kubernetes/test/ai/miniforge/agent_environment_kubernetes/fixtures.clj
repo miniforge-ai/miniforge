@@ -438,7 +438,7 @@
   ([calls answers frozen]
    (let [run (scripted calls (conj (vec answers) [["create" "-f" "-" "--dry-run=server"] ::refused]))
          read-digest (atom (or frozen applied-digest))
-         requests (enforcement/requests "ns" {})
+         requests (enforcement/requests "ns" {} {})
          by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) requests)
          check-pod (first (filter #(get-in % [:probe/manifest :metadata :labels manifests/check-label]) requests))]
      (fn [_settings args stdin]
