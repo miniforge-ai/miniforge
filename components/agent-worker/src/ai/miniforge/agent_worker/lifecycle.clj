@@ -146,7 +146,7 @@
   [wc acting worker handle submission]
   (let [binding (:submission/binding submission)
         ready (when worker (env/readiness (:env/controller handle) acting (:env/lease handle)))
-        native (when (:readiness/ready? ready) (protocol/recover worker handle submission 1))]
+        native (when (:readiness/ready? ready) (protocol/recover worker handle submission 1 (:submission/prompt submission)))]
     (cond
       (nil? worker) (refusal/reason-anomaly :anomalies.agent-worker/worker-unavailable {})
       (anomaly/anomaly? ready) ready
@@ -184,7 +184,7 @@
         uncertain (:record/uncertain-turn record)
         same? (= (content-hash/content-hash text) (:turn/text-digest uncertain))
         native (when (and uncertain same? (not stale?))
-                 (protocol/recover worker handle (:record/submission record) (:turn/number uncertain)))
+                 (protocol/recover worker handle (:record/submission record) (:turn/number uncertain) text))
         steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))]
     (when steered (controller/settle! wc binding #(controller/turn-settled % session steered nil)))
     (cond

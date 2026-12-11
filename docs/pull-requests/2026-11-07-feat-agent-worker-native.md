@@ -100,17 +100,19 @@ expose real capability differences.
    A new `recover` worker call reads what a start or steer that failed with `:call/may-still-run?`
    launched, under the current environment lease alone, since nothing new starts; for a later turn
    it also carries the native session id the turn before reported, which that steer resumed, so a
-   recovered turn that ends before reporting its own id can still be steered. The lifecycle
-   (this PR changes it) calls it on an identical start, and on a steer with the same text after an
+   recovered turn that ends before reporting its own id can still be steered. It takes the text that
+   call sent and adopts the turn only when the turn's `prompt.txt` is that text, refusing other text
+   as `turn-uncertain`, since another controller on the lease may hold the turn. The lifecycle (this
+   PR changes it) calls it on an identical start, and on a steer with the same text after an
    uncertain steer, which it now records; only when nothing launched do the launch or turn checks,
    spend included, run again before a new launch. A steer with other text is refused with
    `turn-uncertain`, since the turn may be running the first text; the turn reservation reads the
-   uncertain steer in the same ledger update, so one recorded meanwhile with other text refuses
-   it too. A turn settles only while the record still holds the session it started from, so a late
+   uncertain steer in the same ledger update, so one recorded meanwhile with other text refuses it
+   too. A turn settles only while the record still holds the session it started from, so a late
    settle cannot clear a newer turn's reservation, and a steer returns the session the record holds
    for its turn, which a concurrent recovery may have recorded first. A recovering steer whose
-   session the record no longer holds after the readiness wait is refused as `unknown-session`.
-   A launch can also start the harness and still come back as a plain failure, when the environment
+   session the record no longer holds after the readiness wait is refused as `unknown-session`. A
+   launch can also start the harness and still come back as a plain failure, when the environment
    cannot clear the call's admission. It can also exit nonzero after starting the harness, as when
    its shell is killed, or print no pid. So every failed launch command returns
    `:call/may-still-run?`, and the start or steer is recorded as uncertain and recovered as above,

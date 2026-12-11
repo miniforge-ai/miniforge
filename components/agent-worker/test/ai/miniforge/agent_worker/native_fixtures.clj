@@ -63,6 +63,12 @@
   [launch name]
   (str (second (re-find #"then if mv '([^']+)'/\*" launch)) "/" name))
 
+(defn ^{:stratum 0} launched!
+  "What a launch of turn `dir` that started its harness leaves: the recorded pid and its prompt."
+  [w dir text]
+  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/launch/pid") "4343\n")
+  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/prompt.txt") text))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} write-stream!

@@ -37,8 +37,8 @@
   (start! [_ handle submission]
     (turn/launch! native handle (:submission/config submission)
                   (get-in submission [:submission/binding :worker/attempt]) 1 (:submission/prompt submission) nil))
-  (recover [_ handle submission turn]
-    (turn/recovered-launch native handle (:submission/config submission) (get-in submission [:submission/binding :worker/attempt]) turn))
+  (recover [_ handle submission turn text]
+    (turn/recovered-launch native handle (:submission/config submission) (get-in submission [:submission/binding :worker/attempt]) turn text))
   (inspect [_ handle session] (turn/status handle session))
   (send-input! [_ handle submission session text]
     (let [read (when-not (:session/native-id session) (turn/read-stream native handle session))

@@ -70,6 +70,17 @@
         (command/write! handle (shell/turn-file dir "mcp.json") command/no-mcp-servers))
       prompt)))
 
+(defn- ^{:stratum 0} own-launch
+  "`found`, the launch the turn in `dir` records, when that launch's prompt
+   is `text`. Another prompt means another call holds the turn, so it is
+   refused as `turn-uncertain`; a prompt that cannot be read is returned."
+  [handle dir found text]
+  (let [launched-text (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt"))]
+    (cond
+      (anomaly/anomaly? launched-text) launched-text
+      (not= text launched-text) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
+      :else found)))
+
 (defn- ^{:stratum 0} stream-text
   "A turn directory's stream text; a stream not written yet is empty, and any other read failure is returned."
   [handle dir]
@@ -164,14 +175,12 @@
                                                                                         (command/argv native config dir native-id)))))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
-        launched-text (when (and found (not (anomaly/anomaly? found)))
-                        (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt")))]
+        own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found text))]
     (cond
       (anomaly/anomaly? found) found
       (anomaly/anomaly? launched) launched
-      (anomaly/anomaly? launched-text) launched-text
-      (and found (not= text launched-text)) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
-      found (assoc found :native/id native-id)
+      (anomaly/anomaly? own) own
+      own (assoc own :native/id native-id)
       :else {:native/id native-id :native/process-ref (shell/process-ref dir (:launch/pid launched))})))
 
 (defn ^{:stratum 2} recovered-launch
@@ -179,15 +188,21 @@
    recorded launch, carrying for a later turn the native session id the
    turn before it reported, which that steer resumed, so a recovered turn
    that ends before reporting its own id can still be steered. nil when
-   nothing launched; an anomaly when either cannot be read."
-  [native handle config attempt turn]
+   nothing launched; `turn-uncertain` when the turn runs a prompt other
+   than `text`, the text that call sent, since another call holds it; an
+   anomaly when any of these cannot be read."
+  [native handle config attempt turn text]
   (let [found (recorded-launch handle config attempt turn)
-        prior (when (and found (not (anomaly/anomaly? found)) (< 1 turn))
+        own (when (and found (not (anomaly/anomaly? found)))
+              (own-launch handle (shell/run-dir (:config/workdir config) attempt turn) found text))
+        prior (when (and own (not (anomaly/anomaly? own)) (< 1 turn))
                 (read-dir native handle (shell/run-dir (:config/workdir config) attempt (dec turn))))]
     (cond
+      (anomaly/anomaly? found) found
+      (anomaly/anomaly? own) own
       (anomaly/anomaly? prior) prior
-      prior (assoc found :native/id (:stream/native-id prior))
-      :else found)))
+      prior (assoc own :native/id (:stream/native-id prior))
+      :else own)))
 
 (defn ^{:stratum 2} read-stream [native handle session]
   (read-dir native handle (first (shell/split-ref (:session/process-ref session)))))

@@ -186,15 +186,13 @@
   (let [w (nf/native-world :worker/claude :launch-uncleared)
         session (fx/start! w (fx/config :worker/claude) 1 prompt)
         steer (fn [grant text] (worker/send-input! (:wc w) (:acting w) grant session text))
-        written! #(env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/" %1) %2)
         second-launches #(count (filter (fn [s] (str/includes? s nf/second-turn-dir)) (nf/launched-scripts w)))]
     (nf/write-stream! w claude-result)
     (testing "given a steer whose harness started but whose call came back as a plain failure → marked may still run"
       (let [failed (steer (:spend w) "Go on.")]
         (is (= :fault (:anomaly/type failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
-    (written! "launch/pid" "4343\n")
-    (written! "prompt.txt" "Go on.")
+    (nf/launched! w nf/second-turn-dir "Go on.")
     (testing "given other text → refused, since that turn runs the first text; nothing launched"
       (is (= :anomalies.agent-worker/turn-uncertain (reason (steer (:spend w) "Stop."))))
       (is (= 1 (second-launches))))
@@ -223,7 +221,9 @@
       (is (= :anomalies.agent-worker/turn-uncertain (reason (steer (:spend w) "Stop."))))
       (is (= 2 (second-launches))))
     (testing "given the pid recorded and no spend grant any more → the same steer recovers the turn, nothing launched"
-      (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/launch/pid") "4343\n")
+      (nf/launched! w nf/second-turn-dir "Stop.")
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (steer nil "Go on."))) "the turn runs another call's text")
+      (nf/launched! w nf/second-turn-dir "Go on.")
       (let [steered (steer nil "Go on.")]
         (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered)))
         (is (= 2 (:session/turn steered)))
@@ -268,8 +268,11 @@
     (testing "given a retry whose launch line prints no pid yet → still uncertain, so a later retry recovers"
       (is (uncertain? (start (:spend w))))
       (is (= 2 (count (nf/launched-scripts w)))))
+    (testing "given the pid recorded for another call's prompt → refused, not adopted"
+      (nf/launched! w nf/turn-dir "Other text.")
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (start nil)))))
     (testing "given the pid recorded and no spend grant any more → recovered under the lease alone, nothing launched"
-      (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
+      (nf/launched! w nf/turn-dir prompt)
       (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
       (is (= 2 (count (nf/launched-scripts w)))))))
 
@@ -282,7 +285,7 @@
       (is (= :fault (:anomaly/type failed)))
       (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
     (testing "given the pid recorded and no spend grant any more → the retry recovers the session, nothing launched"
-      (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
+      (nf/launched! w nf/turn-dir prompt)
       (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
       (is (= 1 (count (nf/launched-scripts w)))))))
 
@@ -304,7 +307,7 @@
         (is (= :anomalies.agent-worker/launch-failed (reason failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
       (testing (str "given " missing ", the pid recorded and no spend grant any more → the retry recovers the session")
-        (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
+        (nf/launched! w nf/turn-dir prompt)
         (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
         (is (= 1 (count (nf/launched-scripts w))) "nothing launched again")))))
 
