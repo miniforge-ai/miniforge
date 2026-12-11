@@ -59,7 +59,7 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
 3. Mutant checks, 3 of 3 caught, each in its own JVM with the file restored byte-identical after: preferring a
    still-queued cancel over an applied one, reporting a release time without a release request, and dropping the
    `failed` outcome of a refused cancel.
-4. `job-run`: 15 tests and 195 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
+4. `job-run`: 15 tests and 204 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
    leaves every file unchanged.
 
 ## Deployment Plan
