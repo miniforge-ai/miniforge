@@ -48,6 +48,11 @@
   "Where a turn's first launch records the wrapper's pid, under the `launch/` directory that claims the turn."
   "launch/pid")
 
+(def ^{:stratum 0} claimed-exit
+  "Exit status of a launch line that found its turn claimed and no pid
+   recorded yet: the claiming launch may still start the harness."
+  75)
+
 (def ^{:stratum 0} group-tool
   "What starts a turn's wrapper as the leader of its own process group, so
    the group id is the wrapper pid the controller holds and a cancel
@@ -121,19 +126,25 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch-script
-  "Run `argv` in `workdir` in the background with the turn's prompt on stdin,
-   its stream and errors in files; print the wrapper's pid. The wrapper runs
-   under `group-tool`, which does not fork for a background job, so it leads
-   a group whose id is that pid and the harness runs in it. The group id so
-   never comes from a file the harness could rewrite. The wrapper handles
-   TERM (a handler, not an ignore, so the harness keeps the default) and
-   writes the exit status once the harness ends. Making `launch/` claims the
-   turn, so a rerun starts nothing and prints the pid the first run recorded."
-  [workdir dir argv]
+  "Start the turn once. Making `launch/` claims it; only the call that made
+   it moves its inputs from `staging` into the turn directory, so a retry
+   never rewrites what a running harness reads. That call runs `argv` in
+   `workdir` in the background with the prompt on stdin and its stream and
+   errors in files, records the wrapper's pid and prints the pid it started,
+   not the file the harness can write. The wrapper runs under `group-tool`,
+   which does not fork for a background job, so it leads a group whose id
+   is that pid and the harness runs in it. The wrapper handles TERM (a
+   handler, not an ignore, so the harness keeps the default) and writes the
+   exit status once the harness ends. A call that finds the turn claimed
+   removes its own staged inputs and prints the recorded pid, or exits
+   `claimed-exit` when none is recorded yet."
+  [workdir dir staging argv]
   (let [wrapper (str "trap : TERM; \"$@\" < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; echo $? > " (quote-arg (turn-file dir "exit")))]
-    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then "
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & echo $! > "
-         (quote-arg (turn-file dir launch-pid)) "; fi; cat " (quote-arg (turn-file dir launch-pid)))))
+    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then mv "
+         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) " && { "
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & p=$!; echo \"$p\" > "
+         (quote-arg (turn-file dir launch-pid)) "; echo \"$p\"; }; else rm -f " (quote-arg staging) "/*; rmdir "
+         (quote-arg staging) " 2>/dev/null; cat " (quote-arg (turn-file dir launch-pid)) " 2>/dev/null || exit " claimed-exit "; fi")))

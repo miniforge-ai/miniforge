@@ -38,12 +38,13 @@
 
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
-        launch (shell/launch-script "/w" dir ["claude" "-p"])]
+        launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
     (is (str/includes? launch "'setsid' 'sh' '-c' 'trap : TERM; \"$@\" <"))
-    (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & echo $!"))
+    (is (str/includes? launch (str "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\" > '" dir "/launch/pid'; echo \"$p\"; }")))
     (is (not (str/includes? launch "pgid")))
-    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then")))
-    (is (str/ends-with? launch (str "; fi; cat '" dir "/launch/pid'")))
+    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then mv '" dir "/inputs-1'/* '" dir "' && rmdir")))
+    (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
+    (is (str/ends-with? launch (str "cat '" dir "/launch/pid' 2>/dev/null || exit 75; fi")))
     (is (= "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\" 2>/dev/null"
            (shell/cancel-script "42")))))
 

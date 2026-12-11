@@ -34,16 +34,24 @@
 (defn- ^{:stratum 0} succeeded? [result]
   (and (not (anomaly/anomaly? result)) (zero? (:exec/exit result))))
 
-(defn- ^{:stratum 0} launch-failed [result]
-  (if (anomaly/anomaly? result)
-    result
-    (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed (msg/t :anomalies.agent-worker/launch-failed)
-                         {:exec/exit (:exec/exit result)})))
+(defn- ^{:stratum 0} launch-failed
+  "Why a launch printed no pid. One that found its turn claimed with no pid
+   recorded yet may still start (`:call/may-still-run?`)."
+  [result]
+  (cond
+    (anomaly/anomaly? result) result
+    (= shell/claimed-exit (:exec/exit result))
+    (anomaly/sub-anomaly :unavailable :anomalies.agent-worker/launch-in-flight
+                         (msg/t :anomalies.agent-worker/launch-in-flight) {:call/may-still-run? true})
+    :else (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed (msg/t :anomalies.agent-worker/launch-failed)
+                               {:exec/exit (:exec/exit result)})))
 
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
 (defn- ^{:stratum 0} write-inputs!
-  "Write the turn's prompt and, for a settings-file backend, its settings and empty MCP server list."
+  "Write the turn's prompt and, for a settings-file backend, its settings and
+   empty MCP server list, into `dir`: a staging directory the launch moves
+   into the turn only once it has claimed it."
   [native handle dir text]
   (anomaly/let-ok [prompt (command/write! handle (shell/turn-file dir "prompt.txt") text)]
     (if (:native/settings-file? native)
@@ -107,16 +115,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch!
-  "Write the turn's prompt (and settings), start the harness, and return its
+  "Stage the turn's prompt (and settings), start the harness, and return its
    native references; a launch that printed no pid failed. A turn launches
    once: when an earlier launch recorded its pid (its reply may have been
-   lost), this returns that pid and writes and starts nothing."
+   lost), this returns that pid and writes and starts nothing. Inputs go to a
+   staging directory of this call's own, so a call that loses the claim to
+   a launch still in flight never rewrites the turn's inputs."
   [native handle config attempt turn text native-id]
   (let [dir (shell/run-dir (:config/workdir config) attempt turn)
+        staging (shell/turn-file dir (str "inputs-" (random-uuid)))
         recorded (recorded-launch handle config attempt turn)
         pid (when-not recorded
-              (launched-pid (anomaly/let-ok [_ (write-inputs! native handle dir text)]
-                              (run-script! handle (shell/launch-script (:config/workdir config) dir
+              (launched-pid (anomaly/let-ok [_ (write-inputs! native handle staging text)]
+                              (run-script! handle (shell/launch-script (:config/workdir config) dir staging
                                                                        (command/argv native config dir native-id))))))]
     (cond
       recorded (if (anomaly/anomaly? recorded) recorded (assoc recorded :native/id native-id))

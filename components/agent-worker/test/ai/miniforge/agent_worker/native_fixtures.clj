@@ -21,11 +21,12 @@
    `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
    and a turn whose status script reports a clean exit unless `:status` is, when it times out.
    `:start-reply` and `:launch-reply` lose the reply to the first or second turn's first launch after
-   dispatch; a later launch line there prints no pid, as when the first has not recorded it yet."
+   dispatch; a later launch line there exits `claimed-exit`, as when the first has not recorded its pid yet."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.agent-worker.native.shell :as shell]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]))
 
@@ -47,6 +48,11 @@
 
 (defn ^{:stratum 0} script-of [command] (last (:exec/argv command)))
 
+(defn ^{:stratum 0} staged
+  "The file `name` a launch line moves into its turn, from the staging directory it names."
+  [launch name]
+  (str (second (re-find #"then mv '([^']+)'/\*" launch)) "/" name))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} write-stream!
@@ -58,17 +64,19 @@
   (let [script (script-of command)]
     (cond
       (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir} missing)] (str/includes? script (str dir "/launch")))
-      (if (= 1 (swap! launches inc)) (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true}) ok)
+      (if (= 1 (swap! launches inc))
+        (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true})
+        (assoc ok :exec/exit shell/claimed-exit))
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
-      (str/includes? script "& echo $!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
+      (str/includes? script "& p=$!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
       (str/starts-with? script "for f in /proc") (if (= :status missing) (anomaly/anomaly :timeout "status exec timed out" {}) (assoc ok :exec/stdout completed-exit))
       :else ok)))
 
 (defn ^{:stratum 1} launched-scripts
   [w]
-  (filterv #(str/includes? % "& echo $!") (map script-of (env/fake-commands (:provider w) (:namespace w)))))
+  (filterv #(str/includes? % "& p=$!") (map script-of (env/fake-commands (:provider w) (:namespace w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

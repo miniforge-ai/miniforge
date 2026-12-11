@@ -111,9 +111,11 @@
       (is (= ["--tools" ""] (take 2 (drop-while #(not= "--tools" %)
                                                (command/argv (assoc (settings/for-kind :worker/claude) :native/allowed-tools [])
                                                              (fx/config :worker/claude) nf/turn-dir nil))))))
-    (is (= prompt (env/read-file (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/prompt.txt"))))
-    (is (str/includes? (env/read-file (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/settings.json")) "Bash"))
-    (is (= "{\"mcpServers\":{}}" (env/read-file (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/mcp.json"))))))
+    (testing "given the launch → its inputs staged apart from the turn, moved in only by the call that claims it"
+      (is (str/starts-with? (nf/staged launch "prompt.txt") (str nf/turn-dir "/inputs-")))
+      (is (= prompt (env/read-file (:ec w) (:acting w) (:lease w) (nf/staged launch "prompt.txt"))))
+      (is (str/includes? (env/read-file (:ec w) (:acting w) (:lease w) (nf/staged launch "settings.json")) "Bash"))
+      (is (= "{\"mcpServers\":{}}" (env/read-file (:ec w) (:acting w) (:lease w) (nf/staged launch "mcp.json")))))))
 
 (deftest ^{:stratum 1} test-a-relative-workdir-is-invalid
   (is (= :invalid-input
