@@ -47,6 +47,20 @@
    passing run never spends it."
   1000)
 
+(def ^{:stratum 0} ^:private held-ms
+  "How long a test holds a group stop back before checking that the exit
+   stop's wait is still waiting: well below that wait's bound."
+  500)
+
+(def ^{:stratum 0} ^:private short-grace-ms
+  "A grace short enough that waiting out the exit stop's whole bound,
+   two of these and `group-stops/slack-ms`, stays quick."
+  100)
+
+(def ^{:stratum 0} ^:private refused-stop
+  "What `stop-group!` returns when it refuses, signalling nothing."
+  {:stopped? false :refused :no-leader})
+
 (def ^{:stratum 0} ^:private stub-cli-cmd
   "A stub agent CLI that runs until its stdin closes, then exits 0."
   ["cat"])
@@ -119,6 +133,15 @@
   [left reg process]
   (when-not (contains? (sut/processes reg) process)
     (deliver left true)))
+
+(defn- ^{:stratum 0} elapsed-ms
+  [start-ns]
+  (quot (- (System/nanoTime) start-ns) group-stops/nanos-per-ms))
+
+(defn- ^{:stratum 0} wait-bound-ms
+  "The exit stop's wait for group stops with `grace-ms`, at most."
+  [grace-ms]
+  (+ (* 2 grace-ms) group-stops/slack-ms))
 
 (defn- ^{:stratum 0} rejecting-future-call
   "`future-call` once `shutdown-agents` has run."
@@ -217,6 +240,37 @@
           (finally
             (kill! (filter #(.isAlive ^ProcessHandle %) left))))))))
 
+(deftest ^{:stratum 1} test-the-exit-stop-waits-for-a-group-stop-whose-thread-has-not-started
+  (testing "given an enrolled group stop whose thread is held from starting → the exit stop's wait runs to its bound; once the stop runs, it is finished and leaves the pending set"
+    (let [stop (group-stops/enroll!)
+          held (promise)
+          started (System/nanoTime)]
+      (with-redefs [process-tree/stop-group! (constantly refused-stop)]
+        (let [runner (future @held (.join (group-stops/start! stop nil short-grace-ms)))]
+          (try
+            (group-stops/await! short-grace-ms)
+            (is (<= (dec (wait-bound-ms short-grace-ms)) (elapsed-ms started)) "the wait ran to its bound")
+            (is (not (realized? stop)))
+            (deliver held true)
+            (is (not= :blocked (deref runner exit-wait-ms :blocked)))
+            (is (realized? stop))
+            (is (not (contains? @group-stops/pending stop)))
+            (finally
+              (deliver held true)
+              (group-stops/finish! stop))))))))
+
+(deftest ^{:stratum 1} test-a-failed-launch-leaves-no-stop-pending
+  (testing "given a launch the registry refuses, its exit stop having begun → start! throws :anomalies/interrupted and leaves no group stop for the exit stop to wait for"
+    (when (#'agent-processes/session-launcher)
+      (let [closed (sut/registry)
+            start sut/start!
+            before (set @group-stops/pending)]
+        (sut/stop-registered! closed stop-grace-ms)
+        (with-redefs [sut/start! (fn [_ b] (start closed b))]
+          (is (= :anomalies/interrupted
+                 (thrown-category #(agent-processes/start! (builder stub-cli-cmd))))))
+        (is (empty? (remove before @group-stops/pending)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-an-agent-process-is-registered-until-it-exits
@@ -276,6 +330,27 @@
           (is (= [] (deref eof exit-wait-ms :blocked)) "stdout closed with them")
           (finally
             (kill! (filter #(.isAlive ^ProcessHandle %) left))))))))
+
+(deftest ^{:stratum 2} test-the-exit-stop-waits-for-a-group-stop-not-yet-begun
+  (testing "given an agent that exited and left the registry, its exit callback held back → the exit stop's wait holds until the group stop has run"
+    (when (#'agent-processes/session-launcher)
+      (let [held (promise)
+            on-exit @#'agent-processes/stop-group-on-exit!
+            bound-ms (wait-bound-ms (#'agent-processes/exit-stop-grace-ms))]
+        (with-redefs-fn {#'agent-processes/stop-group-on-exit! (fn [process stop] (future @held (on-exit process stop)))
+                         #'process-tree/stop-group! (constantly refused-stop)}
+          #(let [process (agent-processes/start! (builder stub-cli-cmd))]
+             (try
+               (.close (.getOutputStream process))
+               (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
+               (is (deregistered? agent-processes/registry process))
+               (let [wait (future (group-stops/await! (#'agent-processes/exit-stop-grace-ms)) :returned)]
+                 (is (= :waiting (deref wait held-ms :waiting)) "the wait holds while the group stop has not begun")
+                 (deliver held true)
+                 (is (= :returned (deref wait (- bound-ms held-ms held-ms) :waiting)) "and ends once it has run, before its bound"))
+               (finally
+                 (deliver held true)
+                 (.destroyForcibly process)))))))))
 
 (deftest ^{:stratum 2} test-an-exited-process-is-skipped
   (testing "given a process that already exited → the stop does not signal it and does not throw"
