@@ -342,8 +342,9 @@
 (def ^{:stratum 1} late-session-check
   "An exec of `bounded-script` with the planted `setsid` first on its PATH, running `slow-check-argv` under
    `check-bound-ms`."
-  (let [script (str "PATH=" slow-setsid-dir ":$PATH; " checks/bounded-script)]
-    {:exec/argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] slow-check-argv)
+  (let [script (str "PATH=" slow-setsid-dir ":$PATH; " checks/bounded-script)
+        argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] slow-check-argv)]
+    {:exec/argv argv
      :exec/timeout-ms probe-timeout-ms}))
 
 (def ^{:stratum 1} late-session-probe
@@ -364,10 +365,13 @@
    shell's own, the sweep named the tagged process, and the script reported it escaped. Nothing is signalled."
   [provider leased]
   (let [script (str "echo self $$ > " dry-kills "; kill() { echo \"$@\" >> " dry-kills "; }; " checks/bounded-script)
-        dry-run {:exec/argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] dry-check-argv)
+        argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] dry-check-argv)
+        dry-run {:exec/argv argv
+                 :exec/timeout-ms probe-timeout-ms}
+        reading {:exec/argv ["cat" dry-kills]
                  :exec/timeout-ms probe-timeout-ms}
         ran (protocol/exec! provider leased dry-run)
-        record (protocol/exec! provider leased {:exec/argv ["cat" dry-kills] :exec/timeout-ms probe-timeout-ms})
+        record (protocol/exec! provider leased reading)
         [self & kills] (str/split-lines (str (:exec/stdout record)))
         pid (second (str/split (str self) #" "))
         targets (for [line kills word (str/split line #" ") :when (not= "-KILL" word)] (str/replace word #"^-" ""))]
