@@ -50,7 +50,7 @@
     (is (= [] (stale/removed-tokens ["(ns a)\n(defn f [] (clojure.core/comment (def workflow {:workflow/id 1})) 1)"]
                                     ["(ns a)\n(defn f [] 1)"])))
     (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
-    (doseq [head ["#_ :ignored comment" "^:m comment" "comment\\a"]]
+    (doseq [head ["#_ :ignored comment" "^:m comment" "#^:m comment" "comment\\a"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
   (testing "given rich comments as a map value, set members or map keys,
             some beside a number equal to their offset, beside a removed
@@ -67,7 +67,7 @@
             comment → its key is still produced, so removing it is removed"
     (doseq [quoted ["'[(comment {:ledger/skipped 0})]" "' (comment {:ledger/skipped 0})"
                     "(quote [(comment {:ledger/skipped 0})])" "(^:m quote [(comment {:ledger/skipped 0})])"
-                    "(fn [comment] (comment {:ledger/skipped 0}))"]]
+                    "(fn [comment] (comment {:ledger/skipped 0}))" "(#^:m quote [(clojure.core/comment {:ledger/skipped 0})])"]]
       (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " quoted ")")]
                                                        ["(ns a)\n(def defaults '[])"]))))))
 

@@ -42,13 +42,13 @@
 
 (def ^{:stratum 0} form-heads
   "How a form begins in `masked-text`, in the order tried, by kind:
-   `#_` (:discard); `^` (:meta); a quote or syntax quote (:quote); an
+   `#_` (:discard); `^` or `#^` (:meta); a quote or syntax quote (:quote); an
    unquote or deref (:unquote); the `#` of a fn or set literal, or a
    reader conditional (:dispatch); a var quote, read-eval, the `#` of a
    regex literal, or a tagged literal's tag (:tag); an opening delimiter
    (:collection); and a string literal or token, which is whole (:token)."
   [[#"#_" :discard]
-   [#"\^" :meta]
+   [#"#?\^" :meta]
    [#"'|`" :quote]
    [#"~@?|@" :unquote]
    [#"#\?@?|#(?=[({])" :dispatch]

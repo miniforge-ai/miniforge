@@ -53,7 +53,7 @@
     (doseq [[text kind] {"#_ a" :discard "^:m a" :meta "'a" :quote "`a" :quote "~a" :unquote
                          "~@a" :unquote "@a" :unquote "#(f)" :dispatch "#{1}" :dispatch
                          "#?(:clj 1)" :dispatch "#'a" :tag "#inst \"x\"" :tag "(a)" :collection
-                         "a'#b" :token ")" nil}]
+                         "#^:m a" :meta "a'#b" :token ")" nil}]
       (is (= kind (second (lexical/form-head (lexical/masked-text text) 0))) text))
     (is (= [1 :token 5] (lexical/form-head " a'#b" 0)))))
 

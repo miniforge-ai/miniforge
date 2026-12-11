@@ -66,7 +66,8 @@ which added `code-text`. This PR extends `code-text`.
    literal, which ends a token right before it as the reader's `\` does.
    Every delimiter left is code, and offsets agree with the original.
    `form-head` finds where the form at an index starts and the kind of
-   its head (`form-heads`): `#_`, metadata, a quote or syntax quote, an
+   its head (`form-heads`): `#_`, metadata (`^` or the older `#^`), a
+   quote or syntax quote, an
    unquote or deref, a dispatch (`#(`, `#{`, `#?(`), a tag, a collection,
    or a token or string, which is whole. `form-end` bounds the
    form by balanced delimiters, reading the forms each kind holds
@@ -157,6 +158,13 @@ with metadata on it (`##NaN` takes no metadata).
   rich comment now reads as `##NaN`, which equals nothing, not even
   itself. edamame 1.6.42 and Babashka 1.12.215 and 1.13.229 read a set
   or map holding several.
+- Copilot's review of 8c7a0d2 posted no findings but asked for a closer
+  look at `#^` metadata and splicing reader conditionals. `#^` was read
+  as a `#` token and then separate metadata, so
+  `(#^:m quote [(clojure.core/comment {...})])` lost its quoted key and
+  `(#^:m comment ...)` at top level was kept. Both regress against main,
+  and `form-heads` now reads `#^` as metadata. A splicing conditional is
+  covered under Known limits.
 - edamame can report locations (`:location?`, `:end-location`) and calls an
   `:uneval` hook for `#_`. miniforge-ai/miniforge#2724 used the locations
   for top-level comments. A reader-based version needs row/column to
@@ -205,8 +213,8 @@ with metadata on it (`##NaN` takes no metadata).
        qualified rich comments sit as a map value, set members or map keys,
        some beside a number equal to their offset, beside a removed read.
        A key right before a rich comment, deleted, is removed under its
-       own name. A comment list in quoted data (with
-       `'`, `(quote ...)` or `(^:m quote ...)`) or a call to a local named
+       own name. A comment list in quoted data (with `'`, `(quote ...)`,
+       `(^:m quote ...)` or `(#^:m quote ...)`) or a call to a local named
        `comment` still produces its key, so removing that key is
        reported.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
@@ -223,7 +231,9 @@ with metadata on it (`##NaN` takes no metadata).
      `(^:m quote ...)` and a local `comment` fail (7);
    - on f6d51cc, the local-`comment` case fails (1);
    - on 26b6b36, the set-member and map-key cases beside a number equal
-     to the offset fail (2).
+     to the offset fail (2);
+   - on 8c7a0d2, the `#^` head and `(#^:m quote ...)` cases fail (2),
+     as does `form-head`'s kind for `#^` (1).
 
    The rich-comment deletion test passes on main since
    miniforge-ai/miniforge#2724 and failed before it. The unbalanced-paren
@@ -235,6 +245,7 @@ with metadata on it (`##NaN` takes no metadata).
    - a quote prefix reading code (3);
    - a dispatch's list and a metadata target read as code (2);
    - a list head not read past `#_` (4), or past metadata (2);
+   - `#^` read as a token, not metadata (3);
    - a character literal masked as `x`s (3);
    - an unqualified `comment` heading a rich comment in nested code (2),
      or `clojure.core/comment` heading none (6);
@@ -257,7 +268,7 @@ with metadata on it (`##NaN` takes no metadata).
    unevaluated forms takes 749 ms, and it grows linearly with the file.
    A first version blanked one span at a time by copying the whole text
    and took 25 s on that file.
-6. Every gate test namespace: 341 tests, 1,355 assertions, 0 failures
+6. Every gate test namespace: 341 tests, 1,358 assertions, 0 failures
    (`LANG=C.UTF-8`). Without a UTF-8 locale, two existing tests fail on
    main and here because their `café.clj` fixture name is mangled.
 7. `clj-kondo --lint` on the changed files: 0 errors, 0 warnings.
@@ -279,6 +290,12 @@ with metadata on it (`##NaN` takes no metadata).
   reader would evaluate it.
 - An unqualified rich comment nested in a form is kept, as on main. The
   repo has none.
+- A splicing reader conditional whose branch is itself a
+  `clojure.core/comment` list (`#?@(:clj (clojure.core/comment :k))`)
+  has that list replaced, although the reader splices its elements
+  into the parent rather than evaluating it. Code like that cannot
+  compile on that platform, since a macro has no value. The file stays
+  readable, because edamame keeps reader conditionals unspliced.
 - `form-spans` and `form-end` recurse once per nesting level. They handle
   1,000 levels; deeper text comes back unchanged. edamame, on the producer
   path, overflows at 1,000 already.
