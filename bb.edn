@@ -975,10 +975,10 @@
                  "components/connector-retry/resources"
                  "components/connector-linter/src"
                  "components/connector-linter/resources"
-                 ;; The CLI's `etl repo` command requires repo-analyzer.interface;
-                 ;; without these the bb `miniforge run` classpath can't load the
-                 ;; CLI and the dogfood run fails to start. CI doesn't run
-                 ;; `bb miniforge run`, so a gap here goes unseen.
+                 ;; The CLI's `init`, `scan` and `etl repo` commands require
+                 ;; repo-analyzer.interface; without these the bb `miniforge run`
+                 ;; classpath can't load the CLI and the dogfood run fails to
+                 ;; start. CI doesn't run `bb miniforge run`, so a gap here goes unseen.
                  "components/repo-analyzer/src"
                  "components/repo-analyzer/resources"
                  "components/semantic-analyzer/src"

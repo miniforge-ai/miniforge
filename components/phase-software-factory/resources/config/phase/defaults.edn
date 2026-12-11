@@ -21,7 +21,7 @@
    ;; without a measurement.
    ;; :lint runs the repo's declared linters over the task's changed
    ;; files, as in implement, so a workflow whose implement gates omit it
-   ;; still lints before the tests run.
+   ;; still lints the change. Gates run after the phase, so after the tests.
    :gates [:lint :tests-pass :policy-verify]
    :budget {:tokens 0
             :iterations 3
