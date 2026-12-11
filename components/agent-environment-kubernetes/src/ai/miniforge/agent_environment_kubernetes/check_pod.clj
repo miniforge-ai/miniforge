@@ -106,12 +106,20 @@
 
 (defn- ^{:stratum 1} refusal
   "The API's refusal of the check pod, on quota, admission or any other
-   reason, or its failure to create it, with kubectl's error; the runner's
-   anomaly as it is."
+   reason, with kubectl's error; the runner's anomaly as it is."
   [result]
   (if (anomaly/anomaly? result)
     result
     (failed :anomalies.agent-environment-kubernetes/check-pod-refused (kubectl-error result))))
+
+(defn- ^{:stratum 1} unconfirmed
+  "A create the API neither confirmed nor refused, marked, since it may
+   commit after the delete: the runner's anomaly, or `check-pod-unconfirmed`
+   with kubectl's error."
+  [result]
+  (unseen (if (anomaly/anomaly? result)
+            result
+            (failed :anomalies.agent-environment-kubernetes/check-pod-unconfirmed (kubectl-error result)))))
 
 (defn- ^{:stratum 1} settled
   "`answer` once its container had ended, or once the delete returned
@@ -163,12 +171,10 @@
    delete the pod. How its container ended, `{:pod/exit-code :pod/message
    :pod/reason}`; `{:pod/timed-out? true}`; `check-pod-refused` when the
    API refused the pod, and nothing ran; `check-pod-unstarted`; or a read's
-   anomaly. A create whose answer was lost, or that failed in another way,
-   is deleted too, and its anomaly given marked `:call/may-still-run?`:
-   the create may commit after the delete, as `cluster/created-outcome`
-   reads it uncertain. `placed` is the target with its
-   namespace UID and the isolation level its namespace records; `clock`,
-   as `system-clock` is, times the wait."
+   anomaly. A create `cluster/created-outcome` reads as uncertain, its
+   answer lost or not a refusal, is deleted too, then `unconfirmed`.
+   `placed` is the target with its namespace UID and the isolation level
+   its namespace records; `clock`, as `system-clock` is, times the wait."
   [run settings placed spec timeout-ms clock]
   (let [namespace (:target/namespace placed)
         pod (str manifests/check-pod-prefix (random-uuid))
@@ -184,7 +190,7 @@
       :outcome/applied (settled (awaited run namespace pod (:kubernetes/check-poll-ms settings) until clock)
                                 (removed! run namespace pod))
       (do (removed! run namespace pod)
-          (unseen (refusal created))))))
+          (unconfirmed created)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

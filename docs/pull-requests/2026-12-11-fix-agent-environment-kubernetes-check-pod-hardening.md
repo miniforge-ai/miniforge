@@ -12,7 +12,8 @@ For issue #2511, PR 3b: three gaps Copilot found in #2829, the PR that first run
 here so #2829 stays under the 600-line budget. This PR merges directly after #2829, before any
 release.
 
-1. A check pod create whose answer was lost is now always reported as one whose pod may still run.
+1. A check pod create whose answer was lost, or that failed without a refusal, is now always reported
+   as one whose pod may still run.
 2. The HTTP script accepts a status only from a first line ended by LF or CRLF.
 3. The HTTP script reports timed out only when its watchdog fired, not whenever `nc` died by a kill.
 
@@ -27,10 +28,11 @@ Adapter: `agent-environment-kubernetes`. Opt-in, in the `agent-environments` pro
 
 Each gap gave the judge a wrong reading:
 
-1. Lost create. `check-pod/ran` deleted the pod after a create whose answer was lost, and when the
-   delete answered, even with `--ignore-not-found` and no pod there, it returned the create's anomaly
-   unmarked. The create could still commit after that delete and leave a check pod running that no
-   result reports. Found by trace.
+1. Lost create. `check-pod/ran` deleted the pod after a create whose answer was lost, or that failed
+   without a refusal (a server timeout or an internal error), and when the delete answered, even with
+   `--ignore-not-found` and no pod there, it returned the create's anomaly unmarked, the second kind as
+   `check-pod-refused` saying the check did not run. The create could still commit after that delete
+   and leave a check pod running that no result reports. Found by trace.
 2. Unterminated line. A server that sends `HTTP/1.1 200 OK` with no line end, then stalls, read as 200:
    `head -n 1` returns the fragment once the watchdog kills `nc`, and command substitution drops the
    missing newline, so the script could not tell a fragment from a line. Reproduced on the kind cluster
@@ -42,12 +44,14 @@ Each gap gave the judge a wrong reading:
 ## Changes in Detail
 
 1. `check-pod`:
-   1. `unseen`, shared by `settled` and `ran`, marks an anomaly `:call/may-still-run?`;
-   2. `ran` branches on `cluster/created-outcome`, the rule `provider/namespace-outcome` applies to a
+   1. `unseen`, shared by `settled` and `unconfirmed`, marks an anomaly `:call/may-still-run?`;
+   2. `unconfirmed` gives a create the API neither confirmed nor refused: the runner's anomaly, or the
+      new `check-pod-unconfirmed` with kubectl's error ("...; the check may still run"), marked;
+   3. `ran` branches on `cluster/created-outcome`, the rule `provider/namespace-outcome` applies to a
       lost namespace create: a lost answer is uncertain even when the name then reads absent. For an
-      uncertain create it deletes the pod, then returns the create's anomaly marked, whatever the
-      delete answered. A refused or unsent create still runs nothing; an applied one is read and
-      settled as before.
+      uncertain create it deletes the pod, then returns `unconfirmed`, whatever the delete answered.
+      A refused or unsent create still runs nothing; an applied one is read and settled as before.
+      `check-pod-refused` now means only a refusal, which its message ("the check did not run") says.
 2. `checks/http-script`:
    1. `head`'s command substitution appends `.` after the line, so the line keeps its LF. Only a line
       that ends in LF, or CRLF, is checked as a status line; the LF, then a CR, are cut before the
@@ -72,7 +76,8 @@ What each response shape gives now:
 
 A lost create stays marked even when the delete removed a pod. Telling "no pod" from "pod deleted"
 would mean reading the delete's output, and a cancel deletes every check pod by its label, which
-clears such a pod.
+clears such a pod once its create has committed. A pod whose create commits after that delete ends at
+its own `activeDeadlineSeconds`, the check's window.
 
 The watchdog's file, not an exit code, decides timed out, since `nc` dies by `kill -KILL` on both
 paths. The file is in the pod's emptyDir at /tmp, where the FIFO already is.
@@ -83,17 +88,33 @@ status.
 
 ## Known Limits
 
-1. A line that ends just as the watchdog fires can read as timed out: the file may be made between
-   `head` returning and the watchdog's kill. Both readings are not ready.
+1. A line that is not a status line and ends just as the watchdog fires can read as timed out: the file
+   may be made between `head` returning and the script's kill of the watchdog. Both readings are not
+   ready. A status line `head` has read wins over the file.
+2. A cancel's label delete sees only the check pods that exist when it lists them. A lost create that
+   commits later is not deleted by it; the pod ends at its `activeDeadlineSeconds`.
+3. `cluster/refused?`, unchanged here, reads `AlreadyExists` as a refusal. A check pod's name is random,
+   so that answer could only come from a create retried after its first attempt committed; the pod
+   would then run unreported until its deadline. Not seen; the rule is shared with other creates.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for the component: 118 tests, 621 assertions, no failures;
-   `clj-kondo` and the stratum lint are clean. `check_pod_test` has a create whose answer was lost, or
-   that failed otherwise, then a delete that found no pod: the create's anomaly, marked, after one
-   delete. The script is shell, so its behaviour is tested on the kind cluster.
-2. Unit mutants, each reverted byte-identical: the lost create's anomaly left unmarked, and its pod not
-   deleted. Both killed.
+1. Unit tests (`clojure -M:dev:test`) for the component: 118 tests, 633 assertions, no failures;
+   `clj-kondo` and the stratum lint are clean. `check_pod_test`:
+   1. a create whose answer was lost, or that failed without a refusal, then a delete that found no
+      pod or failed: the create's anomaly or `check-pod-unconfirmed`, marked, after one delete;
+   2. gaps a pre-push review found in #2829's tests, closed here: a window of 16.001 s gives a deadline
+      of 17 s; each of the five image-error reasons ends the wait; the deadline fixture uses the literal
+      reason, not the constant under test; a window that passed with the interrupt set, so the delete
+      did not wait, gives `check-pod-interrupted`, marked.
+
+   The script is shell. `checks_test` compares the probe's argv with `http-script` itself, so it would
+   pass for any script; the script's behaviour is tested on the kind cluster (items 3 to 5).
+2. Unit mutants, each reverted byte-identical, 10 of 10 killed. On the first version of the fix: the
+   lost create's anomaly left unmarked, and its pod not deleted. On this head: an unconfirmed create
+   given as a refusal, not deleted, left unmarked, or marked only when its delete answered; a timed-out
+   answer whose delete did not wait given as it is; the deadline rounded down; `ErrImagePull` dropped
+   from the image errors; the deadline reason misspelled.
 3. The rendered script in check-pod-shaped pods on the kind cluster (user 65534, read-only root, an
    emptyDir at /tmp, the pinned image), with only images already on the node; the rendered source is
    byte-identical to the script run:
