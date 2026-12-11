@@ -244,12 +244,17 @@ had no other caller and is removed.
 The CLI chose the standards directory in two more cases. Packs listed in the repo config whose merged rules were
 empty were dropped, and a pack name that matched no file and no bundled pack, given to `--pack` or listed in the
 repo config, was skipped; either way the scan ran the standards in their place. `resolve-packs-from-config` now
-keeps an empty merged pack, and `resolve-pack` returns a `:not-found` anomaly for an unknown name. `miniforge
-scan`, `pr review` and `pr review-monitor` print `Pack <name> is neither a file nor a bundled pack, so none of its
-rules can run` and exit 1 before scanning, checking out or listing a PR. A pack file that does not parse already
-failed each command. A pack with no rules runs no policy rule, and `miniforge scan` says so after its banner:
-`Pack <name> has no rules, so the policy scan runs none`, naming the pack's `:pack/id`, the `--pack` given, or the
-packs the repo config lists.
+keeps an empty merged pack, and `resolve-pack` returns a `:not-found` anomaly for an unknown name. `miniforge scan`,
+`pr review` and `pr review-monitor` print `Pack <name> is neither a file nor a bundled pack, so none of its rules
+can run` and exit 1 before scanning, checking out or listing a PR. A pack file that does not parse already failed
+each command. A pack file that parses to something other than a pack, such as nil, false, an empty file, a vector, a
+string, or a map whose `:pack/rules` is missing or not sequential, read as no pack before and had the standards
+scanned in its place. `resolve-pack` now requires a map with a sequential `:pack/rules`, which may be empty, and
+refuses anything else with `Pack <name> is not a map with a :pack/rules list, so none of its rules can run`. `scan`
+exits 1 on it, and the review commands refuse it with the unknown name, through `pack-refusal`. Every pack file in
+the repo, bundled and fixture, passes the check. A pack with no rules runs no policy rule, and `miniforge scan` says
+so after its banner: `Pack <name> has no rules, so the policy scan runs none`, naming the pack's `:pack/id`, the
+`--pack` given, or the packs the repo config lists.
 
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
@@ -537,8 +542,11 @@ effect for every file under it.
     nothing for it, and each review command ignoring it. A `scan-cmd` test lists a pack with no rules in the repo
     config and points `--standards` at a directory whose `bad.mdc` would be refused: the scan exits 0, names the
     empty pack, and never mentions `bad.mdc`. Restoring the drop of an empty pack, and removing the message, are
-    each killed. The cli suites (`scan-test`, the exit-code, pr review, pr list, parse-error, execution-mode and
-    policy tests): 56 tests, 295 assertions, all passing.
+    each killed. A pack file holding nil, false, nothing, a vector, a string, `{}` or a map of rules is refused by
+    `resolve-pack` and through the repo config; `scan --pack` and `pr review --pack` with a file holding nil exit 1
+    before any scan or review. Mutants that accept any value, accept any map, print the refusal as an EDN parse
+    error, or let the review check ignore it are each killed. The cli suites (`scan-test`, the exit-code, pr review,
+    pr list, parse-error, execution-mode and policy tests): 56 tests, 316 assertions, all passing.
 
 ## Deployment Plan
 
@@ -591,6 +599,6 @@ on those rules upstream.
 - [x] A single-quoted inline-array item reads `''` as one apostrophe; an unclosed quote fails the file
 - [x] A file reached through a symlink is neither scanned nor patched, and each is listed
 - [x] An explicit pack is the only rule source; standards are not scanned in its place
-- [x] A pack that cannot be found is refused by `scan`, `pr review` and `pr review-monitor`
+- [x] A pack that cannot be found, or is not a pack, is refused by `scan`, `pr review` and `pr review-monitor`
 - [x] A pack with no rules is kept as the rule source, and `scan` says it has no rules
 - [x] Suites of touched components and callers green on the merged tree
