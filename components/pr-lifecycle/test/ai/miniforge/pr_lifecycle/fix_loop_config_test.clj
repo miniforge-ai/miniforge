@@ -23,7 +23,7 @@
   (:require
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git! with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! run-fix! with-temp-home]]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -41,48 +41,23 @@
     (io/make-parents f)
     (spit f "fix.txt filter=fake\n")))
 
-(defn- ^{:stratum 0} run-fix!
-  "One review fix for branch fix/x through the fix loop in `dir`: the
-   session runs `(session)`, then writes fix.txt as its fix. `redefs`
-   (var to value) replace fix-loop steps. Returns the fix loop's result."
+(defn- ^{:stratum 0} run-session!
+  "`run-fix!` in `dir` with `session` and `redefs`, counting the gate
+   runs (`fix/check-fix` calls): the result with :gate-runs added."
   [dir session redefs]
-  (with-redefs-fn (merge {#'fix/generate-fix
-                          (fn [& _]
-                            (session)
-                            (spit (io/file dir "fix.txt") "fixed\n")
-                            {:success true :metrics {}
-                             :artifact {:code/files [{:path "fix.txt" :content "fixed\n" :action :create}]}})}
-                         redefs)
-    #(fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
-                       {:type :review-changes} (fn [& _]) {}
-                       :worktree-path dir :max-attempts 1)))
-
-(defn- ^{:stratum 0} checkout!
-  "A temp dir holding a checkout of branch fix/x, with README committed,
-   and a bare origin it is pushed to. Returns {:base :dir :remote :head
-   :marker}; :marker is a path nothing creates but a filter under test."
-  []
-  (let [base (str (fs/create-temp-dir {:prefix "fix-loop-config-"}))
-        dir (str (fs/path base "work"))
-        remote (str (fs/path base "origin.git"))]
-    (git! base "init" "-q" "--bare" remote)
-    (git! base "init" "-q" "-b" "fix/x" dir)
-    (doseq [[k v] {"user.email" "t@example.com" "user.name" "t"
-                   "commit.gpgsign" "false" "core.excludesFile" "/dev/null"}]
-      (git! dir "config" k v))
-    (spit (io/file dir "README") "base\n")
-    (git! dir "add" "README")
-    (git! dir "commit" "-q" "-m" "base")
-    (git! dir "remote" "add" "origin" remote)
-    (git! dir "push" "-q" "origin" "fix/x")
-    {:base base :dir dir :remote remote :head (git! dir "rev-parse" "HEAD")
-     :marker (str (fs/path base "filter-ran"))}))
+  (let [runs (atom 0)
+        check-fix fix/check-fix
+        result (run-fix! dir session (assoc redefs #'fix/check-fix
+                                            (fn [& args] (swap! runs inc) (apply check-fix args))))]
+    (assoc result :gate-runs @runs)))
 
 (defn- ^{:stratum 0} refused-before-commit?
-  "True when `result` is a :fix-git-config-changed refusal, nothing was
-   committed, and origin still has `head`."
+  "True when `result` is a :fix-git-config-changed refusal given right
+   after the session, before any gate ran git, nothing was committed, and
+   origin still has `head`."
   [{:keys [dir remote head]} result]
   (and (= :fix-git-config-changed (:reason result))
+       (zero? (:gate-runs result))
        (= head (git! dir "rev-parse" "HEAD"))
        (= head (git! remote "rev-parse" "fix/x"))))
 
@@ -106,73 +81,7 @@
       (is (not (str/includes? (pr-str fp) "fake-pass")))
       (is (not (str/includes? (pr-str fp) "fake-value"))))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} a-session-adding-ssh-command-is-refused-test
-  (testing "core.sshCommand added by the session: refused before the commit, naming the key and not its value"
-    (let [{:keys [base dir] :as co} (checkout!)]
-      (try
-        (let [result (run-fix! dir #(git! dir "config" "core.sshCommand" "ssh -o fake-option-value") {})]
-          (is (refused-before-commit? co result))
-          (is (= ["core.sshcommand"] (:changed result)))
-          (is (not (str/includes? (str (:error result)) "fake-option-value"))))
-        (finally (fs/delete-tree base))))))
-
-(deftest ^{:stratum 1} a-session-writing-the-user-config-is-refused-test
-  (testing "core.sshCommand written to the user's git config, which GIT_CONFIG_GLOBAL stands in for: refused before the commit"
-    (let [{:keys [base dir] :as co} (checkout!)
-          user-config (str (fs/path base "user.gitconfig"))
-          env (assoc (release/local-git-env) "GIT_CONFIG_GLOBAL" user-config)]
-      (try
-        (spit user-config "")
-        (let [result (run-fix! dir #(git! dir "config" "--file" user-config "core.sshCommand" "fake")
-                               {#'release/local-git-env (constantly env)})]
-          (is (refused-before-commit? co result))
-          (is (= ["core.sshcommand"] (:changed result))))
-        (finally (fs/delete-tree base))))))
-
-(deftest ^{:stratum 1} an-include-of-a-worktree-file-is-read-test
-  (testing "the session adds an include of a worktree file, then writes core.sshCommand in that file: refused"
-    (let [{:keys [base dir] :as co} (checkout!)]
-      (try
-        (let [result (run-fix! dir #(do (git! dir "config" "include.path" "../extra.cfg")
-                                        (spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n"))
-                               {})]
-          (is (refused-before-commit? co result))
-          (is (= #{"include.path" "core.sshcommand"} (set (:changed result)))))
-        (finally (fs/delete-tree base)))))
-  (testing "the include was there before the session, which only edits the included file: refused"
-    (let [{:keys [base dir] :as co} (checkout!)]
-      (try
-        (git! dir "config" "include.path" "../extra.cfg")
-        (spit (io/file dir "extra.cfg") "[x]\n\ty = 1\n")
-        (let [result (run-fix! dir #(spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n") {})]
-          (is (refused-before-commit? co result))
-          (is (= #{"x.y" "core.sshcommand"} (set (:changed result)))))
-        (finally (fs/delete-tree base))))))
-
-(deftest ^{:stratum 1} a-filter-the-session-adds-never-runs-test
-  (testing "the session adds a filter driver and assigns it to fix.txt: refused before any git command stages fix.txt"
-    (let [{:keys [base dir marker] :as co} (checkout!)]
-      (try
-        (let [result (run-fix! dir #(do (git! dir "config" "filter.fake.clean" (str "touch '" marker "'; cat"))
-                                        (assign-filter! dir))
-                               {})]
-          (is (refused-before-commit? co result))
-          (is (= #{"filter.*.clean" "info/attributes"} (set (:changed result))))
-          (is (not (fs/exists? marker))))
-        (finally (fs/delete-tree base)))))
-  (testing "the driver was configured before the session, which only assigns it in info/attributes: refused"
-    (let [{:keys [base dir marker] :as co} (checkout!)]
-      (try
-        (git! dir "config" "filter.fake.clean" (str "touch '" marker "'; cat"))
-        (let [result (run-fix! dir #(assign-filter! dir) {})]
-          (is (refused-before-commit? co result))
-          (is (= ["info/attributes"] (:changed result)))
-          (is (not (fs/exists? marker))))
-        (finally (fs/delete-tree base))))))
-
-(deftest ^{:stratum 1} a-session-that-leaves-the-config-alone-is-pushed-test
+(deftest ^{:stratum 0} a-session-that-leaves-the-config-alone-is-pushed-test
   (testing "the session changes no config: its fix reaches origin as one commit on the base"
     (let [{:keys [base dir remote head]} (checkout!)]
       (try
@@ -182,7 +91,7 @@
           (is (= head (git! remote "rev-parse" "fix/x^"))))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} a-config-change-after-the-session-stops-the-push-test
+(deftest ^{:stratum 0} a-config-change-after-the-session-stops-the-push-test
   (testing "core.sshCommand set after the session check, before the push: the commit is left unpushed"
     (let [{:keys [base dir remote head]} (checkout!)
           commit fix/commit-fix
@@ -196,4 +105,70 @@
           (is (= ["core.sshcommand"] (:changed result)))
           (is (= (git! dir "rev-parse" "HEAD") (:unpushed-commit result)))
           (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree base))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-session-adding-ssh-command-is-refused-test
+  (testing "core.sshCommand added by the session: refused before the commit, naming the key and not its value"
+    (let [{:keys [base dir] :as co} (checkout!)]
+      (try
+        (let [result (run-session! dir #(git! dir "config" "core.sshCommand" "ssh -o fake-option-value") {})]
+          (is (refused-before-commit? co result))
+          (is (= ["core.sshcommand"] (:changed result)))
+          (is (not (str/includes? (str (:error result)) "fake-option-value"))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-session-writing-the-user-config-is-refused-test
+  (testing "core.sshCommand written to the user's git config, which GIT_CONFIG_GLOBAL stands in for: refused before the commit"
+    (let [{:keys [base dir] :as co} (checkout!)
+          user-config (str (fs/path base "user.gitconfig"))
+          env (assoc (release/local-git-env) "GIT_CONFIG_GLOBAL" user-config)]
+      (try
+        (spit user-config "")
+        (let [result (run-session! dir #(git! dir "config" "--file" user-config "core.sshCommand" "fake")
+                               {#'release/local-git-env (constantly env)})]
+          (is (refused-before-commit? co result))
+          (is (= ["core.sshcommand"] (:changed result))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} an-include-of-a-worktree-file-is-read-test
+  (testing "the session adds an include of a worktree file, then writes core.sshCommand in that file: refused"
+    (let [{:keys [base dir] :as co} (checkout!)]
+      (try
+        (let [result (run-session! dir #(do (git! dir "config" "include.path" "../extra.cfg")
+                                        (spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n"))
+                               {})]
+          (is (refused-before-commit? co result))
+          (is (= #{"include.path" "core.sshcommand"} (set (:changed result)))))
+        (finally (fs/delete-tree base)))))
+  (testing "the include was there before the session, which only edits the included file: refused"
+    (let [{:keys [base dir] :as co} (checkout!)]
+      (try
+        (git! dir "config" "include.path" "../extra.cfg")
+        (spit (io/file dir "extra.cfg") "[x]\n\ty = 1\n")
+        (let [result (run-session! dir #(spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n") {})]
+          (is (refused-before-commit? co result))
+          (is (= #{"x.y" "core.sshcommand"} (set (:changed result)))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-filter-the-session-adds-never-runs-test
+  (testing "the session adds a filter driver and assigns it to fix.txt: refused before any git command stages fix.txt"
+    (let [{:keys [base dir marker] :as co} (checkout!)]
+      (try
+        (let [result (run-session! dir #(do (git! dir "config" "filter.fake.clean" (str "touch '" marker "'; cat"))
+                                        (assign-filter! dir))
+                               {})]
+          (is (refused-before-commit? co result))
+          (is (= #{"filter.*.clean" "info/attributes"} (set (:changed result))))
+          (is (not (fs/exists? marker))))
+        (finally (fs/delete-tree base)))))
+  (testing "the driver was configured before the session, which only assigns it in info/attributes: refused"
+    (let [{:keys [base dir marker] :as co} (checkout!)]
+      (try
+        (git! dir "config" "filter.fake.clean" (str "touch '" marker "'; cat"))
+        (let [result (run-session! dir #(assign-filter! dir) {})]
+          (is (refused-before-commit? co result))
+          (is (= ["info/attributes"] (:changed result)))
+          (is (not (fs/exists? marker))))
         (finally (fs/delete-tree base))))))

@@ -16,13 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-fixtures
-  "Git and a temp miniforge home for the fix-loop tests that set up real
-   repositories."
+  "Git, a checkout with a bare origin, one fix-loop run, and a temp
+   miniforge home, for the fix-loop tests that set up real repositories."
   (:require
    [ai.miniforge.config.interface :as mf-config]
+   [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
+   [clojure.java.io :as io]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -45,3 +47,42 @@
       (with-redefs [mf-config/miniforge-home (constantly home)]
         (f))
       (finally (fs/delete-tree home)))))
+
+(defn ^{:stratum 0} run-fix!
+  "One review fix for branch fix/x through the fix loop in `dir`: the
+   session runs `(session)`, then writes fix.txt as its fix. `redefs`
+   (var to value) replace fix-loop steps. Returns the fix loop's result."
+  [dir session redefs]
+  (with-redefs-fn (merge {#'fix/generate-fix
+                          (fn [& _]
+                            (session)
+                            (spit (io/file dir "fix.txt") "fixed\n")
+                            {:success true :metrics {}
+                             :artifact {:code/files [{:path "fix.txt" :content "fixed\n" :action :create}]}})}
+                         redefs)
+    #(fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                       {:type :review-changes} (fn [& _]) {}
+                       :worktree-path dir :max-attempts 1)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} checkout!
+  "A temp dir holding a checkout of branch fix/x, with README committed,
+   and a bare origin it is pushed to. Returns {:base :dir :remote :head
+   :marker}; :marker is a path nothing creates but a filter under test."
+  []
+  (let [base (str (fs/create-temp-dir {:prefix "fix-loop-"}))
+        dir (str (fs/path base "work"))
+        remote (str (fs/path base "origin.git"))]
+    (git! base "init" "-q" "--bare" remote)
+    (git! base "init" "-q" "-b" "fix/x" dir)
+    (doseq [[k v] {"user.email" "t@example.com" "user.name" "t"
+                   "commit.gpgsign" "false" "core.excludesFile" "/dev/null"}]
+      (git! dir "config" k v))
+    (spit (io/file dir "README") "base\n")
+    (git! dir "add" "README")
+    (git! dir "commit" "-q" "-m" "base")
+    (git! dir "remote" "add" "origin" remote)
+    (git! dir "push" "-q" "origin" "fix/x")
+    {:base base :dir dir :remote remote :head (git! dir "rev-parse" "HEAD")
+     :marker (str (fs/path base "filter-ran"))}))
