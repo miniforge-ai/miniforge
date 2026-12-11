@@ -61,8 +61,8 @@
   "A controller over `:provider` that keeps its leases in `:ledger`, a
    `LedgerStore` (see `interface.ledger`); controllers sharing one store
    share its leases. `:clock` returns the current Instant, `:emit!`
-   receives every receipt, and `:persist!` stores one artifact `(persist!
-   lease path text)` outside the environment, returning its reference or
+   receives every receipt, and `:persist!` stores one artifact
+   `(persist! lease path text)` outside the environment, returning its reference or
    an anomaly. A call the ledger cannot record is refused or returns the
    ledger's anomaly, never a result the ledger does not show. A reservation
    carries this controller's claim for `:claim-ttl-ms` (default 15 minutes);
@@ -78,7 +78,11 @@
    overrides the readiness judge's bounds in `judge.edn`, and `:sleep!`
    waits between its snapshots: `(sleep! ms)`, false when cut short
    (default: the calling thread sleeps). A bound that is not a positive
-   integer, or an unknown one, is invalid input naming its key."
+   integer, or an unknown one, is invalid input naming its key. `:spans!`,
+   optional, receives each `judge!` call's latency spans then its summary
+   (see the latency component) as one vector, after the call's receipt;
+   without it the judge times nothing. A throw or an anomaly from it is
+   counted in `telemetry-failures`, never passed on."
   [opts]
   (or (v/check v/ControllerOptions opts) (v/check judge-settings/Settings (judge-settings/resolved (:judge opts)))
       (controller/create opts)))
@@ -152,6 +156,12 @@
    them, and never another principal's; no live grant is needed."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
+
+(defn ^{:stratum 0} telemetry-failures
+  "How many batches `c`'s `:spans!` refused, by a throw or an anomaly, and the last refusal:
+   `{:telemetry/failures n :telemetry/last anomaly-or-nil}`."
+  [c]
+  @(:controller/telemetry-failures c))
 
 (defn ^{:stratum 0} judge!
   "The readiness Verdict for the leased environment by `declaration`, or a

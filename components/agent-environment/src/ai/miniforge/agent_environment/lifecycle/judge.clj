@@ -18,14 +18,18 @@
 (ns ai.miniforge.agent-environment.lifecycle.judge
   "The readiness judge for one leased environment: snapshots of its state
    and declared checks, read and run through the provider, classified with
-   the requester's command exit code, until one is ready or the bounds end."
+   the requester's command exit code, until one is ready or the bounds end.
+   With a `:spans!` port, each call, snapshot, read, check and pause is
+   timed on the controller's clock as a latency span, and the spans and a
+   summary of the call go to `:spans!` after its receipt."
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.judge-settings :as settings]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.latency.interface :as latency]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,6 +49,46 @@
     (refusal/reason-anomaly :anomalies.agent-environment/namespace-mismatch
                             {:observed/namespace (:observed/namespace state)})
     :else state))
+
+(defn- ^{:stratum 0} untimed [_fields thunk] (thunk))
+
+(defn- ^{:stratum 0} batch
+  "What `:spans!` receives for one call: `spans`, the call's `span` with
+   its snapshot count and the reason that ended it, if any, then the
+   summary of its reads, checks and pauses."
+  [span spans ended]
+  (let [reason (if (anomaly/anomaly? ended)
+                 (or (anomaly/subtype ended) (:anomaly/type ended))
+                 (:readiness/reason ended))
+        snapshot? #(= :judge/snapshot (:span/name %))
+        call (assoc span :span/attributes (cond-> {:judge/snapshots (count (filter snapshot? spans))}
+                                            reason (assoc :judge/reason reason)))]
+    (conj spans call (latency/summary call (remove snapshot? spans)))))
+
+;; Plain try: this component has no slingshot dependency (rule 211). The telemetry sink is a boundary.
+(defn ^{:stratum 0} spans-sent!
+  "Hand a call's `spans`, when it timed any, to `c`'s `:spans!`. A throw or
+   an anomaly from it is counted in the controller's telemetry failures,
+   with the last one kept, and goes no further. Returns nil."
+  [c spans]
+  (let [answer (when (seq spans)
+                 (try ((:controller/spans! c) spans)
+                      (catch Throwable t (refusal/thrown-anomaly :anomalies.agent-environment/spans-refused {} t))))]
+    (when (anomaly/anomaly? answer)
+      (swap! (:controller/telemetry-failures c)
+             #(-> % (update :telemetry/failures inc) (assoc :telemetry/last answer))))
+    nil))
+
+;; Plain try: this component has no slingshot dependency (rule 211). A throw is caught only to name it in
+;; the call's spans as `leased` receipts it, then thrown on to `leased`.
+(defn- ^{:stratum 0} recorded
+  "`(run)`'s value, kept in `result`; for a throw, the reason `leased` receipts it under, kept as an
+   anomaly, then the throw."
+  [result run]
+  (try (vreset! result (run))
+       (catch Throwable t
+         (vreset! result (refusal/reason-anomaly (support/thrown-reason t) {}))
+         (throw t))))
 
 (defn- ^{:stratum 0} verdict-call
   "A verdict as the call's value, its reason on the receipt; an anomaly as is."
@@ -73,11 +117,13 @@
 (defn- ^{:stratum 0} with-result
   "`results` with `check`'s, run for its timeout or what is left before
    `deadline`; none from the deadline on. A provider anomaly ends the snapshot."
-  [c target deadline results check]
+  [c time! target deadline results check]
   (let [left (- deadline (inst-ms (support/now c)))
         result (when (pos? left)
-                 (protocol/run-check! (support/provider c) target check
-                                      (settings/millis (:check/timeout-seconds check) left)))]
+                 (time! {:span/name :judge/check :span/parent :judge/snapshot
+                         :span/attributes (select-keys check [:check/name :check/kind])}
+                        #(protocol/run-check! (support/provider c) target check
+                                              (settings/millis (:check/timeout-seconds check) left))))]
     (cond
       (not (pos? left)) (reduced results)
       (anomaly/anomaly? result) (reduced result)
@@ -85,13 +131,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} timer
+  "Times a thunk as the span `fields` on `c`'s clock, for snapshot `attempt`;
+   keeps the span in `spans` as it ends, a part that threw too, and returns
+   the thunk's value or throws what it threw. Without `:spans!` nothing is
+   timed: the thunk runs as it is."
+  [c spans attempt]
+  (if-not (:controller/spans! c)
+    untimed
+    (fn [fields thunk]
+      (latency/timed #(inst-ms (support/now c)) #(vswap! spans conj %)
+                     (assoc-in fields [:span/attributes :judge/attempt] attempt) thunk))))
+
 (defn- ^{:stratum 1} after-pause
   "Nil to take another snapshot after the pause; else what ends the call:
    the refusal a fresh check gives, as after a cancel or a revoked grant,
    or `verdict` when the pause was cut short or no time is left to read."
-  [c acting lease deadline verdict]
+  [c time! acting lease deadline verdict]
   (let [interval (get-in c [:controller/judge :judge/retry-interval-seconds])]
-    (if ((:controller/sleep! c) (settings/millis interval Long/MAX_VALUE))
+    (if (time! {:span/name :judge/pause :span/parent :judge/call}
+               #((:controller/sleep! c) (settings/millis interval Long/MAX_VALUE)))
       (or (refusal-now c acting lease) (when-not (< (inst-ms (support/now c)) deadline) verdict))
       verdict)))
 
@@ -99,12 +158,14 @@
   "One verdict, or the anomaly that stopped it. State is read first, within
    what is left before `deadline`, so no check runs once the provider
    reports another environment; with nothing left, it is not read."
-  [c lease target declaration exit-code deadline]
+  [c time! lease target declaration exit-code deadline]
   (anomaly/let-ok [left (- deadline (inst-ms (support/now c)))
                    state (if (pos? left)
-                           (observed-for lease target (protocol/observe-state (support/provider c) target left))
+                           (observed-for lease target
+                                         (time! {:span/name :judge/observe :span/parent :judge/snapshot}
+                                                #(protocol/observe-state (support/provider c) target left)))
                            (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms 0}))
-                   results (reduce (partial with-result c target deadline) [] (:declaration/checks declaration))]
+                   results (reduce (partial with-result c time! target deadline) [] (:declaration/checks declaration))]
     (readiness/classify declaration {:evidence/observed state
                                      :evidence/results results
                                      :evidence/command-exit-code exit-code})))
@@ -115,18 +176,33 @@
   "The call for `leased`: snapshots until one is ready, the attempts are
    spent, or too little time is left for a pause and another; the last
    verdict, or what ended the call. Its checks end at the declaration's
-   timeout, capped by the controller's."
-  [c acting lease target declaration exit-code]
+   timeout, capped by the controller's. With `:spans!`, the call is timed
+   and its spans and summary are put in `telemetry` for `spans-sent!`, also
+   when a provider call throws: the spans that ended before it are kept,
+   and the part that threw, with the spans around it, ends at the throw
+   marked `:span/outcome :threw`. The call span and summary name the
+   reason `leased` receipts the throw under. The throw then goes on to
+   `leased`."
+  [c acting lease target declaration exit-code telemetry]
   (let [cap (get-in c [:controller/judge :judge/max-timeout-seconds])
         seconds (min (:declaration/timeout-seconds declaration) cap)
         start (inst-ms (support/now c))
-        deadline (+ start (settings/millis seconds (- Long/MAX_VALUE start)))]
-    (loop [attempt 1]
-      (let [verdict (snapshot c lease target declaration exit-code deadline)
-            ended (if (retry? c deadline exit-code verdict attempt)
-                    (after-pause c acting lease deadline verdict)
-                    verdict)]
-        (if ended (verdict-call ended) (recur (inc attempt)))))))
+        deadline (+ start (settings/millis seconds (- Long/MAX_VALUE start)))
+        spans (volatile! [])
+        run (fn []
+              (loop [attempt 1]
+                (let [time! (timer c spans attempt)
+                      verdict (time! {:span/name :judge/snapshot :span/parent :judge/call}
+                                     #(snapshot c time! lease target declaration exit-code deadline))
+                      ended (if (retry? c deadline exit-code verdict attempt)
+                              (after-pause c time! acting lease deadline verdict)
+                              verdict)]
+                  (if ended ended (recur (inc attempt))))))]
+    (if (:controller/spans! c)
+      (let [result (volatile! nil)]
+        (verdict-call (latency/timed #(inst-ms (support/now c)) #(vreset! telemetry (batch % @spans @result))
+                                     {:span/name :judge/call} #(recorded result run))))
+      (verdict-call (run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

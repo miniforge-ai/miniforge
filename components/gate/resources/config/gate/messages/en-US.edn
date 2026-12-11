@@ -25,11 +25,15 @@
 
   ;; Stale-references gate — registry description
   :stale-references/description
-  "Fails when a removed keyword or def'd name is still referenced elsewhere in the repo (contract drift)"
+  "Fails when a removed def'd name is still referenced elsewhere in the repo, and warns when a removed keyword still is (contract drift)"
 
   ;; Stale-references gate — stale token found
   :stale-references/stale
   "'{token}' was removed by this change but is still referenced by: {files}"
+
+  ;; Stale-references gate — a removed keyword still appears (a warning)
+  :stale-references/stale-keyword
+  "'{token}' was removed by this change and still appears in: {files}. Check whether each reads the value this change stopped producing; a same-name key of another map is not stale."
 
   ;; Stale-references gate — the token still appears in another changed file
   :stale-references/survives
@@ -94,6 +98,14 @@
   ;; Lint gate — the declaration is read only at the base commit
   :lint/no-base
   "The task's base commit cannot be resolved, and the lint declaration is read only from it — lint check skipped"
+
+  ;; Lint gate — the base requires lint but declares no linter
+  :lint/required-undeclared
+  "{path} at the task's base commit sets :lint/required? true but declares no :lint/linters, so the required lint cannot run. Declare the linters on the base branch; edits in this worktree do not change the check."
+
+  ;; Lint gate — required lint, and changed files no declared linter covers
+  :lint/uncovered
+  "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
 
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved

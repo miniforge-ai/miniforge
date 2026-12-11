@@ -44,19 +44,21 @@
       false)))
 
 (defn ^{:stratum 0} create
-  [{:keys [provider clock sleep! emit! persist! ledger current-grant claim-ttl-ms judge]
+  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge]
     :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
   (let [judge-bounds (judge-settings/resolved judge)]
     {:controller/id (random-uuid)
      :controller/provider provider
      :controller/clock clock
      :controller/sleep! sleep!
+     :controller/spans! spans!
      :controller/emit! emit!
      :controller/persist! persist!
      :controller/ledger ledger
      :controller/current-grant current-grant
      :controller/claim-ttl-ms claim-ttl-ms
-     :controller/judge judge-bounds}))
+     :controller/judge judge-bounds
+     :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}))
 
 (defn ^{:stratum 0} change-entry!
   "Apply `f` to key `k`'s entry by compare-and-set: the ledger's change or anomaly."

@@ -21,13 +21,16 @@
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.latency.interface :as latency]
    [ai.miniforge.execution-grant.interface :as grant]
    [clojure.test :refer [deftest is testing]]
-   [malli.core :as m])
+   [malli.core :as m]
+   [malli.error :as me])
   (:import
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]
@@ -67,6 +70,21 @@
           unready #(do (some-> reads (swap! inc))
                        (cond-> % (.isBefore ^Instant @time ready-at) (assoc :observed/workloads [api])))]
       (env/fake-provider {:fake/observed-fn unready}))))
+
+(defn- ^{:stratum 0} paced
+  "A fake on the clock `time` whose reads take 100 ms and commands 300 ms, with an api Deployment unready for 8 s."
+  [time]
+  (let [ready-at (.plusSeconds ^Instant @time 8)
+        api {:workload/name "api" :workload/kind "deployment" :workload/desired 1 :workload/ready 0 :workload/pods []}
+        tick! (fn [ms] (swap! time #(.plusMillis ^Instant % ms)))]
+    (env/fake-provider {:fake/observed-fn #(do (tick! 100) (cond-> % (.isBefore ^Instant @time ready-at)
+                                                            (assoc :observed/workloads [api])))
+                        :fake/exec-fn (fn [_] (tick! 300) {:exec/exit 0 :exec/stdout "" :exec/stderr ""})})))
+
+(defn- ^{:stratum 0} kept
+  "A `:spans!` port that keeps each batch in `batches`."
+  [batches]
+  (fn [batch] (swap! batches conj batch) nil))
 
 (defn- ^{:stratum 0} leased-world
   "An environment on `(make-provider time)`, judged on the clock `time` with `options`; pauses go to `:slept`.
@@ -125,6 +143,58 @@
   [w]
   (map :admission/end-unseen? (vals (:entry/admissions (entry w)))))
 
+(deftest ^{:stratum 1} test-an-interrupted-judge-sends-its-spans-after-the-receipt-with-the-flag-clear
+  (let [waiting (promise)
+        answer (promise)
+        emitted (atom [])
+        flag #(.isInterrupted (Thread/currentThread))
+        w (leased-world (faked {:fake/observe-ms 60000
+                                :fake/wait! (fn [ms] (deliver waiting true) (Thread/sleep (long ms)))})
+                        {:emit! (fn [_receipt] (swap! emitted conj [:receipt (flag)]))
+                         :spans! #(do (swap! emitted conj [(mapv (fn [e] (get e :span/name :summary)) %) (flag)]) nil)})
+        judging (Thread. #(deliver answer [(judge w (declaration 120 :a)) (.isInterrupted (Thread/currentThread))]))]
+    (.start judging)
+    (deref waiting 10000 nil)
+    (.interrupt judging)
+    (is (= [:anomalies.agent-environment/observe-interrupted true]
+           (update (deref answer 10000 [nil false]) 0 anomaly/subtype)))
+    (is (= [[:receipt false] [[:judge/observe :judge/snapshot :judge/call :summary] false]]
+           (take-last 2 @emitted)))))
+
+(deftest ^{:stratum 1} test-a-provider-call-that-throws-still-sends-the-spans-after-the-receipt
+  (let [at-second-check (fn [thrown] (let [n (atom 0)]
+                                       (fn [command] (if (= 2 (swap! n inc)) (throw thrown) (exit-0 command)))))
+        thrown-on (fn [_reason _data] (throw (InterruptedException.)))
+        flag #(.isInterrupted (Thread/currentThread))
+        checked [[:judge/observe nil nil] [:judge/check nil :a] [:judge/check :threw :b] [:judge/snapshot :threw nil]
+                 [:judge/call :threw nil]]]
+    (doseq [[label opts redefs reason interrupted? spans]
+            [["run-check! throwing at the second check" {:fake/exec-fn (at-second-check (IllegalStateException.))} {}
+              :anomalies.agent-environment/provider-threw false checked]
+             ["observe-state throwing" {:fake/observe-ms 1 :fake/wait! (fn [_] (throw (IllegalStateException.)))} {}
+              :anomalies.agent-environment/provider-threw false
+              [[:judge/observe :threw nil] [:judge/snapshot :threw nil] [:judge/call :threw nil]]]
+             ["run-check! interrupted at the second check" {:fake/exec-fn (at-second-check (InterruptedException.))}
+              {#'world/interrupted thrown-on} :anomalies.agent-environment/provider-interrupted true checked]]]
+      (testing (str "given " label " → the spans that ended, then the thrown ones, after the failed receipt")
+        (let [log (atom [])
+              w (leased-world (faked opts) {:emit! #(swap! log conj [:receipt (:receipt/outcome %) (flag)
+                                                                     (:receipt/reason %)])
+                                            :spans! #(do (swap! log conj [:batch % (flag)]) nil)})
+              result (with-redefs-fn redefs #(judge w (declaration 60 :a :b)))
+              set-again (Thread/interrupted)
+              [[_ outcome receipt-flag receipt-reason] [kind batch batch-flag]] (take-last 2 @log)
+              [timed [summary]] (split-at (dec (count batch)) batch)]
+          (is (= [reason interrupted?] [(anomaly/subtype result) set-again]))
+          (is (= [:outcome/failed false :batch false] [outcome receipt-flag kind batch-flag]))
+          (is (= spans (map (juxt :span/name :span/outcome (comp :check/name :span/attributes)) timed)))
+          (is (every? #(m/validate latency/Span %) timed))
+          (is (= [:judge/call 1]
+                 [(:summary/name summary) (get-in summary [:summary/attributes :judge/snapshots])]))
+          (is (= [reason reason reason]
+                 [receipt-reason (get-in (last timed) [:span/attributes :judge/reason])
+                  (get-in summary [:summary/attributes :judge/reason])])))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-provider-failure-ends-the-judge
@@ -169,8 +239,13 @@
     (is (= :anomalies.agent-environment/readiness-unsupported (anomaly/subtype (judge w one-check))))
     (is (= [:outcome/refused] (fx/outcomes w :environment/judge))))
   (testing "given a state naming another environment → refused before any check runs"
-    (let [w (leased-world (faked {:fake/observed-fn #(assoc % :observed/environment-uid "another")}) {})]
+    (let [batches (atom [])
+          w (leased-world (faked {:fake/observed-fn #(assoc % :observed/environment-uid "another")})
+                          {:spans! (kept batches)})]
       (is (= :anomalies.agent-environment/uid-mismatch (anomaly/subtype (judge w one-check))))
+      (is (= [[{:judge/attempt 1} {:judge/attempt 1}
+               {:judge/snapshots 1 :judge/reason :anomalies.agent-environment/uid-mismatch}]]
+             (map #(map :span/attributes (filter :span/name %)) @batches)))
       (is (empty? (checks-run w)))
       (is (= [:outcome/refused] (fx/outcomes w :environment/judge)))))
   (testing "given a state with the environment's UID under another namespace → failed before any check runs"
@@ -337,6 +412,67 @@
       (is (= :outcome/uncertain (stopped))))
     (testing "given the check ended → nothing left counted in flight"
       (is (= 0 (get-in @(:state (:controller/provider (:c w))) [(namespace-of w) :in-flight]))))))
+
+(deftest ^{:stratum 2} test-a-call-ready-at-its-third-snapshot-reports-where-its-time-went
+  (let [log (atom [])
+        w (leased-world paced {:judge {:judge/retry-interval-seconds 5}
+                               :emit! #(swap! log conj [:receipt %]) :spans! #(do (swap! log conj [:batch %]) nil)})
+        part (fn [attempt span-name parent ms & [attributes]]
+               {:span/name span-name :span/parent parent :span/ms ms :span/bucket (latency/bucket ms)
+                :span/attributes (merge {:judge/attempt attempt} attributes)})
+        attempt-spans (fn [attempt]
+                        (cond-> [(part attempt :judge/observe :judge/snapshot 100)
+                                 (part attempt :judge/check :judge/snapshot 400
+                                       {:check/name :a :check/kind :check/command})
+                                 (part attempt :judge/snapshot :judge/call 500)]
+                          (< attempt 3) (conj (part attempt :judge/pause :judge/call 5000))))
+        _ (is (= [true nil 0] (outcome (judge w one-check))))
+        [[receipt-kind receipt] [batch-kind batch]] (take-last 2 @log)
+        [spans [call summary]] (split-at 11 batch)]
+    (testing "given a judged call → one batch, after its receipt"
+      (is (= [:receipt :environment/judge :outcome/applied :batch]
+             [receipt-kind (:receipt/operation receipt) (:receipt/outcome receipt) batch-kind]))
+      (is (= 1 (count (filter #(= :batch (first %)) @log)))))
+    (is (= (mapcat attempt-spans [1 2 3]) (map #(dissoc % :span/start-ms :span/end-ms) spans)))
+    (is (every? #(m/validate latency/Span %) (concat spans [call])))
+    (is (= [11500 :latency/waiting {:judge/snapshots 3}] ((juxt :span/ms :span/bucket :span/attributes) call)))
+    (is (= {:summary/name :judge/call :summary/ms 11500 :summary/bucket :latency/waiting
+            :summary/parts {:judge/observe {:part/ms 300 :part/share (double 300/11500)}
+                            :judge/check {:part/ms 1200 :part/share (double 1200/11500)}
+                            :judge/pause {:part/ms 10000 :part/share (double 10000/11500)}}
+            :summary/largest :judge/pause :summary/attributes {:judge/snapshots 3}}
+           summary))))
+
+(deftest ^{:stratum 2} test-without-a-spans-port-the-judge-times-nothing
+  (let [timings (atom 0)
+        timed latency/timed
+        counting (fn [& args] (swap! timings inc) (apply timed args))]
+    (with-redefs [latency/timed counting]
+      (testing "given no :spans! → no timing, the same verdict, nothing counted as failed"
+        (let [w (leased-world (faked {}) {})]
+          (is (= [true nil 0] (outcome (judge w one-check))))
+          (is (= [0 {:telemetry/failures 0 :telemetry/last nil}] [@timings (env/telemetry-failures (:c w))]))))
+      (testing "given a :spans! → the call is timed"
+        (judge (leased-world (faked {}) {:spans! (kept (atom []))}) one-check)
+        (is (pos? @timings)))))
+  (testing "given a :spans! that is not a function → invalid input, naming it"
+    (let [w (fx/world (env/fake-provider) :isolation/shared-kernel)
+          refused (faults/controller-over w (get-in w [:c :controller/ledger]) {:spans! :not-a-function})]
+      (is (= :invalid-input (:anomaly/type refused)))
+      (is (contains? (me/humanize (get-in refused [:anomaly/data :explain])) :spans!)))))
+
+(deftest ^{:stratum 2} test-a-failing-spans-port-is-counted-and-changes-nothing
+  (doseq [[label spans! kind reason] [["throws" (fn [_] (throw (RuntimeException. "sink down")))
+                                       :fault :anomalies.agent-environment/spans-refused]
+                                      ["returns an anomaly" (fn [_] (anomaly/anomaly :unavailable "sink down" {}))
+                                       :unavailable nil]]]
+    (testing (str "given a :spans! that " label " → the verdict and receipt as without it, the failure counted")
+      (let [w (leased-world (faked {}) {:spans! spans!})
+            verdicts [(outcome (judge w one-check)) (outcome (judge w one-check))]
+            {:telemetry/keys [failures last]} (env/telemetry-failures (:c w))]
+        (is (= [[true nil 0] [true nil 0]] verdicts))
+        (is (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
+        (is (= [2 kind reason] [failures (:anomaly/type last) (anomaly/subtype last)]))))))
 
 (deftest ^{:stratum 2} test-a-judge-call-that-never-answers-blocks-no-cleanup
   (let [entered (promise)
