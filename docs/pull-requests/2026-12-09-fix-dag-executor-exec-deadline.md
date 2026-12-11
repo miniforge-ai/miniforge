@@ -237,7 +237,7 @@ is not in that group and is not affected. No capsule caller starts
 background jobs.
 
 The deadline now runs from the start of the adapter call, not from the
-supervisor's start. Three cases differ:
+supervisor's start. Four cases differ:
 
 1. A launch still in flight at the deadline starts the command. The
    supervisor then finds its input already ended, and stops the command
@@ -249,6 +249,11 @@ supervisor's start. Three cases differ:
 3. A supervisor started with no stdin at all refuses to run. One started
    with `/dev/null` as stdin stops its command at once. Both adapters
    pass `-i`, so neither case arises through them.
+4. A remote whose URL carries no credential takes its token from the
+   environment, the profile or `gh auth token`. The deadline does not
+   bound that lookup; config stops `gh` after 10 s. A lookup that ends
+   past the deadline ends the call up to about 10 s late, the host grace,
+   and the command is not started.
 
 ## Related Issues/PRs
 
