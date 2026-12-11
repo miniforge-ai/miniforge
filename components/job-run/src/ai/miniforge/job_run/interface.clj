@@ -45,11 +45,12 @@
    A recorded event raises `:run/revision` by one and chains
    `:run/history-hash`.
 
-   Otherwise an anomaly: :invalid-input for an event of another shape,
+   Otherwise an anomaly: :invalid-input for a run or an event of another shape,
    :not-found for a control the run lacks, :conflict for a transition the
    machine lacks or for invariants the run would break (`:invariants`)."
   [run event]
-  (or (refusal/invalid schema/Event event)
+  (or (refusal/invalid schema/Run run)
+      (refusal/invalid schema/Event event)
       (transition/transition model/model run event)))
 
 (defn ^{:stratum 0} job
