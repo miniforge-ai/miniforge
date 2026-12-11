@@ -145,6 +145,29 @@
          (is (= :anomalies.audit-sink/sequence-taken
                 (anomaly/subtype (store/store-new! entries 1 stored-text)))))))))
 
+(deftest ^{:stratum 2} an-entry-that-cannot-be-forced-leaves-the-append-pending-test
+  (testing "given forcing fails for entry files only → append-pending with the claimed receipt; after a restart the next append stores it first, and each record is read back once"
+    (call-in-temp-root
+     (fn [^File root]
+       (let [dir (File. root "entries")
+             ledger-dir (File. root "ledger")
+             confirm! durability/confirm!
+             entry-file? (fn [file]
+                           (= (.getCanonicalFile dir)
+                              (.getCanonicalFile (.getParentFile (.getAbsoluteFile (File. (str file)))))))
+             pending (with-redefs [durability/confirm! (fn [file]
+                                                         (if (entry-file? file) forcing-failed (confirm! file)))]
+                       (protocol/append! (open-sink sink-id dir ledger-dir) {:n 1}))
+             sink (open-sink sink-id dir ledger-dir)
+             next-answer (protocol/append! sink {:n 2})
+             read (protocol/read-range sink 1 nil)]
+         (is (= :anomalies.audit-sink/append-pending (anomaly/subtype pending)))
+         (is (= unavailable (anomaly/subtype (get-in pending [:anomaly/data :audit/cause]))))
+         (is (= 2 (:audit/sequence next-answer)))
+         (is (= [{:n 1} {:n 2}] (mapv :audit/record read)))
+         (is (= (get-in pending [:anomaly/data :audit/receipt])
+                (select-keys (first read) [:audit/sequence :audit/digest]))))))))
+
 (deftest ^{:stratum 2} entry-bytes-that-are-not-utf8-break-the-chain-test
   (testing "given no entry, then bytes that are not UTF-8 in its place → none, then the chain broken there as unreadable"
     (call-in-temp-root

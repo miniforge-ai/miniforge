@@ -179,6 +179,42 @@
       (is (= [1 2 3] (mapv (comp :event/n :audit/record)
                            (audit/read-range (sut/chained-sink entries store sink-id) 1 nil)))))))
 
+(deftest ^{:stratum 1} a-failure-after-the-claim-leaves-the-append-pending-test
+  (let [first-receipt (entry/text-receipt (entry/encode 1 nil {:event/n 1}))
+        down (anomaly/anomaly :unavailable "down" {})
+        read-back (fn [entries store]
+                    (mapv (comp :event/n :audit/record)
+                          (audit/read-range (sut/chained-sink entries store sink-id) 1 nil)))]
+    (testing "given an entry store whose first write fails → append-pending with the claimed receipt and the failure; the next append stores it first, and each record is read back once"
+      (let [entries (sut/memory-entries)
+            store (agent-environment/memory-ledger)
+            writes (atom 0)
+            failing (reify entry-store/EntryStore
+                      (entry-text [_ sequence] (entry-store/entry-text entries sequence))
+                      (store-new! [_ sequence text]
+                        (if (= 1 (swap! writes inc)) down (entry-store/store-new! entries sequence text))))
+            sink (sut/chained-sink failing store sink-id)
+            pending (audit/append! sink {:event/n 1})]
+        (is (= :anomalies.audit-sink/append-pending (anomaly/subtype pending)))
+        (is (= :unavailable (:anomaly/type pending)) "not the conflict the protocol says to retry")
+        (is (= {:audit/receipt first-receipt :audit/cause down} (:anomaly/data pending)))
+        (is (= 2 (:audit/sequence (audit/append! sink {:event/n 2}))))
+        (is (= [1 2] (read-back entries store)))))
+    (testing "given a ledger whose write after the store fails → append-pending; the next append finds the entry stored and moves on"
+      (let [entries (sut/memory-entries)
+            store (agent-environment/memory-ledger)
+            writes (atom 0)
+            failing (reify ledger/LedgerStore
+                      (read-entry [_ k] (ledger/read-entry store k))
+                      (write-entry! [_ k revision entry]
+                        (if (= 2 (swap! writes inc)) down (ledger/write-entry! store k revision entry)))
+                      (entries [_] (ledger/entries store)))
+            sink (sut/chained-sink entries failing sink-id)
+            pending (audit/append! sink {:event/n 1})]
+        (is (= {:audit/receipt first-receipt :audit/cause down} (:anomaly/data pending)))
+        (is (= 2 (:audit/sequence (audit/append! sink {:event/n 2}))))
+        (is (= [1 2] (read-back entries store)))))))
+
 (deftest ^{:stratum 1} a-checkpoint-no-sink-writes-is-refused-test
   (testing "given a checkpoint of the wrong shape → reads and appends refuse it"
     (doseq [checkpoint ["x" '(1) {:audit/sequence "3" :audit/digest "d"} {:audit/pending 7}

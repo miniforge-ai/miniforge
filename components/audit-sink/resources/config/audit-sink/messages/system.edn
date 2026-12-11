@@ -8,5 +8,6 @@
   :record/invalid "An audit record must be a map that EDN reads back equal"
   :range/invalid "An audit range starts at a positive integer and ends at nil or an integer no smaller"
   :sequence/taken "Audit entry {sequence} is already stored"
+  :append/pending "Audit entry {sequence} is claimed but not stored yet; the next append stores it, so do not append the record again"
   :store/unavailable "The audit entry store could not be read or written"
   :directory/invalid "An audit entry directory is a non-blank path or a File"}}

@@ -54,6 +54,10 @@ Infrastructure: an adapter over the local filesystem, behind the
 3. `deps.edn`: the component now depends on `file-durability`.
 4. The hosting-target contract describes the adapter under need 5, and no
    longer calls it planned.
+5. `checkpoint/own-receipt`: an append whose entry cannot be stored after
+   its claim returns a new `append-pending` anomaly. It carries the
+   receipt the record gets and the failure. The `append!` docstring says
+   not to append the record again.
 
 ## Design
 
@@ -69,7 +73,17 @@ Infrastructure: an adapter over the local filesystem, behind the
    Its permissions come from the process umask.
 4. The filesystem must support hard links. On one that does not, every
    write is `store-unavailable`.
-5. Imports point one way, with no cycle: `interface` → `directory` →
+5. `append-pending` closes the gap #2774 left to this PR. After the claim,
+   the checkpoint names the record pending, and the next append stores it
+   first. A caller that retried the record would append it twice. The new
+   subtype tells it not to.
+   1. A conflict still means another append stored the entry, and gives
+      the receipt.
+   2. A broken chain stays `chain-broken`. It is a fault, which no caller
+      retries, and detection relies on its subtype.
+   3. The category is `:unavailable`: the store or ledger could not
+      finish. It is not `:conflict`, the case `append!` says to retry.
+6. Imports point one way, with no cycle: `interface` → `directory` →
    `directory.files` → `file-durability.interface`, `anomalies` and
    `anomaly.interface`.
 
@@ -95,7 +109,14 @@ Infrastructure: an adapter over the local filesystem, behind the
    7. Two sinks over one directory and ledger each append five records at
       once, retrying each lost claim. All ten read back once, numbered 1
       to 10, in one chain.
-2. Twelve mutations of `directory/files.clj` and `directory.clj`, all
+   8. With forcing failing for entry files only, an append returns
+      `append-pending`, with its receipt and the store's failure. A fresh
+      sink's next append stores it first. Both records read back once.
+2. `interface_test.clj` checks `append-pending` through the memory sink.
+   One entry store fails its first write; one ledger fails the write after
+   the store. Each gives the receipt and the failure, then a next append
+   that stores the record once.
+3. Twelve mutations of `directory/files.clj` and `directory.clj`, all
    caught:
    1. Copying over the entry instead of linking.
    2. A taken entry reported stored, or reported taken without forcing it.
@@ -105,10 +126,14 @@ Infrastructure: an adapter over the local filesystem, behind the
    6. A failed write, or a failed force, reported stored.
    7. No `mkdirs`.
    8. Any value but nil taken as a directory.
-3. The two forcing mutations in item 2 went uncaught until the stubbed
+4. The two forcing mutations in item 3 went uncaught until the stubbed
    test in item 1.3 was added.
-4. The conformance and interface tests pass unchanged. The three
-   namespaces run 39 tests with 105 assertions.
+5. Seven mutations of the `append-pending` change, all caught:
+   1. No wrapping, or wrapping a broken chain or a conflict.
+   2. The receipt or the failure left out of the data.
+   3. The `:conflict` category, or the `store-unavailable` subtype.
+6. The conformance tests pass unchanged. The three namespaces run 41
+   tests with 118 assertions.
 
 ## Deployment Plan
 

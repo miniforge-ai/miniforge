@@ -14,7 +14,11 @@
   (append! [sink record]
     "Append `record`, a map that EDN reads back equal. Returns its receipt,
      `{:audit/sequence n :audit/digest hex}`, or an anomaly. Two appends at
-     once may leave one with a conflict anomaly, to retry.")
+     once may leave one with a conflict anomaly, to retry. An
+     `:anomalies.audit-sink/append-pending` anomaly means the record is
+     claimed but its entry is not stored yet: the next append stores it
+     first, so do not append the record again. Its data holds the receipt
+     the record gets, `:audit/receipt`, and the failure, `:audit/cause`.")
   (read-range [sink start end]
     "The entries numbered from `start` up to, not including, `end` (nil:
      through the newest), after checking the whole chain:

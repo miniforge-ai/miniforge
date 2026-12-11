@@ -16,6 +16,20 @@
                        (msg/t :chain/broken {:sequence sequence})
                        {:audit/sequence sequence :chain/fault fault}))
 
+(defn ^{:stratum 0} chain-broken?
+  "True when `answer` is a chain-broken anomaly."
+  [answer]
+  (= :anomalies.audit-sink/chain-broken (anomaly/subtype answer)))
+
+(defn ^{:stratum 0} append-pending
+  "The record is claimed as the entry `receipt` names, but storing it
+   stopped at `cause`. The next append stores it first, so the record
+   must not be appended again."
+  [receipt cause]
+  (anomaly/sub-anomaly :unavailable :anomalies.audit-sink/append-pending
+                       (msg/t :append/pending {:sequence (:audit/sequence receipt)})
+                       {:audit/receipt receipt :audit/cause cause}))
+
 (defn ^{:stratum 0} checkpoint-unreadable
   "The ledger holds `checkpoint`, which no sink writes."
   [checkpoint]

@@ -107,11 +107,17 @@
 
 (defn ^{:stratum 1} own-receipt
   "The receipt of the entry `claimed` named pending, once settling it gave
-   `settled`. A conflict means another append stored that entry first."
+   `settled`. A conflict means another append stored that entry first. A
+   broken chain stays that anomaly. Any other anomaly leaves the entry
+   pending for the next append to store: `append-pending`, carrying the
+   receipt, so the caller does not append the record again."
   [claimed settled]
-  (if (conflict? settled)
-    (entry/text-receipt (:audit/pending claimed))
-    settled))
+  (let [receipt (entry/text-receipt (:audit/pending claimed))]
+    (cond
+      (conflict? settled) receipt
+      (anomalies/chain-broken? settled) settled
+      (anomaly/anomaly? settled) (anomalies/append-pending receipt settled)
+      :else settled)))
 
 (comment
   (readable? {:audit/sequence 1 :audit/digest "ab"})
