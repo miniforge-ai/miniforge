@@ -199,6 +199,27 @@
       (is (= [{:file "tasks/both.clj" :line 3 :text "(p/read-ledger)"}]
              (-> result :errors first :hits))))))
 
+(deftest ^{:stratum 0} check-lists-an-importer-requiring-through-a-prefix-list
+  (testing "given a removed def name and an importer that requires its
+            family through a prefix list → the importer is listed"
+    (let [producer "components/c/src/ai/m/c/interface.clj"
+          importer "components/r/src/ai/m/r/report.clj"
+          dir (temp-git-repo
+               {producer "(ns ai.m.c.interface)\n(defn read-ledger [] {})"
+                importer "(ns ai.m.r.report (:require (ai.m.c [interface :as c])))\n(defn n [] (c/read-ledger))"})
+          new-producer "(ns ai.m.c.interface)\n(defn load-ledger [] {})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (check/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" [importer]]] (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 0} import-needles-open-a-prefix-list
+  (testing "given a family → a dotted one also opens a prefix list; an undotted one would open calls"
+    (is (= ["[a.b" "'a.b" "(a.b"] (stale/import-needles "a.b")))
+    (is (= ["[producer" "'producer"] (stale/import-needles "producer")))))
+
 (deftest ^{:stratum 0} check-lists-a-consumer-git-would-quote
   (testing "given a consumer whose name git quotes → it is listed as named
             on disk, with its hit"

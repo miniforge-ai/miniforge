@@ -1,0 +1,177 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.lint-integration-test
+  "The :lint gate with real linters, which take real time, so these run
+   with the project's integration tests; the gate component's
+   lint.check-test covers the rest with a stand-in. One linter outlives its
+   deadline. The other is the clj-kondo this repository declares, run in a
+   worktree of this repository as in a task's, given run 27's defect."
+  (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
+            [ai.miniforge.gate.lint.check-test :as check-test]
+            [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} short-timeout-ms
+  "A deadline the outliving command below cannot meet."
+  300)
+
+(def ^{:stratum 0} outliving-command
+  "A linter that outlives `short-timeout-ms` by far. The changed paths the
+   gate appends land in the shell's positional parameters, unused."
+  ["sh" "-c" "sleep 600"])
+
+(defn ^{:stratum 0} repo-root
+  "This repository's root: the nearest directory holding workspace.edn
+   above the test JVM's working directory (the root, or projects/miniforge
+   under the project's test runner)."
+  []
+  (->> (.getAbsoluteFile (io/file (System/getProperty "user.dir")))
+       (iterate #(.getParentFile ^java.io.File %))
+       (take-while some?)
+       (filter #(.exists (io/file % "workspace.edn")))
+       first
+       str))
+
+(defn ^{:stratum 0} commit!
+  "Write FILES ({path content}) into the worktree DIR and commit them as a
+   task base. It runs no hooks: the repo's hooks check work bound for the
+   repo, and this commit stays a detached fixture in a temp worktree."
+  [dir files]
+  (check-test/write! dir files)
+  (shell/sh "git" "-C" dir "add" "-A")
+  (shell/sh "git" "-C" dir "-c" "user.name=test" "-c" "user.email=test@test"
+            "-c" "commit.gpgsign=false" "-c" "core.hooksPath=/dev/null"
+            "commit" "-q" "-m" "task base"))
+
+(def ^{:stratum 0} run-27-path
+  "Where run 27 wrote the namespace."
+  "components/tool/src/ai/miniforge/tool/operational.clj")
+
+(def ^{:stratum 0} run-27-source
+  "Run 27's defect: defonce given a docstring, which it does not take, so
+   loading the file throws ArityException. clj-kondo reports it as an
+   error."
+  (str "(ns ai.miniforge.tool.operational)\n\n"
+       "(defonce ^{:private true} circuit-breakers\n"
+       "  \"Circuit-breaker state per tool.\"\n"
+       "  (atom {}))\n"))
+
+(def ^{:stratum 0} warning-only-source
+  "A namespace whose only clj-kondo finding is a warning: an unused binding."
+  "(ns ai.miniforge.tool.operational)\n\n(defn breaker [tool] {})\n")
+
+(def ^{:stratum 0} callee-path
+  "A namespace whose fn `f` the tests call, change and restore."
+  "development/src/lint_fixture/x.clj")
+
+(def ^{:stratum 0} callee-at-base
+  "`f` at the task base: three args."
+  "(ns lint-fixture.x)\n(defn f [a b c] [a b c])\n")
+
+(def ^{:stratum 0} callee-in-round-1
+  "`f` as round 1 rewrote it, with two args."
+  "(ns lint-fixture.x)\n(defn f [a b] [a b])\n")
+
+(def ^{:stratum 0} caller-path
+  "The namespace calling `f` with three args."
+  "development/src/lint_fixture/y.clj")
+
+(defn ^{:stratum 0} caller-source
+  "The caller, with COMMENT after its call so a round can change it."
+  [comment]
+  (str "(ns lint-fixture.y (:require [lint-fixture.x :as x]))\n(x/f 1 2 3)\n;; " comment "\n"))
+
+(def ^{:stratum 0} short-caller-path
+  "A namespace a change adds, calling `f` with two args."
+  "development/src/lint_fixture/z.clj")
+
+(def ^{:stratum 0} short-caller-source
+  "`f` called with one arg too few."
+  "(ns lint-fixture.z (:require [lint-fixture.x :as x]))\n(x/f 1 2)\n")
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} with-repo-worktree
+  "F called with a detached worktree of this repository's HEAD in a temp
+   directory, removed after: a task's worktree, with the committed
+   .miniforge/config.edn, bb.edn and tasks the declared command runs."
+  [f]
+  (let [root (repo-root)
+        dir  (str (Files/createTempDirectory "mf-lint-wt" (make-array FileAttribute 0)))
+        add  (shell/sh "git" "-C" root "worktree" "add" "-q" "--detach" dir "HEAD")]
+    (when-not (zero? (:exit add))
+      (throw (ex-info "git worktree add failed" add)))
+    (try
+      (f dir)
+      (finally
+        (shell/sh "git" "-C" root "worktree" "remove" "--force" dir)))))
+
+(deftest ^{:stratum 1} test-a-linter-past-its-deadline-denies
+  (testing "given a command past its :timeout-ms → denied with the deadline"
+    (let [dir    (git-fixture/temp-git-repo
+                  {".miniforge/config.edn" (check-test/declaration-edn outliving-command :timeout-ms short-timeout-ms)})
+          base   (git-fixture/head-of dir)
+          _      (check-test/write! dir {"src/wide.clj" check-test/wide-src})
+          result (check-test/check dir base)]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) (str short-timeout-ms " ms"))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-this-repo-s-clj-kondo-denies-run-27-s-defonce
+  (with-repo-worktree
+    (fn [dir]
+      (let [base (git-fixture/head-of dir)]
+        (testing "given run 27's defonce with a docstring → denied with clj-kondo's error"
+          (check-test/write! dir {run-27-path run-27-source})
+          (let [error (-> (check-test/check dir base) :errors first)]
+            (is (= :clj-kondo (:linter error)))
+            (is (= [run-27-path] (:files error)))
+            (is (str/includes? (:message error) "clojure.core/defonce is called with 3 args but expects 2"))))
+        (testing "given only a warning → passes: the declaration fails on errors only"
+          (check-test/write! dir {run-27-path warning-only-source})
+          (is (= [true nil] ((juxt :passed? :errors) (check-test/check dir base)))))))))
+
+(deftest ^{:stratum 2} test-a-call-into-an-unchanged-namespace-is-checked
+  (with-repo-worktree
+    (fn [dir]
+      (commit! dir {callee-path callee-at-base})
+      (let [base (git-fixture/head-of dir)]
+        (testing "given a new caller one arg short into a namespace the change leaves alone → denied"
+          (check-test/write! dir {short-caller-path short-caller-source})
+          (let [error (-> (check-test/check dir base) :errors first)]
+            (is (= [short-caller-path] (:files error)))
+            (is (str/includes? (:message error) "lint-fixture.x/f is called with 2 args but expects 3"))))))))
+
+(deftest ^{:stratum 2} test-an-earlier-round-s-lint-cannot-deny-a-later-one
+  (with-repo-worktree
+    (fn [dir]
+      (commit! dir {callee-path callee-at-base caller-path (caller-source "base")})
+      (let [base (git-fixture/head-of dir)]
+        (testing "given round 1 changed f's arity and round 2 restored it → round 2's caller passes"
+          (check-test/write! dir {callee-path callee-in-round-1})
+          (is (true? (:passed? (check-test/check dir base))) "round 1 lints only lint-fixture.x, which is clean")
+          (check-test/write! dir {callee-path callee-at-base
+                                  caller-path (caller-source "round 2")})
+          (is (= [true nil] ((juxt :passed? :errors) (check-test/check dir base)))))))))

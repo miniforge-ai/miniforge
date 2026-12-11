@@ -15,8 +15,8 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint.check
-  "The :repo-lint check: run each linter the repository declares over the
+(ns ai.miniforge.gate.lint.check
+  "The :lint check: run each linter the repository declares over the
    changed files it names, and deny with every failing linter's output.
 
    A repository that declares nothing passes silently; most repositories
@@ -26,10 +26,10 @@
    declaration from, the check is skipped with a warning: the gate never
    guesses, and never reads the declaration from the worktree."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.messages :as messages]
-            [ai.miniforge.gate.repo-lint.command :as command]
-            [ai.miniforge.gate.repo-lint.declaration :as declaration]
-            [ai.miniforge.gate.repo-lint.finding :as finding]))
+            [ai.miniforge.gate.lint.command :as command]
+            [ai.miniforge.gate.lint.declaration :as declaration]
+            [ai.miniforge.gate.lint.finding :as finding]
+            [ai.miniforge.gate.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,16 +37,16 @@
   "A pass carrying one warning: the check could not run."
   [message-key]
   {:passed?  true
-   :warnings [{:type    :repo-lint-skipped
+   :warnings [{:type    :lint-skipped
                :message (messages/t message-key)}]})
 
 (defn- ^{:stratum 0} declaration-denial
   "A denial for a declaration at the base that cannot be used: DECL is
    `{:status :unreadable}` or `{:status :invalid :errors e}`."
   [{:keys [status errors]}]
-  (let [message-key (if (= :unreadable status) :repo-lint/unreadable :repo-lint/invalid)]
+  (let [message-key (if (= :unreadable status) :lint/unreadable :lint/invalid)]
     {:passed? false
-     :errors  [{:type    :repo-lint-declaration
+     :errors  [{:type    :lint-declaration
                 :message (messages/t message-key {:path   declaration/config-path
                                                   :errors (pr-str errors)})}]}))
 
@@ -61,38 +61,43 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} declared-result
-  "Every declared linter run over the files changed against BASE. All of
-   them run, so one denial carries every failing linter's findings. When
-   git cannot list those files, the declared check cannot run: denied."
-  [ctx base linters]
-  (let [paths  (declaration/changed-paths ctx base)
-        errors (if paths
-                 (into [] (keep #(linter-error ctx paths %)) linters)
-                 [{:type    :repo-lint-unlisted-changes
-                   :message (messages/t :repo-lint/no-changes)}])]
+  "Every declared linter run over the files changed against BASE (only
+   NAMED among them, when given). All of them run, so one denial carries
+   every failing linter's findings. When git cannot list the changed
+   files, the declared check cannot run: denied."
+  [ctx base linters named]
+  (let [changed (declaration/changed-paths ctx base)
+        paths   (if (and changed named) (filterv #{named} changed) changed)
+        errors  (if paths
+                  (into [] (keep #(linter-error ctx paths %)) linters)
+                  [{:type    :lint-unlisted-changes
+                    :message (messages/t :lint/no-changes)}])]
     (if (seq errors)
       {:passed? false :errors errors}
       {:passed? true})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} check-repo-lint
+(defn ^{:stratum 2} check-lint
   "Run the linters the repository declares at the task's base commit over
-   the files the change touches. See the ns doc for each outcome."
+   the files the change touches, or over the one file an artifact names
+   as `:artifact/path` (a policy rule's per-file check). See the ns doc
+   for each outcome."
   [artifact ctx]
   (let [inspectable? (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
         base         (when inspectable?
                        (git-change/resolve-base ctx (git-change/base-candidates artifact ctx)))
         decl         (when base (declaration/declaration ctx base))]
     (cond
-      (not inspectable?)           (skipped :repo-lint/no-worktree)
-      (nil? base)                  (skipped :repo-lint/no-base)
-      (= :unlisted (:status decl)) (skipped :repo-lint/no-listing)
+      (not inspectable?)           (skipped :lint/no-worktree)
+      (nil? base)                  (skipped :lint/no-base)
+      (= :unlisted (:status decl)) (skipped :lint/no-listing)
       (= :absent (:status decl))   {:passed? true}
-      (= :declared (:status decl)) (declared-result ctx base (:linters decl))
+      (= :declared (:status decl)) (declared-result ctx base (:linters decl)
+                                                     (get artifact :artifact/path))
       :else                        (declaration-denial decl))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (check-repo-lint {:code/base-refs ["HEAD"]} {:execution/worktree-path "."})
+  (check-lint {:code/base-refs ["HEAD"]} {:execution/worktree-path "."})
   :leave-this-here)

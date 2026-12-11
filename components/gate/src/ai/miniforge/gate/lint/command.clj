@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint.command
+(ns ai.miniforge.gate.lint.command
   "Running one declared linter over its files where the checkout is, as
    verify runs tests: through :execution/execute-fn in
    :execution/capsule-workdir for governed runs, so the command runs in
