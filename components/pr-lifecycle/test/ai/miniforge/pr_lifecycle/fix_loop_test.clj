@@ -218,6 +218,7 @@
                     fix/check-fix (fn [& _] (dag/ok {}))
                     fix/apply-fix-to-worktree (fn [& _] (dag/ok {}))
                     fix/commit-fix (fn [& _] (dag/ok {:commit-sha "abc123"}))
+                    fix/push-fix (fn [& _] (dag/ok {}))
                     fix/resolve-comment-thread
                     (fn [& args]
                       (reset! follow-up-call args)
@@ -579,9 +580,10 @@
         (spit (str (fs/path worktree "a.txt")) "2\n")
         (let [result (fix/commit-fix worktree {:fix/type :review-changes
                                                :fix/affected-files ["a.txt"]}
-                                     "fix/x" nil [{:path "a.txt" :action :modify}])]
+                                     "fix/x" nil [{:path "a.txt" :action :modify}])
+              sha    (get-in result [:data :commit-sha])]
           (is (dag/ok? result))
+          (is (dag/ok? (fix/push-fix worktree sha "fix/x")))
           (is (not (fs/exists? ran)))
-          (is (= (get-in result [:data :commit-sha])
-                 (str/trim (:out (git! remote "rev-parse" "fix/x"))))))
+          (is (= sha (str/trim (:out (git! remote "rev-parse" "fix/x"))))))
         (finally (fs/delete-tree base))))))

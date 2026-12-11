@@ -134,7 +134,7 @@
    that only sets `pushed`. Returns the fix loop's result."
   [worktree files pushed]
   (with-redefs [impl-session/invoke-implementer-session (session-writing worktree files)
-                release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
+                release/push-commit! (fn [& _] (reset! pushed true) {:success? true})]
     (pr-lifecycle/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
                                {:type :review-changes} (generate-fn (llm/mock-client {})) {}
                                :worktree-path worktree :max-attempts 1)))

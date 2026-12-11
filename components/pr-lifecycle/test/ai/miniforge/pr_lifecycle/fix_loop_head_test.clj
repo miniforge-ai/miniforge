@@ -18,9 +18,11 @@
 (ns ai.miniforge.pr-lifecycle.fix-loop-head-test
   "The fix loop pushes only commits its gates read: the gates read the
    fix worktree whatever repository variables this process inherited, a
-   session that commits or moves the PR branch is refused, and an
-   artifact cannot choose the commit the gates measure from. Real git
-   repositories; the session and the push are stubbed."
+   session that commits or moves the PR branch is refused, an artifact
+   cannot choose the commit the gates measure from, and what changes the
+   worktree after the session is not pushed. Real git repositories; the
+   session is stubbed, and so is the push except where an origin is
+   set up."
   (:require
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
@@ -55,13 +57,24 @@
       (do (io/make-parents file) (spit file content))
       (fs/delete file))))
 
+(defn- ^{:stratum 0} push-fix!
+  "One review fix for branch fix/x through the fix loop in `dir`, pushed
+   to its origin. The session returns `artifact`; `redefs` (var to value)
+   replace fix-loop steps. Returns the fix loop's result."
+  [dir artifact redefs]
+  (with-redefs-fn (merge {#'fix/generate-fix (fn [& _] {:success true :artifact artifact :metrics {}})}
+                         redefs)
+    #(fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                       {:type :review-changes} (fn [& _]) {}
+                       :worktree-path dir :max-attempts 1)))
+
 (defn- ^{:stratum 0} run-fix!
   "One review fix for branch fix/x through the fix loop in `dir`. The
    session runs `(session)`, which returns the fix artifact; the push only
    sets `pushed`. Returns the fix loop's result."
   [dir session pushed]
   (with-redefs [fix/generate-fix (fn [& _] {:success true :artifact (session) :metrics {}})
-                release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
+                release/push-commit! (fn [& _] (reset! pushed true) {:success? true})]
     (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
                       {:type :review-changes} (fn [& _]) {}
                       :worktree-path dir :max-attempts 1)))
@@ -85,12 +98,23 @@
 
 (defn- ^{:stratum 1} commit!
   "Write `files` (path to content, nil to delete) in `dir` and commit
-   them, as an agent's `git commit` would. Returns the new commit."
+   them alone, as an agent's `git commit` would. Returns the new commit."
   [dir files]
   (doseq [[path content] files] (write! dir path content))
-  (git! dir "add" "-A")
+  (apply git! dir "add" "--" (keys files))
   (git! dir "commit" "-q" "-m" "agent commit")
   (git! dir "rev-parse" "HEAD"))
+
+(defn- ^{:stratum 1} origin!
+  "Put `dir` on branch fix/x and give it a bare origin holding that
+   branch. Returns the origin's path."
+  [dir]
+  (let [remote (str (fs/create-temp-dir {:prefix "fix-loop-origin-"}))]
+    (git! remote "init" "-q" "--bare")
+    (git! dir "checkout" "-q" "-B" "fix/x")
+    (git! dir "remote" "add" "origin" remote)
+    (git! dir "push" "-q" "origin" "fix/x")
+    remote))
 
 (defn- ^{:stratum 1} fix-files!
   "Write `files` (path to content) in `dir`, uncommitted, and return them
@@ -217,17 +241,49 @@
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} gates-measure-from-the-recorded-head-test
-  (testing "commits that land after the session check are still read: a credential committed and removed is not pushed"
+  (testing "commits that land after the session check are still read: a credential committed and removed is not committed on or pushed"
     (let [dir (repo! {"README" "base\n"})
           recorded {:head (git! dir "rev-parse" "HEAD") :branch nil}
-          pushed (atom false)]
+          pushed (atom false)
+          removal (atom nil)]
       (try
         ;; The check sees no change, as with a process the session left running.
         (with-redefs [fix-head/state (constantly recorded)]
           (let [result (run-fix! dir #(do (commit! dir {"settings.txt" fake-credential})
-                                          (commit! dir {"settings.txt" nil})
+                                          (reset! removal (commit! dir {"settings.txt" nil}))
                                           (fix-files! dir {"fix.txt" "fixed\n"}))
                                  pushed)]
             (is (false? (:success? result)))
+            (is (= @removal (git! dir "rev-parse" "HEAD")))
             (is (false? @pushed))))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} one-checked-commit-is-pushed-test
+  (testing "an uncommitted fix reaches the origin as one commit on the recorded head"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {})]
+          (is (:success? result))
+          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))
+          (is (= head (git! remote "rev-parse" "fix/x^")))
+          (is (= "1" (git! remote "rev-list" "--count" (str head "..fix/x")))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} push-sends-the-checked-commit-not-the-branch-test
+  (testing "the local branch moves to a commit holding the credential just before the push: the origin gets the checked commit"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          push fix/push-fix
+          move-then-push (fn [& args]
+                           (commit! dir {"settings.txt" fake-credential})
+                           (apply push args))]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'fix/push-fix move-then-push})]
+          (is (:success? result))
+          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))
+          (is (= head (git! remote "rev-parse" "fix/x^"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))

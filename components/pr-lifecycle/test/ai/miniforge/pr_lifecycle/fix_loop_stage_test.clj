@@ -79,13 +79,12 @@
         (git! dir "add" "a.txt")
         (git! dir "commit" "-q" "-m" "init")
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-          (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
-            (is (dag/ok? result))
-            (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-            (is (= "" (git! dir "status" "--short")))
-            (is (not (fs/exists? (fs/path dir ".git" "index.lock"))))))
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (= "" (git! dir "status" "--short")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -96,7 +95,7 @@
       (with-redefs [fix/generate-fix (fn [& _] {:success true
                                                 :artifact {:code/files fix-files}
                                                 :metrics {}})
-                    release/push-branch! (fn [& _] {:success? true})]
+                    release/push-commit! (fn [& _] {:success? true})]
         (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                        {:pr/id 1 :pr/branch "fix/x"}
                                        {:type :review-changes} (fn [& _]) {}
@@ -154,7 +153,7 @@
                                                                              :content "t2\n"
                                                                              :action :modify}]}
                                                     :metrics {}})
-                        release/push-branch! (fn [& _] {:success? true})]
+                        release/push-commit! (fn [& _] {:success? true})]
             (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                            {:pr/id 1 :pr/branch "fix/x"}
                                            {:type :review-changes} (fn [& _]) {}
@@ -193,13 +192,12 @@
         (fs/move entry (fs/path (fs/create-dirs dir) (fs/file-name entry))))
       (try
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))]
-          (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-            (let [result (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
-                                         [{:path "a.txt" :action :modify}])]
-              (is (dag/ok? result))
-              (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-              (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))))
+        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))
+              result   (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
+                                       [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 2} commit-fix-refuses-when-changes-are-already-staged-test
