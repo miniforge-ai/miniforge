@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.config :as config]
    [ai.miniforge.job-service.fixtures :as f]
@@ -101,15 +102,41 @@
                                    (job-service/inspect svc (f/as "alice") run-id)]))))))
 
 (deftest ^{:stratum 0} ports-test
-  (testing "a service needs both identity ports, a job store, valid ceilings and a catalog of input-free workflows"
-    (is (= (repeat 5 :anomalies.job-service/invalid-ports)
-           (map (comp anomaly/subtype job-service/service f/ports)
-                [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}
-                 {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
-                 {:workflows (vec (repeat (inc job-service/max-workflows) (first f/catalog)))}]))))
-  (testing "a catalog of max-workflows entries is taken"
-    (is (not (anomaly/anomaly? (job-service/service
-                                (f/ports {:workflows (vec (repeat job-service/max-workflows (first f/catalog)))})))))))
+  (let [cap (:max-workflows catalog/shipped)]
+    (testing "a service needs both identity ports, a job store, valid ceilings and a catalog of input-free workflows"
+      (is (= (repeat 5 :anomalies.job-service/invalid-ports)
+             (map (comp anomaly/subtype job-service/service f/ports)
+                  [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}
+                   {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
+                   {:workflows (vec (repeat (inc cap) (first f/catalog)))}]))))
+    (testing "a catalog of the loaded max-workflows entries is taken"
+      (is (not (anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat cap (first f/catalog)))})))))))
+  (testing "the cap is the loaded value: loaded as 3, a catalog of 4 is refused and one of 3 taken"
+    (with-redefs [catalog/shipped {:max-workflows 3}]
+      (is (= [true false]
+             (map #(anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat % (first f/catalog)))})))
+                  [4 3])))))
+  (testing "a catalog config that does not load is the service's answer"
+    (with-redefs [catalog/shipped (catalog/settings (StringReader. "{:job-service/catalog {:max-workflows 0}}"))]
+      (is (= :anomalies.job-service/invalid-catalog (anomaly/subtype (job-service/service (f/ports {}))))))))
+
+(deftest ^{:stratum 0} catalog-config-test
+  (let [loaded #(catalog/settings (StringReader. %))]
+    (testing "the shipped config loads, at the default cap of 100"
+      (is (= [100 {:max-workflows 100}] [catalog/default-max-workflows catalog/shipped])))
+    (testing "a config that leaves the cap out gets the default; one that names a cap gets it"
+      (is (= [{:max-workflows 100} {:max-workflows 250}]
+             (map loaded ["{:job-service/catalog {}}" "{:job-service/catalog {:max-workflows 250}}"]))))
+    (testing "a cap of 0, a string cap and an unknown key are invalid; a truncated or missing file is unreadable"
+      (is (= [:anomalies.job-service/invalid-catalog :anomalies.job-service/invalid-catalog
+              :anomalies.job-service/invalid-catalog :anomalies.job-service/unreadable-catalog
+              :anomalies.job-service/unreadable-catalog]
+             (map anomaly/subtype
+                  (conj (mapv loaded ["{:job-service/catalog {:max-workflows 0}}"
+                                      "{:job-service/catalog {:max-workflows \"100\"}}"
+                                      "{:job-service/catalog {:max-workflows 100 :min-workflows 1}}"
+                                      "{:job-service/catalog"])
+                        (catalog/settings nil))))))))
 
 (deftest ^{:stratum 0} replay-read-test
   (let [store (job-store/memory-store)

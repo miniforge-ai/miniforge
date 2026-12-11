@@ -23,8 +23,10 @@
    A refusal a caller can act on carries `:job-service/error`, the
    job-contract code its response sends."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
@@ -42,11 +44,6 @@
 (defn- ^{:stratum 0} job-store? [x] (satisfies? store/JobStore x))
 
 (defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
-
-(def ^{:stratum 0} max-workflows
-  "The most workflows a catalog holds. Discovery asks the Authorizer once
-   per workflow, so this bounds the calls one discovery request makes."
-  100)
 
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
@@ -114,14 +111,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} Ports
-  "What `service` takes. `:workflows` is the catalog of published
-   workflows, at most `max-workflows`, each with an empty `:input-schema`:
-   workflows cannot declare inputs yet, so `inputs` is checked only as a
-   JSON object. `:ceilings` caps each resource limit a submit asks for,
-   and `:paging` sizes a page of events. `:now` returns the current
-   `Instant` and `:run-id` a new run id. Left out, they are the shipped
-   ceilings and paging, the system clock and a random UUID."
+(defn ^{:stratum 1} ports-schema
+  "What `service` takes, for a catalog of at most `max-workflows`
+   workflows. `:workflows` is the catalog of published workflows, each
+   with an empty `:input-schema`: workflows cannot declare inputs yet, so
+   `inputs` is checked only as a JSON object. `:ceilings` caps each
+   resource limit a submit asks for, and `:paging` sizes a page of
+   events. `:now` returns the current `Instant` and `:run-id` a new run
+   id. Left out, they are the shipped ceilings and paging, the system
+   clock and a random UUID."
+  [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
@@ -136,12 +135,15 @@
 
 (defn ^{:stratum 2} service
   "A job service over `ports`, or an `invalid-ports` anomaly saying what is
-   wrong with them, or the shipped ceilings' load fault."
+   wrong with them, or a shipped config's load fault. The catalog holds at
+   most the shipped `:max-workflows`, from `config/job-service/catalog.edn`."
   [ports]
-  (if (m/validate Ports ports)
-    (ops/configured ports)
-    (let [explain (me/humanize (m/explain Ports ports))]
-      (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))
+  (anomaly/let-ok [settings catalog/shipped]
+    (let [schema (ports-schema (:max-workflows settings))]
+      (if (m/validate schema ports)
+        (ops/configured ports)
+        (let [explain (me/humanize (m/explain schema ports))]
+          (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))))
 
 (comment
   (require '[ai.miniforge.job-service.fixtures :as f])

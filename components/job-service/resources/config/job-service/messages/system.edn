@@ -20,6 +20,8 @@
   :anomalies.job-service/cursor-diverged "The run's history at the cursor's position does not match the cursor; read again from the start"
   :anomalies.job-service/unreadable-events-config "The event paging config is missing or is not EDN"
   :anomalies.job-service/invalid-events-config "The event paging config failed validation"
+  :anomalies.job-service/unreadable-catalog "The workflow catalog config is missing or is not EDN"
+  :anomalies.job-service/invalid-catalog "The workflow catalog config failed validation"
   :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
   :anomalies.job-service/not-found "No run with this id is visible to the caller"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"}}
