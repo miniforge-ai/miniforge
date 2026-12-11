@@ -78,6 +78,19 @@ released CLI computed do not change. The ledger's `plain-printing`
 bindings still govern its `plain-pr-str` text; around
 `plain-content-hash` they no longer reach the digest.
 
+In agent-environment, only `lease/request-digest` hashes a map: a
+request, whose keys all share `:environment`. Ledger file names
+(`disk/key-name`), namespace names and transfer keys hash vectors, so
+they do not move. `acquire-decision` compares a replayed request's digest
+with the entry's before anything else, so a ledger entry written before
+this change and still live (provisioned, provisioning, releasing,
+cleanup-uncertain) is refused as `conflicting-request` on replay,
+reconcile included. Release, under its lease, does not compare the
+digest. `agent-environments` ships in no release; it runs in CI, in the
+opt-in kind and native cluster tasks, and in the pilot. Before running a
+controller built after this change against a ledger kept from an earlier
+build, release its live reservations or delete that test ledger.
+
 ## Related Issues/PRs
 
 Follows #2760, which pinned the other printer vars and recorded the trace
