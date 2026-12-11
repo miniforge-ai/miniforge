@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-service.interface
-  "API surface class 1 (internal EDN): the hosted job service core (#2508).
-   Discovery, submit, inspect and readiness over the `caller-identity`
-   ports, a `job-store` and a catalog of published workflows; an HTTP base
-   maps the answers onto /v1. Functions return a value or an anomaly and
-   never throw. A refusal a caller can act on carries `:job-service/error`."
+  "API surface class 1 (internal EDN): the hosted job service core (#2508),
+   over the identity ports, a job store and a workflow catalog; an HTTP base
+   maps its answers onto /v1. Each answer is a value or an anomaly; only a
+   job store adapter's throw passes through. A refusal a caller can act on
+   carries `:job-service/error`, the job-contract code its response sends."
   (:require
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
@@ -39,6 +39,8 @@
 
 (defn- ^{:stratum 0} job-store? [x] (satisfies? store/JobStore x))
 
+(defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
+
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
    run: the whole catalog when the Authorizer lets it submit a run it would
@@ -55,26 +57,27 @@
    ask the Authorizer for `:run/submit` on a run the principal would own,
    read the body against the /v1 contract, check that it names a published
    workflow and asks for no resource above its ceiling, and admit through
-   the store. The tenant and principal come
-   from the authenticated answer; the contract refuses a body naming
-   either. The answer comes only once the store holds the run.
+   the store. The tenant and principal come from the authenticated answer;
+   the contract refuses a body naming either. The answer comes only once
+   the store holds the run.
 
-   A retry with the same key and body returns the same run, `created?`
-   false; the same key with another body is `key-conflict` and admits
-   nothing. The key is required; one the store does not take is
-   `invalid-request`. Else a refusal: `not-authenticated`, `forbidden`,
-   `unsupported-version`, `invalid-request`, `unknown-workflow`,
-   `above-ceiling`, or
+   A retry with the same key and body returns the run as it is now,
+   `created?` false, once the Authorizer also lets the principal read it.
+   The same key with another body is `key-conflict` and admits nothing.
+   The key is required; one the store does not take is `invalid-request`.
+   Else a refusal: `not-authenticated`, `forbidden`, `unsupported-version`,
+   `invalid-request`, `unknown-workflow`, `above-ceiling`, or
    `not-write-ready` when the store does not take the write."
   [svc material idempotency-key body]
   (ops/submit! svc material idempotency-key body))
 
 (defn ^{:stratum 0} inspect
   "The `Job` record of run `run-id`, a UUID, for the principal `material`
-   authenticates to. Any other id is `invalid-request`. An unknown id and a run in another tenant both answer
-   `not-found`; a run in the principal's tenant that the Authorizer does not
-   let it read answers `forbidden`. Neither refusal carries a field of the
-   run. Reads go to the store whether or not it takes writes."
+   authenticates to. Any other id is `invalid-request`. An unknown id and a
+   run in another tenant both answer `not-found`; a run in the principal's
+   tenant that the Authorizer does not let it read answers `forbidden`.
+   Neither refusal carries a field of the run. Reads go to the store
+   whether or not it takes writes."
   [svc material run-id]
   (ops/inspect svc material run-id))
 
@@ -90,14 +93,16 @@
 
 (def ^{:stratum 1} Ports
   "What `service` takes. `:workflows` is the catalog of published
-   workflows. `:ceilings` caps each resource limit a submit asks for.
-   `:now` returns the current `Instant` and `:run-id` a new run id. Left
-   out, they are the shipped ceilings, the system clock and a random UUID."
+   workflows, each with an empty `:input-schema`: workflows cannot declare
+   inputs yet, so `inputs` is checked only as a JSON object. `:ceilings`
+   caps each resource limit a submit asks for. `:now` returns the current
+   `Instant` and `:run-id` a new run id. Left out, they are the shipped
+   ceilings, the system clock and a random UUID."
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
    [:store [:fn job-store?]]
-   [:workflows [:vector contract/WorkflowDescriptor]]
+   [:workflows [:vector [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
    [:now {:optional true} fn?]
    [:run-id {:optional true} fn?]])

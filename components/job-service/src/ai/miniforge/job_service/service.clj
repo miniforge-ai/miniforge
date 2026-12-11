@@ -24,6 +24,7 @@
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-store.interface :as job-store])
   (:import
@@ -57,16 +58,25 @@
     (refusal/error :invalid-input :anomalies.job-service/unknown-workflow :invalid-request {:workflow workflow})))
 
 (defn ^{:stratum 0} submission
-  [{:keys [now run-id]} acting decision idempotency-key request]
-  (let [digest (contract/request-hash :submit request)
-        admission {:run/id (run-id)
-                   :run/workflow (:workflow request)
-                   :run/created-at (now)
-                   :run/policy-revision (:decision/policy-revision decision)}]
-    {:submission/scope (access/scope acting)
-     :submission/idempotency-key idempotency-key
-     :submission/request-digest digest
-     :submission/admission admission}))
+  [svc acting decision idempotency-key request]
+  (anomaly/let-ok [run-id (injected/run-id svc)
+                   at (injected/now svc)]
+    (let [digest (contract/request-hash :submit request)
+          admission {:run/id run-id
+                     :run/workflow (:workflow request)
+                     :run/created-at at
+                     :run/policy-revision (:decision/policy-revision decision)}]
+      {:submission/scope (access/scope acting)
+       :submission/idempotency-key idempotency-key
+       :submission/request-digest digest
+       :submission/admission admission})))
+
+(defn ^{:stratum 0} replayed
+  "Nil for a run this submit created. A replay answers the stored run as it
+   is now, so the principal must also be let read it."
+  [svc acting admitted]
+  (when-not (:job-store/created? admitted)
+    (access/allowed svc acting :run/read (access/own-run acting))))
 
 (defn ^{:stratum 0} created
   "The store's answer to a create, with the refusals a caller acts on as
@@ -123,6 +133,7 @@
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
                    admitted (created (job-store/create-run! (:store svc) pending))
+                   _ (replayed svc acting admitted)
                    job (job-run/job (:job-store/run admitted))]
     {:job-service/job job :job-service/created? (:job-store/created? admitted)}))
 

@@ -52,6 +52,11 @@
   (reify identity/Authenticator
     (authenticate [_ _] (throw (ex-info "identity provider down" {})))))
 
+(defn ^{:stratum 0} throwing
+  "A clock or run id source that fails."
+  []
+  (throw (ex-info "port down" {})))
+
 (defn ^{:stratum 0} display-name
   [entry]
   (or (:tenant/display-name entry) (get-in entry [:member/principal :principal/display-name])))
@@ -87,6 +92,14 @@
     {:error code :message (:anomaly/message refusal)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} denying
+  "The reference Authorizer, except that it denies every `action`."
+  [action]
+  (reify identity/Authorizer
+    (authorize [_ acting asked resource]
+      (cond-> (identity/authorize adapter acting asked resource)
+        (= action asked) (assoc :decision/allowed? false :decision/reason :denied/not-granted)))))
 
 (defn ^{:stratum 1} above
   "`ceilings` with `limit` one past its ceiling."

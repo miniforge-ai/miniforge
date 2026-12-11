@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller-identity]
+   [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.tenancy.interface :as tenancy]))
 
@@ -63,10 +64,10 @@
   "The acting context `material` authenticates to, or `not-authenticated`
    when the Authenticator refuses it. Any other anomaly, such as an adapter
    fault, passes through."
-  [{:keys [authenticator now]} material]
+  [{:keys [authenticator] :as svc} material]
   (let [identity (caller-identity/authenticate authenticator material)]
     (cond
-      (not (anomaly/anomaly? identity)) (tenancy/establish-acting identity (now))
+      (not (anomaly/anomaly? identity)) (anomaly/let-ok [at (injected/now svc)] (tenancy/establish-acting identity at))
       (refused (:anomaly/type identity))
       (refusal/error :unauthorized :anomalies.job-service/not-authenticated :not-authenticated {})
       :else identity)))

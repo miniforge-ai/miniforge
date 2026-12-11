@@ -42,6 +42,11 @@
 
 (defn ^{:stratum 0} limit-names [schema] (set (map first (m/children schema))))
 
+(defn ^{:stratum 0} submitted-with
+  "alice's first submit to a service over the test ports with `overrides`."
+  [overrides]
+  (job-service/submit! (job-service/service (f/ports overrides)) (f/as "alice") "key-1" (f/body "a")))
+
 (defn ^{:stratum 0} tenant-runs [store] (job-store/list-runs store [(str (f/id "tenant-a"))]))
 
 (deftest ^{:stratum 0} store-outage-test
@@ -72,12 +77,28 @@
              (anomaly/subtype (job-service/submit! svc (f/as "alice") "key-1" (f/body "a"))))))))
 
 (deftest ^{:stratum 0} ports-test
-  (testing "a service needs both identity ports, a job store and a catalog of workflow descriptors"
-    (is (= (repeat 3 :anomalies.job-service/invalid-ports)
+  (testing "a service needs both identity ports, a job store, valid ceilings and a catalog of input-free workflows"
+    (is (= (repeat 4 :anomalies.job-service/invalid-ports)
            (map (comp anomaly/subtype job-service/service f/ports)
-                [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}])))))
+                [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}
+                 {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}])))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} replay-read-test
+  (testing "a replay answers the run only to a principal the Authorizer also lets read it"
+    (let [store (job-store/memory-store)
+          svc (job-service/service (f/ports {:store store :authorizer (f/denying :run/read)}))
+          submit #(job-service/submit! svc (f/as "alice") "key-1" (f/body "a"))]
+      (is (:job-service/created? (submit)))
+      (is (= {:decision/reason :denied/not-granted :job-service/error :forbidden} (:anomaly/data (submit))))
+      (is (= 1 (count (tenant-runs store)))))))
+
+(deftest ^{:stratum 1} injected-fault-test
+  (testing "a clock or run id source that throws or answers the wrong type is a fault, not a throw"
+    (is (= (repeat 4 :anomalies.job-service/port-failed)
+           (map (comp anomaly/subtype submitted-with)
+                [{:now f/throwing} {:now inc} {:now (constantly "noon")} {:run-id (constantly "run-1")}])))))
 
 (deftest ^{:stratum 1} submit-test
   (testing "a submit admits one run in the principal's own scope and answers its Job"
