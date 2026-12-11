@@ -643,9 +643,11 @@
     :spec {:execution-mode {:coerce :keyword :alias :m}}}
    {:cmds ["pr" "merge"]   :fn pr-merge-cmd   :args->opts [:url]}
    {:cmds ["pr" "monitor"] :fn pr-monitor-cmd :restrict true
-    :spec {:author        {:alias :a}
-           :poll-interval {:alias :p}
-           :repo          {}}}
+    :spec {:author          {:alias :a}
+           :poll-interval   {:alias :p}
+           :repo            {}
+           :trusted-authors {}
+           :approve-config  {:coerce :boolean}}}
 
    {:cmds ["webhook" "serve"] :fn webhook-serve-cmd :restrict true
     :spec {:triggers    {}

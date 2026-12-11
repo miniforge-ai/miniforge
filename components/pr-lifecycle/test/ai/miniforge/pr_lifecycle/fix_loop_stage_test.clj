@@ -17,18 +17,29 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-stage-test
   "The fix loop commits what the fix wrote, and only that, in a real git
-   repository. Generation and push are stubbed."
+   repository. Generation and push are stubbed, and origin's tip of the
+   PR branch is the repository's HEAD."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+;; The fix loop records approved configurations and quarantines.
+(use-fixtures :each with-temp-home)
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} no-guard
+  "A `commit-fix` guard that never stops it."
+  (constantly nil))
 
 (defn- ^{:stratum 0} git!
   "Run git in `dir` without the repository variables a git hook exports;
@@ -53,7 +64,8 @@
 
 (defn- ^{:stratum 1} repo-with-unrelated-change
   "A temp repository with a.txt, c.txt and d.txt committed, and d.txt then
-   modified outside the fix."
+   modified outside the fix; its git configuration is approved as a new
+   monitor approves it."
   []
   (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-stage-"}))]
     (git! dir "init" "-q")
@@ -65,6 +77,7 @@
     (git! dir "add" "a.txt" "c.txt" "d.txt")
     (git! dir "commit" "-q" "-m" "init")
     (spit (str (fs/path dir "d.txt")) "edited by someone else\n")
+    (fix-trust/adopt! dir)
     dir))
 
 (deftest ^{:stratum 1} commit-fix-commits-a-fix-in-a-clean-repository-test
@@ -79,13 +92,12 @@
         (git! dir "add" "a.txt")
         (git! dir "commit" "-q" "-m" "init")
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-          (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
-            (is (dag/ok? result))
-            (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-            (is (= "" (git! dir "status" "--short")))
-            (is (not (fs/exists? (fs/path dir ".git" "index.lock"))))))
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}] no-guard)]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (= "" (git! dir "status" "--short")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -93,10 +105,12 @@
 (deftest ^{:stratum 2} run-fix-loop-commits-exactly-the-files-the-fix-wrote-test
   (let [dir (repo-with-unrelated-change)]
     (try
+      (git! dir "branch" "fix/x")
       (with-redefs [fix/generate-fix (fn [& _] {:success true
                                                 :artifact {:code/files fix-files}
                                                 :metrics {}})
-                    release/push-branch! (fn [& _] {:success? true})]
+                    fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
+                    release/push-commit! (fn [& _] {:success? true})]
         (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                        {:pr/id 1 :pr/branch "fix/x"}
                                        {:type :review-changes} (fn [& _]) {}
@@ -116,7 +130,7 @@
     (let [dir (repo-with-unrelated-change)]
       (try
         (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "missing.txt" :action :modify}])]
+                                     [{:path "missing.txt" :action :modify}] no-guard)]
           (is (dag/err? result))
           (is (= :stage-failed (get-in result [:error :code]))))
         (finally (fs/delete-tree dir))))))
@@ -132,7 +146,7 @@
               before (git! dir "ls-files" "--stage")
               result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
                                      [{:path "a.txt" :action :modify}
-                                      {:path "ignored.txt" :action :create}])]
+                                      {:path "ignored.txt" :action :create}] no-guard)]
           (is (= :stage-failed (get-in result [:error :code])))
           (is (= before (git! dir "ls-files" "--stage")))
           (is (= "" (git! dir "diff" "--cached" "--name-only")))
@@ -149,12 +163,14 @@
         (git! dir "add" "target.txt" "link.txt")
         (git! dir "commit" "-q" "-m" "link")
         (let [head (git! dir "rev-parse" "HEAD")]
+          (git! dir "branch" "fix/x")
           (with-redefs [fix/generate-fix (fn [& _] {:success true
                                                     :artifact {:code/files [{:path "link.txt"
                                                                              :content "t2\n"
                                                                              :action :modify}]}
                                                     :metrics {}})
-                        release/push-branch! (fn [& _] {:success? true})]
+                        fix-head/remote-tip (constantly {:sha head})
+                        release/push-commit! (fn [& _] {:success? true})]
             (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                            {:pr/id 1 :pr/branch "fix/x"}
                                            {:type :review-changes} (fn [& _]) {}
@@ -174,7 +190,7 @@
         (let [head   (git! dir "rev-parse" "HEAD")
               before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))
               result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
+                                     [{:path "a.txt" :action :modify}] no-guard)]
           (is (= :stage-failed (get-in result [:error :code])))
           (is (= before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))))
           (is (= "held by someone else" (slurp (str lock))))
@@ -193,13 +209,12 @@
         (fs/move entry (fs/path (fs/create-dirs dir) (fs/file-name entry))))
       (try
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))]
-          (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-            (let [result (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
-                                         [{:path "a.txt" :action :modify}])]
-              (is (dag/ok? result))
-              (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-              (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))))
+        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))
+              result   (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
+                                       [{:path "a.txt" :action :modify}] no-guard)]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 2} commit-fix-refuses-when-changes-are-already-staged-test
@@ -211,7 +226,7 @@
         (let [head   (git! dir "rev-parse" "HEAD")
               before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))
               result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                     [{:path "a.txt" :action :modify}])]
+                                     [{:path "a.txt" :action :modify}] no-guard)]
           (is (= :stage-failed (get-in result [:error :code])))
           (is (re-find #"already has staged changes" (str (get-in result [:error :message]))))
           (is (= before (vec (fs/read-all-bytes (fs/path dir ".git" "index")))))

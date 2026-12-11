@@ -51,8 +51,9 @@
       {:exit 1 :err (.getMessage e) :out ""})))
 
 (defn ^{:stratum 0} hook-free-git-args
-  "`run-git` args for `git -C worktree-path <args>` with hooks and
-   fsmonitor off, for every persist call that touches the index or a ref.
+  "`run-git` args for `git -C worktree-path <args>` with hooks, fsmonitor
+   and the ext:: transport off, for every persist call that touches the
+   index or a ref.
 
    The task worktree shares `.git/config` with the host checkout, so a
    hooks path or fsmonitor program set there, by the operator or by a task,
@@ -62,7 +63,8 @@
    fsmonitor program."
   [worktree-path args]
   (let [hook-free-options ["-c" "core.hooksPath=/dev/null"
-                           "-c" "core.fsmonitor=false"]]
+                           "-c" "core.fsmonitor=false"
+                           "-c" "protocol.ext.allow=never"]]
     (-> ["-C" worktree-path]
         (into hook-free-options)
         (into args))))

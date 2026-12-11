@@ -28,6 +28,9 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
@@ -128,22 +131,23 @@
 (deftest ^{:stratum 0} resolve-comment-thread-skips-without-metadata-test
   (testing "Skips resolution when comment-id is missing"
     (let [ctx {:fix/comment-id nil :fix/parent-pr-number 123}
-          result (fix/resolve-comment-thread "/tmp" ctx 456 nil)]
+          result (fix/resolve-comment-thread "/tmp" ctx "abc123" nil)]
       (is (dag/ok? result))
       (is (true? (:skipped (:data result)))))))
 
 (deftest ^{:stratum 0} resolve-comment-thread-replies-when-resolution-disabled-test
-  (testing "Posts the fix link while leaving resolution disabled"
+  (testing "Replies with the fix commit while leaving resolution disabled"
     (let [call (atom nil)]
-      (with-redefs [conversation/link-fix-pr-to-comment
+      (with-redefs [conversation/reply-and-resolve
                     (fn [& args]
                       (reset! call args)
                       (dag/ok {:reply-posted true :resolved false}))]
         (let [ctx {:fix/comment-id 789 :fix/parent-pr-number 123}
-              result (fix/resolve-comment-thread "/tmp" ctx 456 nil
+              result (fix/resolve-comment-thread "/tmp" ctx "abc123" nil
                                                   :auto-resolve false)]
           (is (dag/ok? result))
-          (is (= [:auto-resolve false] (take-last 2 @call))))))))
+          (is (= ["/tmp" 123 789 "Fixed in commit abc123." nil :auto-resolve false]
+                 @call)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -210,10 +214,18 @@
                    :summary "1 requested change"
                    :comment-id 456
                    :parent-pr-number 123}]
-      (with-redefs [fix/generate-fix
+      (with-redefs [fix-head/remote-tip (constantly {:sha "c0"})
+                    fix-head/state (constantly {:head "c0" :branch "c0"})
+                    fix-config/snapshot (constantly {})
+                    fix-trust/admission-refusal! (constantly nil)
+                    fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
+                    fix/check-fix (fn [& _] (dag/ok {}))
                     fix/apply-fix-to-worktree (fn [& _] (dag/ok {}))
                     fix/commit-fix (fn [& _] (dag/ok {:commit-sha "abc123"}))
+                    fix-head/unpushable-commits (constantly nil)
+                    fix-head/commit-files (constantly [])
+                    fix/push-fix (fn [& _] (dag/ok {}))
                     fix/resolve-comment-thread
                     (fn [& args]
                       (reset! follow-up-call args)
@@ -223,6 +235,9 @@
                       :worktree-path "/tmp"
                       :auto-resolve-comments false)]
           (is (:success? result))
+          (is (:reply-posted? result))
+          (testing "the follow-up gets the pushed commit, not the PR"
+            (is (= "abc123" (nth @follow-up-call 2))))
           (is (= [:auto-resolve false]
                  (take-last 2 @follow-up-call))))))))
 
@@ -572,9 +587,10 @@
         (spit (str (fs/path worktree "a.txt")) "2\n")
         (let [result (fix/commit-fix worktree {:fix/type :review-changes
                                                :fix/affected-files ["a.txt"]}
-                                     "fix/x" nil [{:path "a.txt" :action :modify}])]
+                                     "fix/x" nil [{:path "a.txt" :action :modify}] (constantly nil))
+              sha    (get-in result [:data :commit-sha])]
           (is (dag/ok? result))
+          (is (dag/ok? (fix/push-fix worktree sha "fix/x")))
           (is (not (fs/exists? ran)))
-          (is (= (get-in result [:data :commit-sha])
-                 (str/trim (:out (git! remote "rev-parse" "fix/x"))))))
+          (is (= sha (str/trim (:out (git! remote "rev-parse" "fix/x"))))))
         (finally (fs/delete-tree base))))))

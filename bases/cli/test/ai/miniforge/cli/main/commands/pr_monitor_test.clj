@@ -25,16 +25,29 @@
      (d) no-remote-url path                → shared/exit! 1
      (e) prune anomaly path                → shared/exit! 1
      (f) nil-author path                   → shared/exit! 1
-     (g) fresh --author path               → run-monitor!, no work-list load"
+     (g) fresh --author path               → run-monitor!, no work-list load
+     (h) relative --repo                   → the monitor gets the canonical path
+     (i) --approve-config                  → key names and program values printed, no monitor
+   Both paths that start a monitor hand it a generate-fn, the
+   --trusted-authors set and the operator logger; the LLM client is a
+   mock, never the host's config."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.app-config :as app-config]
+   [ai.miniforge.cli.config :as config]
    [ai.miniforge.cli.main.commands.pr-monitor :as sut]
+   [ai.miniforge.cli.main.commands.pr-monitor-primitives :as prim]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.cli.workflow-runner.context :as context]
+   [ai.miniforge.config.interface :as mf-config]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.logging.interface :as logging]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -67,6 +80,12 @@
   []
   (atom {:config {:poll-interval-ms 60000}}))
 
+(defn- ^{:stratum 0} mock-llm-client
+  "context/create-llm-client stub: a mock client, so no test reads the
+   host's LLM config."
+  [& _]
+  (llm/mock-client {:output "change-request"}))
+
 (defn- ^{:stratum 0} noop-t
   "messages/t stub: returns a string embedding the key name so tests can
    check which key was used without loading the full message catalog."
@@ -83,6 +102,20 @@
     (catch clojure.lang.ExceptionInfo e
       (when (= "exit!" (ex-message e))
         (:code (ex-data e))))))
+
+(deftest ^{:stratum 0} operator-logger-prints-warnings-on-stderr-test
+  (testing "a fix refusal reaches the operator on stderr; info entries and stdout stay quiet"
+    (let [err (java.io.StringWriter.)
+          out (with-out-str
+                (binding [*err* err]
+                  (let [logger (prim/operator-logger)]
+                    (logging/warn logger :pr-monitor :handler/worktree-dirty
+                                  {:message "Not fixing: /repo has uncommitted changes"})
+                    (logging/info logger :pr-monitor :handler/approval
+                                  {:message "Approval received on PR #7"}))))]
+      (is (str/includes? (str err) "[warn] pr-monitor/worktree-dirty - Not fixing: /repo"))
+      (is (not (str/includes? (str err) "Approval")))
+      (is (= "" out)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -133,15 +166,73 @@
                                                         (reset! loop-author author)
                                                         {:comments-received 0})
                     pr-lifecycle/stop-pr-monitor-loop (fn [_] nil)
+                    prim/operator-logger              (constantly ::operator-logger)
+                    context/create-llm-client         mock-llm-client
+                    config/load-config                (constantly {})
                     app-config/pr-monitor-config      (constantly cli-cfg)
                     display/print-info                (fn [_] nil)
                     display/print-error               (fn [_] nil)
-                    messages/t                        noop-t]
-        (run-cmd {:author "alice" :repo "/some/repo"}))
+                    messages/t                        noop-t
+                    ;; gh is authenticated as another login than --author
+                    process/sh                        (fn [& _] {:exit 0 :out "posting-bot\n" :err ""})]
+        (run-cmd {:author "alice" :repo "/some/repo" :trusted-authors "jane, bob"}))
       (is (false? @loaded?) "fresh --author path must NOT load a work-list")
       (is (= "alice" @loop-author) "monitors the supplied author")
       (is (= "/some/repo" (:worktree-path @monitor-opts-seen)))
-      (is (= "alice" (:self-author @monitor-opts-seen))))))
+      (is (= "posting-bot" (:self-author @monitor-opts-seen))
+          "its own replies are filtered by the login they are posted as")
+      (is (fn? (:generate-fn @monitor-opts-seen)) "fixes need a generate-fn")
+      (is (= #{"jane" "bob"} (:trusted-authors @monitor-opts-seen)))
+      (is (= ::operator-logger (:logger @monitor-opts-seen)) "refusals reach the operator"))))
+
+(deftest ^{:stratum 1} relative-repo-reaches-the-monitor-canonical-test
+  (testing "(h) --repo relative to the cwd: the monitor, and so each fix session, gets the canonical path"
+    (let [dir  (fs/canonicalize (fs/create-temp-dir {:prefix "pr-monitor-repo-"}))
+          rel  (str (fs/relativize (fs/canonicalize (fs/cwd)) dir))
+          seen (atom nil)]
+      (with-redefs [pr-lifecycle/create-pr-monitor    (fn [opts] (reset! seen opts) (fake-monitor))
+                    pr-lifecycle/run-pr-monitor-loop  (fn [& _] {:comments-received 0})
+                    pr-lifecycle/stop-pr-monitor-loop (fn [_] nil)
+                    prim/operator-logger              (constantly ::operator-logger)
+                    context/create-llm-client         mock-llm-client
+                    config/load-config                (constantly {})
+                    app-config/pr-monitor-config      (constantly cli-cfg)
+                    display/print-info                (fn [_] nil)
+                    display/print-error               (fn [_] nil)
+                    messages/t                        noop-t
+                    process/sh                        (fn [& _] {:exit 0 :out "posting-bot\n" :err ""})]
+        (run-cmd {:author "alice" :repo rel}))
+      (is (not (fs/absolute? rel)))
+      (is (= (str dir) (:worktree-path @seen))))))
+
+;; (i) --approve-config
+(deftest ^{:stratum 1} approve-config-prints-the-key-names-test
+  (testing "(i) --approve-config: the checkout's git config is approved, each key printed with subsections as *, each program key with its value, and no monitor starts"
+    (let [home    (fs/create-temp-dir {:prefix "pr-monitor-home-"})
+          dir     (fs/create-temp-dir {:prefix "pr-monitor-repo-"})
+          git-env (into {} (remove #(str/starts-with? (key %) "GIT_")) (System/getenv))
+          {:keys [msgs] print-fn :fn} (capturing-msgs)
+          started (atom false)]
+      (try
+        (process/sh {:dir (str dir) :env git-env} "git" "init" "-q")
+        (process/sh {:dir (str dir) :env git-env} "git" "config" "url.https://u:fake-pass@host/.insteadOf" "fake")
+        (spit (str (fs/path home "git-lfs")) "")
+        (process/sh {:dir (str dir) :env git-env} "git" "config" "filter.x.process" (str (fs/path home "git-lfs") " filter-process"))
+        (with-redefs [mf-config/miniforge-home       (constantly (str home))
+                      pr-lifecycle/create-pr-monitor (fn [_] (reset! started true) (fake-monitor))
+                      app-config/pr-monitor-config   (constantly cli-cfg)
+                      shared/exit!                   (fn [code] (throw (exit-ex code)))
+                      display/print-info             print-fn
+                      display/print-error            print-fn
+                      messages/t                     noop-t]
+          (is (nil? (run-cmd {:approve-config true :repo (str dir)}))))
+        (is (some #{"  url.*.insteadof"} @msgs))
+        (is (some #{(str "  filter.x.process = " (fs/path home "git-lfs") " filter-process")} @msgs))
+        (is (not-any? #(str/includes? % "fake-pass") @msgs))
+        (is (not @started))
+        (finally
+          (fs/delete-tree home)
+          (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -224,6 +315,9 @@
                                                         (reset! loop-ran true)
                                                         {:comments-received 0})
                     pr-lifecycle/stop-pr-monitor-loop (fn [_] nil)
+                    prim/operator-logger              (constantly ::operator-logger)
+                    context/create-llm-client         mock-llm-client
+                    config/load-config                (constantly {})
                     ;; gh api user → return the configured default
                     process/sh                        (fn [& args]
                                                         (if (= ["gh" "api" "user" "--jq" ".login"]
@@ -238,7 +332,10 @@
       (is (some? @monitor-opts-seen) "should have called create-pr-monitor")
       (is (= "/some/repo" (:worktree-path @monitor-opts-seen)))
       (is (= (* 60 1000) (:poll-interval-ms @monitor-opts-seen))
-          "poll-interval-ms should derive from the PR entry's :pr/poll-interval (60 s)"))))
+          "poll-interval-ms should derive from the PR entry's :pr/poll-interval (60 s)")
+      (is (fn? (:generate-fn @monitor-opts-seen)) "the resume path gets a generate-fn too")
+      (is (= #{} (:trusted-authors @monitor-opts-seen)))
+      (is (= ::operator-logger (:logger @monitor-opts-seen))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.cli.main.commands.pr-monitor-test)

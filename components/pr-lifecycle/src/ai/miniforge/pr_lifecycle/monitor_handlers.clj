@@ -22,11 +22,14 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
+   [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
-   [ai.miniforge.redaction.interface :as redaction]))
+   [ai.miniforge.redaction.interface :as redaction]
+   [clojure.set :as set]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,6 +47,12 @@
    :bot-comment    :skip
    :untrusted      :skip
    :noise          :skip})
+
+(defn- ^{:stratum 0} fix-loop-pr
+  "The poller's PR map as the fix loop takes it: the PR number under
+   :pr/id, the key the fix loop logs and puts on its fix-pushed event."
+  [pr-info]
+  (set/rename-keys pr-info {:pr/number :pr/id}))
 
 (defn- ^{:stratum 0} stop-unrecorded-attempt!
   "The fix attempt could not be saved to the budget file, so it is not
@@ -179,19 +188,16 @@
 (defn ^{:stratum 1} handle-change-request
   "Handle a change-request comment by running one fix-loop attempt."
   [monitor pr-info classified-comment]
-  (let [{:keys [worktree-path generate-fn logger event-bus]} (:config @monitor)
+  (let [{:keys [worktree-path generate-fn logger event-bus] :as config} (:config @monitor)
         pr-number (:pr/number pr-info)
         comment (:comment classified-comment)
         comment-id (:comment/id comment)
         pr-budget (state/get-or-create-budget monitor pr-number)]
     (if-let [exhausted (budget/any-budget-exhausted? pr-budget comment-id)]
       (stop-exhausted! monitor pr-number comment-id pr-budget exhausted)
-      (if-not generate-fn
-        (do
-          (when logger
-            (log/warn logger :pr-monitor :handler/no-generate-fn
-                      {:message "Cannot fix change-request — no generate-fn configured"}))
-          {:success? false :reason :no-generate-fn})
+      (if-let [refusal (fix-guard/fix-refusal config pr-info
+                                               (fix-guard/pushed-head @monitor pr-info))]
+        refusal
         ;; Checked and recorded against the budget on disk, under its lock:
         ;; another monitor may have spent attempts since this one cached it.
         (let [attempt-id (str (random-uuid))
@@ -220,12 +226,19 @@
                                             :line (:comment/line comment)}]
                                 :affected-files (when (:comment/path comment)
                                                   [(:comment/path comment)])
-                                :comment-id comment-id
+                                ;; The fix loop replies in the comment's review
+                                ;; thread; an issue comment has none.
+                                :comment-id (when (= :review-comment (:comment/type comment))
+                                              comment-id)
                                 :parent-pr-number pr-number}
+                  ;; The implementer's session reads only
+                  ;; :execution/worktree-path; without it the session's
+                  ;; context tools and hook root are the process's cwd.
                   context {:logger logger
-                           :worktree-path worktree-path}
+                           :worktree-path worktree-path
+                           :execution/worktree-path worktree-path}
                   fix-result (fix-loop/run-fix-loop
-                              task pr-info failure-info generate-fn context
+                              task (fix-loop-pr pr-info) failure-info generate-fn context
                               :worktree-path worktree-path
                               :max-attempts 1
                               :event-bus event-bus
@@ -234,10 +247,14 @@
                 (let [commit-sha (:commit-sha fix-result)]
                   (state/change-budget! monitor pr-number reserved
                                         #(budget/record-fix-pushed % attempt-id) :retry)
+                  (swap! monitor fix-guard/record-pushed-head pr-info commit-sha)
                   (state/emit! monitor (mevents/fix-pushed pr-number comment-id commit-sha))
-                  (let [reply-body (str "Addressed in commit " commit-sha
-                                        ".\n\n---\n*Fixed by miniforge's autonomous PR monitor.*")]
-                    (poller/post-comment worktree-path pr-number reply-body)
+                  ;; One reply per fix: the fix loop's, in the comment's review
+                  ;; thread, or this one on the PR when the fix loop posted none.
+                  (when (or (:reply-posted? fix-result)
+                            (dag/ok? (poller/post-comment worktree-path pr-number
+                                                          (messages/t :monitor/fix-reply
+                                                                      {:sha commit-sha}))))
                     (state/emit! monitor (mevents/reply-posted pr-number comment-id
                                                                :fix-reply)))
                   (swap! monitor update-in [:evidence :fixes-pushed] conj
@@ -270,7 +287,11 @@
                                             (decision-action category)
                                             category (:confidence classified)))
     (case category
-      :change-request (handle-change-request monitor pr-info classified)
+      ;; Held from the guard through the push: see fix-guard/with-fix-lock.
+      ;; A quarantined or unapproved worktree is refused before the lock runs git.
+      :change-request (or (fix-guard/record-refusal (:config @monitor) pr-info)
+                          (fix-guard/with-fix-lock (:config @monitor) pr-info
+                                                   #(handle-change-request monitor pr-info classified)))
       :question (handle-question monitor pr-info classified)
       :bot-comment (handle-bot-comment monitor pr-info classified)
       :approval (handle-approval monitor pr-info classified)
