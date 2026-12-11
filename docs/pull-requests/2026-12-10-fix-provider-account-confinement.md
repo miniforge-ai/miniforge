@@ -16,9 +16,10 @@ pod policy left the runtime class and placement to the token holder. This PR:
 2. makes the pod policy check runtime class, node selector and tolerations against a parameter
    the installer derives from the provider's runtime settings, and refuse every other placement
    field;
-3. adds `install-access!`, which refuses an API server older than 1.30, installs the policies and the
-   parameter, checks that the API server enforces the policies and reads the parameter just applied,
-   binds pod access in namespaces made under the earlier grant, and only then applies the grant.
+3. adds `install-access!`, which refuses an API server older than 1.30 and runtime settings whose
+   node selector conflicts with a RuntimeClass's own, installs the policies and the parameter,
+   checks that the API server enforces the policies and reads the parameter just applied, binds pod
+   access in namespaces made under the earlier grant, and only then applies the grant.
 
 API surface class: additive (`install-access!` in the component interface; a new provision step,
 `:step/pod-access`).
@@ -91,7 +92,9 @@ tolerate the control-plane taint or set affinity.
    binds both to 0 and checks the digests are unchanged and still distinct, and fails with the pin
    removed. It runs the install, stopping at the first failure:
    1. read `kubectl version -o json` and refuse a server older than 1.30 (`server-unsupported`);
-   2. read the classes, apply the policy step, apply the parameter;
+   2. read the classes, and refuse a settings node selector key that a class gives another value
+      (`placement-conflict`, at the new `:step/placement-checked`), before anything is applied;
+      then apply the policy step and the parameter;
    3. look up all three policies, their bindings and the parameter;
    4. run the enforcement check (`enforcement.clj`) with the digest just applied;
    5. backfill: apply the pod access RoleBinding in each namespace labelled as the provider's, except
@@ -103,7 +106,8 @@ tolerate the control-plane taint or set affinity.
    create was reported as uncertain. This applied to pod refusals before this PR too.
 6. `interface.clj`: `install-access!`, pinned to the API server the context names, like the provider.
    An optional third argument, `pause`, is called with the milliseconds between the check's rounds;
-   it defaults to `Thread/sleep`.
+   it defaults to `Thread/sleep`. An interrupt ends the install with its failure as data, the
+   interrupt still set.
 7. `enforcement.clj` (new): the enforcement check. The installer makes a namespace labelled as the
    provider's and `miniforge.ai/install-probe=true`, binds the pod access role there to
    `provider-probe`, and impersonates that account (`--as`) for three server-side dry runs: an
@@ -115,8 +119,11 @@ tolerate the control-plane taint or set affinity.
    passing rounds in a row, a second apart, let the install go on. After 30 rounds without that,
    the install fails with `policy-unenforced` before the backfill and the grant. When the last
    request not refused shows a stale parameter (another digest, none, or no parameter found), its
-   message says so and says to restart the API server. The check's namespace is deleted without
-   waiting either way.
+   message says so and says to restart the API server. An interrupt ends the rounds without a
+   retry: one set again by a call it stopped, or one that ended a pause, gives `check-interrupted`,
+   naming the round, with the interrupt still set. The check's namespace is deleted without waiting
+   in a `finally`, whatever ended the rounds. The boundary stops a call made with the interrupt set
+   at once, so the delete clears the interrupt for its own call and sets it again after.
 
 ## Design Notes
 
@@ -133,7 +140,12 @@ tolerate the control-plane taint or set affinity.
    API server's RuntimeClass plugin merges that scheduling into the pod before validation. Because
    every toleration must be exact, the merge only drops duplicates, so the parameter lists the
    settings' and the class's tolerations once each. This was observed on kind: an identical class
-   and pod toleration appear once.
+   and pod toleration appear once. A node selector key the class gives another value is refused at
+   install (`placement-conflict`). The plugin refuses such a pod (`setScheduling` in
+   `plugin/pkg/admission/runtimeclass/admission.go` returns Forbidden on a conflicting key, from
+   release-1.30 to master), so no pod at that level could run. Merging the class's value over the
+   settings', as the parameter did before, let a pod naming the class's value, outside the nodes the
+   settings name, pass both the plugin and the pod policy.
 4. The node default is explicit: `<level>.runtime-class` is present and empty, and the pod must
    then name no class. A level missing from the parameter refuses the pod.
 5. Departure from the review's runtime-class rule: a missing `runtimeClassName` is refused unless
@@ -173,10 +185,11 @@ tolerate the control-plane taint or set affinity.
 
 ## Testing Plan
 
-1. Unit tests (`agent-environment-kubernetes`, JVM): 77 tests, 422 assertions, 0 failures at the head. Each commit
+1. Unit tests (`agent-environment-kubernetes`, JVM): 80 tests, 462 assertions, 0 failures at the head. Each commit
    was also tested on its own tree: 65 tests after the first, 67 after the second; in the review round 70, 71,
    71, 73 and 75 tests after `7b55e5014`, `8ecf11335`, `06cd87535`, `8059944f7` and `4ed541f93`; in the second
-   review round 76 and 77 after `81c271f23` and `ba145b983`.
+   review round 76 and 77 after `81c271f23` and `ba145b983`; in the third, 78 and 80 after `f4877733e` and
+   `dcef2d0c5`.
 2. Kind: a local kind cluster, Kubernetes v1.37.0, one node, podman. `bb test:kind` at the head: 22 tests,
    143 assertions, 0 failures. Of these, the new `provider-confinement-test` namespace is 5 tests and 47
    assertions. The run before it, right after the upgrade check below, failed 12 assertions, every one from
@@ -273,7 +286,10 @@ tolerate the control-plane taint or set affinity.
    killed: the digest dropped from the check's expected message; the digest left out of the parameter, or
    taken over nothing; the check given no digest; the parameter probe not labelled, or not asked for; the
    stale parameter message never chosen; any pod policy refusal read as stale; no parameter not read as
-   stale.
+   stale. In the third review round, 9 more, all killed. Placement: the conflict step removed; no conflict
+   ever found; a key the settings leave out read as a conflict. Check: the namespace delete not in a
+   `finally`; the interrupt not cleared before the delete, or not set again after it; an interrupted
+   pause retried as a round; an interrupt from a call not checked; the pause's interrupt not set again.
 5. Covered by unit tests only: provision stopping before the pod when the binding is refused or its answer lost;
    the install stopping at a failed class read or lookup, and refusing invalid settings; a RuntimeClass's
    selector keys read unchanged and an unreadable class reported as an anomaly; kubectl's `is invalid` text
@@ -281,7 +297,9 @@ tolerate the control-plane taint or set affinity.
    other call, an unreadable version, and a managed cluster's `30+` minor; a refused backfill binding or an
    unreadable namespace list stopping the install; the check timing out after 30 rounds, an RBAC refusal not
    counted, and a refused probe binding; the parameter probe's refusal naming no digest, or the pod policy
-   finding no parameter, read as stale.
+   finding no parameter, read as stale; a class selector conflicting with the settings stopping the
+   install before anything is applied; a dry run or a pause interrupted, stopping the check with its
+   namespace deleted and the interrupt set; a throw from the rounds still deleting the namespace.
 6. Not run on K3s or EKS. Not observed: RBAC cache lag between the binding and the pod on a multi-server
    cluster. Versions 1.30 to 1.36 were checked against the API server source (Design Notes 7), not run.
 
@@ -290,7 +308,8 @@ tolerate the control-plane taint or set affinity.
 1. New Clojure files carry the Apache header and stratum metadata; no namespace exceeds three
    layers. Failures are data: `install!` returns its steps and the failed call's result, and a
    failed RuntimeClass read is an anomaly.
-2. No new catch.
+2. One new catch: `paused!` catches the `InterruptedException` a pause throws, with `try+`, sets
+   the interrupt again and answers false, so the rounds end with data rather than a throw.
 3. Departure: the kind test sleeps a second between polls while a new policy or parameter loads,
    as the existing kind suite does for readiness. The testing standard forbids sleeps; the API
    server gives no event to wait on here.
@@ -317,6 +336,9 @@ tolerate the control-plane taint or set affinity.
    an upgrade from `main` does not unbind the parameter kind.
 5. Not run on K3s or EKS. Kubernetes versions between 1.30 and 1.36 were checked against the API server
    source, not run.
+6. A create of the check's namespace that times out or is interrupted can still reach the API server.
+   The install then fails at `:step/policy-enforced` before any round, and that namespace, empty
+   and labelled `miniforge.ai/install-probe=true`, stays until deleted by hand.
 
 ## Deployment Plan
 
