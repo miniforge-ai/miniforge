@@ -28,8 +28,9 @@ as a move.
 4. The blank line between the license header and `(ns` is removed by the autofix. This is the one changed line
    that is neither a move nor metadata; it is whitespace.
 
-The five top-level forms, with the metadata and the headings removed, are byte for byte the same as on main
-(checked by splitting both files at each top-level form and comparing the sorted lists).
+The four top-level forms (`ns` and the three definitions), with the metadata and the headings removed, are byte
+for byte the same as on main (checked by splitting both files at each top-level form and comparing the sorted
+lists).
 
 ## Testing Plan
 
