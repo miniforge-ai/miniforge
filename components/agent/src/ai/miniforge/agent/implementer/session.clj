@@ -140,9 +140,7 @@
     (let [files-map (into {} (map (fn [f] [(:path f) (:content f)])
                                   existing-files))]
       (artifact-session/write-context-cache-for-session! session files-map)))
-  (let [refusal (artifact-session/cursor-allowlist-refusal
-                 session llm-client implementer-disallowed-tools)
-        budget-usd (budget/resolve-cost-budget-usd :implementer config context)
+  (let [budget-usd (budget/resolve-cost-budget-usd :implementer config context)
         max-turns (get @impl-prompt/implementer-prompt-data :prompt/max-turns 10)
         resume-id (read-session-checkpoint working-dir)
         monitor (create-implementer-progress-monitor)
@@ -151,6 +149,7 @@
                    working-dir (assoc :workdir working-dir)
                    resume-id   (assoc :resume resume-id)
                    monitor     (assoc :progress-monitor monitor))
+        refusal (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
         result (cond
                  refusal  refusal
                  on-chunk (llm/chat-stream llm-client user-prompt on-chunk

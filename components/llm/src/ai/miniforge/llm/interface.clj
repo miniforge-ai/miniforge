@@ -167,9 +167,10 @@
               (backend-where :provider (keyword prefix)))))))
 
 (defn ^{:stratum 0} client-backend
-  "Return the backend keyword configured for an LLM client."
+  "Return the backend keyword configured for an LLM client, or nil when
+   `client` is not an LLMClient."
   [client]
-  (when client
+  (when (satisfies? p/LLMClient client)
     (-> client
         p/get-config
         :backend)))

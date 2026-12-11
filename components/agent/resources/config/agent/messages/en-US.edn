@@ -67,7 +67,12 @@
   "Ignoring {key} \"{model}\": the {backend} backend does not serve that model, so the next model setting or the {backend} default applies. Change or remove {key}."
 
   ;; Artifact session — Cursor not run because the role's permission
-  ;; allowlist could not be installed (artifact_session.clj
-  ;; cursor-allowlist-refusal). {path} is .cursor/cli.json.
+  ;; allowlist is not installed where Cursor starts (artifact_session.clj
+  ;; cursor-allowlist-refusal). {path} is .cursor/cli.json; {root} is the
+  ;; session's config root.
   :artifact-session/cursor-allowlist-linked
-  "Cursor was not run: {path} has a link on its path, so the role's permission allowlist was not installed, and Cursor would read the linked file instead. Replace the link with a regular file, or remove it."}}
+  "Cursor was not run: {path} has a link on its path, so the role's permission allowlist was not installed, and Cursor would read the linked file instead. Replace the link with a regular file, or remove it."
+  :artifact-session/cursor-allowlist-elsewhere
+  "Cursor was not run: it would read {path}, but the role's permission allowlist was installed in {root}. Give the session an explicit worktree path, so that Cursor starts where its allowlist is."
+  :artifact-session/cursor-allowlist-missing
+  "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."}}
