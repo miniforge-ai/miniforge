@@ -1,0 +1,67 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-store.interface-test
+  "The interface refuses inputs of the wrong shape before an adapter sees
+   them, with scope and key bounds taken from the limits config."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-store.conformance-scenario :as sc]
+   [ai.miniforge.job-store.interface :as job-store]
+   [ai.miniforge.job-store.limits :as limits]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} depth (:scope/max-depth limits/loaded))
+
+(def ^{:stratum 0} element (str/join (repeat (:scope/max-element-chars limits/loaded) "e")))
+
+(def ^{:stratum 0} key-chars (:submission/max-idempotency-key-chars limits/loaded))
+
+(defn ^{:stratum 0} invalid? [result] (= :invalid-input (:anomaly/type result)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} invalid-input-test
+  (let [s (job-store/memory-store)]
+    (job-store/create-run! s (sc/submission ["t"] "k0" :a 1))
+    (doseq [result [(job-store/create-run! s (dissoc (sc/submission ["tenant-a"] "k" :a 1) :submission/scope))
+                    (job-store/create-run! s (sc/submission ["tenant-a"] " " :a 1))
+                    (job-store/create-run! s (sc/submission ["tenant-a"] (str/join (repeat (inc key-chars) "k")) :a 1))
+                    (job-store/create-run! s (assoc-in (sc/submission ["t"] "k" :a 1) [:submission/admission :run/id] "x"))
+                    (job-store/read-run s "not-a-uuid")
+                    (job-store/append-event! s (sc/id 1) -1 (first sc/path))
+                    (job-store/append-event! s (sc/id 1) 0 {:event/to :running})
+                    (job-store/read-run :not-a-store (sc/id 1))]]
+      (is (invalid? result)))))
+
+(deftest ^{:stratum 1} scope-test
+  (let [s (job-store/memory-store)]
+    (testing "a scope element is visible ASCII: none is empty, blank, spaced or out of range"
+      (doseq [scope [[] [""] [" "] ["tenant a"] ["tenant-a" ""] ["tenant\u0000a"] ["ténant"] ["\uD800"]
+                     '("tenant-a") [:tenant-a] [(sc/id 1)]]]
+        (is (invalid? (job-store/list-runs s scope)) (pr-str scope))
+        (is (invalid? (job-store/create-run! s (sc/submission scope "k" :a 1))) (pr-str scope))))
+    (testing "depth and element length are the configured ones"
+      (is (= [] (job-store/list-runs s (vec (repeat depth element)))))
+      (is (invalid? (job-store/list-runs s (vec (repeat (inc depth) "t")))))
+      (is (invalid? (job-store/list-runs s [(str element "e")]))))
+    (testing "limits that do not match their schema are a fault"
+      (is (= :anomalies.job-store/invalid-limits
+             (anomaly/subtype (limits/checked (assoc limits/loaded :scope/max-depth 0))))))))
