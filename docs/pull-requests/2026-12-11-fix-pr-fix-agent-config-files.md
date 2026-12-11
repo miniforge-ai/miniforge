@@ -61,8 +61,9 @@ could write or delete files outside the worktree.
    `artifact-session/cursor-allowlist-refusal` installs the allowlist and, when the client's backend is Cursor and
    the file has a link on its path, returns a failed LLM response naming the path (`:error :type`
    `"cursor-allowlist-linked"`, a `:conflict` anomaly). The reviewer, implementer, planner and tester sessions and
-   the submission retry return it instead of calling the LLM. The reviewer then skips its enumeration retry, which
-   would run Cursor outside the session, and reports a reviewer failure with the refusal's message. The submission
+   the submission retry return it instead of calling the LLM. When that refusal is the reviewer's combined result,
+   the reviewer skips its enumeration retry, which would run Cursor outside the session, and reports a reviewer
+   failure with the refusal's message. The submission
    retry now installs the role's allowlist for the planner's retry too; it did so only for the implementer's.
    Other backends, and capsule sessions, which write no Cursor config, are not refused.
 6. Session teardown deletes the session directory with `fs/delete-tree`, which does not follow links. With no
@@ -117,9 +118,9 @@ did; the backup file used to carry the original over to the next session.
 ## Security Considerations
 
 A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through
-`agent-processes`), but when it exits normally nothing in miniforge stops what it started. Stopping such processes
-is a separate PR, `fix/agent-session-tree-on-exit`. Such a process can swap an agent config file for a link
-between the cleanup's link check and its move.
+`agent-processes`), and since #2819, now on main, miniforge stops what is left in that process group when the CLI
+exits. A process that starts a session or group of its own is not stopped (#2819's Known Limits). Such a process
+can swap an agent config file for a link between the cleanup's link check and its move.
 
 ## Known Limits
 
@@ -131,10 +132,15 @@ Under Cursor, some calls still run Cursor without the role's allowlist, as they 
 1. The releaser's session, which does not call the check (review thread 4893231468).
 2. A session with no explicit worktree: its allowlist is installed in a temporary directory, while Cursor starts in
    the JVM's working directory (review thread 4892594130).
-3. The reviewer's enumeration retries and the curator's report, which run outside any session. This PR only keeps
-   the retry from running after a refusal in the same review (review thread 4892594215).
+3. The tester's session, even with an explicit worktree: the tester passes no `:workdir`, so Cursor starts in the
+   JVM's working directory while the allowlist is in the worktree.
+4. The reviewer's enumeration retries and the curator's report, which run outside any session. In a split review,
+   when an earlier split does not parse, a later split's refusal is not the combined result, and the retry runs
+   (review thread 4892594215).
 
-PR 1b (`fix/pr-fix-cursor-launch-dir`, #2837), the next PR in the stack, refuses Cursor in all of these cases.
+PR 1b (`fix/pr-fix-cursor-launch-dir`, #2837), the next PR in the stack, refuses Cursor in all of these cases; PR
+1c (`fix/pr-fix-tester-workdir`) starts the tester in its worktree. Governed mode, where a capsule session is
+exempt from the check, is listed in PR 1b's Follow-ups.
 
 ## Related Issues/PRs
 
