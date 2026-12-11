@@ -40,12 +40,44 @@
     (frequencies (map #(sc/outcome (constantly :appended) (deref %)) racers))))
 
 (defn- ^{:stratum 0} created-at-once
-  "Whether each of `submissions`, created at once, was admitted by its call."
-  [s submissions]
+  "Whether each submission under `scope`, `[key digest n]` in `specs`,
+   created at once, was admitted by its call."
+  [s scope specs]
   (let [gate (promise)
-        racers (mapv #(future @gate (store/create-run! s %)) submissions)]
+        racers (mapv #(future @gate (store/create-run! s (apply sc/submission scope %))) specs)]
     (deliver gate true)
     (mapv #(sc/outcome :job-store/created? (deref %)) racers)))
+
+(defn- ^{:stratum 0} created
+  "`[created? run]` for a submission made from `args`, or the refusal."
+  [s & args]
+  (sc/outcome (juxt :job-store/created? :job-store/run) (store/create-run! s (apply sc/submission args))))
+
+(defn- ^{:stratum 0} unknown-run-outcomes
+  "What reading, replaying, listing uncommitted events of, and appending to
+   `run-id` return."
+  [s run-id]
+  (mapv #(sc/outcome identity %)
+        [(store/read-run s run-id) (store/run-history s run-id) (store/uncommitted-events s run-id)
+         (store/append-event! s run-id 0 sc/cancel)]))
+
+(defn- ^{:stratum 0} listed-ids
+  [s scopes]
+  (mapv #(mapv :run/id (store/list-runs s %)) scopes))
+
+(defn- ^{:stratum 0} listing-summary
+  "How many runs `scope` lists, and whether `run-id` is one of them."
+  [s scope run-id]
+  (let [ids (set (map :run/id (store/list-runs s scope)))]
+    [(count ids) (contains? ids run-id)]))
+
+(defn- ^{:stratum 0} replayed-hash
+  [admission events]
+  (:run/history-hash (reduce job-run/transition (job-run/admit admission) events)))
+
+(defn- ^{:stratum 0} walked-in-memory
+  [admitted events]
+  (vec (rest (reductions job-run/transition admitted events))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -53,42 +85,39 @@
   "See `interface/check-adapter`."
   [{:keys [build]}]
   (let [s (build)
-        create #(sc/outcome (juxt :job-store/created? :job-store/run) (store/create-run! s (apply sc/submission %&)))
         admitted (job-run/admit (sc/admission 1))
-        created [(create ["tenant-a" "alice"] "key-1" :a 1) (create ["tenant-a" "alice"] "key-1" :a 2)
-                 (create ["tenant-a" "alice"] "key-1" :b 3) (create ["tenant-b" "erin"] "key-1" :a 4)
-                 (create ["tenant-b" "erin"] "key-2" :a 1) (create ["tenant-a" "bob"] "key-1" :a 6)
-                 (create ["tenant-a/alice"] "key-1" :a 10)]
+        made [(created s ["tenant-a" "alice"] "key-1" :a 1) (created s ["tenant-a" "alice"] "key-1" :a 2)
+              (created s ["tenant-a" "alice"] "key-1" :b 3) (created s ["tenant-b" "erin"] "key-1" :a 4)
+              (created s ["tenant-b" "erin"] "key-2" :a 1) (created s ["tenant-a" "bob"] "key-1" :a 6)
+              (created s ["tenant-a/alice"] "key-1" :a 10)]
         walked (appended s (sc/id 1) 0 sc/path)
         refused-event (sc/event :execution :admitted)
         stale (store/append-event! s (sc/id 1) 0 sc/cancel)
         refused (store/append-event! s (sc/id 1) 4 refused-event)
         {:job-store/keys [admission events]} (store/run-history s (sc/id 1))
         scopes [["tenant-a"] ["tenant-a" "alice"] ["tenant-a/alice"] ["tenant-b"] ["tenant-c"]]
-        listed (mapv #(mapv :run/id (store/list-runs s %)) scopes)
+        listed (listed-ids s scopes)
         race (raced s (sc/id 4) 0 [(first sc/path) sc/cancel])
-        at-once (created-at-once s (map #(apply sc/submission ["tenant-d"] %) [["key-1" :a 7] ["key-1" :a 8] ["key-2" :a 9]]))]
-    [(sc/check :create/admits [true admitted] (created 0))
-     (sc/check :create/replay-returns-the-run [false admitted] (created 1))
-     (sc/check :create/replay-with-another-digest [:refused :anomalies.job-store/idempotency-conflict] (created 2))
-     (sc/check :create/same-key-in-another-scope true (first (created 3)))
-     (sc/check :create/run-id-taken [:refused :anomalies.job-store/run-id-taken] (created 4))
+        at-once (created-at-once s ["tenant-d"] [["key-1" :a 7] ["key-1" :a 8] ["key-2" :a 9]])
+        not-found [:refused :anomalies.job-store/run-not-found]
+        stale-refusal [:refused :anomalies.job-store/stale-revision]]
+    [(sc/check :create/admits [true admitted] (made 0))
+     (sc/check :create/replay-returns-the-run [false admitted] (made 1))
+     (sc/check :create/replay-with-another-digest [:refused :anomalies.job-store/idempotency-conflict] (made 2))
+     (sc/check :create/same-key-in-another-scope true (first (made 3)))
+     (sc/check :create/run-id-taken [:refused :anomalies.job-store/run-id-taken] (made 4))
+     (sc/check :create/at-once-admits-each-key-once [#{true false} true [2 true]]
+               [(set (take 2 at-once)) (peek at-once) (listing-summary s ["tenant-d"] (sc/id 9))])
      (sc/check :read/run-and-scope [(peek walked) ["tenant-a" "alice"]]
                ((juxt :job-store/run :job-store/scope) (store/read-run s (sc/id 1))))
-     (sc/check :read/unknown-run [:refused :anomalies.job-store/run-not-found]
-               (sc/outcome identity (store/read-run s (sc/id 404))))
-     (sc/check :update/applies (vec (rest (reductions job-run/transition admitted sc/path))) walked)
-     (sc/check :update/stale-revision [:refused :anomalies.job-store/stale-revision] (sc/outcome identity stale))
+     (sc/check :read/unknown-run (vec (repeat 4 not-found)) (unknown-run-outcomes s (sc/id 404)))
+     (sc/check :update/applies (walked-in-memory admitted sc/path) walked)
+     (sc/check :update/stale-revision stale-refusal (sc/outcome identity stale))
      (sc/check :update/model-refusal-changes-nothing
                [(sc/outcome identity (job-run/transition (peek walked) refused-event)) (peek walked)]
                [(sc/outcome identity refused) (:job-store/run (store/read-run s (sc/id 1)))])
-     (sc/check :update/one-of-two-racing-writers {:appended 1 [:refused :anomalies.job-store/stale-revision] 1}
-               race)
+     (sc/check :update/one-of-two-racing-writers {:appended 1 stale-refusal 1} race)
      (sc/check :history/replays-to-the-hash [sc/path (:run/history-hash (peek walked))]
-               [events (:run/history-hash (reduce job-run/transition (job-run/admit admission) events))])
-     (sc/check :history/refusals-leave-nothing-uncommitted [[] [:refused :anomalies.job-store/run-not-found]]
-               [(store/uncommitted-events s (sc/id 1)) (sc/outcome identity (store/uncommitted-events s (sc/id 404)))])
-     (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)
-     (sc/check :create/at-once-admits-each-key-once [#{true false} true [2 true]]
-               [(set (take 2 at-once)) (peek at-once)
-                ((juxt count #(contains? % (sc/id 9))) (set (map :run/id (store/list-runs s ["tenant-d"]))))])]))
+               [events (replayed-hash admission events)])
+     (sc/check :history/refusals-leave-nothing-uncommitted [] (store/uncommitted-events s (sc/id 1)))
+     (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)]))

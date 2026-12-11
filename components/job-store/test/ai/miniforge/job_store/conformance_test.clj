@@ -36,9 +36,9 @@
   (set (map :check/id (remove :check/passed? checks))))
 
 (defn ^{:stratum 0} forgetful
-  "The memory adapter, except that it keeps no history, reports no run as
-   unknown to `uncommitted-events`, and lists a caller's runs as its whole
-   tenant's."
+  "The memory adapter, except that it keeps no history, knows every run id
+   in `run-history` and `uncommitted-events`, and lists a caller's runs as
+   its whole tenant's."
   []
   (let [inner (job-store/memory-store)]
     (reify protocol/JobStore
@@ -58,5 +58,5 @@
 
 (deftest ^{:stratum 1} checks-catch-a-broken-adapter-test
   (testing "a store that loses history and widens scopes fails those checks"
-    (is (= #{:history/replays-to-the-hash :history/refusals-leave-nothing-uncommitted :list/scoped}
+    (is (= #{:history/replays-to-the-hash :read/unknown-run :list/scoped}
            (failed (job-store/check-adapter {:build forgetful}))))))
