@@ -305,7 +305,7 @@ scoped to a remote configured inside the capsule, which the agent can change.
    beside an issued `x-api-key`. That key would deliver workspace data to its account. A request naming one of
    the host's auth parameters, in its query or in a form or JSON body, is refused under the second case too,
    whatever its value; nothing is substituted there. On a host that declares parameters, the proxy reads such a
-   body before forwarding it and refuses one larger than the host's `:max-param-body`.
+   body before forwarding it and refuses one larger than the host's `:max-param-body`, as `param-body-too-large`.
 5. The proxy MUST re-encrypt to the upstream with full certificate verification against the sidecar's system
    roots.
 6. Plain HTTP MUST NOT be substituted. The token travels as-is, and the upstream rejects it.
@@ -476,6 +476,7 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `sni-refused` | A plain tunnel with no SNI, another SNI, or Encrypted Client Hello (§3.3); recorded, not sent |
 | `token-misplaced` | An issued token outside its credential's auth headers (§5.3) |
 | `credential-not-issued` | A credential host's auth header holding a value the proxy did not issue for it, or any of its auth parameters (§5.2, §5.3) |
+| `param-body-too-large` | A form or JSON body larger than `:max-param-body`, on a credential host that declares auth parameters (§5.3) |
 | `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
 | `response-partial` | A `206` response on an intercepted connection, refused with `502` (§5.4) |
 | `upgrade-refused` | A request carrying `Upgrade` on an intercepted connection; a `101` that arrives anyway gets `502` (§5.4) |
@@ -838,7 +839,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 12. A request to a credential host carrying the token in its body gets `403` with `token-misplaced`. One carrying
     an outside key in its auth header gets `403` with `credential-not-issued`. With only `ANTHROPIC_API_KEY`
     issued, a request to `api.anthropic.com` with an outside bearer token in `authorization` gets the same. So
-    does a request naming a stub host's declared auth parameter in its query or form body.
+    does a request naming a stub host's declared auth parameter in its query or form body. A form body to that
+    host one byte over its `:max-param-body`, naming no auth parameter, gets `403` with `param-body-too-large`.
 13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced. A gzip
     response whose checksum fails after its headers were sent ends without its final chunk, and the run records
     `response-undecodable`. An unencoded response with `Content-Length` whose body echoes a credential value
