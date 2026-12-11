@@ -131,24 +131,26 @@
 
    Returns map with :prs (vector), :violations-fixed (int), :files-changed (int)
    and :files-refused, the anomaly of each file not patched because it is, or
-   sits under, a symbolic link."
+   sits under, a symbolic link. :prs holds the result of each rule that opened
+   a PR; a rule whose files were all refused opened none and is left out, though
+   its refusals are counted."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
         by-rule    (group-by :task/rule-id auto-tasks)]
     (if (empty? by-rule)
       {:prs [] :violations-fixed 0 :files-changed 0 :files-refused []}
-      (let [prs (mapv (fn [[rule-id tasks]]
-                        (let [first-v (first (get (first tasks) :task/violations []))]
-                          (fix-and-pr-for-rule! repo-path rule-id
-                                                (get first-v :rule/category "0")
-                                                (get first-v :rule/title (name rule-id))
-                                                tasks)))
-                      by-rule)]
-        {:prs              prs
-         :violations-fixed (transduce (map :violations-fixed) + 0 prs)
-         :files-changed    (transduce (map :files-changed)    + 0 prs)
-         :files-refused    (into [] (mapcat :files-refused) prs)}))))
+      (let [outcomes (mapv (fn [[rule-id tasks]]
+                             (let [first-v (first (get (first tasks) :task/violations []))]
+                               (fix-and-pr-for-rule! repo-path rule-id
+                                                     (get first-v :rule/category "0")
+                                                     (get first-v :rule/title (name rule-id))
+                                                     tasks)))
+                           by-rule)]
+        {:prs              (filterv :pr-url outcomes)
+         :violations-fixed (transduce (map :violations-fixed) + 0 outcomes)
+         :files-changed    (transduce (map :files-changed)    + 0 outcomes)
+         :files-refused    (into [] (mapcat :files-refused) outcomes)}))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

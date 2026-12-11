@@ -123,6 +123,7 @@
         (testing "the regular file is patched, staged and counted"
           (is (= "(ns x)\n(defn t [m] (get m :timeout 5000))\n" (slurp (io/file repo "regular.clj"))))
           (is (= 1 (:files-changed result)))
+          (is (= 1 (count (:prs result))) "the one rule opened one PR")
           (is (= ["regular.clj"] (filterv #{"regular.clj" "linked.clj" "sub/inner.clj"}
                                           (first (filter #(= "add" (first %)) calls))))))
         (testing "the result names each refused file"
@@ -139,5 +140,6 @@
                 {:keys [result calls]} (execute-recording repo [file])]
             (is (= before (mapv #(vec (Files/readAllBytes %)) outside)))
             (is (= [] calls) "no add, commit, push or gh call")
+            (is (= [] (:prs result)) "a rule that opened no PR is not listed as one")
             (is (= 0 (:files-changed result)))
             (is (= [file] (mapv #(get-in % [:anomaly/data :file]) (:files-refused result))))))))))

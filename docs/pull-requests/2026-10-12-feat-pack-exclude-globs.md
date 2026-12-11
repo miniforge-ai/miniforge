@@ -241,8 +241,9 @@ effect for every file under it.
    `Not scanned (symlink): <path>` for each. A skipped file does not make the scan incomplete: every rule ran.
 3. `patch-file!` refuses the same files. It reads and writes nothing and returns an `:invalid-input` anomaly
    naming the file. `execute!` lists each under `:files-refused`, per rule and in total, and does not stage or
-   count it. A rule whose files were all refused makes no commit, push or PR. `scan --execute` prints each
-   refused file. Committing and opening the PR moved into `commit-and-open-pr!` first, in a commit with no
+   count it. A rule whose files were all refused makes no commit, push or PR, and is left out of `:prs`, which
+   the `:compliance-execute` phase counts as PRs opened. `scan --execute` prints each refused file. Committing and
+   opening the PR moved into `commit-and-open-pr!` first, in a commit with no
    behavior change.
 4. The scan's read and the patch's read and write open the file with `NOFOLLOW_LINKS`. A final link swapped in
    between the check and the open fails the open (an exception) instead of being followed. No atomic-write
@@ -412,7 +413,7 @@ effect for every file under it.
     committed `sub/inner.clj` whose directory the working tree replaces with a link to a directory outside the
     repo. Each file holds a violation. `scan-repo` and `pr-review` report only the regular file's and list both
     linked files as skipped. `execute!` patches the regular file, refuses both linked files, and leaves both
-    outside files byte-identical. A plan holding only one linked file makes no git or gh call.
+    outside files byte-identical. A plan holding only one linked file makes no git or gh call and lists no PR.
 16. The cli `scan-test` checks that a named `--standards` path that is missing, or is a file, exits 1 with one
     line naming it and no scan; that a scan with no `--standards` does not exit; that skipped and refused files are
     printed; and that the scan spec sets no `--standards` default. The cli `pr-review-test` checks the skipped
@@ -427,12 +428,13 @@ effect for every file under it.
     4. `execute!` counting a refused file as patched.
     5. A rule with every file refused still committing and opening a PR.
     6. `execute!` dropping `:files-refused`.
-    7. `pr-review` dropping the skipped files.
-    8. `scan` without the `--standards` check.
-    9. `scan-cmd` printing the `--standards` refusal a second time as a parse error.
-    10. `scan` not printing skipped files; `scan --execute` not printing refused files; `pr review` not printing
+    7. `execute!` listing a rule that opened no PR under `:prs`.
+    8. `pr-review` dropping the skipped files.
+    9. `scan` without the `--standards` check.
+    10. `scan-cmd` printing the `--standards` refusal a second time as a parse error.
+    11. `scan` not printing skipped files; `scan --execute` not printing refused files; `pr review` not printing
         skipped files, each as its own mutant.
-    11. The scan spec given back its `--standards` default.
+    12. The scan spec given back its `--standards` default.
 18. After the symlink handling and the `--standards` check: the suites of item 14 with `symlink_test` and the cli
     `parse-errors-test`: 525 tests, 5281 assertions, all passing.
 
