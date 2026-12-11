@@ -130,13 +130,14 @@
                      a named path that is not a directory exits 1
                      before any PR is listed
    - --pack <name|path> standards pack to apply; one that cannot be
-                     found exits 1 before any PR is listed
+                     found, or is not a pack, exits 1 before any PR
+                     is listed
    - --rules <selector> rule selector (default :all)
    - --once          single pass (default; v0 has no other mode)"
   [opts]
   (let [base-repo (get opts :repo (str (fs/cwd)))
         author    (get opts :author)
-        refusal   (or (options/standards-refusal opts) (options/missing-pack opts))]
+        refusal   (or (options/standards-refusal opts) (options/pack-refusal opts))]
     (cond
       (not (fs/exists? base-repo))
       (display/print-error

@@ -145,6 +145,14 @@
         (is (= [1] exits))
         (is (re-find named output))
         (is (= [] calls))))
+    (testing "a pack file holding nil is refused the same way, before any review"
+      (let [f (doto (java.io.File/createTempFile "nil-pack" ".edn") (.deleteOnExit))]
+        (spit f "nil")
+        (let [{:keys [calls exits output]}
+              (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main" :pack (.getPath f)})]
+          (is (= [1] exits))
+          (is (re-find #"is not a map with a :pack/rules list" output))
+          (is (= [] calls)))))
     (testing "a bundled pack is not refused"
       (is (= {:calls [:review] :exits []}
              (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main"

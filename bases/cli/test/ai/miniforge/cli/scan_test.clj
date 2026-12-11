@@ -416,6 +416,14 @@
     (let [empty-pack (doto (File/createTempFile "empty-pack" ".edn") (.deleteOnExit))]
       (spit empty-pack (pr-str {:pack/rules []}))
       (is (= {:pack/rules []} (:pack (build-scan-opts {} {:repo/packs [(.getPath empty-pack)]}))))))
+  (testing "a pack file that parses to something other than a pack is refused, not read as no pack"
+    (doseq [content ["nil" "false" "" "[]" "\"x\"" "{}" "{:pack/rules {}}"]]
+      (let [f (doto (File/createTempFile "not-a-pack" ".edn") (.deleteOnExit))]
+        (spit f content)
+        (is (= :anomalies.scan/pack-invalid (anomaly/subtype (resolve-pack (.getPath f)))) content)
+        (is (= :anomalies.scan/pack-invalid
+               (anomaly/subtype (build-scan-opts {} {:repo/packs [(.getPath f)]})))
+            content))))
   (testing "a repo-config pack that cannot be found is the :not-found anomaly, not a scan without it"
     (is (= :anomalies.scan/pack-not-found
            (anomaly/subtype (build-scan-opts {} {:repo/packs ["foundations-1.0.0" "nonexistent-pack-9999"]})))))
@@ -440,6 +448,16 @@
                   (run-scan-cmd {:repo repo :pack "nonexistent-pack-9999"}))]
             (is (= [1] exits))
             (is (= 1 (count (re-seq #"Pack nonexistent-pack-9999 is neither a file nor a bundled pack" output))))
+            (is (false? @scanned))))
+        (testing "scan --pack with a file holding nil exits 1, naming it once, before any scan"
+          (let [f (doto (File/createTempFile "nil-pack" ".edn") (.deleteOnExit))
+                _ (spit f "nil")
+                {:keys [exits output]}
+                (with-redefs [compliance-scanner/scan (fn [& _] (reset! scanned true) nil)]
+                  (run-scan-cmd {:repo repo :pack (.getPath f)}))]
+            (is (= [1] exits))
+            (is (= 1 (count (re-seq #"is not a map with a :pack/rules list" output))))
+            (is (not (re-find #"Failed to parse EDN" output)))
             (is (false? @scanned))))))))
 
 (deftest ^{:stratum 1} scan-cmd-prints-each-skipped-and-refused-file-test

@@ -237,7 +237,7 @@
 (defn ^{:stratum 2} scan-cmd
   "CLI entry point for the scan command. Exits 1 when the repository does
    not exist, when a config file does not parse, when `--pack` or the repo
-   config names a pack that cannot be found, when `--standards` names a
+   config names a pack that cannot be found or is not a pack, when `--standards` names a
    path that is not a directory, when the scan throws, and when the scan
    refused a rule (`run-scan` has already printed the last two)."
   [opts]
@@ -253,7 +253,8 @@
           (when (anomaly/anomaly? result)
             (case (:anomaly/subtype result)
               (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found) nil
-              :anomalies.scan/pack-not-found (display/print-error (:anomaly/message result))
+              (:anomalies.scan/pack-not-found :anomalies.scan/pack-invalid)
+              (display/print-error (:anomaly/message result))
               (display/print-error (messages/t :scan/edn-parse-error
                                                {:source  (get-in result [:anomaly/data :source])
                                                 :message (:anomaly/message result)})))

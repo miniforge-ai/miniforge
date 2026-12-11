@@ -913,6 +913,7 @@
   :scan/standards-not-found  "Standards path {path} is not a directory, so none of its rules can run"
   :scan/pack-not-found       "Pack {pack} is neither a file nor a bundled pack, so none of its rules can run"
   :scan/pack-empty           "Pack {pack} has no rules, so the policy scan runs none"
+  :scan/pack-invalid         "Pack {pack} is not a map with a :pack/rules list, so none of its rules can run"
   :scan/file-skipped         "Not scanned ({reason}): {path}"
 
   :scan/exec-banner          "Executing auto-fixes..."

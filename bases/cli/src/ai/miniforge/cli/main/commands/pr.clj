@@ -162,11 +162,11 @@
    user-facing flow.
 
    A `--standards` path that is not a directory, or a `--pack` that cannot
-   be found, exits 1 before anything is checked out: none of the rules
-   asked for could run."
+   be found or is not a pack, exits 1 before anything is checked out: none
+   of the rules asked for could run."
   [opts]
   (let [{:keys [url repo base]} opts
-        refusal (or (options/standards-refusal opts) (options/missing-pack opts))]
+        refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
     (cond
       refusal
       (do (display/print-error (:anomaly/message refusal))
