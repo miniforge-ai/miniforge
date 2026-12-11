@@ -123,7 +123,7 @@
       recovery-cut?
       (let [partial-artifact (impl-collect/collect-session-artifact
                               context (:session-mode raw) working-dir
-                              (:pre-session-snapshot raw) recovery-stop)
+                              (:pre-session-snapshot raw) nil)
             partial-files    (mapv :path (:code/files partial-artifact))]
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
                   {:data {:num-turns       (:num-turns recovery-response)
@@ -151,7 +151,7 @@
                                :cost-usd    (:cost-usd recovery-response)}})
 
       :else
-      (let [recovered (impl-collect/normalize-implementer-result raw context working-dir recovery-stop)]
+      (let [recovered (impl-collect/normalize-implementer-result raw context working-dir)]
         (if (or (:structured-artifact recovered)
                 (:parsed-content recovered)
                 (:derived-artifact recovered))

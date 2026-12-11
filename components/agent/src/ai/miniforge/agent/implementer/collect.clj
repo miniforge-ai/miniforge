@@ -92,12 +92,12 @@
   "Re-normalize a session's raw channels into the implementer result shape,
    re-collecting the file artifact from what was written this turn. Used by the
    submission-recovery turn (the main turn normalizes inline so it can also
-   surface the file artifact for its fallback log). `stop` is the session's
-   `session-stop` result."
+   surface the file artifact for its fallback log). Called only for a
+   session the session check let go on."
   [{:keys [llm-result artifact worktree-artifacts pre-session-snapshot session-mode]}
-   context working-dir stop]
+   context working-dir]
   (let [file-artifact (collect-session-artifact context session-mode working-dir
-                                                pre-session-snapshot stop)]
+                                                pre-session-snapshot nil)]
     (result-boundary/normalize-llm-result
      {:role :implement
       :response llm-result

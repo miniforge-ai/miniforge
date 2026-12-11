@@ -111,15 +111,19 @@
       (is (= {:changed ["b"]} (get-in result [:error :data :session-check]))))))
 
 (deftest ^{:stratum 2} a-stopped-recovery-that-submits-code-is-refused-test
-  (testing "the recovery session submits a valid artifact, then the check stops it: the result is the stop error"
-    (let [[check _] (checks! nil {:changed ["c"]})
-          code {:code/id (random-uuid)
-                :code/files [{:path "src/a.clj" :content "(ns a)" :action :create}]}
-          [result steps] (turn! check {:llm-result {:success true :content "Done." :tokens 2}
-                                       :artifact code
-                                       :session-mode :host
-                                       :pre-session-snapshot (:pre-session-snapshot session)})]
-      (is (= :recovery (last steps)))
-      (is (= :error (:status result)))
-      (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
-      (is (nil? (:output result))))))
+  (doseq [stop [{:changed ["c"]} false]]
+    (testing (str "the recovery session submits a valid artifact, then the check returns " (pr-str stop)
+                  ": the result is the stop error, with both turns' tokens")
+      (let [[check _] (checks! nil stop)
+            code {:code/id (random-uuid)
+                  :code/files [{:path "src/a.clj" :content "(ns a)" :action :create}]}
+            [result steps] (turn! check {:llm-result {:success true :content "Done." :tokens 2}
+                                         :artifact code
+                                         :session-mode :host
+                                         :pre-session-snapshot (:pre-session-snapshot session)})]
+        (is (= :recovery (last steps)))
+        (is (= :error (:status result)))
+        (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
+        (is (= stop (get-in result [:error :data :session-check])))
+        (is (nil? (:output result)))
+        (is (= 3 (get-in result [:metrics :tokens])) "1 from the primary turn, 2 from the recovery")))))
