@@ -19,7 +19,7 @@ Adapter (the ETL base).
 `run-pack` now admits the pack's pipeline as a plan, binds the plan, and
 runs it on the execution backend the caller names in its context under
 `:execution/backend`, or `:local` when it names none. A backend this
-runner does not have fails the run before any connector opens.
+runner does not have fails the run before any stage runs.
 `validate-pack` admits and binds the same way, so a pack that validates
 is one `run-pack` admits.
 
@@ -47,7 +47,9 @@ called `execute-pipeline` directly.
       failure carrying the `:unsupported` anomaly, with no
       `:pipeline-run`.
    4. Submits the plan and awaits its result with no time limit; the
-      result is `execute-pipeline`'s, as before.
+      result is `execute-pipeline`'s, as before, with the backend's
+      `:execution/id`. Each `run-pack` call builds its own local backend,
+      so running a pack again under the same key runs it again.
 2. A refused admission or an unknown backend becomes a run failure whose
    `:anomaly` is the refusal and whose message is the refusal's.
 3. `validate-pack` admits and binds under the pipeline path, then
@@ -65,14 +67,18 @@ called `execute-pipeline` directly.
       four other ids.
    2. A context naming `:remote` fails with `:unsupported`, no run, and
       no output file.
+   3. A pipeline with two stages of the same name fails validation and
+      the run with admission's `:invalid-input`, and publishes nothing.
 2. The existing ETL tests run every pack through admission and binding:
    the shipped data-foundry packs validate with their stage counts, the
    preflight qualification fixtures refuse as before, incremental cursors
    carry across runs, and the ratio pack publishes.
 3. Each of these changes fails a runner test: ignoring `:request/key`,
-   and running an unknown backend's plan locally.
-4. On the JVM, the ETL base, pipeline-runner and pipeline-plan tests
-   pass: 16 namespaces, 128 tests, 689 assertions.
+   running an unknown backend's plan locally, and validating with the old
+   resolve path instead of admission.
+4. On the JVM, with #2815's latest head merged in, the ETL base,
+   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 130
+   tests, 715 assertions. The strata audit reports 0 violations.
 
 ## Deployment Plan
 

@@ -141,7 +141,7 @@
 (defn- ^{:stratum 1} run-on-backend
   "Run admitted `plan` on the backend `context` names under
    :execution/backend, :local when it names none, and wait for its result.
-   A kind this runner does not have fails the run before anything runs."
+   A kind this runner does not have fails the run before any stage runs."
   [plan worker context]
   (let [backend (pr-run/select-backend {:local (pr-run/local-backend worker)}
                                        (get context :execution/backend :local))]
@@ -194,7 +194,9 @@
    running the same pack under the same key gives the same ids. The plan
    runs on the execution backend `context` names under :execution/backend,
    :local when it names none; a kind this runner does not have fails the
-   run before any connector opens. `context` is passed through to the
+   run before any stage runs. Each call builds its own local backend, so
+   running a pack again under the same key runs it again. `context` is
+   passed through to the
    backend's `execute-pipeline` (intended for event-stream, log sinks,
    etc.); its `:logger`, if any, also carries the cursor store's own
    logging.
