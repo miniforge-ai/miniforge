@@ -146,7 +146,7 @@
   (let [pid (:pid leader)]
     (cond
       (nil? leader)                 :no-leader
-      (not (and pid (< 1 pid)))     :not-a-group
+      (not (and (integer? pid) (< 1 pid))) :not-a-group
       (= pid own-pid)               :own-process
       (nil? (get groups own-pid))   :unlisted
       (= pid (get groups own-pid))  :own-group

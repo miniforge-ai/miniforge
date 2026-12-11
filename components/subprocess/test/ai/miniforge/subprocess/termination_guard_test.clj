@@ -169,6 +169,8 @@
           (is (= :unlisted (sut/group-refusal leader nil own nil)))
           (is (= :unlisted (sut/group-refusal leader {} own nil)))
           (is (= :not-a-group (sut/group-refusal {:pid (oldest-ancestor-pid) :start start} groups own nil)))
+          (is (= :not-a-group (sut/group-refusal {:pid (str pid) :start start} groups own nil)))
+          (is (= :not-a-group (sut/group-refusal {:start start} groups own nil)))
           (is (= :own-process (sut/group-refusal {:pid own :start start} groups own nil)))
           (is (= :own-group (sut/group-refusal leader {own pid} own nil)))
           (is (= :leader-unknown (sut/group-refusal {:pid pid :start nil} groups own nil)))
