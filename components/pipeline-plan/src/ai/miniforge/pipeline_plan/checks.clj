@@ -25,26 +25,65 @@
    [ai.miniforge.pipeline-plan.schema :as schema]
    [clojure.edn :as edn]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.charset StandardCharsets)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} collection-key-map? [x]
+  (and (map? x) (some coll? (keys x))))
+
+(defn- ^{:stratum 0} spelled-apart?
+  "True for a number that equals another number written differently, so
+   equal requests would hash apart: an N integer that fits a long, a
+   BigInteger, a decimal with a trailing zero or a negative scale (1.0M,
+   1E+2M), and negative zero as a Double or a Float."
+  [x]
+  (cond
+    (instance? clojure.lang.BigInt x)  (<= Long/MIN_VALUE x Long/MAX_VALUE)
+    (instance? java.math.BigInteger x) true
+    (decimal? x)                       (let [scale    (.scale ^BigDecimal x)
+                                             unscaled (.unscaledValue ^BigDecimal x)]
+                                         (or (neg? scale)
+                                             (and (pos? scale) (zero? (rem unscaled 10)))))
+    (float? x)                         (and (zero? x) (neg? (Math/copySign 1.0 (double x))))
+    :else                              false))
+
 (defn- ^{:stratum 0} plain-node?
-  "True for a Clojure collection that is not a record, and for nil, strings,
-   characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
-   atoms, records, Java collections and other objects are not plain data."
+  "True for the collections EDN reads (hash maps, vectors, hash sets, lists,
+   and the map entries a map's seq holds), and for nil, strings,
+   characters, keywords, symbols, booleans, immutable numbers and UUIDs.
+   Functions, atoms, records, sorted collections (their comparator is a
+   function, and a custom one can make assoc replace a key instead of
+   adding one), other collection types, Java collections, mutable numbers
+   (an AtomicLong prints and compares as its integer, so read-back passes
+   it) and other objects are not plain data."
   [x]
   (if (coll? x)
-    (not (record? x))
-    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
+    (contains? #{clojure.lang.PersistentArrayMap clojure.lang.PersistentHashMap
+                 clojure.lang.PersistentVector clojure.lang.MapEntry clojure.lang.PersistentHashSet
+                 clojure.lang.PersistentList clojure.lang.PersistentList$EmptyList}
+               (class x))
+    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (uuid? x)
+        (contains? #{java.lang.Long java.lang.Integer java.lang.Short java.lang.Byte
+                     java.lang.Double java.lang.Float java.math.BigInteger java.math.BigDecimal
+                     clojure.lang.BigInt clojure.lang.Ratio}
+                   (class x)))))
 
 (defn- ^{:stratum 0} reads-back?
-  "True when `x`'s canonical EDN reads back as an equal value, so a plan
-   built from it survives the wire. A keyword with a space, a float or NaN
-   does not."
+  "True when `x`'s canonical EDN reads back as an equal value and encodes
+   to UTF-8 without loss, so a plan built from it survives the wire and the
+   ids and hashes built from its UTF-8 bytes stay distinct. A keyword with
+   a space, a float, NaN or a lone UTF-16 surrogate (which UTF-8 encodes
+   as `?`) does not."
   [x]
   (try+
-   (= x (edn/read-string (hash/canonical-edn x)))
+   (let [text  (hash/canonical-edn x)
+         bytes (.getBytes ^String text StandardCharsets/UTF_8)
+         utf8  (String. bytes StandardCharsets/UTF_8)]
+     (and (= text utf8)
+          (= x (edn/read-string text))))
    (catch Exception _ false)
    (catch map? _ false)))
 
@@ -77,6 +116,16 @@
 (defn- ^{:stratum 1} plain-data? [x]
   (every? plain-node? (tree-seq coll? seq x)))
 
+(defn- ^{:stratum 1} numbers-spelled-apart? [x]
+  (some spelled-apart? (tree-seq coll? seq x)))
+
+(defn- ^{:stratum 1} collection-keyed?
+  "True when a map anywhere in `x` has a collection as a key. Content hashing
+   leaves such keys as they print, so equal maps keyed by `(1 2)` and
+   `[1 2]`, or by maps built in different orders, hash differently."
+  [x]
+  (some collection-key-map? (tree-seq coll? seq x)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} request-problem
@@ -85,6 +134,8 @@
   [request]
   (let [valid?  (schema/valid-request? request)
         plain?  (and valid? (plain-data? request) (reads-back? request))
+        keyed?  (and plain? (collection-keyed? request))
+        apart?  (and plain? (numbers-spelled-apart? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
@@ -92,9 +143,24 @@
     (cond
       (not valid?) [:admit/invalid-request {}]
       (not plain?) [:admit/not-plain-data {}]
+      keyed?       [:admit/collection-key {}]
+      apart?       [:admit/number-spelling {}]
       dup          [:admit/duplicate-stage {:name dup}]
       unknown      [:admit/unknown-dependency unknown]
       cycle        [:admit/dependency-cycle {:names cycle}])))
+
+(defn ^{:stratum 2} plain-plan?
+  "True when `plan` as a whole passes the value checks a request passes:
+   plain data that reads back from its canonical EDN, no collection map
+   keys, numbers in their one spelling. A record, a mutable number or
+   another spelling anywhere in it, its hashes and version included,
+   fails. Equality with a rebuilt plan does not catch these: a record of
+   hashes equals itself, and an AtomicLong of 1 equals 1."
+  [plan]
+  (and (plain-data? plan)
+       (reads-back? plan)
+       (not (collection-keyed? plan))
+       (not (numbers-spelled-apart? plan))))
 
 (comment
   (request-problem {:request/key "k" :request/pipeline {:pipeline/name "p" :pipeline/stages []}}))

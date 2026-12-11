@@ -54,7 +54,14 @@
    :request/environment {:env/stages {"Ingest A" {:auth/credential-id "s3cret-token"}}}
    :request/inputs      {:as-of "2026-12-10"}})
 
+(def ^{:stratum 0} ^:private lone-surrogate
+  "Text with an unpaired UTF-16 surrogate. UTF-8 encodes it as `?`, so as a
+   request key or stage name it would share ids and hashes with \"k?\"."
+  (str "k" (char 0xD800)))
+
 (defrecord ^{:stratum 0} Connector [handle])
+
+(defrecord ^{:stratum 0} Hashes [pipeline environment inputs])
 
 (defn- ^{:stratum 0} refusal [x]
   (when (anomaly/anomaly? x) [(:anomaly/type x) (get-in x [:anomaly/data :refusal/reason])]))
@@ -73,6 +80,25 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private admitted (plan/admit request nil))
+
+(deftest ^{:stratum 1} test-numbers-in-their-one-spelling-are-admitted
+  (testing "given numbers written the one way their value is written → admitted, and the same request reuses the plan"
+    (let [numbered (assoc request :request/inputs {:n     1
+                                                   :big   99999999999999999999N
+                                                   :price 1.5M
+                                                   :whole 100M
+                                                   :zero  0.0})
+          plan     (plan/admit numbered nil)]
+      (is (nil? (refusal plan)))
+      (is (identical? plan (plan/admit numbered plan))))))
+
+(deftest ^{:stratum 1} test-surrogate-pairs-are-admitted
+  (testing "given a request key and stage name with a paired surrogate → admitted, with ids apart from the same text written with ?"
+    (let [paired   (str "k" (String. (Character/toChars 0x1F600)))
+          question "k?"
+          plan-of  (fn [k] (plan/admit (assoc request :request/key k) nil))]
+      (is (nil? (refusal (plan-of paired))))
+      (is (not= (:plan/run-id (plan-of paired)) (:plan/run-id (plan-of question)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -114,20 +140,41 @@
 
 (deftest ^{:stratum 2} test-invalid-requests-and-priors-are-refused
   (testing "given an invalid request or prior → an invalid-input anomaly naming its reason"
-    (doseq [[reason bad prior]
-            [[:admit/invalid-request (dissoc request :request/key) nil]
-             [:admit/invalid-request (update-in request [:request/pipeline :pipeline/stages 0] dissoc :stage/family) nil]
-             [:admit/duplicate-stage (assoc-in request [:request/pipeline :pipeline/stages 1 :stage/name] "Ingest A") nil]
-             [:admit/unknown-dependency (assoc-in request [:request/pipeline :pipeline/stages 3 :stage/dependencies] ["Nope"]) nil]
-             [:admit/dependency-cycle (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Ingest A"]) nil]
-             [:admit/dependency-cycle (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Check"]) nil]
-             [:admit/not-plain-data (assoc-in request [:request/inputs :f] inc) nil]
-             [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {:c (->Connector 1)}) nil]
-             [:admit/not-plain-data (assoc-in request [:request/inputs :xs] (java.util.ArrayList. [1])) nil]
-             [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
-             [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
-             [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
-             [:admit/invalid-prior request {:plan/version 1}]
-             [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
-             [:admit/invalid-prior request (assoc admitted :plan/run-id (random-uuid))]]]
-      (is (= [:invalid-input reason] (refusal (plan/admit bad prior))) (pr-str reason)))))
+    (let [limited      (assoc-in request [:request/pipeline :pipeline/stages 2 :stage/config :limit] 10)
+          limited-plan (plan/admit limited nil)
+          limit-path   [:plan/stages 2 :stage/config :limit]]
+      (doseq [[reason bad prior]
+              [[:admit/invalid-request (dissoc request :request/key) nil]
+               [:admit/invalid-request (update-in request [:request/pipeline :pipeline/stages 0] dissoc :stage/family) nil]
+               [:admit/duplicate-stage (assoc-in request [:request/pipeline :pipeline/stages 1 :stage/name] "Ingest A") nil]
+               [:admit/unknown-dependency (assoc-in request [:request/pipeline :pipeline/stages 3 :stage/dependencies] ["Nope"]) nil]
+               [:admit/dependency-cycle (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Ingest A"]) nil]
+               [:admit/dependency-cycle (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Check"]) nil]
+               [:admit/not-plain-data (assoc-in request [:request/inputs :f] inc) nil]
+               [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {:c (->Connector 1)}) nil]
+               [:admit/not-plain-data (assoc-in request [:request/inputs :xs] (java.util.ArrayList. [1])) nil]
+               [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
+               [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
+               [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10)) nil]
+               [:admit/not-plain-data (update-in request [:request/pipeline :pipeline/stages 2] (partial into (sorted-map))) nil]
+               [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 2 :stage/config] (sorted-map-by (constantly 0) :a 1)) nil]
+               [:admit/not-plain-data (assoc request :request/key lone-surrogate) nil]
+               [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 1 :stage/name] lone-surrogate) nil]
+               [:admit/collection-key (assoc-in request [:request/inputs :by-pair] {[1 2] :v}) nil]
+               [:admit/collection-key (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {#{:a} :v}) nil]
+               [:admit/number-spelling (assoc-in request [:request/inputs :n] 1N) admitted]
+               [:admit/number-spelling (assoc-in request [:request/inputs :n] 1.0M) admitted]
+               [:admit/number-spelling (assoc-in request [:request/environment :rate] 1E+2M) nil]
+               [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] -0.0) nil]
+               [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] (float -0.0)) nil]
+               [:admit/number-spelling (assoc-in request [:request/inputs :floor] (float -0.0)) admitted]
+               [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
+               [:admit/invalid-prior request {:plan/version 1}]
+               [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
+               [:admit/invalid-prior request (assoc admitted :plan/run-id (random-uuid))]
+               [:admit/invalid-prior request (update admitted :plan/hashes map->Hashes)]
+               [:admit/invalid-prior request (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]
+               [:admit/invalid-prior request (assoc admitted :plan/version 1N)]
+               [:admit/invalid-prior limited (assoc-in limited-plan limit-path 10N)]
+               [:admit/invalid-prior limited (assoc-in limited-plan limit-path (java.util.concurrent.atomic.AtomicLong. 10))]]]
+        (is (= [:invalid-input reason] (refusal (plan/admit bad prior))) (pr-str reason))))))

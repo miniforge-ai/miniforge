@@ -7,7 +7,13 @@
   "The admission request needs a non-empty key and a pipeline whose stages each have a name and a family."
 
   :admit/not-plain-data
-  "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance, or one that does not read back as the same EDN."
+  "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance, or one that does not read back as the same EDN or does not encode as UTF-8, such as a lone surrogate."
+
+  :admit/collection-key
+  "The pipeline, environment or inputs hold a map with a collection as a key; admission hashes only maps whose keys are not collections."
+
+  :admit/number-spelling
+  "The pipeline, environment or inputs hold a number that equals another number written differently, such as 1N, 1.0M, 1E+2M or -0.0; write it as 1, 1M, 100M or 0.0, so equal requests hash alike."
 
   :admit/duplicate-stage
   "More than one stage is named {name}."

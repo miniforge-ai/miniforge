@@ -73,16 +73,25 @@
 (defn- ^{:stratum 1} prior-problem
   "Why `prior` cannot stand for `plan`, the plan the request builds, or nil
    when it can. A prior with the request's key and hashes that still
-   differs from `plan` was altered after admission."
+   differs from `plan` was altered after admission. Equality alone is not
+   enough: `10N` and an `AtomicLong` of 10 equal `10`, so the request the
+   prior carries must also pass the admission checks, or encode would
+   refuse the plan admission returned."
   [plan prior]
-  (let [key       (:plan/request-key plan)
-        prior-key (:plan/request-key prior)
-        mismatch  {:key   key
-                   :prior prior-key}]
+  (let [key            (:plan/request-key plan)
+        prior-key      (:plan/request-key prior)
+        valid?         (schema/valid-plan? prior)
+        prior-pipeline (when valid? (source/plan-pipeline prior))
+        prior-request  {:request/key      prior-key
+                        :request/pipeline prior-pipeline}
+        mismatch       {:key   key
+                        :prior prior-key}]
     (cond
-      (not (schema/valid-plan? prior))                (refusal :invalid-input :admit/invalid-prior {})
+      (not valid?)                                    (refusal :invalid-input :admit/invalid-prior {})
+      (not (checks/plain-plan? prior))                (refusal :invalid-input :admit/invalid-prior {})
       (not= key prior-key)                            (refusal :invalid-input :admit/key-mismatch mismatch)
       (not= (:plan/hashes plan) (:plan/hashes prior)) (refusal :conflict :admit/conflict {:key key})
+      (checks/request-problem prior-request)          (refusal :invalid-input :admit/invalid-prior {})
       (not= plan prior)                               (refusal :invalid-input :admit/invalid-prior {}))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -103,17 +112,24 @@
 
 (defn ^{:stratum 2} rebuilds?
   "True when `plan` is exactly what admission builds from the plan's own
-   request key, pipeline and hashes: the request it carries passes every
-   admission check, and the plan built from it is equal. A plan altered
-   outside admission (an extra or self-dependent stage, a value that is not
-   plain data, an id that does not derive) is not."
+   request key, pipeline and environment and inputs hashes: the request it
+   carries passes every admission check, its pipeline hashes to the plan's
+   pipeline hash, and the plan built from it is equal. A plan altered
+   outside admission (an extra or self-dependent stage, a changed stage
+   config, a value that is not plain data, an id that does not derive) is
+   not, nor is a plan holding a record, a mutable number or another
+   number spelling anywhere, its hashes and version included. The pipeline
+   is hashed only once the checks pass, since hashing throws on some
+   values the checks refuse."
   [plan]
   (let [key      (:plan/request-key plan)
         pipeline (source/plan-pipeline plan)
         request  {:request/key      key
                   :request/pipeline pipeline}]
-    (and (nil? (checks/request-problem request))
-         (= plan (build-plan request (:plan/hashes plan))))))
+    (and (checks/plain-plan? plan)
+         (nil? (checks/request-problem request))
+         (let [hashes (assoc (:plan/hashes plan) :pipeline (source/pipeline-hash pipeline))]
+           (= plan (build-plan request hashes))))))
 
 (comment
   (admit {:request/key      "nightly/2026-12-10"

@@ -31,10 +31,20 @@ reuse, and survives JSON.
 2. `admit request prior`:
    1. Refuses, as `:invalid-input` anomalies, through `checks`: a request
       off the schema; a
-      value that is not plain data (a function, record, atom or Java
-      collection) or whose EDN does not read back equal (a keyword with a
-      space, a float, NaN); two stages with one name; a dependency on no
-      stage; and a dependency cycle.
+      value that is not plain data (a function, record, atom, Java
+      collection, mutable number such as an `AtomicLong`, or a collection
+      of a type EDN does not read, such as a sorted map: its comparator is
+      a function, and a custom one can make the `assoc` of `:stage/id`
+      replace another key) or whose EDN does not read back equal (a keyword with a
+      space, a float, NaN) or does not encode to UTF-8 without loss (a lone
+      UTF-16 surrogate, which UTF-8 writes as `?`, so `"k?"` and the
+      surrogate would share run ids, stage ids and hashes); a map with a collection as a key, which content
+      hashing would print as given, so equal requests could hash apart; a
+      number that equals another number written differently (`1N`, a
+      BigInteger, `1.0M`, `1E+2M`, `-0.0` as a Double or a Float), for the
+      same reason; two
+      stages with one name; a dependency on no stage; and a dependency
+      cycle.
    2. With no prior plan, builds one: stages keep their declared data, gain
       a stable `:stage/id`, and list dependencies as stage ids.
    3. `:plan/hashes` hold content hashes of the pipeline, the environment
@@ -44,11 +54,23 @@ reuse, and survives JSON.
       request builds is returned unchanged; other hashes are a `:conflict`
       anomaly. A prior under another key, not a plan, or altered after
       admission (the same hashes with another stage config or run id) is
-      `:invalid-input`.
+      `:invalid-input`. So is a prior equal to the plan whose request fails
+      an admission check, such as a stage config of `10N` or an
+      `AtomicLong` of 10 where the plan has `10`: such a prior is refused
+      by encode, so admission does not return it.
    5. `rebuilds?`: a plan is determined by its request key, pipeline and
       hashes. This rebuilds the request a plan carries, runs every
-      admission check on it, and requires the plan built from it to be
-      equal.
+      admission check on it, recomputes its pipeline hash, and requires the
+      plan built from it to be equal. A plan with a changed stage config
+      therefore fails here, not only at decode. The hash is computed only
+      after the checks pass, since hashing throws on some values they
+      refuse (an Instant and a Date for one moment in one set). The whole
+      plan must also pass the request's value checks (`plain-plan?`):
+      equality with the rebuilt plan misses a record of hashes, which
+      equals itself but decodes as a map, and an `AtomicLong` version,
+      which equals `1`. Admission runs the same check on a prior.
+      Metadata is not checked: `=` and the hashes ignore it, encode drops
+      it, and nothing reads it from a plan.
 3. `wire`: JSON. Run and stage ids, names, families, dependencies and
    hashes are plain JSON fields an orchestrator outside the JVM can
    schedule by. The pipeline and each full stage are canonical EDN
@@ -90,9 +112,21 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       environment or inputs under the same key is `:admit/conflict`.
    5. A stage with no dependencies key and the same stage with none listed
       hash alike, so the first plan is reused.
-   6. Fifteen invalid requests or priors each give their own reason,
-      including a prior altered after admission (another stage config,
-      another run id).
+   6. Numbers in their one spelling (`1`, a large `N` integer, `1.5M`,
+      `100M`, `0.0`) are admitted, and the same request reuses the plan.
+      A request key with a surrogate pair is admitted, with a run id apart
+      from `"k?"`.
+   7. Thirty-three invalid requests or priors each give their own reason,
+      including collection map keys in inputs and in a stage config,
+      numbers spelled apart in inputs (also with a prior under the same
+      key), the environment and a stage config (Float negative zero among
+      them), a lone surrogate in the request key and in a stage name, an
+      `AtomicLong` in a stage config, a stage written as a sorted map, a
+      stage config sorted by a custom comparator, and
+      a prior altered after
+      admission (another stage config, another run id, an equal `10N` or
+      `AtomicLong` in place of `10`, hashes as a record, a version of
+      `1N` or an `AtomicLong`).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
@@ -100,9 +134,20 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    config, changed pipeline info, and three forged plans with a recomputed
    pipeline hash: a self-dependent stage, a duplicate stage, stages inside
    the pipeline info) each give their reason; encoding refuses a non-plan,
-   a plan holding an atom, and a plan with a foreign run id.
+   a plan holding an atom or an `AtomicLong`, a plan whose hashes are a
+   record or whose version is an `AtomicLong`, a plan whose stage config
+   is a sorted map, a plan with a foreign run
+   id, and a plan whose
+   stage config changed after admission, and a plan whose stage config
+   holds an Instant and a Date for one moment (`:wire/not-admitted`, not
+   an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
-   check, the plain-data or read-back check, the prior checks (including
+   check, the plain-data (or its collection-class part), read-back,
+   UTF-8, collection-key or number-spelling
+   check, hashing before the checks in `rebuilds?`, skipping the
+   admission checks on a prior's request, the whole-plan value check or
+   its number-spelling part, copying the
+   pipeline hash into the rebuilt plan, the prior checks (including
    the comparison with the rebuilt plan), the
    duplicate, dependency or cycle check, the pipeline hash check, or using
    random stage ids each fails a test.
