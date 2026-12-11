@@ -72,17 +72,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} failing-claim
-  "A ledger over `store` whose first write runs `before` with its
-   arguments, then fails with `ledger-down`. With `blind?` the read after
-   that failure fails too."
-  [store before blind?]
+  "A ledger over `store` whose first `failing` writes each run `before`
+   with their arguments, then fail with `ledger-down`. With `blind?` the
+   read after a failure fails too."
+  [store before failing blind?]
   (let [writes (atom 0)
         blind (atom false)]
     (reify ledger/LedgerStore
       (read-entry [_ k]
         (if (compare-and-set! blind true false) ledger-down (ledger/read-entry store k)))
       (write-entry! [_ k revision entry]
-        (if (= 1 (swap! writes inc))
+        (if (<= (swap! writes inc) failing)
           (do (before k revision entry) (reset! blind blind?) ledger-down)
           (ledger/write-entry! store k revision entry)))
       (entries [_] (ledger/entries store)))))
@@ -271,17 +271,22 @@
                      (ledger/write-entry! store k revision
                                           (checkpoint/with-pending (:ledger/entry (ledger/read-entry store k))
                                                                    {:event/n 1} (random-uuid))))
+        link-same (fn [store other & args]
+                    (apply claim-same store other args)
+                    (entry-store/store-new! (:entries other) 1 (:audit/pending (last args))))
         unknown {:anomaly/type :unavailable
                  :anomaly/subtype :anomalies.audit-sink/append-unknown
                  :anomaly/data {:audit/receipt claimed :audit/cause ledger-down}}]
-    (doseq [[given before blind? store-blind? expected read-back]
-            [["written, then failed → the claim is settled" publish false false claimed [1 3]]
-             ["not written → the failure, to retry" skip false false ledger-down [3]]
-             ["written, then settled by another append → append-unknown" settle-it false false unknown [1 2 3]]
-             ["not written while another append claimed the same record → the failure" claim-same false false ledger-down [1 3]]
-             ["not written while another append took its sequence → the failure" take-it false false ledger-down [2 3]]
-             ["written, then not readable → append-unknown" publish true false unknown [1 3]]
-             ["not written, the sequence taken and its entry not readable → append-unknown" take-it false true unknown [2 3]]]]
+    (doseq [[given before failing blind? store-blind? expected read-back]
+            [["written, then failed → written again and settled" publish 1 false false claimed [1 3]]
+             ["written, then failed twice → append-unknown" publish 2 false false unknown [1 3]]
+             ["not written → the failure, to retry" skip 1 false false ledger-down [3]]
+             ["written, then settled by another append → append-unknown" settle-it 1 false false unknown [1 2 3]]
+             ["not written while another append claimed the same record → the failure" claim-same 1 false false ledger-down [1 3]]
+             ["not written while another append claimed and linked the same record → append-unknown" link-same 1 false false unknown [1 3]]
+             ["not written while another append took its sequence → the failure" take-it 1 false false ledger-down [2 3]]
+             ["written, then not readable → append-unknown" publish 1 true false unknown [1 3]]
+             ["not written, the sequence taken and its entry not readable → append-unknown" take-it 1 false true unknown [2 3]]]]
       (testing (str "given a claim write " given ", and the record appended next is stored once")
         (let [entries (sut/memory-entries)
               store-blind (atom false)
@@ -294,11 +299,14 @@
               before! (fn [& args]
                         (apply before store other args)
                         (reset! store-blind store-blind?))
-              sink (sut/chained-sink seen (failing-claim store before! blind?) sink-id)
+              sink (sut/chained-sink seen (failing-claim store before! failing blind?) sink-id)
               answer (audit/append! sink {:event/n 1})]
           (is (= expected (if (anomaly/subtype answer)
                             (select-keys answer [:anomaly/type :anomaly/subtype :anomaly/data])
                             answer)))
+          (when-not (anomaly/anomaly? answer)
+            (is (= [answer] (mapv #(select-keys % [:audit/sequence :audit/digest]) (audit/read-range sink 1 nil)))
+                "a receipt names an entry readable at once"))
           (is (= (count read-back) (:audit/sequence (audit/append! sink {:event/n 3}))))
           (is (= read-back (mapv (comp :event/n :audit/record) (audit/read-range sink 1 nil)))))))))
 
@@ -313,7 +321,7 @@
                       (if (compare-and-set! down? true false)
                         (anomaly/anomaly :unavailable "entry store down" {})
                         (entry-store/store-new! entries sequence text))))
-          sink (sut/chained-sink failing (failing-claim store (partial ledger/write-entry! store) false) sink-id)]
+          sink (sut/chained-sink failing (failing-claim store (partial ledger/write-entry! store) 1 false) sink-id)]
       (is (= :anomalies.audit-sink/append-pending (anomaly/subtype (audit/append! sink {:event/n 1}))))
       (is (= 2 (:audit/sequence (audit/append! sink {:event/n 3}))))
       (is (= [1 3] (mapv (comp :event/n :audit/record) (audit/read-range sink 1 nil)))))))
