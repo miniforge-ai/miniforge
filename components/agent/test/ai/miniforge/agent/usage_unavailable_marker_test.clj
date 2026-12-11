@@ -23,10 +23,14 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
+   [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer :as implementer]
+   [ai.miniforge.agent.model :as model]
+   [ai.miniforge.agent.planner :as planner]
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
+   [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]))
@@ -87,6 +91,51 @@
                   file-artifacts/collect-written-files (fn [_ _] nil)
                   file-artifacts/collect-worktree-files (fn [_ _] nil)]
       (@#'implementer/invoke-with-llm nil "prompt" "system" {} {} nil logger [] {}))))
+
+(def ^{:stratum 0 :private true} submitted-plan
+  "A plan a planner session submitted."
+  {:plan/id (random-uuid) :plan/name "p" :plan/tasks []})
+
+(defn- ^{:stratum 0} invoke-planner
+  "Run the planner on sessions that answer `turns` in order, each
+   `[llm-result artifact]`: the first turn, then any recovery turn."
+  [turns]
+  (let [client {:type :fake}
+        remaining (atom turns)]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                  artifact-session/with-session
+                  (fn [_context _body-fn]
+                    (let [[llm-result artifact] (first @remaining)]
+                      (swap! remaining rest)
+                      {:llm-result llm-result
+                       :artifact artifact
+                       :worktree-artifacts {}
+                       :context-misses nil
+                       :pre-session-snapshot {}
+                       :session-mode :host}))]
+      (core/invoke (planner/create-planner {:llm-backend client})
+                   {:llm-backend client} {:description "Plan this"}))))
+
+(defn- ^{:stratum 0} invoke-tester
+  "Run the tester on one turn that submitted a test file, its LLM call
+   answering `llm-result`."
+  [llm-result]
+  (let [client {:type :fake}]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                  artifact-session/with-session
+                  (fn [_context _body-fn]
+                    {:llm-result llm-result
+                     :artifact {:test/id (random-uuid)
+                                :test/files [{:path "test/a_test.clj"
+                                              :content "(ns a-test)"}]
+                                :test/type :unit}
+                     :worktree-artifacts {}
+                     :context-misses nil
+                     :pre-session-snapshot {}
+                     :session-mode :host})]
+      (core/invoke (tester/create-tester {:llm-backend client})
+                   {:llm-backend client}
+                   {:code {:code/files [{:path "src/a.clj" :content "(ns a)"}]}}))))
 
 (defn- ^{:stratum 0} close?
   "True when doubles `a` and `b` agree to 1e-9."
@@ -181,3 +230,31 @@
                          :cost-unavailable? true}
                         "failed")
                        [:metrics :cost-unavailable?])))))
+
+(deftest ^{:stratum 1} planner-metrics-keep-the-mark-test
+  (testing "given a planner turn that reported no usage → its metrics mark the tokens a lower bound"
+    (let [result (invoke-planner [[{:success true :content "" :usage-unavailable? true}
+                                   submitted-plan]])]
+      (is (= :success (:status result)))
+      (is (true? (get-in result [:metrics :usage-unavailable?])))))
+  (testing "given a first turn with no plan and a recovery turn that reported no usage → the mark"
+    (let [result (invoke-planner [[{:success true :content "The plan has one task." :tokens 10} nil]
+                                  [{:success true :content "" :usage-unavailable? true}
+                                   submitted-plan]])]
+      (is (= :success (:status result)) (pr-str (:error result)))
+      (is (= 10 (get-in result [:metrics :tokens])))
+      (is (true? (get-in result [:metrics :usage-unavailable?])))))
+  (testing "given a planner turn that reported its usage → no mark"
+    (let [result (invoke-planner [[{:success true :content "" :tokens 40} submitted-plan]])]
+      (is (= 40 (get-in result [:metrics :tokens])))
+      (is (not (contains? (:metrics result) :usage-unavailable?))))))
+
+(deftest ^{:stratum 1} tester-metrics-keep-the-mark-test
+  (testing "given a tester turn that reported no usage → its metrics mark the tokens a lower bound"
+    (let [result (invoke-tester {:success true :content "" :usage-unavailable? true})]
+      (is (= :success (:status result)))
+      (is (true? (get-in result [:metrics :usage-unavailable?])))))
+  (testing "given a tester turn that reported its usage → no mark"
+    (let [result (invoke-tester {:success true :content "" :tokens 40})]
+      (is (= 40 (get-in result [:metrics :tokens])))
+      (is (not (contains? (:metrics result) :usage-unavailable?))))))
