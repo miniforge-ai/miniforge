@@ -31,26 +31,33 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Plain try: this component has no slingshot dependency (rule 211). A part that throws is still timed.
+;; Plain try: this component has no slingshot dependency (rule 211). A throw is caught only to keep
+;; its span, then thrown on unchanged.
 (defn ^{:stratum 1} timed
   "Call `thunk` between two reads of `clock`, a no-argument function
-   returning milliseconds. Returns `{:latency/value v :latency/span s}`:
-   `fields` with the start, end, milliseconds and bucket added. A thunk
-   that throws still has its span, ended when it threw and marked
-   `:span/outcome :threw`, with the throwable as `:latency/thrown` in place
-   of a value, for the caller to throw on. The buckets are read first, so a
-   bad config fails before `thunk` runs."
-  [clock fields thunk]
+   returning milliseconds, hand `keep!` the span once, and return the
+   thunk's value. The span is `fields` with the start, end, milliseconds
+   and bucket added. A thunk that throws still has its span kept, ended
+   when it threw and marked `:span/outcome :threw`; then the same
+   throwable is thrown on, with any failure to keep the span attached to
+   it as suppressed. The buckets are read first, so a bad config fails
+   before `thunk` runs."
+  [clock keep! fields thunk]
   (let [config @config/shipped
         start (clock)
-        [value thrown] (try [(thunk) nil] (catch Throwable t [nil t]))
-        end (clock)
-        ms (- end start)
-        span (cond-> (assoc fields :span/start-ms start :span/end-ms end :span/ms ms :span/bucket (bucket-in config ms))
-               thrown (assoc :span/outcome :threw))]
-    (if thrown
-      {:latency/thrown thrown :latency/span span}
-      {:latency/value value :latency/span span})))
+        ended-span (fn [outcome]
+                     (let [end (clock)
+                           ms (- end start)]
+                       (cond-> (assoc fields :span/start-ms start :span/end-ms end :span/ms ms
+                                      :span/bucket (bucket-in config ms))
+                         outcome (assoc :span/outcome outcome))))
+        value (try (thunk)
+                   (catch Throwable t
+                     (try (keep! (ended-span :threw))
+                          (catch Throwable failed (.addSuppressed t failed)))
+                     (throw t)))]
+    (keep! (ended-span nil))
+    value))
 
 (defn ^{:stratum 1} summary
   "Where `call`'s time went, from `parts`, the spans inside it: each part
@@ -72,5 +79,5 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (timed #(System/currentTimeMillis) {:span/name :demo} #(Thread/sleep 5))
+  (timed #(System/currentTimeMillis) prn {:span/name :demo} #(Thread/sleep 5))
   :rcf)

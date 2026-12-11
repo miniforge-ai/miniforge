@@ -23,16 +23,19 @@
 
    To adopt it, time each part of a call with `timed`, passing your own
    clock (a no-argument function returning milliseconds, such as one read
-   from your controller or a fake in tests) and the span's name, its
-   parent's name, and any attributes that tell spans of one name apart.
+   from your controller or a fake in tests), a `keep!` function that
+   receives the part's span, and the span's name, its parent's name, and
+   any attributes that tell spans of one name apart. `timed` returns what
+   the part returns and throws what it throws, after keeping its span.
    Time the whole call the same way, then pass its span and the parts'
    spans to `summary`. Nothing here keeps state, reads a global clock, or
    emits: emit the spans and the summary through your own port, such as a
    controller's event sink, so tests can read them.
 
-     (let [{:latency/keys [value span]} (latency/timed clock {:span/name :judge/observe
-                                                              :span/parent :judge/call}
-                                                       #(observe target))] ...)"
+     (let [spans (volatile! [])
+           state (latency/timed clock #(vswap! spans conj %)
+                                {:span/name :judge/observe :span/parent :judge/call}
+                                #(observe target))] ...)"
   (:require
    [ai.miniforge.latency.config :as config]
    [ai.miniforge.latency.core :as core]
@@ -50,13 +53,13 @@
   (core/bucket-in @config/shipped ms))
 
 (defn ^{:stratum 0} timed
-  "Call `thunk` between two reads of `clock`; returns `{:latency/value v
-   :latency/span s}`, `s` being `fields` (`:span/name`, and optionally
-   `:span/parent` and `:span/attributes`) timed and bucketed. A thunk that
-   throws returns `{:latency/thrown t :latency/span s}`, `s` ended at the
-   throw and marked `:span/outcome :threw`: throw `t` on after keeping `s`."
-  [clock fields thunk]
-  (core/timed clock fields thunk))
+  "Call `thunk` between two reads of `clock`, hand `keep!` its span once,
+   and return the thunk's value. The span is `fields` (`:span/name`, and
+   optionally `:span/parent` and `:span/attributes`) timed and bucketed.
+   A thunk that throws has its span kept, ended at the throw and marked
+   `:span/outcome :threw`, and the same throwable is thrown on."
+  [clock keep! fields thunk]
+  (core/timed clock keep! fields thunk))
 
 (defn ^{:stratum 0} summary
   "From the `call` span and the `parts` spans inside it: the call's bucket,

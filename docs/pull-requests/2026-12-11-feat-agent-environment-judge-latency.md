@@ -19,8 +19,9 @@ weakening its verdict.
 
 ## Layer
 
-Adapter wiring in `agent-environment`, and one change to the `latency` component (#2783, merged): a
-timed part that throws keeps its span. Base branch: `feat/agent-environment-check-observe` (#2775).
+Adapter wiring in `agent-environment`, and one change to the `latency` component (#2783, merged):
+`timed` hands each span to a `keep!` function and throws a part's throwable on unchanged, after keeping
+its span. Base branch: `feat/agent-environment-check-observe` (#2775).
 
 ## Motivation
 
@@ -63,9 +64,13 @@ a change worth making; one that stays in its bucket is not.
    publishes in memory is the caller's choice: no production code wires a controller yet (the tests and
    agent-worker's test fixture do, with atoms), so the controller does not assume it, and the settlement
    thread covers a sink that does file or channel I/O.
-4. `latency/timed`: a thunk that throws still has its span, ended at the throw and marked `:span/outcome
-   :threw`, returned with the throwable as `:latency/thrown` in place of a value for the caller to throw
-   on. Before, it left no span. `Span` takes `:span/outcome` as an optional key.
+4. `latency/timed` changes its contract, which is the merged component's API. It is now
+   `(timed clock keep! fields thunk)`: it calls `keep!` once with the span and returns the thunk's
+   value. A thunk that throws has its span kept, ended at the throw and marked `:span/outcome :threw`;
+   then the same throwable is thrown on, the same object and type, with a failure in `keep!` attached as
+   suppressed. Before, it returned `{:latency/value v :latency/span s}` and a throw left no span. Handing
+   the throwable back as data was rejected in review: a caller that read only the value would turn a
+   throw into nil. No code on main calls `timed`. `Span` takes `:span/outcome` as an optional key.
 5. `deps.edn`: `agent-environment` depends on `latency`.
 
 ## Testing Plan
@@ -93,18 +98,25 @@ a change worth making; one that stays in its bucket is not.
       with the spans that ended and the thrown ones marked `:threw`, each a valid `Span`, then a summary
       counting one snapshot;
    7. the existing tests are unchanged: their controllers have no `:spans!`.
-2. `latency` `interface_test`: a thunk that throws returns its span, ended at the throw and marked
-   `:threw`, valid as a `Span`, with the throwable and no value.
-3. Mutations, one at a time in one JVM, each reverted byte-identical: 24 mutants, each caught. They send the
+2. `latency` `interface_test`:
+   1. a value comes back as is, the same object, after `keep!` got the span;
+   2. a thunk that throws `ArithmeticException`, `InterruptedException` or `StackOverflowError` has its
+      span kept first, ended at the throw, marked `:threw` and valid as a `Span`; the caller catches the
+      same throwable, with nothing suppressed;
+   3. a thunk that sets the interrupt flag and throws leaves the flag set;
+   4. a `keep!` that throws on the throw path is attached as suppressed to the thunk's throwable, which
+      is what the caller catches.
+3. Mutations, one at a time in one JVM, each reverted byte-identical: 27 mutants, each caught. They send the
    spans without the call span and summary, sum the snapshot spans into the summary, drop the attempt, the
    anomaly's reason or a check's name and kind, send the batch before the receipt or on the calling thread,
    let a throwing `:spans!` escape, leave a returned anomaly or the last failure uncounted, time the parts or
    the call without a port, leave the read, check or pause untimed, count one snapshot, and accept any
-   `:spans!`. For the throw path they send nothing, drop the part that threw, swallow the throw in the
-   call or a part, leave the thrown span unmarked, let `latency/timed` leave no span, or take
-   `:span/outcome` out of `Span`.
+   `:spans!`. For the throw path they send nothing, drop the part that threw, leave the thrown span
+   unmarked, or take `:span/outcome` out of `Span`. In `latency/timed` they swallow the throw, wrap
+   it, skip `keep!` on a throw or on a value, drop the suppressed failure, or let a failing `keep!`
+   replace the throw.
 4. The component's whole suite: 252 tests, 1088 assertions, no failures. The latency
-   and agent-worker tests: 27 tests, 137 assertions, no failures.
+   and agent-worker tests: 28 tests, 148 assertions, no failures.
 5. clj-kondo and stratum-lint are clean.
 
 ## Design note: a faster judge without a weaker verdict

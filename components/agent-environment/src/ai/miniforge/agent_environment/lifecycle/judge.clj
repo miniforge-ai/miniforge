@@ -129,10 +129,8 @@
   (if-not (:controller/spans! c)
     untimed
     (fn [fields thunk]
-      (let [tagged (assoc-in fields [:span/attributes :judge/attempt] attempt)
-            {:latency/keys [value span thrown]} (latency/timed #(inst-ms (support/now c)) tagged thunk)]
-        (vswap! spans conj span)
-        (if thrown (throw thrown) value)))))
+      (latency/timed #(inst-ms (support/now c)) #(vswap! spans conj %)
+                     (assoc-in fields [:span/attributes :judge/attempt] attempt) thunk))))
 
 (defn- ^{:stratum 1} after-pause
   "Nil to take another snapshot after the pause; else what ends the call:
@@ -188,9 +186,9 @@
                               verdict)]
                   (if ended ended (recur (inc attempt))))))]
     (if (:controller/spans! c)
-      (let [{:latency/keys [value span thrown]} (latency/timed #(inst-ms (support/now c)) {:span/name :judge/call} run)]
-        (vreset! telemetry (batch span @spans value))
-        (if thrown (throw thrown) (verdict-call value)))
+      (let [result (volatile! nil)]
+        (verdict-call (latency/timed #(inst-ms (support/now c)) #(vreset! telemetry (batch % @spans @result))
+                                     {:span/name :judge/call} #(vreset! result (run)))))
       (verdict-call (run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
