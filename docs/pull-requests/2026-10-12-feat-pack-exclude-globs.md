@@ -241,6 +241,14 @@ runs no rule. Without a pack the result is unchanged, since `scan-repo` passes t
 standards, and the fallback compiled them again to the same result. `load-pack-detection-configs`, the fallback,
 had no other caller and is removed.
 
+The CLI chose the standards directory in two more cases. Packs listed in the repo config whose merged rules were
+empty were dropped, and a pack name that matched no file and no bundled pack, given to `--pack` or listed in the
+repo config, was skipped; either way the scan ran the standards in their place. `resolve-packs-from-config` now
+keeps an empty merged pack, and `resolve-pack` returns a `:not-found` anomaly for an unknown name. `miniforge
+scan`, `pr review` and `pr review-monitor` print `Pack <name> is neither a file nor a bundled pack, so none of its
+rules can run` and exit 1 before scanning, checking out or listing a PR. A pack file that does not parse already
+failed each command.
+
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
 selector resolution, `scan.semantic` the semantic pass, and `pr-review.render` the table layout and the posted
@@ -519,6 +527,13 @@ effect for every file under it.
     scan has no violations and no rules scanned. A mutant that compiles the standards when the pack yields no
     config, loaded the same way, was killed. After this change the same suites ran 200 tests, 787 assertions, all
     passing.
+25. The cli `scan-test` checks that repo-config packs with no rules are kept, that an unknown pack is the
+    `:not-found` anomaly whether named by `--pack` or the repo config, and that `scan --pack` with an unknown name
+    exits 1 with one message and no scan. `pr-review-test` checks that `pr review`, by path and by URL, and `pr
+    review-monitor` exit 1 on an unknown pack before any checkout, review or listing, and that a bundled pack is not
+    refused. Five mutants were killed: dropping an empty pack, returning nil for an unknown name, `scan` printing
+    nothing for it, and each review command ignoring it. The cli suites (`scan-test`, the exit-code, pr review, pr
+    list, parse-error, execution-mode and policy tests): 56 tests, 292 assertions, all passing.
 
 ## Deployment Plan
 
@@ -571,4 +586,5 @@ on those rules upstream.
 - [x] A single-quoted inline-array item reads `''` as one apostrophe; an unclosed quote fails the file
 - [x] A file reached through a symlink is neither scanned nor patched, and each is listed
 - [x] An explicit pack is the only rule source; standards are not scanned in its place
+- [x] A pack that cannot be found is refused by `scan`, `pr review` and `pr review-monitor`
 - [x] Suites of touched components and callers green on the merged tree
