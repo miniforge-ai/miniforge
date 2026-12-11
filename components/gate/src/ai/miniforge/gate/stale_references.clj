@@ -21,7 +21,9 @@
    (`removed-tokens`), the namespace families of the changed producers
    (`producer-families`), the strings that find a family's importers
    (`import-needles`), and whether a line references a token whole."
-  (:require [ai.miniforge.gate.stale-references.produced :as produced]
+  (:require [ai.miniforge.gate.stale-references.lexical :as lexical]
+            [ai.miniforge.gate.stale-references.produced :as produced]
+            [ai.miniforge.gate.stale-references.unevaluated :as unevaluated]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -65,23 +67,10 @@
   "The name bound by a file's (ns ...) form."
   #"\(ns\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][\w.*+!?<>=-]*)")
 
-(def ^{:stratum 0} prose-pattern
-  "The prose in Clojure source: a string literal (docstrings and regex
-   literals included) and a line comment, which ends at a newline or a
-   carriage return as the reader's does. An escape is a backslash and the
-   character after it, a line terminator included (`(?s)`): a regex
-   literal may escape a newline. A character literal is matched whole, as
-   the reader reads it: the character after the backslash, then every
-   character up to whitespace (`Character/isWhitespace` or a comma) or a
-   terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
-   character opens neither, and no part of its name is left as a token.
-   Possessive, so a long string literal cannot overflow the stack."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
-
 (defn- ^{:stratum 0} prose-blank
-  "What `code-text` leaves of a `prose-pattern` match: an empty string
-   literal for a string, so a string type hint such as `^\"[B\"` still
-   reads as metadata, and a space for anything else."
+  "What `code-text` leaves of a `lexical/prose-pattern` match: an empty
+   string literal for a string, so a string type hint such as `^\"[B\"`
+   still reads as metadata, and a space for anything else."
   [match]
   (if (str/starts-with? match "\"") "\"\"" " "))
 
@@ -146,11 +135,13 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} code-text
-  "`content` with its prose (`prose-pattern`) blanked (`prose-blank`): the
-   text whose keywords and def'd names a producer provides or reads.
-   Public for tests."
+  "`content` with the forms it never evaluates
+   (`unevaluated/evaluated-text`) and its prose
+   (`lexical/prose-pattern`) blanked (`prose-blank`): the text whose
+   keywords and def'd names a producer provides or reads. Public for
+   tests."
   [content]
-  (str/replace (str content) prose-pattern prose-blank))
+  (str/replace (unevaluated/evaluated-text content) lexical/prose-pattern prose-blank))
 
 (defn ^{:stratum 1} content-tokens
   "The keyword literals and def'd names in `content` that
@@ -179,14 +170,16 @@
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens some before-content produces (`produced/tokens`, which reads
-   the content itself, of those in its code (`code-text`) outside its
-   rich comments (`produced/code-outside-comments`)) that no
+   the content itself, of those in its code (`code-text`)) that no
    after-content names, read or written: as a whole token in its code, or
    as a keyword it holds or a key it destructures (`produced/names`).
-   Longest first (a rename's long form is the real contract; its
-   fragments are noise). Public for tests."
+   Each content is read without the forms it never evaluates
+   (`unevaluated/evaluated-text`). Longest first (a rename's long form
+   is the real contract; its fragments are noise). Public for tests."
   [befores afters]
-  (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text (produced/code-outside-comments %)))) befores))
+  (let [befores       (map unevaluated/evaluated-text befores)
+        afters        (map unevaluated/evaluated-text afters)
+        before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
         after-names   (reduce into #{} (map produced/names afters))
         after-blob    (str/join "\n" (map code-text afters))]
     (->> before-tokens

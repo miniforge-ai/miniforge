@@ -22,15 +22,17 @@
             [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
-            [ai.miniforge.gate.stale-references.produced :as produced]))
+            [ai.miniforge.gate.stale-references.produced :as produced]
+            [ai.miniforge.gate.stale-references.unevaluated :as unevaluated]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} produced-in
-  "The tokens of SRC that SRC produces, of those found in it outside its
-   rich comments, as `stale/removed-tokens` reads them."
+  "The tokens of SRC that SRC produces, of those found in its code,
+   read without the forms it never evaluates
+   (`unevaluated/evaluated-text`), as `stale/removed-tokens` reads them."
   [src]
-  (produced/tokens src (stale/content-tokens (produced/code-outside-comments src))))
+  (produced/tokens (unevaluated/evaluated-text src) (stale/content-tokens (stale/code-text src))))
 
 (def ^{:stratum 0} unreadable-tails
   "Text edamame cannot read after a readable form: an unclosed form, a bad
@@ -102,28 +104,6 @@
    `:tokens` and `:syntax` in its own data, and defs a `workflow` of its
    own."
   "(ns cli.gates (:require [phase.api :as api]))\n(def workflow {:gates [:syntax] :budget {:tokens 1}})")
-
-(deftest ^{:stratum 0} row-offsets-break-rows-as-the-reader-does
-  (testing "given \\n, \\r\\n, a lone \\r and \\r\\f → each row's start, a break one char or two"
-    (is (= [0 3 5 8 10 11] (produced/row-offsets "a\r\nb\rc\r\fd\n\n"))))
-  (testing "given no line break, even a long line → one row at 0"
-    (is (= [0] (produced/row-offsets "")))
-    (is (= [0] (produced/row-offsets (apply str (repeat 100000 \a)))))))
-
-(deftest ^{:stratum 0} code-outside-comments-blanks-each-rich-comment
-  (testing "given rich comments over several rows → each is spaces, line breaks and the rest kept"
-    (is (= "(def a 1)\n        \n            \n(def c 3)              "
-           (produced/code-outside-comments "(def a 1)\n(comment\n  (def b 2))\n(def c 3) (comment #_x)"))))
-  (testing "given \\r\\n and lone \\r line breaks → the span is the reader's"
-    (is (= "(def a 1)\r\n           \r(def c 3)"
-           (produced/code-outside-comments "(def a 1)\r\n(comment 2)\r(def c 3)"))))
-  (testing "given a char outside the BMP in a comment, before other comments → each span its own"
-    (is (= (str "(def a 1) " (apply str (repeat 14 \space)) "\n" (apply str (repeat 27 \space)) " (def c 3)")
-           (produced/code-outside-comments "(def a 1) (comment \"\uD83D\uDE00\")\n(comment (def workflow {})) (def c 3)")))
-    (is (= [] (stale/removed-tokens ["(ns a)\n(comment \"\uD83D\uDE00\")\n(comment (def workflow {}))"] ["(ns a)"]))))
-  (testing "given a comment form nested in a defn, or unreadable content → unchanged"
-    (is (= "(defn f [] (comment (def b 2)))" (produced/code-outside-comments "(defn f [] (comment (def b 2)))")))
-    (is (= "(comment (def b 2)" (produced/code-outside-comments "(comment (def b 2)")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -218,6 +198,8 @@
   (testing "given a rich comment holding a discarded def deleted → its name is not removed"
     (is (= [] (stale/removed-tokens ["(ns a)\n(defn run [] 1)\n(comment #_(def workflow {}))"]
                                     ["(ns a)\n(defn run [] 1)"]))))
+  (testing "given rich comments deleted, one holding a char outside the BMP → no token is removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n(comment \"\uD83D\uDE00\")\n(comment (def workflow {}))"] ["(ns a)"]))))
   (testing "given a key the code stops writing beside a deleted rich comment → that key is removed"
     (is (= [":phase"] (stale/removed-tokens [rich-comment-src]
                                             ["(ns phase.api)\n(defn interceptor [m] {:stage m})"])))))
