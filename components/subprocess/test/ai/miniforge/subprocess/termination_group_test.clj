@@ -137,7 +137,7 @@
           (is (= 2 (count left)))
           (is (zero? (exit! leader-process)))
           (is (every? #(.isAlive ^ProcessHandle %) left))
-          (is (= {:stopped? true :members 2} (sut/stop-group! leader grace-ms)))
+          (is (= {:stopped? true :members 2} (sut/stop-group! (assoc leader :exited (Instant/now)) grace-ms)))
           (is (every? exited? left))
           (finally (clean-up! left)))))))
 

@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.termination-guard-test
   "The checks stop-group! makes before it signals anything, called as
-   pure functions: these tests send no signal. Every pid is a real one,
+   pure functions or through stop-group! with its listings, lookups and
+   handles stubbed: these tests send no signal. Every pid is a real one,
    read from this process, its oldest ancestor or a child the test
    starts; none is written by hand."
   (:require
@@ -25,10 +26,12 @@
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.io File)
-   (java.lang ProcessHandle)
+   (java.lang ProcessHandle ProcessHandle$Info)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)
-   (java.time Duration)))
+   (java.time Duration Instant)
+   (java.util Optional)
+   (java.util.concurrent CompletableFuture)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,6 +57,29 @@
 (defn- ^{:stratum 0} start-of
   [^ProcessHandle h]
   (.orElse (.startInstant (.info h)) nil))
+
+(defn- ^{:stratum 0} exited-pids
+  "The pids of `n` children the test starts and lets exit."
+  [n]
+  (mapv (fn [_] (let [p (.start (ProcessBuilder. ^java.util.List ["true"]))]
+                  (.waitFor p)
+                  (.pid p)))
+        (range n)))
+
+(defn- ^{:stratum 0} stub-handle
+  "A handle for no process: pid `pid`, start time `start` (nil: none),
+   alive until signalled. Each signal is recorded in `signals` and goes
+   nowhere."
+  ^ProcessHandle [pid start signals]
+  (let [alive (atom true)]
+    (reify ProcessHandle
+      (pid [_] pid)
+      (info [_] (reify ProcessHandle$Info
+                  (startInstant [_] (Optional/ofNullable start))))
+      (isAlive [_] @alive)
+      (destroy [_] (swap! signals conj [:term pid]) (reset! alive false) true)
+      (destroyForcibly [_] (swap! signals conj [:kill pid]) (reset! alive false) true)
+      (onExit [_] (CompletableFuture/completedFuture nil)))))
 
 (deftest ^{:stratum 0} process-groups-test
   (testing "ps lists this process with a group id"
@@ -106,6 +132,42 @@
         (testing "the leader's group only, never the oldest ancestor or this process"
           (is (= [pid] (sut/group-members {pid pid root pid own pid} pid own)))
           (is (= [] (sut/group-members {pid own} pid own))))))))
+
+(defn- ^{:stratum 1} stubbed-stop!
+  "stop-group! for a leader seen to exit at `exited`, whose group lists
+   one member per start time in `starts`, with both listings, the
+   leader's pid lookup and the member handles stubbed: nothing is looked
+   up or signalled. The pids are those of exited children. Returns the
+   result and the signals the stub handles got."
+  [exited starts]
+  (let [[leader-pid & member-pids] (exited-pids (inc (count starts)))
+        own (.pid (ProcessHandle/current))
+        signals (atom [])
+        handles (mapv #(stub-handle %1 %2 signals) member-pids starts)
+        listing (into {own own} (map (fn [pid] [pid leader-pid])) member-pids)]
+    (with-redefs [sut/process-groups (constantly listing)
+                  sut/process-state (constantly nil)
+                  sut/member-handles (fn [pids] (filterv #(some #{(.pid ^ProcessHandle %)} pids) handles))]
+      [(sut/stop-group! {:pid leader-pid :start (Instant/now) :exited exited} 10) @signals])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} ownership-test
+  (let [exited (Instant/now)
+        early (.minusSeconds exited 1)
+        late (.plusSeconds exited 1)
+        refused {:stopped? false :refused :ownership-unknown}]
+    (testing "a member that started at or before the exit shows the group is the leader's: every member is stopped"
+      (let [[result signals] (stubbed-stop! exited [early late])]
+        (is (= {:stopped? true :members 2} result))
+        (is (= 2 (count signals))))
+      (is (= {:stopped? true :members 1} (first (stubbed-stop! exited [exited])))))
+    (testing "only members that started after the exit: refused, nothing signalled"
+      (is (= [refused []] (stubbed-stop! exited [late late]))))
+    (testing "a member with no start time does not count"
+      (is (= [refused []] (stubbed-stop! exited [nil late]))))
+    (testing "no exit instant shows nothing"
+      (is (= [refused []] (stubbed-stop! nil [early late]))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

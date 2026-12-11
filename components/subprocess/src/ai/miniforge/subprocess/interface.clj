@@ -118,9 +118,12 @@
    listed, never `kill` with a group id. Refused, with nothing signalled,
    for a group id not above 1, this process or its group, a leader whose
    start time is unknown, and a leader pid that is live now (the leader
-   itself or another process with its pid). Pid 1 and this process are
-   never signalled. Returns {:stopped? :members} or {:stopped? false
-   :refused reason}."
+   itself or another process with its pid). Also refused, as
+   :ownership-unknown, when no listed member started at or before
+   `leader`'s :exited, the instant its exit was seen, which the caller
+   records before calling: the group's id may then have been freed and
+   taken by another process. Pid 1 and this process are never signalled.
+   Returns {:stopped? :members} or {:stopped? false :refused reason}."
   [leader grace-ms]
   (termination/stop-group! leader grace-ms))
 

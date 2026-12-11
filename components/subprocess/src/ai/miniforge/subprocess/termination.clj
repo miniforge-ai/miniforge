@@ -35,6 +35,7 @@
   (:import
    (java.io File)
    (java.lang ProcessBuilder$Redirect ProcessHandle)
+   (java.time Instant)
    (java.util.concurrent ExecutionException TimeUnit TimeoutException)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -151,6 +152,23 @@
   [pids]
   (into [] (keep #(.orElse (ProcessHandle/of %) nil)) pids))
 
+(defn ^{:stratum 0} ownership-shown?
+  "True when one of `members`, handles for the processes listed in the
+   group an exited leader led, started at or before `exited`, the instant
+   that leader's exit was seen. The group's id only becomes free once
+   every process holding it as group or session id has exited, which is
+   after the leader's exit, so a process that took the id since started
+   after it: a member that started at or before the exit is the leader's,
+   the id was never freed, and so every member is the leader's. A member
+   with no start time does not count, and nil `exited` shows nothing."
+  [members exited]
+  (boolean
+   (and exited
+        (some (fn [^ProcessHandle handle]
+                (when-let [^Instant start (.orElse (.startInstant (.info handle)) nil)]
+                  (not (.isAfter start ^Instant exited))))
+              members))))
+
 (defn- ^{:stratum 0} process-slice
   "Wait up to `left-ns` for `process`: true once it exited, false when it
    has not, `::interrupted` when the wait was."
@@ -247,7 +265,16 @@
    compares the handle's start time. Pid 1 and this process are never
    members. Each member gets SIGTERM, then SIGKILL after up to
    `grace-ms`, as in `stop-tree!`. A process that started a session or
-   group of its own is not a member."
+   group of its own is not a member.
+
+   `leader` carries :exited, the instant its exit was seen, recorded
+   before any listing. Members are signalled only when one of them
+   started at or before it (`ownership-shown?`); otherwise the stop is
+   refused as :ownership-unknown and they keep running. If the group
+   emptied and another process took its id, the members listed would be
+   that process's. Refusing can leave the leader's own processes running;
+   that is chosen over signalling processes not shown to be its. A group
+   with no members is {:stopped? true :members 0}."
   [leader grace-ms]
   (let [interrupted (volatile! (Thread/interrupted))]
     (try
@@ -263,6 +290,8 @@
         (cond
           refusal                     {:stopped? false :refused refusal}
           (nil? (get again own-pid))  {:stopped? false :refused :unlisted}
+          (and (seq members) (not (ownership-shown? members (:exited leader))))
+          {:stopped? false :refused :ownership-unknown}
           :else
           (do (signal-handles! false members)
               (handles-awaited! members grace-ms interrupted)

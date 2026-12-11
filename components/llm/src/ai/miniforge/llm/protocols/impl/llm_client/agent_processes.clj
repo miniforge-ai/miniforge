@@ -27,7 +27,9 @@
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.subprocess.interface :as subprocess]
    [babashka.fs :as fs]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [throw+ try+]])
+  (:import
+   (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -62,11 +64,14 @@
 (defn- ^{:stratum 1} stop-group-on-exit!
   "When `process`, started in a session of its own, exits, stop what is
    left of its group (`group-stops/start!`), finishing `stop`, the group
-   stop enrolled at its launch."
+   stop enrolled at its launch. The callback first records the instant it
+   saw the exit as the leader's :exited, which `subprocess/stop-group!`
+   needs to show the members are the agent's."
   [^Process process stop]
   (let [leader (subprocess/group-leader process)
         grace  (exit-stop-grace-ms)]
-    (.thenRun (.onExit process) ^Runnable #(group-stops/start! stop leader grace))))
+    (.thenRun (.onExit process)
+              ^Runnable #(group-stops/start! stop (some-> leader (assoc :exited (Instant/now))) grace))))
 
 (defn- ^{:stratum 1} launch!
   "`process-registry/start!` for `builder`, with group stop `stop`, when
