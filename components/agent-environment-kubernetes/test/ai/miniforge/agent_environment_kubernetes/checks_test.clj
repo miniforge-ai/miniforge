@@ -29,8 +29,8 @@
   (anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/kubectl-timeout "kubectl deadline" {}))
 
 (def ^{:stratum 0} answers
-  "The Service's cluster IP, and a check that exits 0."
-  [[["get" "service"] (fx/result 0 fx/service-ip)]
+  "The Service's type and cluster IP, and a check that exits 0."
+  [[["get" "service"] (fx/result 0 (str "ClusterIP/" fx/service-ip))]
    [["exec"] (fx/result 0 "")]])
 
 (def ^{:stratum 0} command-check
@@ -78,7 +78,8 @@
              [(anomaly/subtype result) (get-in result [:anomaly/data :call/may-still-run?]) runs])))))
 
 (deftest ^{:stratum 2} test-unsupported-checks-run-nothing
-  (doseq [[check overrides] [[http-check []] [tcp-check [[["get" "service"] (fx/result 0 "None")]]]]]
+  (doseq [[check overrides] [[http-check []] [tcp-check [[["get" "service"] (fx/result 0 "ClusterIP/None")]]]
+                             [tcp-check [[["get" "service"] (fx/result 0 "ExternalName/")]]]]]
     (let [[result runs] (checked check 5000 overrides)]
       (is (= [:anomalies.agent-environment-kubernetes/check-unsupported []] [(anomaly/subtype result) runs])))))
 

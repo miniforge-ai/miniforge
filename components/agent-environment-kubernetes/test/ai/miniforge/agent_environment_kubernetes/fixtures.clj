@@ -229,8 +229,8 @@
 
 (def ^{:stratum 1} namespace-items
   "A namespace as kubectl lists it: a Deployment mid-rollout whose status
-   counts an old pod, still ready, beside two new ones, of which one cannot
-   start; a StatefulSet whose controller has not seen its latest spec and
+   counts an old pod, still ready, beside two new ones, one that cannot
+   start and one once killed for memory; a StatefulSet whose controller has not seen its latest spec and
    whose replicas are left to the default of 1; a DaemonSet admission
    refused a pod for; three Jobs; Services of every shape; and refusals
    both current and stale."
@@ -242,7 +242,8 @@
                                   :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
    {:kind "Pod" :metadata {:name "api-1-b" :ownerReferences [{:uid "r1"}]} :spec {:nodeName "node-b"}
     :status {:initContainerStatuses [{:state {:terminated {:reason "Completed"}}}]
-             :containerStatuses [{:state {:running {}}}]}}
+             :containerStatuses [{:name "api" :state {:running {}}
+                                  :lastState {:terminated {:reason "OOMKilled" :exitCode 137 :message "out of memory"}}}]}}
    {:kind "Pod" :metadata {:name "unowned"} :status {:containerStatuses [{:state {:waiting {:reason "ErrImagePull"}}}]}}
    {:kind "StatefulSet" :metadata {:name "db" :uid "s1" :generation 3}
     :spec {} :status {:observedGeneration 2 :replicas 1 :readyReplicas 1 :updatedReplicas 1}}

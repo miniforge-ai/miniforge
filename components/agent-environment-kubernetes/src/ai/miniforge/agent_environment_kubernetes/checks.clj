@@ -48,10 +48,10 @@
                        (select-keys check [:check/name :check/kind :check/service])))
 
 (defn- ^{:stratum 0} cluster-ip
-  "`service`'s cluster IP in `placed`'s namespace: blank when there is no such Service, `None` when it is headless;
-   the read's anomaly, never marked, since nothing ran."
+  "`service`'s type and cluster IP in `placed`'s namespace as `type/ip`: blank when there is no such Service, the IP
+   `None` when it is headless and blank for an ExternalName; the read's anomaly, never marked, since nothing ran."
   [run placed service]
-  (let [read (run ["get" "service" service "-n" (:target/namespace placed) "-o" "jsonpath={.spec.clusterIP}"
+  (let [read (run ["get" "service" service "-n" (:target/namespace placed) "-o" "jsonpath={.spec.type}/{.spec.clusterIP}"
                    "--ignore-not-found=true"] nil)]
     (if (cluster/ok? read) (str/trim (str (:kubectl/out read))) (cluster/unreadable read))))
 
@@ -88,17 +88,18 @@
 (defn ^{:stratum 2} ran
   "Run `check` through `run` in the workload container of `placed`, the target with its namespace UID, under
    `bounded-script` for `timeout-ms`. A TCP check on a Service that does not exist has not connected, and runs
-   nothing. HTTP and image checks, and TCP checks on a headless Service, are not supported yet."
+   nothing. HTTP and image checks, and TCP checks on a headless or ExternalName Service, are not supported."
   [run placed check timeout-ms]
   (let [bounded #(result check (cluster/exec run (:target/namespace placed) (manifests/pod-name (:target/uid placed))
                                              (into ["sh" "-c" bounded-script "sh" (seconds timeout-ms)] %) nil))]
     (case (:check/kind check)
       :check/command (bounded (:check/argv check))
-      :check/tcp (let [ip (cluster-ip run placed (:check/service check))]
+      :check/tcp (let [service (cluster-ip run placed (:check/service check))
+                       ip (when (string? service) (second (str/split service #"/" 2)))]
                    (cond
-                     (anomaly/anomaly? ip) ip
-                     (str/blank? ip) {:result/check (:check/name check) :result/connected? false}
-                     (= "None" ip) (unsupported check)
+                     (anomaly/anomaly? service) service
+                     (str/blank? service) {:result/check (:check/name check) :result/connected? false}
+                     (contains? #{nil "" "None"} ip) (unsupported check)
                      :else (bounded ["nc" "-z" "-n" "-w" (str (max 1 (quot (+ timeout-ms 999) 1000))) ip
                                      (str (:check/port check))])))
       (unsupported check))))

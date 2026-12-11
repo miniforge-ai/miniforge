@@ -124,8 +124,10 @@
     (is (= #{(str (get-in fx/evidence (conj pod :pod/name)) "/app log-tail")}
            (some #(when (:step/reason %) (:step/causes %)) (:readiness/steps v))))
     (is (:readiness/ready? (verdict (errors-in #{}))) "no errors reported is no mismatch")
-    (is (anomaly/anomaly? (verdict (errors-in #{(assoc error :error/text "exec /app: exec format error")})))
-        "the text the error was found in is not evidence")))
+    (testing "the text the error was found in is not evidence, under any key"
+      (doseq [bad [(assoc error :error/text "exec /app: exec format error")
+                   (assoc error :error/container "exec /app: exec format error") (assoc error :error/source :source/stderr)]]
+        (is (anomaly/anomaly? (verdict (errors-in #{bad}))) (str bad))))))
 
 (deftest ^{:stratum 1} test-failed-steps-name-what-they-saw
   (testing "an unready workload's pod reasons"

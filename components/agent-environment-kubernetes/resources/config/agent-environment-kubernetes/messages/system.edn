@@ -24,4 +24,4 @@
   :anomalies.agent-environment-kubernetes/parameter-stale "The pod policy still read a placement parameter other than the one applied after {rounds} rounds; nothing was granted. An API server can keep a stale parameter until it restarts: restart the API server, then install again"
   :anomalies.agent-environment-kubernetes/placement-conflict "Isolation level {level} selects nodes with {key}={value}, but its RuntimeClass {class} sets {key}={class-value}, so the API server would refuse each of its pods; nothing was installed. Make the two agree, then install again"
   :anomalies.agent-environment-kubernetes/check-interrupted "The enforcement check was interrupted in round {round}; nothing was granted"
-  :anomalies.agent-environment-kubernetes/check-unsupported "The provider does not run HTTP or image checks yet, or TCP checks on a headless Service"}}
+  :anomalies.agent-environment-kubernetes/check-unsupported "The provider does not run HTTP or image checks yet, or TCP checks on a headless or ExternalName Service"}}

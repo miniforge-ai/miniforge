@@ -45,7 +45,7 @@
              :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"Error"}
              :pod/architecture-errors #{{:error/container "api" :error/source :source/message}}}
             {:pod/name "api-1-b" :pod/node-architecture nil :pod/images []
-             :pod/waiting-reasons #{} :pod/terminated-reasons #{"Completed"}}]
+             :pod/waiting-reasons #{} :pod/terminated-reasons #{"Completed" "OOMKilled"}}]
            (:workload/pods (first (:observed/workloads state))))))
   (is (not (str/includes? (pr-str state) "fixture-secret")) "no message text is kept"))
 
