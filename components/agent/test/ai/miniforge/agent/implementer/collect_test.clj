@@ -75,6 +75,25 @@
     (git! dir "commit" "-q" "-m" "base")
     dir))
 
+(deftest ^{:stratum 1} the-checkpoint-is-never-written-through-a-link-test
+  (doseq [[link to] [[".miniforge" "cfg"] [".miniforge" :out] [impl-session/session-checkpoint-path :out-file]]]
+    (testing (str link " committed as a link to " to ": no checkpoint is written or read through it")
+      (let [base (fs/create-temp-dir {:prefix "checkpoint-link-"})
+            wt (str (fs/create-dirs (fs/path base "wt")))
+            out (fs/create-dirs (fs/path base "out"))]
+        (try
+          (spit (str (fs/path out "file")) "outside\n")
+          (spit (str (fs/create-dirs (fs/path wt "cfg")) "/keep.edn") "{}\n")
+          (fs/create-dirs (fs/parent (fs/path wt link)))
+          (fs/create-sym-link (fs/path wt link) (get {:out (str out) :out-file (str (fs/path out "file"))} to to))
+          (doseq [args [["init" "-q"] ["add" "-A"] ["commit" "-qm" "base"]]] (apply git! wt args))
+          (#'impl-session/write-session-checkpoint! wt "a-session-id")
+          (is (nil? (#'impl-session/read-session-checkpoint wt)))
+          (is (= "" (:out (git! wt "-c" "core.excludesFile=/dev/null" "status" "--porcelain"))))
+          (is (= ["file"] (map (comp str fs/file-name) (fs/list-dir out))))
+          (is (= "outside\n" (slurp (str (fs/path out "file")))))
+          (finally (fs/delete-tree base)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} session-checkpoint-is-not-collected-test
