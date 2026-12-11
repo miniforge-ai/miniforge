@@ -80,11 +80,14 @@ PAODO's design where it goes further than miniforge's.
    without the kubelet's report that its containers terminated, after a force delete or after PodGC removes it once
    its Node object is deleted, still counts as remaining until an operator records that its containers stopped.
    Teardown does not rely on namespace deletion, which sets no order among the objects it removes. `N11D2.EG.19`
-   and Test Obligation 17 cover this. A failed probe connection counts only when a control connection to the same
-   listening address and port succeeds before and after it; otherwise the acquisition fails (`N11D2.EG.21`). A pod
+   and Test Obligation 17 cover this. A probe counts as blocked only when its receiver records a control
+   connection before and after it, and no packet from the probing pod. A connection that fails at the sender
+   proves nothing alone, and an inconclusive probe fails the acquisition (`N11D2.EG.21`). A pod
    can start unprotected while the plugin processes a new policy, so a sentinel pod that the task pod's policies
    select passes the probes on the task pod's node before the task pod is created. The substrate must name a plugin
    that isolates each new pod from its first container's start (`N11D2.EG.22`). Test Obligation 19 covers both.
+   No account but the executor's may write any policy object that selects the task's pods or their traffic, of any
+   kind the plugin enforces (`N11D2.EG.23`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -136,6 +139,20 @@ ICMPv6 included, through its plugin or another named control. An empty `net.ipv4
 capability dropped is an accepted control for ICMP and ICMPv6 echo only. `N11D2.EG.25` and Test Obligation 22 cover
 this. The protocol claim was checked against the NetworkPolicy documentation, the sysctl claim against the
 Kubernetes sysctl page, and the IPv6 claim against the kernel's `ping_init_sock`.
+
+The ninth round found two gaps. §10 item 9 kept only NetworkPolicies to the executor's account, although it also reads
+other policy kinds, cluster-wide ones included. Another account could then widen the task's flows through one of those
+after the last check before the task pod, unseen until release. Item 9 now lets only the executor's account create,
+update, patch or delete a policy object that selects the task's pods or their traffic. That covers NetworkPolicies in
+the namespace, each other kind the configuration names, and a plugin policy used as the item 4 or item 11 control. A
+configuration that does not state this for each kind fails the acquisition (`N11D2.EG.23`, Test Obligation 20). The
+round also found that Test Obligation 22 counted a missing echo reply as a refusal. An ingress filter can drop the reply
+after the request delivered its payload. Every probe that inferred blocking from a failed connection or a missing reply
+now counts only what a receiver records. That changed the item 3 and item 4 probes (`N11D2.EG.21`) and Test Obligations
+1, 19, 21 and 22. A receiver records every packet that reaches it, a lone TCP SYN included, and must record a control
+connection or echo just before and after. Source NAT can hide a pod's address, so every packet it records between the
+two controls, other than theirs, counts as the probe's. Test Obligation 2 already counted receipt at an upstream stub
+and a stub resolver, and was left as it was.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.

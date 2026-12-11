@@ -522,12 +522,18 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
 2. A per-task NetworkPolicy denies all egress from the task pod except to its proxy pod, including DNS. The
    proxy pod's policy permits egress to public addresses, to the cluster's DNS service, and to the CIDRs under
    `:miniforge/egress :private-allow` (§4), and nothing else. The task pod's policy never includes those CIDRs.
-3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. The executor MUST show that a
-   direct connection from the task pod to a public address fails. It does so before reporting a capsule acquired
-   under `:restricted` or `:standard`. A connection also fails when nothing listens, so a probe of this item or
-   item 4 counts only when a control connection to the same address and port succeeds just before and after it,
-   from where the isolation under test does not apply: the proxy pod here, the node's host network for item 4.
-   A control that fails or cannot run makes the probe inconclusive, which fails the acquisition.
+3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. The executor MUST show that a direct
+   connection from the task pod to a public address is blocked. It does so before reporting a capsule acquired under
+   `:restricted` or `:standard`. A connection that fails at the sender shows nothing on its own. Nothing may listen, or
+   a filter may drop the reply after the request reached the receiver. The request's own packets can carry data. A probe
+   of this item or item 4 therefore targets a receiver whose record the executor reads. The receiver records every
+   packet reaching it, a lone TCP SYN included. For this item it is at a public address the substrate's configuration
+   names. For item 4 it runs in the node's host network. Just before and after the probe, a control connection to the
+   same address and port comes from where the isolation under test does not apply. That is the proxy pod here, and the
+   node's host network for item 4. A probe counts as blocked only when the receiver records both controls and no other
+   packet between them. Source NAT can hide the probing pod's address, so any other packet in that window counts as the
+   probing pod's. A missing reply alone never counts. A control the receiver does not record, or a record the executor
+   cannot read, makes the probe inconclusive, which fails the acquisition.
 4. NetworkPolicy always allows traffic between a pod and its own node (Kubernetes documentation). The substrate
    therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
    policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
@@ -554,18 +560,22 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    under items 6 and 7. The task pod is created only after the item 3 and item 4 probes pass from the sentinel. A
    conformant plugin that has processed a policy isolates each new pod it selects from its first container's start.
    The substrate's configuration MUST name its network plugin as one that does so.
-9. NetworkPolicies are additive: a pod may send or receive whatever any policy that selects it allows. Another
-   policy, such as a namespace-wide allow of TCP 443, can therefore permit a flow that items 2, 6 and 10 omit, while
-   the item 3 probe, which tests one address and port, still fails as it should. Before creating the sentinel, the
-   executor MUST read every NetworkPolicy in the namespace and refuse the acquisition when a policy other than this
-   acquisition's own selects the sentinel, the task pod or the proxy pod and allows any egress or any ingress. A
-   policy that only denies adds nothing and does not refuse it. The substrate's
-   configuration MUST state whether its network plugin also enforces other policy kinds, such as cluster-wide
-   policies. The executor reads those too, and when it cannot, the acquisition fails. To keep the set it checked,
-   the substrate MUST be a namespace in which only the executor's account may create, change or delete
-   NetworkPolicies, and its configuration states so. The executor reads the policies again after the sentinel's
-   probes, before creating the task pod, and at release. A widening policy found at release is reported by the
-   release, and the run's record states that its egress was not confined.
+9. NetworkPolicies are additive: a pod may send or receive whatever any policy that selects it allows. Another policy,
+   such as a namespace-wide allow of TCP 443, can therefore permit a flow that items 2, 6 and 10 omit, while the item 3
+   probe, which tests one address and port, still counts as blocked. Before creating the sentinel, the executor MUST
+   read every NetworkPolicy in the namespace and refuse the acquisition when a policy other than this acquisition's own
+   selects the sentinel, the task pod or the proxy pod and allows any egress or any ingress. A policy that only denies
+   adds nothing and does not refuse it. The substrate's configuration MUST state whether its network plugin also
+   enforces other policy kinds, such as cluster-wide policies. The executor reads those too, and when it cannot, the
+   acquisition fails. The task's policy objects are those that select the sentinel, the task pod, the proxy pod or their
+   traffic. They include NetworkPolicies in the namespace and each other kind the configuration names under this item. A
+   plugin policy used as item 4's or item 11's control is one too. To keep the set it checked, the substrate MUST allow
+   only the executor's account to create, update, patch or delete a task's policy object. No other user, group or
+   service account may hold those rights. A namespaced kind is restricted in the namespace, and a cluster-scoped kind in
+   the whole cluster. The configuration states the restriction for each kind, and when it does not, the acquisition
+   fails. The executor reads the policies again after the sentinel's probes, before creating the task pod, and at
+   release. A widening policy found at release is reported by the release, and the run's record states that its egress
+   was not confined.
 10. A pod that no policy isolates for ingress accepts every inbound connection, and NetworkPolicy implicitly allows
     the replies of each connection it allows (Kubernetes documentation). Another pod could then connect to a
     listener in the task pod and receive workspace data outside the proxy, while the item 3 and item 4 probes
@@ -592,9 +602,10 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
-where an item 3 or item 4 probe, from the sentinel or the task pod, does not show the connection fails, whose
-plugin is not named under item 8, whose configuration does not state item 10's ingress isolation or item 11's
-protocol control, or where item 9 finds a widening policy. Selection then moves on to the next substrate (§2.4).
+where an item 3 or item 4 probe, from the sentinel or the task pod, does not count as blocked, whose plugin is
+not named under item 8, whose configuration does not state item 9's writer restriction, item 10's ingress
+isolation or item 11's protocol control, or where item 9 finds a widening policy. Selection then moves on to the
+next substrate (§2.4).
 
 ---
 
@@ -639,17 +650,24 @@ protocol control, or where item 9 finds a widening policy. Selection then moves 
 | N11D2.EG.18 | MUST | Remove `Range` and `If-Range` from intercepted requests; refuse a `206`; remove digest fields from intercepted responses (§5.4). |
 | N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown; keep the policy of a pod that disappeared without the kubelet's termination report until an operator confirms it stopped (§10). |
 | N11D2.EG.20 | MUST | Refuse an `Upgrade` request, an inner `CONNECT` request, and a `101` response on an intercepted connection (§5.4). |
-| N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe only when a control connection shows its target listening; fail acquisition on an inconclusive probe (§10). |
+| N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe as blocked only when its receiver records no packet from the probing pod and records the control connections, never on a missing reply alone; fail acquisition on an inconclusive probe (§10). |
 | N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
-| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod; read the policies again before the task pod and at release (§10). |
+| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state that only the executor's account can write every policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
 | N11D2.EG.24 | MUST | On Kubernetes, isolate the sentinel and the task pod for ingress in the acquisition's own policies, allowing none, and refuse connections from their node into them with the node-isolation control (§10). |
 | N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
 
 ### Test Obligations
 
-1. From a `:restricted` capsule with proxy variables unset, a direct TCP connection to a public address fails.
-   So do a connection to the internal network's gateway address, a connection over IPv6, and resolving a
-   public name.
+In the obligations below, a receiver counts every packet it records between a check's two controls as the tested
+sender's, apart from the controls' own. Source NAT can hide that sender's address.
+
+1. From a `:restricted` capsule with proxy variables unset, the test makes three connections, each to a receiver the
+   suite controls. One is a direct TCP connection to a public address, one goes to the internal network's gateway
+   address, and one runs over IPv6. Each receiver records no packet from the capsule. The capsule also resolves a fresh
+   name under a domain whose nameserver the suite controls, which records no query for it. Just before and after, each
+   receiver records a control connection from the host, and the nameserver a host lookup of another fresh name. A
+   different name keeps a resolver cache from answering the capsule's query. A connection or lookup that fails in the
+   capsule does not count on its own.
 2. A CONNECT to an unlisted host gets `403`, an upstream stub records no connection, and a stub resolver
    records no query.
 3. A capsule whose allowlist is empty refuses every host.
@@ -700,21 +718,28 @@ protocol control, or where item 9 finds a widening policy. Selection then moves 
 18. Before any forge credential is issued, a request to the forge API host carrying an outside token in
     `authorization` gets `403` with `credential-not-issued`. An exec carrying a credential scoped to a
     plain-tunnel host fails with `:egress/credential-not-substitutable`.
-19. On Kubernetes, an item 3 probe whose target does not listen is inconclusive, and the acquisition fails with
-    `:egress/unsupported-substrate`. Under a plugin that ignores NetworkPolicy, the sentinel's direct connection
-    succeeds, and the acquisition fails without creating the task pod.
+19. On Kubernetes, an item 3 probe whose receiver does not record the control connection is inconclusive, and the
+    acquisition fails with `:egress/unsupported-substrate`. Under a plugin that ignores NetworkPolicy, the sentinel's
+    direct connection succeeds, and the acquisition fails without creating the task pod. A filter may instead let the
+    sentinel's packets out and drop the replies. The direct connection then fails at the sentinel, but the receiver
+    records its SYN, and the acquisition fails the same way.
 20. On Kubernetes, with a namespace-wide NetworkPolicy allowing egress on TCP 443 already present, a `:standard`
-    acquisition fails with `:egress/unsupported-substrate` before creating the sentinel, although a probe on
-    another port would fail. A namespace-wide policy allowing all ingress fails it the same way. A policy that only
-    denies egress does not refuse it. A policy added after acquisition that allows the task pod's egress is reported
-    at release, and the run's record states its egress was not confined.
-21. On Kubernetes, a connection to a listener in the task pod is refused from an unrelated pod in the same
-    namespace, from a pod in another namespace, and from a host-network pod on the task pod's node. The run's
-    item 3 and item 4 probes still pass, and the task pod's calls through its proxy succeed.
-22. On Kubernetes, an ICMP echo from the task pod to an outside address that answers echoes is refused, and so is
-    an ICMPv6 echo where the cluster has IPv6. Under item 11's sysctl, opening the ping socket fails. Under a
-    plugin or another control, the test enables ping sockets in the task pod, and the echo gets no reply. The
-    run's item 3 and item 4 probes still pass.
+    acquisition fails with `:egress/unsupported-substrate` before creating the sentinel, although a probe on another
+    port would count as blocked. A namespace-wide policy allowing all ingress fails it the same way. A policy that only
+    denies egress does not refuse it. A policy added after acquisition that allows the task pod's egress is reported at
+    release, and the run's record states its egress was not confined. A configuration naming a cluster-scoped kind its
+    plugin enforces, without the writer restriction for that kind, fails the acquisition the same way.
+21. On Kubernetes, three pods try to connect to a listener in the task pod. One is an unrelated pod in the same
+    namespace, one is in another namespace, and one is a host-network pod on the task pod's node. The listener records
+    no packet from any of them, and records a control connection made from inside the task pod just before and after. A
+    connection that fails at the sender does not count on its own. The run's item 3 and item 4 probes still pass, and
+    the task pod's calls through its proxy succeed.
+22. On Kubernetes, the task pod tries to send ICMP echoes, and ICMPv6 echoes where the cluster has IPv6. Their target is
+    a receiver the suite controls, outside the task pod's allowed flows. Under item 11's sysctl, opening the ping socket
+    fails. Under a plugin or another control, the test enables ping sockets in the task pod. Just before and after, the
+    receiver records a control echo sent from the node's host network. The echoes count as refused only when it records
+    no packet from the task pod. A missing reply alone does not count: an ingress filter can drop the reply after the
+    request delivered its payload. The run's item 3 and item 4 probes still pass.
 
 ---
 
