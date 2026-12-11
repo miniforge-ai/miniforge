@@ -104,6 +104,26 @@
   [process grace-ms]
   (termination/stop-tree! process grace-ms))
 
+(defn ^{:stratum 0} group-leader
+  "The pid and start time of `process`, a child started as the leader of
+   a process group of its own, read once it has started; nil for a
+   Process with no native handle. `stop-group!` takes it."
+  [process]
+  (termination/group-leader process))
+
+(defn ^{:stratum 0} stop-group!
+  "Once the group leader `leader` (`group-leader`) has exited, stop the
+   processes still in its group: SIGTERM, then SIGKILL after up to
+   `grace-ms`, each through a ProcessHandle made when the group was
+   listed, never `kill` with a group id. Refused, with nothing signalled,
+   for a group id not above 1, this process or its group, a leader whose
+   start time is unknown, and a leader pid that is live now (the leader
+   itself or another process with its pid). Pid 1 and this process are
+   never signalled. Returns {:stopped? :members} or {:stopped? false
+   :refused reason}."
+  [leader grace-ms]
+  (termination/stop-group! leader grace-ms))
+
 (defn ^{:stratum 0} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end
    within `:timeout-ms` (required), keeping at most `:max-bytes` of each
