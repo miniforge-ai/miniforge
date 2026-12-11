@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.lint.check
-  "The :repo-lint check: run each linter the repository declares over the
+  "The :lint check: run each linter the repository declares over the
    changed files it names, and deny with every failing linter's output.
 
    A repository that declares nothing passes silently; most repositories
@@ -76,7 +76,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} check-repo-lint
+(defn ^{:stratum 2} check-lint
   "Run the linters the repository declares at the task's base commit over
    the files the change touches. See the ns doc for each outcome."
   [artifact ctx]
@@ -94,5 +94,5 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (check-repo-lint {:code/base-refs ["HEAD"]} {:execution/worktree-path "."})
+  (check-lint {:code/base-refs ["HEAD"]} {:execution/worktree-path "."})
   :leave-this-here)

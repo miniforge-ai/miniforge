@@ -43,7 +43,7 @@
   [_]
   {:name        :repo-lint
    :description (messages/t :repo-lint/description)
-   :check       check/check-repo-lint
+   :check       check/check-lint
    :repair      nil})
 
 ;; Gate registration

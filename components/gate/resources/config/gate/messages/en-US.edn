@@ -255,17 +255,9 @@
   :gate/no-repair-fn
   "No repair function for gate"
 
-  ;; Lint gate — repair is not mechanical
-  :lint/repair-requires-llm
-  "Lint repair requires LLM agent"
-
-  ;; Lint gate — policy-pack check returned nothing although packs are configured (fail closed)
-  :lint/policy-check-nil
-  "Policy-pack check returned nil with packs configured"
-
   ;; Lint gate — registry description
   :lint/description
-  "Validates code passes linting rules (clj-kondo)"
+  "Runs the lint commands the repository declares in .miniforge/config.edn over the files a change touches"
 
   ;; Plan gate — no plan in the artifact
   :plan/no-plan

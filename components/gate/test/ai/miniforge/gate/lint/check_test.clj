@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.lint.check-test
-  "The :repo-lint gate against real temp git repos. The repo's declared
+  "The :lint gate against real temp git repos. The repo's declared
    linter is a stand-in script that prints, for each over-budget file it is
    given, the exact SL003 line stratum-lint emits, and exits 1 as
    stratum-lint does on a finding. A linter past its deadline is in the
@@ -58,10 +58,10 @@
       (spit f content))))
 
 (defn ^{:stratum 0} check
-  "Run the :repo-lint gate on DIR, measured from the commit BASE."
+  "Run the :lint gate on DIR, measured from the commit BASE."
   ([dir base] (check dir base {}))
   ([dir base ctx]
-   (gate/check-gate :repo-lint {:code/base-refs [base]}
+   (gate/check-gate :lint {:code/base-refs [base]}
                     (merge {:execution/worktree-path dir} ctx))))
 
 (defn ^{:stratum 0} host-executor
@@ -74,7 +74,7 @@
       {:ok? true :data {:exit-code (:exit r) :stdout (:out r) :stderr (:err r)}})))
 
 (deftest ^{:stratum 0} test-nowhere-to-run-skips-with-a-warning
-  (let [result (gate/check-gate :repo-lint {:code/base-refs ["HEAD"]} {})]
+  (let [result (gate/check-gate :lint {:code/base-refs ["HEAD"]} {})]
     (is (true? (:passed? result)))
     (is (= :lint-skipped (-> result :warnings first :type)))))
 
