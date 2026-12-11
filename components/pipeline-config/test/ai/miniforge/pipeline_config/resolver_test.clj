@@ -75,6 +75,16 @@
       (is (= unresolvable-descriptors rules))
       (is (not-any? :rule/check-fn rules)))))
 
+(deftest ^{:stratum 2} test-hydrated-rules-keep-their-declared-severity
+  (testing "given built-in rules with and without :rule/severity → a declared severity is kept, else the constructor's default"
+    (let [[required-warning pattern-error required pattern]
+          (resolved-rules [{:rule/type :required :rule/field :name :rule/severity :warning}
+                           {:rule/type :pattern :rule/field :code :rule/pattern "[A-Z]+" :rule/severity :error}
+                           {:rule/type :required :rule/field :name}
+                           {:rule/type :pattern :rule/field :code :rule/pattern "[A-Z]+"}])]
+      (is (= [:warning :error :error :warning]
+             (mapv :rule/severity [required-warning pattern-error required pattern]))))))
+
 (deftest ^{:stratum 2} test-resolvable-rules-hydrate-beside-unresolvable
   (testing "given one built-in and one unknown rule → the built-in hydrates, the unknown stays data"
     (let [[required unknown] (resolved-rules [{:rule/type :required :rule/field :name}

@@ -23,6 +23,14 @@
                                  :error/type    (.getName (class e))
                                  :error/message (ex-message e)}))
 
+(defn- ^{:stratum 0} with-declared-severity
+  "The built rule with the descriptor's :rule/severity, when it declares
+   one. The constructors take only their fields, so a declared :warning
+   would otherwise become the constructor's default."
+  [rule {:rule/keys [severity]}]
+  (cond-> rule
+    severity (assoc :rule/severity severity)))
+
 (defn ^{:stratum 0} register-rule!
   "Register a custom rule by id. rule-fn is the instantiated rule."
   [registry rule-id rule-fn]
@@ -56,7 +64,7 @@
   [constructor]
   (fn [descriptor]
     (try
-      (constructor descriptor)
+      (with-declared-severity (constructor descriptor) descriptor)
       (catch Exception e
         (invalid-rule descriptor e)))))
 
@@ -64,7 +72,8 @@
 
 (defn ^{:stratum 2} create-rule-registry
   "Create a rule registry pre-loaded with built-in rule type resolvers.
-   Built-in types: :required, :type-check, :range, :pattern. A descriptor a
+   Built-in types: :required, :type-check, :range, :pattern. A built rule
+   keeps the descriptor's :rule/severity when it declares one. A descriptor a
    built-in constructor cannot build resolves to itself with a :rule/error.
    Custom rules are registered separately by id."
   []

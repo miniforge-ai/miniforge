@@ -64,6 +64,13 @@ written that admission hashes.
    the whole file; that autofix is its own commit with no behavior change.
 5. `pipeline-config` depends on `content-hash`, and its tests on
    `pipeline-plan`, so the fixture plan comes from `admit`.
+6. A built-in quality rule keeps the descriptor's `:rule/severity`. The
+   rule-registry constructors took only their fields, so a declared
+   `:warning` became `:error` (or a declared `:error` on a pattern rule
+   became `:warning`), and records that should only have been warned
+   about were filtered out. `guarded-constructor` now sets the declared
+   severity on the built rule; without one, the constructor's default
+   stays.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
 runner keeps its `resolve-pipeline` path.
@@ -80,20 +87,23 @@ runner keeps its `resolve-pipeline` path.
       and changed or missing inputs are each refused as `:invalid-input`,
       naming the field.
 2. `resolver-test`: a quality pack supplied only by the environment
-   hydrates. `env-test`: `read-env-config` keeps a placeholder that
-   `load-env-config` resolves.
+   hydrates. Built-in rules keep a declared severity (`:warning` on a
+   required rule, `:error` on a pattern rule) and otherwise get the
+   constructor's default. `env-test`: `read-env-config` keeps a
+   placeholder that `load-env-config` resolves.
 3. The existing `pipeline-config` tests and the ETL base tests pass.
 4. Mutation checks: no hash check, inputs unchecked, hashing after
    interpolation, no interpolation, a reader that interpolates, refs left
-   unresolved, the old rule-resolution order, freshly minted stage ids and
-   a `:fault` anomaly each fail a test.
+   unresolved, the old rule-resolution order, freshly minted stage ids, a
+   `:fault` anomaly and a dropped severity each fail a test.
 
 ## Deployment Plan
 
 None. Nothing calls `bind-plan` or `read-env-config` yet. Pipelines
 resolved with `resolve-pipeline` change only when an environment supplies
 a quality pack for a stage that declares no config; those rules now
-resolve.
+resolve. A built-in rule that declares a severity now has that severity,
+in declared and environment-supplied packs alike.
 
 ## Related Issues/PRs
 
