@@ -16,7 +16,9 @@ pod policy left the runtime class and placement to the token holder. This PR:
 2. makes the pod policy check runtime class, node selector and tolerations against a parameter
    the installer derives from the provider's runtime settings, and refuse every other placement
    field;
-3. adds `install-access!`, which installs the policies, the parameter and the grant in order.
+3. adds `install-access!`, which refuses an API server older than 1.30, installs the policies and the
+   parameter, checks that the API server enforces the policies, binds pod access in namespaces made
+   under the earlier grant, and only then applies the grant.
 
 API surface class: additive (`install-access!` in the component interface; a new provision step,
 `:step/pod-access`).
@@ -63,18 +65,46 @@ tolerate the control-plane taint or set affinity.
       Ephemeral containers need no rule: the API server refuses them on create (observed on kind:
       `spec.ephemeralContainers: Forbidden: cannot be set on create`), and the provider has no
       access to `pods/ephemeralcontainers`.
-2. `manifests.clj`: `pod-access-manifest`, the RoleBinding.
+   7. The pod policy's binding matches only namespaces labelled as the provider's
+      (`matchResources.namespaceSelector`). The API server reads a binding's parameter before the
+      policy's match conditions, so without the selector a missing parameter refused every pod in
+      the cluster, by any account.
+   8. The policy step now also installs `provider-probe`, a service account with no token, and the
+      `miniforge-agent-environment-provider-probe` ClusterRole bound to it: `create` on namespaces
+      and rolebindings, nothing else. It needs no `bind`: the installer binds the pod access role
+      to it in the check's namespace, and RBAC lets an account bind a role whose rules it holds
+      there. Each policy's match condition names it beside the provider. The pod access role
+      moves from the grant step to the policy step, so the enforcement check can bind it before
+      the grant.
+2. `manifests.clj`: `pod-access-manifest`, the RoleBinding, built by `pod-access-binding`, which the
+   backfill also uses.
 3. `provider.clj`: provision creates the RoleBinding after the namespace and before the pod; a
    refused or lost binding create stops before the pod.
 4. `access.clj` (new): derives the parameter from the settings and each RuntimeClass's own
-   scheduling. It runs the install: read classes, apply the policy step, apply the parameter,
-   look up all three policies, their bindings and the parameter, then apply the grant step,
-   stopping at the first failure.
+   scheduling. It runs the install, stopping at the first failure:
+   1. read `kubectl version -o json` and refuse a server older than 1.30 (`server-unsupported`);
+   2. read the classes, apply the policy step, apply the parameter;
+   3. look up all three policies, their bindings and the parameter;
+   4. run the enforcement check (`enforcement.clj`);
+   5. backfill: apply the pod access RoleBinding in each namespace labelled as the provider's, except
+      one being deleted and the check's own;
+   6. apply the grant step.
 5. `cluster.clj`: `runtime-class-scheduling` reads a class's node selector and tolerations. An
    admission policy's refusal now counts as a refusal. Its reason is Invalid by default, which
    kubectl prints as `The <kind> "<name>" is invalid: ...` with no `(Invalid)` token, so a refused
    create was reported as uncertain. This applied to pod refusals before this PR too.
 6. `interface.clj`: `install-access!`, pinned to the API server the context names, like the provider.
+   An optional third argument, `pause`, is called with the milliseconds between the check's rounds;
+   it defaults to `Thread/sleep`.
+7. `enforcement.clj` (new): the enforcement check. The installer makes a namespace labelled as the
+   provider's and `miniforge.ai/install-probe=true`, binds the pod access role there to
+   `provider-probe`, and impersonates that account (`--as`) for three server-side dry runs: an
+   unlabelled namespace, a binding of the pod access role to another account, and a pod within the
+   restricted standard that names no isolation level. A round passes when each is refused by the
+   policy that must refuse it, with that policy's message; an RBAC refusal does not count. Three
+   passing rounds in a row, a second apart, let the install go on. After 30 rounds without that,
+   the install fails with `policy-unenforced` before the backfill and the grant. The check's
+   namespace is deleted without waiting either way.
 
 ## Design Notes
 
@@ -100,21 +130,36 @@ tolerate the control-plane taint or set affinity.
 6. Departure on tolerations: the `not-ready` and `unreachable` NoExecute `Exists` tolerations stay
    allowed with a bound in seconds. DefaultTolerationSeconds adds them to every pod, and those
    nodes also carry a NoSchedule taint, so they cannot place a pod.
-7. The RoleBinding policy reads the subject's `namespace` field by that name. On Kubernetes 1.37
-   (kind), `__namespace__`, the escaped form in the Kubernetes CEL docs, reads as absent, and the
-   first kind run refused the provider's own binding until this was changed. Not checked on an
-   older server; if one accepts only the escaped form, every binding is refused (fail closed).
+7. Minimum version 1.30, unchanged, and now checked by the installer. The RoleBinding policy reads
+   `object.subjects[0].namespace` by that name. The admission plugin declares `object` as
+   `cel.DynType` (`staging/src/k8s.io/apiserver/pkg/admission/plugin/cel/compile.go`, release-1.30
+   and later), so a field is a map-key lookup by its own name; write-time validation of the policy
+   uses the same environment (`pkg/apis/admissionregistration/validation/validation.go`). The
+   escape to `__namespace__` applies only to typed variables (`cel/types.go`), enabled from
+   compatibility version 1.31 (`cel/environment/environment.go`); here only `request` and
+   `namespaceObject` are typed. On kind 1.37, `.namespace` works and `__namespace__` reads as
+   absent. 1.30 is also the first release serving ValidatingAdmissionPolicy v1.
 8. A RuntimeClass whose own tolerations are not exact (an `Exists`, another effect, seconds) makes
    every pod at that level refused, by the exact-toleration rule. Install succeeds; the refusal
    names the rule.
+9. The probe account and its rights stay after the install. It has no token: acting as it takes the
+   right to impersonate it or to request its token. Its cluster-wide rights are a subset of the
+   provider's grant, and every policy confines it as it confines the provider, so it can do nothing
+   the provider cannot. Each install applies it again. Removing it after the grant would add a step
+   that can fail once the grant is in place, without narrowing what any account can do.
+10. The backfill grants nothing the provider could not do itself: the binding policy already lets
+    it bind the pod access role, to itself, in any namespace labelled as its own.
 
 ## Testing Plan
 
-1. Unit tests (`agent-environment-kubernetes`, JVM): 70 tests, 352 assertions, 0 failures at the head. Each commit
-   was also tested on its own tree: 65 tests after the first, 67 after the second.
+1. Unit tests (`agent-environment-kubernetes`, JVM): 75 tests, 401 assertions, 0 failures at the head. Each commit
+   was also tested on its own tree: 65 tests after the first, 67 after the second; in the review round 70, 71,
+   71, 73 and 75 tests after `7b55e5014`, `8ecf11335`, `06cd87535`, `8059944f7` and `4ed541f93`.
 2. Kind: a local kind cluster, Kubernetes v1.37.0, one node, podman. `bb test:kind` at the head: 22 tests,
-   142 assertions, 0 failures. Of these, the new `provider-confinement-test` namespace is 5 tests and 46
-   assertions. It creates its pods and bindings as the provider account (`--as` its service account) in a
+   143 assertions, 0 failures. Of these, the new `provider-confinement-test` namespace is 5 tests and 47
+   assertions. The run before it, right after the upgrade check below, failed 12 assertions, every one from
+   the pod policy reading an old parameter (Known Limits 4); after the API server restarted, none failed.
+   The namespace creates its pods and bindings as the provider account (`--as` its service account) in a
    server dry run, so admission runs and nothing is stored. Rows observed on kind:
    1. The provider's own environments, shared-kernel and dedicated-kernel, provisioned as its account after
       `install-access!`, with a sandbox RuntimeClass whose scheduling adds a node selector and a toleration:
@@ -129,11 +174,25 @@ tolerate the control-plane taint or set affinity.
    4. 7 RoleBinding shapes refused by the binding policy: another role (`system:basic-user`); an unmanaged
       namespace; another account in the provider's namespace; an account named `provider` in another
       namespace; a second subject; a group; a user named `provider`. The provider's own binding was admitted.
-   5. Parameter deleted: the provider's own pod refused (`no params found`). Installed again: admitted.
+   5. Parameter deleted: the provider's own pod refused (`no params found`), and an administrator's pod in
+      `default` admitted, since the pod policy's binding matches only the provider's namespaces. Installed
+      again: admitted.
    6. The existing `kind-conformance-test` namespace, with the new `:step/pod-access` provision step.
+   7. Upgrade and order check, a scratch script on the same cluster, not part of the suite; 17 checks, all
+      passed. Under `main`'s policy and grant steps, an environment provisioned as the earlier provider did
+      (no RoleBinding; the provider read pods cluster-wide). Then `install-access!` from this PR: every step
+      applied, the backfill bound the pod access role in that namespace, cluster-wide pod access was gone,
+      and as the provider `observe` reported the environment ready and exec exited 0. Then, with the grant's
+      ClusterRoleBinding deleted (the provider could not create namespaces), `install-access!` again,
+      recorded: nine dry runs as `provider-probe`, refused in turn by the namespace, RoleBinding and pod
+      policies, all before the grant was applied; afterwards the provider could create namespaces.
 3. Mutants of `provider-rbac.yaml`. Each was installed with `install-access!` on kind and the confinement
-   namespace run against it. All 25 were killed, and the unmutated file passed after each run. The row column
-   names the row built to hit that check.
+   namespace run against it. All 25 of the first round were killed, and the unmutated file passed after each
+   run. In the review round a scratch script served 5 more through `install-access!`, from scratch copies,
+   and checked the install's steps or ran the named test: the last 4 rows below, all killed. The fifth, the
+   probe's ClusterRole without `bind`, survived: the check still passed, because the probe holds the pod
+   access role's rules in the check's namespace. The right was unused, and `7a23d592c` removes it. The row
+   column names the row built to hit that check.
 
    | Check | Refusal row | Mutant |
    | --- | --- | --- |
@@ -162,19 +221,32 @@ tolerate the control-plane taint or set affinity.
    | Default service account | another service account | any service account allowed |
    | Readiness not by gRPC | a gRPC readiness probe | gRPC guard removed |
    | Parameter required | parameter deleted | `parameterNotFoundAction: Allow` |
+   | Probe matched like the provider | install stops at the check | probe dropped from the namespace policy's match condition |
+   | Probe matched like the provider | install stops at the check | probe dropped from the binding policy's match condition |
+   | Probe matched like the provider | install stops at the check | probe dropped from the pod policy's match condition |
+   | Pod policy only in managed namespaces | parameter deleted: an admin pod in `default` | binding's `namespaceSelector` removed |
 
 4. Mutants of the Clojure changes, against the unit tests: 15, all killed. Provider: pod created though the
    binding failed; no binding made. Manifests: subject in the environment's namespace; the cluster-wide role
    bound. Access: class selector not merged; class tolerations dropped; duplicates kept; node default left
    missing; install going on past a failure; lookup skipped; class read failure ignored. Cluster: a policy
    refusal not counted as a refusal; an unreadable class read as absent; selector keys keywordized. Interface:
-   settings not checked before install.
+   settings not checked before install. In the review round, 21 more, loaded into the JVM only, all killed
+   (three survived the first run and got tests in `8869f6728`). Version gate: skipped; compared the wrong way.
+   Backfill: terminating namespaces kept; a failed apply or list ignored; the check's namespace not left out;
+   run after the grant; bound to another subject. Install: check skipped; its failure ignored. Check: any
+   failure counted; another policy's refusal counted; the count not reset; one round enough; no
+   pause; a round ignoring its results; dry runs not impersonating the probe; its namespace not deleted, or
+   not labelled; no probe binding; a refused probe binding ignored.
 5. Covered by unit tests only: provision stopping before the pod when the binding is refused or its answer lost;
    the install stopping at a failed class read or lookup, and refusing invalid settings; a RuntimeClass's
    selector keys read unchanged and an unreadable class reported as an anomaly; kubectl's `is invalid` text
-   counted as a refusal (the fixture is the text kind printed).
+   counted as a refusal (the fixture is the text kind printed); a server older than 1.30 refused before any
+   other call, an unreadable version, and a managed cluster's `30+` minor; a refused backfill binding or an
+   unreadable namespace list stopping the install; the check timing out after 30 rounds, an RBAC refusal not
+   counted, and a refused probe binding.
 6. Not run on K3s or EKS. Not observed: RBAC cache lag between the binding and the pod on a multi-server
-   cluster; whether a server older than 1.37 needs `__namespace__`.
+   cluster. Versions 1.30 to 1.36 were checked against the API server source (Design Notes 7), not run.
 
 ## Standards Notes
 
@@ -186,18 +258,43 @@ tolerate the control-plane taint or set affinity.
    as the existing kind suite does for readiness. The testing standard forbids sleeps; the API
    server gives no event to wait on here.
 
+## Known Limits
+
+1. The enforcement check cannot show that every API server enforces the policies. kubectl cannot pick one
+   API server among several behind one address, so each dry run may reach any of them. Three passing rounds
+   in a row, a second apart, bound the time a server may still lack a policy; a server that never loads one
+   is caught only if a round reaches it.
+2. RBAC cache lag: a server that has not yet seen a new RoleBinding answers Forbidden. The check retries
+   that as a round not passed; for the provider's own binding, a pod create right after it on a
+   multi-server cluster could still be refused, which fails the acquire.
+3. A namespace that starts terminating, or is deleted, between the backfill's list and its apply fails the
+   install before the grant; installing again succeeds.
+4. The check shows that the policies refuse, not that the pod policy reads the current parameter: its pod
+   names no isolation level, which any parameter refuses. On Kubernetes 1.30 through at least 1.37.0, when
+   no policy uses a ConfigMap parameter for a moment and then one does again, the API server keeps a stopped
+   ConfigMap informer, and the pod policy reads the parameter as it was until the API server restarts.
+   Upstream fixed this in kubernetes commit 8c5cce6052 ("Keep core-type paramKind informers running when a
+   policy is unbound"), which v1.37.0 does not contain. On kind it followed applying `main`'s policy step
+   over this PR's and then this PR's again: a change to the parameter was not seen for over 20 seconds,
+   twice, and the suite failed 12 pod policy assertions. After an API server restart the change was seen
+   within a second and the suite passed. A fresh install or an upgrade from `main` does not unbind the
+   parameter kind; a rollback to `main` followed by another upgrade does.
+5. Not run on K3s or EKS. Kubernetes versions between 1.30 and 1.36 were checked against the API server
+   source, not run.
+
 ## Deployment Plan
 
 1. Install with `install-access!` instead of the two `kubectl apply` steps, with the settings the
    provider runs under, as an account that may create cluster roles and admission policies. There
    is no command for it yet; call it from a REPL on the component. Install again after changing the
    runtime settings or a RuntimeClass's scheduling.
-2. Upgrade order. The grant step replaces the cluster-wide role's rules, so a provider without this
-   PR loses pod access once it runs. A provider with this PR against the earlier install cannot
-   create its RoleBinding, and provision fails before the pod. Deploy both together.
-3. Not run on K3s or EKS. The RoleBinding's effect on the next request (an API server whose RBAC
-   cache has not seen it yet) was not observed on single-server kind; on a multi-server cluster a
-   pod create right after the binding could be refused, which fails the acquire.
+2. Upgrade order. The install binds pod access in every namespace already labelled as the provider's
+   before it replaces the cluster-wide role's rules, so environments made under the earlier install
+   stay readable. A provider without this PR makes no binding, so it cannot read pods in a namespace
+   it creates after the install. A provider with this PR against the earlier install cannot create
+   its RoleBinding, and provision fails before the pod. Deploy both together.
+3. The installer impersonates `provider-probe`, so it needs `impersonate` on that service account in
+   addition to creating cluster roles and admission policies.
 
 ## Related Issues/PRs
 
