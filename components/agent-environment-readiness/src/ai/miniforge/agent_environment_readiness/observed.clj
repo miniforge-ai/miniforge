@@ -27,7 +27,10 @@
 
 (def ^{:stratum 0} Pod
   "A pod: its node's architecture (nil until scheduled), the architectures
-   each of its images was built for, and its containers' reasons."
+   each of its images was built for, and its containers' reasons. A provider
+   that cannot learn an image's architectures may report instead the errors
+   its containers gave for running an image built for another architecture,
+   such as `exec format error`, as `:pod/architecture-errors`."
   [:map {:closed true}
    [:pod/name schema/DnsSubdomain]
    [:pod/node-architecture [:maybe schema/Architecture]]
@@ -35,7 +38,8 @@
                           [:image/digest schema/ImageDigest]
                           [:image/architectures [:set {:min 1} schema/Architecture]]]]]
    [:pod/waiting-reasons [:set schema/NonBlank]]
-   [:pod/terminated-reasons [:set schema/NonBlank]]])
+   [:pod/terminated-reasons [:set schema/NonBlank]]
+   [:pod/architecture-errors {:optional true} [:set schema/NonBlank]]])
 
 (def ^{:stratum 0} Service
   "A Service, its ports, and the ready endpoints its selector picked."

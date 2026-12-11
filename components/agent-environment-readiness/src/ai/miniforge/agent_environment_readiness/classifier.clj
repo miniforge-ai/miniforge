@@ -66,10 +66,12 @@
   (step :step/admission (when (seq refusals) :reason/policy-refused) refusals))
 
 (defn- ^{:stratum 1} architecture-step
+  "A mismatch when an image's architectures leave out its node's, or a
+   container reported an architecture error; the digests and errors are its causes."
   [{pods :workload/pods :as workload}]
-  (let [foreign (mapcat foreign-images pods)]
-    (step (keyword "architecture" (workload-subject workload)) (when (seq foreign) :reason/image-architecture-mismatch)
-          (map :image/digest foreign))))
+  (let [causes (concat (map :image/digest (mapcat foreign-images pods)) (mapcat :pod/architecture-errors pods))]
+    (step (keyword "architecture" (workload-subject workload)) (when (seq causes) :reason/image-architecture-mismatch)
+          causes)))
 
 (defn- ^{:stratum 1} service-step
   [{service :service/name ready :service/ready-endpoints}]

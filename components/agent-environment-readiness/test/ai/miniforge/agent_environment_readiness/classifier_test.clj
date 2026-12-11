@@ -114,6 +114,17 @@
   (is (= :reason/readiness-timeout
          (:readiness/reason (verdict (assoc fx/evidence :evidence/command-exit-code 0 :evidence/results []))))))
 
+(deftest ^{:stratum 1} test-an-architecture-error-is-a-mismatch-without-architectures
+  (let [error "exec /app: exec format error"
+        errors-in #(assoc-in fx/evidence [:evidence/observed :observed/workloads 1 :workload/pods 0
+                                          :pod/architecture-errors] %)
+        v (verdict (errors-in #{error}))]
+    (is (= [false :reason/image-architecture-mismatch (reasons/exit-code :reason/image-architecture-mismatch)]
+           (outcome v)))
+    (is (= #{error} (some #(when (:step/reason %) (:step/causes %)) (:readiness/steps v))))
+    (is (:readiness/ready? (verdict (errors-in #{}))) "no errors reported is no mismatch")
+    (is (anomaly/anomaly? (verdict (errors-in #{" "}))) "a blank error is invalid evidence")))
+
 (deftest ^{:stratum 1} test-failed-steps-name-what-they-saw
   (testing "an unready workload's pod reasons"
     (let [v (verdict (-> fx/evidence
