@@ -104,7 +104,8 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    would otherwise carry an untracked file's content.
 3. An unmerged path, which `git ls-files` lists once per stage, is selected once.
 4. Git runs without the variables that bind it to one repository (`git rev-parse --local-env-vars`), so a git
-   hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index.
+   hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index. The listing starts from the
+   environment `shell/sh` would pass: `shell/*sh-env*` when a caller binds one, else the process's own.
 5. A scan root outside any git work tree, or one that does not exist, selects nothing. The compliance scanner does
    the same there: its repo index is nil and it scans no files. `miniforge scan --semantic` then reports every
    behavioral rule as skipped. "Outside a work tree" means no `.git` entry in the root or any directory above it,
@@ -153,8 +154,12 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
       an `:unavailable` anomaly carrying git's exit code and stderr, and a missing scan root inside a work tree
       selects nothing. `core_test`: `analyze-rule` on that repo returns `:status :error` with git's message and
       makes no judge call. The cli `scan-test`: `run-semantic-analysis` on that repo prints an error for the rule
-      and no "Skipped" line. A `safe.directory` refusal needs a repository owned by another user, so no test forces
-      one. Run by hand with `GIT_TEST_ASSUME_DIFFERENT_OWNER=1`, the selection returned the same anomaly.
+      and no "Skipped" line. A `safe.directory` refusal, forced with git's own test switch
+      `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` bound through `shell/with-sh-env`, yields the same anomaly with exit 128.
+   9. `selection_test` (`select-files-for-rule-inherited-git-env-test`): with `GIT_DIR`, `GIT_WORK_TREE` or
+      `GIT_INDEX_FILE` pointing at another repository in the environment `sh` inherits, a scan of the `pkg/`
+      subdirectory still selects only its own tracked file. Each variable alone changes what git lists there:
+      another index's paths, an untracked file of the scan root, or the whole index without the `pkg/` prefix.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 5. Mutants of the tracked-file restriction, each loaded over `selection` in one JVM and run against
    `selection_test`; the source file was never edited, and its SHA-256 matched before and after:
@@ -166,8 +171,8 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
    5. Only the final path component checked for a link: killed (`conf/app.edn`).
    6. `distinct` dropped: killed (the unmerged path three times).
    7. The directory guard dropped: killed (git cannot start in a missing directory).
-   8. The inherited environment kept, repository variables included: survived. The test JVM has no hook
-      variables to strip, and the variable list has no test seam.
+   8. The inherited environment kept, repository variables included: survived in this round, which had no test
+      seam. Item 7 kills it.
 6. Mutants of the listing-failure handling, loaded the same way and run against `selection_test`, the two
    listing-failure and parallel tests in `core_test`, and the cli semantic test; both source files' SHA-256
    matched before and after:
@@ -177,6 +182,11 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
    3. `analyze-rule` ignoring the anomaly: killed (it judges the anomaly map's entries and throws).
    4. `select-files-for-rule` filtering the anomaly instead of returning it: killed.
    5. The directory guard dropped: killed (git cannot start in a missing directory inside a work tree).
+7. Mutants of the environment strip, loaded the same way and run against `selection_test`; the source file's
+   SHA-256 matched before and after:
+   1. No strip, the inherited environment passed whole: killed (all three variables).
+   2. `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` dropped from the list, each as its own mutant: each killed.
+   3. `shell/*sh-env*` ignored, the process environment used: killed by the `safe.directory` test.
 
 ## Deployment Plan
 

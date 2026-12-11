@@ -15,20 +15,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} git!
-  "Run git with `args` in `dir`, in an environment of PATH plus isolation
-   settings. Options for `shell/sh`, such as `:in`, may follow the args.
-   Throws when git exits non-zero."
-  [dir & args]
-  (let [env    {"PATH"                (System/getenv "PATH")
-                "HOME"                (str dir)
-                "XDG_CONFIG_HOME"     (str dir)
-                "GIT_CONFIG_NOSYSTEM" "1"
-                "GIT_CONFIG_GLOBAL"   "/dev/null"}
-        result (apply shell/sh "git" (concat args [:dir dir :env env]))]
-    (when-not (zero? (:exit result))
-      (throw (ex-info "fixture git failed" {:args args :result result})))
-    result))
+(defn ^{:stratum 0} isolated-env
+  "PATH plus isolation settings: HOME and XDG_CONFIG_HOME at `dir`, and no
+   system or global config. Fixture git runs in it; a test binds it with
+   `shell/with-sh-env` to give the code under test the same isolation."
+  [dir]
+  {"PATH"                (System/getenv "PATH")
+   "HOME"                (str dir)
+   "XDG_CONFIG_HOME"     (str dir)
+   "GIT_CONFIG_NOSYSTEM" "1"
+   "GIT_CONFIG_GLOBAL"   "/dev/null"})
 
 (defn ^{:stratum 0} write!
   "Write `content` to `rel-path` under `dir`, creating parent directories."
@@ -54,6 +50,15 @@
       (Files/delete p))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} git!
+  "Run git with `args` in `dir`, in `isolated-env`. Options for `shell/sh`,
+   such as `:in`, may follow the args. Throws when git exits non-zero."
+  [dir & args]
+  (let [result (apply shell/sh "git" (concat args [:dir dir :env (isolated-env dir)]))]
+    (when-not (zero? (:exit result))
+      (throw (ex-info "fixture git failed" {:args args :result result})))
+    result))
 
 (defn ^{:stratum 1} with-temp-dir
   "Call `f` with a fresh temp directory (a java.io.File), then delete it."

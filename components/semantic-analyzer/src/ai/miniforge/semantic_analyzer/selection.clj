@@ -107,12 +107,16 @@
    scanner's repo index covers no files there either. An `:unavailable`
    anomaly carrying git's exit code and stderr when git fails inside a work
    tree, as for a corrupt index or a `safe.directory` refusal, so a scan that
-   could not read the repo is not taken for an empty one."
+   could not read the repo is not taken for an empty one.
+
+   git gets the environment `shell/sh` would pass, `shell/*sh-env*` when a
+   caller binds one and this process's otherwise, less `repository-env-vars`."
   [repo-path]
   (let [dir (io/file repo-path)]
     (if-not (and (.isDirectory dir) (inside-work-tree? dir))
       []
-      (let [env (apply dissoc (into {} (System/getenv)) repository-env-vars)
+      (let [inherited (update-keys (into {} (or shell/*sh-env* (System/getenv))) name)
+            env       (apply dissoc inherited repository-env-vars)
             {:keys [exit out err]} (shell/sh "git" "ls-files" "-z" :dir dir :env env)]
         (if (= 0 exit)
           (distinct (remove empty? (str/split out #"\u0000")))

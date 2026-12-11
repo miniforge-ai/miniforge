@@ -5,6 +5,7 @@
   "Tests for behavioral-rule and file selection."
   (:require
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -102,12 +103,41 @@
           (is (not (str/blank? stderr)) "git's own message travels with the anomaly")
           (is (str/includes? (get result :anomaly/message) (str/trim stderr)))))))
 
+  (testing "a `safe.directory` refusal is the same anomaly. GIT_TEST_ASSUME_DIFFERENT_OWNER, git's own test
+            switch, makes git treat the repository as another user's"
+    (git-fixture/with-git-repo
+      (fn [dir]
+        (shell/with-sh-env (assoc (git-fixture/isolated-env dir) "GIT_TEST_ASSUME_DIFFERENT_OWNER" "1")
+          (let [result (sut/select-files-for-rule (str dir) (scoped nil))]
+            (is (= :unavailable (get result :anomaly/type)))
+            (is (= 128 (get-in result [:anomaly/data :exit]))))))))
+
   (testing "a missing scan root inside a work tree selects nothing rather than failing"
     (git-fixture/with-git-repo
       (fn [dir]
         (is (= [] (sut/select-files-for-rule (str (io/file dir "missing")) (scoped nil))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} select-files-for-rule-inherited-git-env-test
+  (testing "GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE inherited from the caller, as a git hook exports them, does
+            not point the listing at another repository: the scan lists its own root's tracked files. Each one
+            alone changes what git lists from the `pkg/` subdirectory"
+    (git-fixture/with-git-repo
+      (fn [other]
+        (git-fixture/write! other "src/other.clj" "(ns other)")
+        (git-fixture/git! other "add" "src/other.clj")
+        (git-fixture/with-git-repo
+          (fn [repo]
+            (git-fixture/write! repo "pkg/src/own.clj" "(ns own)")
+            (git-fixture/write! repo "pkg/src/other.clj" "(ns untracked)")
+            (git-fixture/git! repo "add" "pkg/src/own.clj")
+            (doseq [vars [{"GIT_DIR" (str (io/file other ".git"))}
+                          {"GIT_WORK_TREE" (str other)}
+                          {"GIT_INDEX_FILE" (str (io/file other ".git" "index"))}]]
+              (shell/with-sh-env (merge (git-fixture/isolated-env repo) vars)
+                (is (= ["src/own.clj"] (selected-paths (io/file repo "pkg") nil))
+                    (pr-str vars))))))))))
 
 (deftest ^{:stratum 2} select-files-for-rule-tracked-only-test
   (testing "a repo scan selects only files Git tracks: never an untracked file,
