@@ -107,7 +107,7 @@
 
 (deftest ^{:stratum 1} checks-catch-a-broken-adapter-test
   (testing "a store that loses history and widens scopes fails those checks"
-    (is (= #{:history/replays-to-the-hash :read/unknown-run :list/scoped}
+    (is (= #{:history/replays-to-the-hash :update/one-of-two-racing-writers :read/unknown-run :list/scoped}
            (failed (job-store/check-adapter {:build forgetful}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
