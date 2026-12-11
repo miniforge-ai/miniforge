@@ -18,15 +18,16 @@ the observer can report a wrong-architecture image from what the cluster shows.
 API surface class 1: in-process EDN. Cluster access: list and get reads in each environment
 namespace.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for five rounds of review findings
-(six, six, four, one and one) and a follow-up that limits evidence to current pods. They change the same observation
-and check code this PR adds and cannot land apart from it.
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for six rounds of review
+findings (six, six, four, one, one and two) and a follow-up that limits evidence to current pods. They
+change the same observation and check code this PR adds and cannot land apart from it.
 
 ## Layer
 
 Adapter: `agent-environment-kubernetes`, with small interface additions in `agent-environment`
-(`port-anomaly`) and `agent-environment-readiness` (`ClusterDomain`, and the optional
-`:pod/architecture-errors`). All are opt-in, in the `agent-environments` project. Base branch: `main`.
+(`port-anomaly`) and `agent-environment-readiness` (`ClusterDomain`, the optional
+`:pod/architecture-errors`, and an escaped check result). All are opt-in, in the `agent-environments`
+project. Base branch: `main`.
 
 ## Motivation
 
@@ -54,9 +55,12 @@ judge's snapshot with an anomaly and fail the suite.
       the Job alone. A provider gives a Job that succeeded no pods;
    4. the `Workload` and `Job` docstrings state which pods a provider gives: those that decide the
       verdict now;
-   5. the interface exports `ClusterDomain`.
+   5. the interface exports `ClusterDomain`;
+   6. `CheckResult` gains `{:result/timed-out? false :result/escaped? true}`, for a process a check
+      started that outlived it. The classifier reads it as a failed check, never as a timeout.
 2. `agent-environment` interface: `port-anomaly`. A provider uses it to return `observe-timeout`,
    `observe-interrupted` and `check-interrupted` with the same type and wording as the controller's own.
+   The `run-check!` docstring names the escaped result.
 3. `agent-environment-kubernetes` settings, both required, defaults in `provider.edn`:
    1. `:kubernetes/cluster-domain`, default `cluster.local`. The API does not report it;
    2. `:kubernetes/check-grace-ms`, default 10000. A check's call may run this long past the check's
@@ -121,7 +125,14 @@ judge's snapshot with an anomaly and fail the suite.
    arrives as it kills the group cannot hide the timeout. Only when the watchdog has
    killed the group does the script write a marker to stderr, on a line of its own, and exit 124, so
    `:result/timed-out?` means the check was stopped. The shell's notices go to /dev/null and the
-   watchdog holds no output stream, so kubectl exec returns as soon as the check ends.
+   watchdog holds no output stream, so kubectl exec returns as soon as the check ends. A check that
+   has not yet made its session has no group to kill, so the watchdog then kills the launcher's pid,
+   and the timeout is still reported. The check runs with `MINIFORGE_CHECK` set to a token, the
+   shell's pid and a fresh UUID, which every process it starts inherits unless it clears its
+   environment. After each group kill, in the watchdog and after `wait`, a sweep kills every process
+   whose environment holds the exact token line, never 0, 1 or the shell itself, so a descendant that
+   left the session is found too. If a tagged process still runs a second later, the script writes
+   `miniforge-check-escaped` and exits 125, which `result` maps to `:result/escaped?`, never timed out.
    1. A command check returns its exit code.
    2. A TCP check reads its Service's type and cluster IP from the API and runs `nc -z -n` against
       the IP. A missing Service has not connected, and nothing runs. A headless or ExternalName
@@ -231,12 +242,21 @@ the countdown keeps that cancel from turning a timeout into exit 137. No test fo
 and the cluster mutant that drops the `trap '' TERM` survives. Counting down adds the loop's own
 time to the bound; the call's grace covers it.
 
-Workload images. The checks need `sh`, `setsid`, `sleep`, `kill` and an `nc` with `-z` in the workload
-image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `kill`.
+Processes that leave the session. A descendant that calls `setsid` leaves the check's process group,
+so the group kill misses it. If it closed its streams the check read as timed out while it ran on; if
+not, the exec hung until the outer bound. The token in the environment follows it into its new
+session and through a double fork. Two limits remain, stated in the namespace and `bounded-script`
+docstrings: a process that both leaves the session and clears its environment is not found, and the
+kind test asserts that; and a pid can be reused between reading it and killing it, as in cancel. The
+token starts with the shell's pid, so no two running checks share one even if the UUID read fails.
+
+Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `grep` and an `nc` with
+`-z` in the workload image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `kill`.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for both components: 126 tests, 694 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for both components: 126 tests, 701 assertions, no failures; with
+   `agent-environment`'s judge, fake readiness and readiness conformance tests, 168 tests and 896.
    1. `observation_test`: a namespace list with a Deployment mid-rollout whose old ReplicaSet's pod is
       still ready, a pod that cannot start, one killed for memory, a StatefulSet behind its spec and
       left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet whose
@@ -261,9 +281,10 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       DaemonSet's refusal is kept and gives `policy-refused`; a work-queue Job with one of two pods
       active and none succeeded keeps its refusal and gives `policy-refused`, and the same Job after a
       success, in `succeeded` or only in `uncountedTerminatedPods`, gives `dependency-unready`;
-   2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; TCP to the
-      cluster IP with the `nc` wait rounded up; a missing, headless or ExternalName Service; HTTP; an
-      unseen end marked; and a Service read failure left unmarked;
+   2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; an escaped
+      result only with its marker, for command and TCP checks; TCP to the cluster IP with the `nc`
+      wait rounded up; a missing, headless or ExternalName Service; HTTP; an unseen end marked; and a
+      Service read failure left unmarked;
    3. `readiness_port_test`: the read and the node architectures through the provider; the timeout
       only after the budget, for a failed read and for a state built after it; interrupts on both
       calls; malformed targets refused before any read; and
@@ -273,10 +294,11 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    5. `classifier_test`: an architecture error alone is a mismatch, an empty set is not, and an entry
       with text under any key, a free-text container or an unknown source is invalid evidence. A Job
       pod's error is a mismatch named `architecture/job.<name>`, and a Job pod's entry with text is
-      invalid as well. A container named `1db` with the error is a mismatch, not invalid evidence.
-2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 24 tests with 157
-   assertions and no failures in 910 s, including `run-readiness-conformance` against the provider and
-   the check test above, on the head with every review fix in. By hand on the same cluster, with
+      invalid as well. A container named `1db` with the error is a mismatch, not invalid evidence. An
+      escaped result is a failed check; `evidence_test` accepts it only with `:result/timed-out? false`.
+2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 25 tests with 175
+   assertions and no failures in 966 s at 103cf8cad, including `run-readiness-conformance` against the
+   provider and both check tests; the two check tests pass again at the head. By hand on the same cluster, with
    scratch namespaces and the admission policy deleted afterwards:
    1. the exec format error status shape above, with and without `FallbackToLogsOnError`;
    2. the Service read gives `ClusterIP/<ip>`, `ClusterIP/None` for a headless Service,
@@ -302,7 +324,15 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       child behind returns at once. The second-round script, run 50 times the same way, did not show
       the race Copilot described; it was found by reading;
    7. the rollout refusals described under design notes, with a validating admission policy bound to
-      a scratch namespace that refused the new template.
+      a scratch namespace that refused the new template;
+   8. the sixth round's script in a busybox pod. With a `setsid` first on PATH that sleeps 3 s, the
+      script before the fallback ran 13 s and exited 0; the fixed one timed out in 1.0 s and left
+      nothing. A child that leaves the session under a 1 s bound timed out in 1.0 s and was gone; the
+      script before the sweep left it running. A double fork left nothing; before the sweep it leaked
+      in 1 of 5 runs, as the group kill sometimes lands before the grandchild leaves. A child that
+      also clears the tag ran on. 50 fast checks left nothing. With `kill` replaced by a recorder the
+      script exited 125 with the escaped marker in 2.1 s. Busybox `env -u`, `tr` on NUL and a
+      function named `kill` behave as the script and the tests assume.
 3. Mutants: 93 runs over six rounds, each reverted byte-identical (the driver compares the tree before
    and after). On the final code every mutant is killed:
    1. `observation`: the ready count (the old-pod subtraction, the DaemonSet and Deployment totals, the
@@ -355,6 +385,14 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
 
    The fifth round added 3 unit mutants, all killed: a work-queue Job short of its parallelism after
    a success, a work-queue Job never short, and succeeded pods counted without the uncounted list.
+
+   The sixth round added 4 cluster mutants and 5 unit mutants, all killed. Without the launcher-pid
+   fallback, the late-session check ran 13.2 s and exited 0. The escape test first runs the script
+   with `kill` replaced by a recorder, and runs no check with real signals unless that dry run
+   passes. It killed a sweep that does nothing (no tagged process named), a sweep that also signals
+   PID 1 (the recorder saw `1`, and nothing was sent), and a script without the wait for tagged
+   processes (exit 124, not 125). Unit mutants: the escaped mapping dropped, read as a timeout, or
+   taken without its marker; the escaped schema dropped, or allowing a timeout beside it.
 
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
    first round could not reach observation mutants until the driver reloaded it; the StatefulSet
