@@ -73,12 +73,15 @@ and again at each exec, copy, export and judge. That grant is where the decision
 
 ## Known Limits
 
-1. The request and grant are judged after the authority lookup, not again after the provider's
-   preflight probe, which can also block (up to the provider's command timeout), nor before the
+1. The request and grant are judged after the authority lookup, not again after it. The provider's
+   preflight probe can block for several provider commands, each up to the provider's command
+   timeout; a reconcile decision then observes and may deprovision an old environment; then the
    provider provisions. A grant revoked, or a request or grant that expires, in that window still
-   yields an environment, keyed or not. The next call refuses it: every call checks the request's
-   expiry and the grant's record. The caller's identity is compared by id and cannot go stale, the
-   reservation is made after these checks, and grant ceilings are judged with the record.
+   yields an environment, keyed or not. The next exec, copy or judge refuses it, since those check
+   both the request's expiry and the grant's record. Readiness checks only the expiry, export only
+   the record, and artifacts, cancel and release neither, so an expired environment can still be
+   cleaned up. The caller's identity is compared by id and cannot go stale, the reservation is made
+   after these checks, and grant ceilings are judged with the record.
 2. A revoked grant refuses new calls but does not release the environment. PR 4c deletes a keyed
    environment's key binding as soon as a call or recheck finds its grant revoked.
 3. Delegated grants are refused today, because acquire and the rechecks authorize with no ancestor

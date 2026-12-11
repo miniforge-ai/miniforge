@@ -271,10 +271,10 @@
   [c grant acting request]
   (let [current (live-grant c (:grant/id grant))
         at (now c)]
-    (cond
-      (anomaly/anomaly? current) current
-      (admission/expiry-refusal request at) (admission/expiry-refusal request at)
-      :else (admission/grant-refusal admission/provision-effect current acting request at))))
+    (if (anomaly/anomaly? current)
+      current
+      (or (admission/expiry-refusal request at)
+          (admission/grant-refusal admission/provision-effect current acting request at)))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist
