@@ -197,6 +197,26 @@
                   :task/artifact {:code/files []}})]
     (is (not (re-find #"## Codex" prompt)))))
 
+(deftest ^{:stratum 0} build-review-prompt-renders-gate-warnings-before-code
+  (let [prompt-with (fn [gate-warnings]
+                      (reviewer-prompts/build-review-prompt
+                        {:task/title "t"
+                         :task/scope ["src"]
+                         :task/artifact {:code/files []}
+                         :task/gate-warnings gate-warnings}))]
+    (testing "given implement's gate warnings → each renders under its gate, before the code"
+      (let [prompt (prompt-with
+                     [{:gate :stale-references
+                       :warnings [{:type :stale-reference :message "`:a/key` is still read by src/b.clj"}]}
+                      {:gate :lint :warnings [{:message "unused binding x"}]}])]
+        (is (str/includes? prompt "## Gate Warnings"))
+        (is (str/includes? prompt "- [stale-references] `:a/key` is still read by src/b.clj"))
+        (is (str/includes? prompt "- [lint] unused binding x"))
+        (is (< (.indexOf ^String prompt "## Gate Warnings")
+               (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given no gate warnings → no section"
+      (is (not (str/includes? (prompt-with []) "## Gate Warnings"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} build-review-prompt-shows-test-counts-without-runner-output-test

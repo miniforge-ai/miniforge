@@ -29,7 +29,8 @@
    - The artifact formatter that turns a `CodeArtifact` into the
      markdown the LLM sees (`format-artifact-for-review`).
    - The user-prompt builder, including the scope-bound `## Scope`
-     section (`build-review-prompt`).
+     section and the warnings implement's gates passed the change with
+     (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
      without enumerating blockers (`enumeration-retry-prompt`).
 
@@ -92,6 +93,16 @@
     (pr-str (cond-> tests
               (map? (get tests :metrics)) (update :metrics dissoc :test-output)))))
 
+(defn- ^{:stratum 0} format-gate-warnings
+  "Gate warnings as prompt text: one `- [gate] message` line per warning of
+   each `{:gate :warnings}` entry."
+  [gate-warnings]
+  (str/join "\n"
+            (for [{:keys [gate warnings] :or {gate :unknown}} gate-warnings
+                  warning warnings]
+              (str "- [" (name gate) "] "
+                   (get warning :message (pr-str warning))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} create-reviewer-progress-monitor
@@ -142,6 +153,7 @@
          constraints (or (:task/constraints input) "")
          tests (:task/tests input)
          codex-landings (:task/codex-landings input)
+         gate-warnings (:task/gate-warnings input)
          review-scope (scope/effective-review-scope input)
          artifact-text (artifact-fmt artifact)]
      (prompts/render-template
@@ -159,7 +171,9 @@
        "has_tests" (some? tests)
        "tests" (when (some? tests) (format-test-results tests))
        "has_codex" (not (str/blank? (str codex-landings)))
-       "codex_landings" (str codex-landings)}))))
+       "codex_landings" (str codex-landings)
+       "has_gate_warnings" (boolean (seq gate-warnings))
+       "gate_warnings" (format-gate-warnings gate-warnings)}))))
 
 ;; Enumeration retry
 (defn ^{:stratum 1} enumeration-retry-prompt

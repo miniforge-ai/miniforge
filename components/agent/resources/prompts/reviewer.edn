@@ -261,6 +261,15 @@ Findings outside the scope are out-of-scope — report them in
 
 {{codex_landings|safe}}
 
+{% endif %}{% if has_gate_warnings %}## Gate Warnings
+
+The implement phase's gates passed this change with the warnings below. A
+warning does not block. Check each one against the code: report it in
+`:review/issues` only when the code shows the problem, at the severity the
+problem itself has.
+
+{{gate_warnings|safe}}
+
 {% endif %}## Code to Review
 
 {{artifact_text|safe}}{% if has_tests %}
