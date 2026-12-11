@@ -40,6 +40,17 @@
          base-refs))
       (file-artifacts/collect-worktree-files working-dir base-refs))))
 
+(defn ^{:stratum 0} session-stop
+  "What the context's :execution/session-check-fn returns when called
+   after an agent session, before any git command reads the working tree
+   the session wrote: nil to go on, anything else to stop, so that no
+   such command runs. Nil when the context has no check. A session can
+   write the repository's git config, and `git status` runs the
+   fsmonitor hook and the filters it names."
+  [context]
+  (when-let [check (:execution/session-check-fn context)]
+    (check)))
+
 (defn- ^{:stratum 0} without-session-checkpoint
   "`artifact` without the session's checkpoint file
    (`impl-session/session-checkpoint-path`), which the session writes in
@@ -55,21 +66,23 @@
 
 (defn ^{:stratum 1} collect-session-artifact
   "Collect a file artifact from the promoted or written working tree,
-   without the session checkpoint (`without-session-checkpoint`)."
+   without the session checkpoint (`without-session-checkpoint`); nil,
+   and no git command run, when `session-stop` stops it."
   [context session-mode working-dir pre-session-snapshot]
-  (or (without-session-checkpoint
-       (collect-promoted-artifact context session-mode working-dir))
-      (without-session-checkpoint
-       (if (= :capsule session-mode)
-         (when-let [exec! (:execution/execute-fn context)]
-           (file-artifacts/collect-written-files-via-executor
-            pre-session-snapshot
-            exec!
-            (:execution/executor context)
-            (:execution/environment-id context)
-            working-dir))
-         (file-artifacts/collect-written-files pre-session-snapshot
-                                               working-dir)))))
+  (when-not (session-stop context)
+    (or (without-session-checkpoint
+         (collect-promoted-artifact context session-mode working-dir))
+        (without-session-checkpoint
+         (if (= :capsule session-mode)
+           (when-let [exec! (:execution/execute-fn context)]
+             (file-artifacts/collect-written-files-via-executor
+              pre-session-snapshot
+              exec!
+              (:execution/executor context)
+              (:execution/environment-id context)
+              working-dir))
+           (file-artifacts/collect-written-files pre-session-snapshot
+                                                 working-dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
