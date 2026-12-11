@@ -115,8 +115,8 @@
   :fix/gates-failed
   "Fix not committed: it failed the {gates} gate: {errors}"
 
-  ;; fix-loop — a fix refused because HEAD or the PR branch moved, or
-  ;; because origin or HEAD cannot be read before it
+  ;; fix-loop — a fix refused because HEAD, the PR branch or the git
+  ;; config moved, or because origin or HEAD cannot be read before it
   :fix/head-moved
   "Fix not committed or pushed: the fix session moved HEAD or the branch {branch} in {path}, so a push would carry commits the fix gates never read. Commits the session added: [{commits}]. They are left in place."
   :fix/head-unreadable
@@ -127,6 +127,10 @@
   "origin has no branch {branch}"
   :fix/head-not-at-base
   "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."
+  :fix/git-config-changed
+  "Fix not committed or pushed: the git configuration of {path} changed during the fix session ({keys}), and the commit and push would run with it. It is left as the session left it."
+  :fix/git-config-changed-before-push
+  "Fix committed but not pushed: the git configuration of {path} changed after the fix session ({keys}), and the push would run with it. Commit {sha} and the configuration are left in place."
   :fix/commit-moved
   "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
   :fix/commit-rejected

@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -388,12 +389,15 @@
    read, no session starts (:fix-head-unreadable). Each generated fix
    passes `check-fix`, measured from the base, before it is written.
    Every session must leave HEAD and the PR branch where they were,
-   else :fix-head-moved. A process the session left running can still
-   change the worktree before the commit, so the fix commit must be one
-   commit whose only parent is the base (else :fix-head-moved) and its
-   files must pass the gates again (else :fix-commit-rejected); only
-   then is it pushed, by its id. Each refusal leaves what it found in
-   place for the operator. The
+   else :fix-head-moved, and the repository's git config as it was
+   (`fix-config/snapshot`), else :fix-git-config-changed naming the
+   changed keys: the commit and push would run what it names. A process
+   the session left running can still change the worktree before the
+   commit, so the fix commit must be one commit whose only parent is the
+   base (else :fix-head-moved), its files must pass the gates again
+   (else :fix-commit-rejected), and the config must still be as it was
+   (else :fix-git-config-changed); only then is it pushed, by its id.
+   Each refusal leaves what it found in place for the operator. The
    gates and these checks run git with `release/local-git-env`, as the
    commit and push do, and read objects without replace refs, as the
    push sends them.
@@ -415,6 +419,7 @@
         ;; PR branch's tip on origin, never the HEAD of the moment.
         tip (fix-head/remote-tip worktree-path branch)
         base (:sha tip)
+        config (fix-config/snapshot worktree-path git-env)
         ;; The implementer's artifact session reads only
         ;; :execution/worktree-path; without it the session's context tools,
         ;; hook root and snapshot are the process's cwd, not the worktree
@@ -462,6 +467,7 @@
 
               ;; Generate fix
               fix-result (when ready? (generate-fix fix-context generate-fn agent-context))
+              config-after (when ready? (fix-config/snapshot worktree-path git-env))
               after (when ready? (fix-head/state worktree-path git-env branch))
 
               ;; Update metrics
@@ -488,6 +494,12 @@
                           {:commits commits :base base :before before :previous-fixes previous-fixes
                            :attempts (dec attempt) :metrics total-metrics}))
 
+            (not= config config-after)
+            (let [changed (fix-config/changed config config-after)]
+              (refuse-fix logger :fix-git-config-changed :fix/git-config-changed
+                          {:path worktree-path :keys (str/join ", " changed)}
+                          {:changed changed :attempts attempt :metrics new-metrics}))
+
             ;; Checked whether or not generation succeeded, so the refusal
             ;; names what the session did.
             (not= before after)
@@ -512,8 +524,8 @@
 
               (if (dag/ok? apply-result)
                 ;; Commit, check that the commit is one commit on the
-                ;; base whose files pass the gates, then push it by its
-                ;; id.
+                ;; base whose files pass the gates and that the config is
+                ;; as it was, then push it by its id.
                 (let [commit-result (commit-fix worktree-path fix-context branch logger
                                                 (:code/files artifact))
                       commit-sha (get-in commit-result [:data :commit-sha])
@@ -526,7 +538,9 @@
                                 (and commit-sha (nil? found))
                                 (dag/err :fix-rejected (messages/system-t :fix/commit-unreadable
                                                                           {:sha commit-sha})))
-                      push-result (when (dag/ok? recheck)
+                      config-now (when (dag/ok? recheck)
+                                   (fix-config/snapshot worktree-path git-env))
+                      push-result (when (and (dag/ok? recheck) (= config config-now))
                                     (push-fix worktree-path commit-sha branch))]
                   (cond
                     (not (dag/ok? commit-result))
@@ -550,6 +564,13 @@
                                  :error (get-in recheck [:error :message])}
                                 {:unpushed-commit commit-sha :before before
                                  :attempts attempt :metrics new-metrics})
+
+                    (not= config config-now)
+                    (let [changed (fix-config/changed config config-now)]
+                      (refuse-fix logger :fix-git-config-changed :fix/git-config-changed-before-push
+                                  {:path worktree-path :sha commit-sha :keys (str/join ", " changed)}
+                                  {:changed changed :unpushed-commit commit-sha
+                                   :attempts attempt :metrics new-metrics}))
 
                     ;; The next attempt finds HEAD past the base and stops.
                     (not (dag/ok? push-result))

@@ -28,6 +28,7 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
@@ -214,6 +215,7 @@
                    :parent-pr-number 123}]
       (with-redefs [fix-head/remote-tip (constantly {:sha "c0"})
                     fix-head/state (constantly {:head "c0" :branch "c0"})
+                    fix-config/snapshot (constantly {})
                     fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
                     fix/check-fix (fn [& _] (dag/ok {}))
