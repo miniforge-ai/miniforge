@@ -53,6 +53,13 @@
 
 (def ^{:stratum 0} too-deep-subtype :anomalies.effect-transaction/too-deep)
 
+(def ^{:stratum 0} check-timeout-ms
+  "How long a test waits for the store to answer, so a walk that realizes an
+   infinite sequence fails the test instead of hanging the suite."
+  10000)
+
+(def ^{:stratum 0} timed-out {:result ::timed-out})
+
 (defn ^{:stratum 0} as-map-value [v] {:nest/inner v})
 
 (defn ^{:stratum 0} as-map-key [v] {v :nest/key})
@@ -95,6 +102,18 @@
   [at depth kinds]
   (wrapped (take (- depth at) kinds) :leaf))
 
+(deftest ^{:stratum 1} infinite-sequence-at-the-bound-is-refused-test
+  ;; The sequence sits at `max-depth`, so its first item is past the bound.
+  ;; The store must refuse it without realizing the rest.
+  (let [levels (- wire-text/max-depth proposal-value-depth)
+        nested (wrapped (repeat levels vector) (repeat :leaf))
+        pending (future (propose-in-new-store! (proposal-holding nested)))
+        {:keys [result records]} (deref pending check-timeout-ms timed-out)]
+    (future-cancel pending)
+    (is (not= ::timed-out result) "the store answered before the timeout")
+    (is (= too-deep-subtype (anomaly/subtype result)))
+    (is (= [] records))))
+
 (deftest ^{:stratum 1} proposal-nested-far-past-the-bound-is-refused-test
   (let [nested (wrapped (repeat far-past-the-bound vector) :leaf)
         {:keys [result records]} (propose-in-new-store! (proposal-holding nested))]
@@ -119,7 +138,7 @@
       (is (= :invalid-input (:anomaly/type result)))
       (is (= too-deep-subtype (anomaly/subtype result)))
       (is (= [] records))))
-  (testing "a Java list counts, as the printer writes it as an EDN list"
+  (testing "a Java list counts: the printer writes it as an EDN vector"
     (let [nested (nested-at proposal-value-depth past-the-bound (repeat as-java-list))
           {:keys [result records]} (propose-in-new-store! (proposal-holding nested))]
       (is (= too-deep-subtype (anomaly/subtype result)))

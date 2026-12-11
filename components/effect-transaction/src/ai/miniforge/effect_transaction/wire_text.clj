@@ -131,16 +131,23 @@
 
 (defn ^{:stratum 1} within-depth?
   "True when nothing in `value` sits deeper than `max-depth`, `value` itself
-   at depth 0 and its `children` one level below it. The parts still to
-   visit are kept on the heap, not the stack, and the visit stops at the
-   first part past the bound."
+   at depth 0 and its `children` one level below it. The walk keeps, on the
+   heap, one frame per level: a depth and the parts at that depth not yet
+   visited. It takes one part at a time and returns false at the first part
+   past the bound, without realizing the rest of that part's collection, so
+   an infinite sequence at the bound is refused. An infinite sequence
+   shallower than the bound holds only parts within it, so this walk does
+   not end on it, nor do `normalize-instants` and `print-wire`."
   [value]
-  (loop [pending [[value 0]]]
-    (let [[v depth] (peek pending)]
+  (loop [frames [[0 [value]]]]
+    (let [[depth parts] (peek frames)]
       (cond
-        (empty? pending) true
+        (empty? frames) true
+        (empty? parts) (recur (pop frames))
         (< max-depth depth) false
-        :else (recur (into (pop pending) (map #(vector % (inc depth))) (children v)))))))
+        :else (recur (conj (pop frames)
+                           [depth (rest parts)]
+                           [(inc depth) (children (first parts))]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
