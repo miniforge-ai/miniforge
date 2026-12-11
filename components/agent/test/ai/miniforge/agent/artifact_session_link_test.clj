@@ -21,7 +21,7 @@
    rewritten or deleted when it ends: each would follow the link out of
    the worktree. A restore, and every write of a config file, replaces
    the file, never writing through it, so a hard link there is never
-   written through either. .cursor/cli.json's
+   written through either, and keeps the file's mode. .cursor/cli.json's
    pre-session bytes are kept in memory, never in a file in the worktree.
    Cursor is not run when its role allowlist could not be installed, and
    the session directory is deleted without following links."
@@ -206,6 +206,22 @@
       (session/cleanup-session! s)
       (is (= "keep\n" (slurp (str (fs/path out "keep.txt")))))
       (is (not (fs/exists? (:dir s) {:nofollow-links true}))))))
+
+(deftest ^{:stratum 1} a-config-file-keeps-its-mode-test
+  (doseq [mode ["rwxr-xr-x" "rw-r-----"]]
+    (testing (str mode ": the same mode after the session's write and after the restore")
+      (let [wt (temp-dir "link-wt-")
+            path (fs/path wt ".codex" "config.toml")
+            mode-now #(fs/posix->str (fs/posix-file-permissions path))]
+        (fs/create-dirs (fs/parent path))
+        (spit (str path) "model = \"x\"\n")
+        (fs/set-posix-file-permissions path mode)
+        (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+          (is (not= "model = \"x\"\n" (slurp (str path))) "the session wrote it")
+          (is (= mode (mode-now)) "after the write")
+          (session/cleanup-session! s))
+        (is (= "model = \"x\"\n" (slurp (str path))))
+        (is (= mode (mode-now)) "after the restore")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
