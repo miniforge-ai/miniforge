@@ -99,7 +99,9 @@ PAODO's design where it goes further than miniforge's.
    pod-creating objects in the task's namespace. Pods there are selected by podSelector alone, and other
    namespaces only by `kubernetes.io/metadata.name`, so no outside pod can claim the proxy's labels
    (`N11D2.EG.27`). They alone may delete the task's Namespace, which removes its policies in no set order, and the
-   acquisition's policies carry no owner reference the garbage collector could act on (`N11D2.EG.29`).
+   acquisition's policies carry no owner reference the garbage collector could act on (`N11D2.EG.29`). They alone
+   hold any verb on exec, attach, port-forward, the proxy subresources and ephemeral containers in the task's
+   namespace, and on `nodes/proxy` on any node. Every kubelet must authorize through the API server (`N11D2.EG.30`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -195,6 +197,16 @@ namespace controller, which the rule trusts, does the deleting, in no set order,
 its pod still ran. §10 item 13 gives that right to the same principals only. It also closes the same path through
 the garbage collector: the acquisition's policies carry no owner reference (`N11D2.EG.29`, Test Obligation 24). The
 RBAC and garbage collection claims were checked against the Kubernetes RBAC and garbage collection pages.
+
+The same round found that exec, attach, port-forward and the API server's proxy subresources reach a pod with no
+policy or label change, so the probes still pass. Exec into the proxy pod can read its credential values, and a
+port-forward to a listener in the task pod carries workspace data outside the proxy. §10 item 14 gives every verb on
+those subresources, on `pods/ephemeralcontainers`, and on `nodes/proxy`, which reaches the kubelet API, to the same
+principals. Every verb counts: a WebSocket request is an HTTP GET, which API servers before 1.35 authorize as `get`
+alone, and `get` on `nodes/proxy` allows exec. The configuration must state that each kubelet uses `Webhook` mode,
+since its default mode allows every request (`N11D2.EG.30`, Test Obligation 25). These claims were checked against the
+Kubernetes kubelet authorization and RBAC good-practice pages and the `AuthorizePodWebsocketUpgradeCreatePermission`
+feature gate entry.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
