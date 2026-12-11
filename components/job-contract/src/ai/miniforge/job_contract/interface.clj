@@ -117,6 +117,19 @@
   [value-schema value]
   (wire/write-value value-schema value))
 
+;; Cursors
+(defn ^{:stratum 0} cursor
+  "The `Cursor` of a reader that has read `position` events of a run,
+   after which the run's history hash is `history-hash`."
+  [position history-hash]
+  (history/cursor position history-hash))
+
+(defn ^{:stratum 0} read-cursor
+  "`{:position p :history-hash h}` from the `Cursor` `text`, a query
+   parameter a client sent back; else an :invalid-input anomaly."
+  [text]
+  (history/read-cursor text))
+
 ;; Request hashes
 (defn ^{:stratum 0} request-hash
   "SHA-256 hex identifying `request`, a value `read-submit` (`kind`

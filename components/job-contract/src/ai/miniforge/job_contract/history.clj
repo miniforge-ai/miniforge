@@ -16,14 +16,21 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-contract.history
-  "Records of a run's history on the wire: one event, and a page of
-   events after a reader's cursor."
+  "Records of a run's history on the wire: one event, a page of events
+   after a reader's cursor, and the cursor's spelling."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.messages :as msg]
    [ai.miniforge.job-contract.record :as record]
-   [ai.miniforge.job-contract.schema :as schema]))
+   [ai.miniforge.job-contract.schema :as schema]
+   [clojure.string :as str]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} cursor-separator
+  "What separates a cursor's position from its history hash."
+  ".")
 
 (def ^{:stratum 0} event-states
   "Every state an event can enter, in any dimension."
@@ -35,6 +42,22 @@
   (contains? (set (get record/run-states dimension)) to))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cursor
+  "The wire cursor of a reader that has read `position` events, after
+   which the run's history hash is `history-hash`."
+  [position history-hash]
+  (str position cursor-separator history-hash))
+
+(defn ^{:stratum 1} read-cursor
+  "`{:position p :history-hash h}` from the wire cursor `text`; else an
+   :invalid-input anomaly."
+  [text]
+  (if (m/validate schema/Cursor text)
+    (let [dot (str/index-of text cursor-separator)]
+      {:position (parse-long (subs text 0 dot)) :history-hash (subs text (inc dot))})
+    (let [subtype :anomalies.job-contract/invalid-cursor]
+      (anomaly/sub-anomaly :invalid-input subtype (msg/t subtype) {}))))
 
 (def ^{:stratum 1} Event
   "One entry of a run's history: the state it entered in one dimension and
@@ -63,5 +86,6 @@
    [:cursor schema/Cursor]])
 
 (comment
+  (read-cursor (cursor 3 (apply str (repeat 64 "a"))))
   event-states
   (entered-in-dimension? {:dimension :domain :to :candidate}))

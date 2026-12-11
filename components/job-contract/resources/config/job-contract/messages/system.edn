@@ -8,6 +8,7 @@
   :anomalies.job-contract/invalid-body        "Body does not match its schema"
   :anomalies.job-contract/unsupported-version "Body names an api_version this service does not accept"
   :anomalies.job-contract/invalid-record      "Record does not match its schema, so it was not written"
+  :anomalies.job-contract/invalid-cursor      "Cursor is not one the service gave; pass back a cursor exactly as given, or none"
   :anomalies.job-contract/forbidden-code-point "A string holds an unpaired UTF-16 surrogate or a noncharacter, which I-JSON (RFC 7493) forbids"
 
   ;; Cross-field refusals (schema.clj)

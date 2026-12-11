@@ -39,6 +39,16 @@
 
 (def ^{:stratum 0} ^:private cursor (str "3." f/digest))
 
+(deftest ^{:stratum 0} test-cursor-reads-back
+  (testing "given a cursor the service spelled → its position and hash, the position a long"
+    (is (= {:position 3 :history-hash f/digest} (contract/read-cursor (contract/cursor 3 f/digest))))
+    (is (= 999999999999999999 (:position (contract/read-cursor (contract/cursor 999999999999999999 f/digest))))))
+  (testing "given no cursor text, a malformed one or one too long for a long → invalid, nothing read"
+    (doseq [bad [nil "" (str "01." f/digest) (contract/cursor 1000000000000000000 f/digest) (contract/cursor 1 "ab")]]
+      (is (= {:anomaly/type :invalid-input :anomaly/data {}}
+             (select-keys (contract/read-cursor bad) [:anomaly/type :anomaly/data]))
+          (pr-str bad)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} event
