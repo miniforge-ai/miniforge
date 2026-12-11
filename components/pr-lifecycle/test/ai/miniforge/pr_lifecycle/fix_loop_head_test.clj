@@ -19,14 +19,16 @@
   "The fix loop pushes only commits its gates read: the gates read the
    fix worktree whatever repository variables this process inherited, a
    session that commits or moves the PR branch is refused, an artifact
-   cannot choose the commit the gates measure from, and commits that
-   land after the session check are still read. Real git repositories;
+   cannot choose the commit the gates measure from, commits that land
+   after the session check are still read, and malformed Clojure, in the
+   artifact or on disk, is refused by the syntax gate. Real git repositories;
    the session, the push and origin's tip of the PR branch are
    stubbed."
   (:require
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -52,14 +54,15 @@
   "One review fix for branch fix/x through the fix loop in `dir`, with
    fix/x and its tip on origin at HEAD and HEAD left where it is. The
    session runs `(session)`, which returns the fix artifact; the push only
-   sets `pushed`. Returns the fix loop's result."
-  [dir session pushed]
+   sets `pushed`. `context` (default {}) is the fix loop's context.
+   Returns the fix loop's result."
+  [dir session pushed & [context]]
   (git! dir "branch" "-f" "fix/x")
   (with-redefs [fix/generate-fix (fn [& _] {:success true :artifact (session) :metrics {}})
                 fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
                 release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
     (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
-                      {:type :review-changes} (fn [& _]) {}
+                      {:type :review-changes} (fn [& _]) (or context {})
                       :worktree-path dir :max-attempts 1)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -94,6 +97,22 @@
   [dir files]
   (doseq [[path content] files] (write! dir path content))
   {:code/files (vec (for [[path content] files] {:path path :content content :action :create}))})
+
+(defn- ^{:stratum 1} syntax-refusal!
+  "Run one fix in the repository `dir` whose session does `(session)`,
+   then delete `dir`. Returns [gates committed? pushed?]: the gates the
+   fix loop's warning names, whether HEAD moved, and whether the push
+   ran."
+  [dir session]
+  (let [head (git! dir "rev-parse" "HEAD")
+        pushed (atom false)
+        [logger entries] (log/collecting-logger {:min-level :trace})]
+    (try
+      (run-fix! dir session pushed {:logger logger})
+      [(->> @entries (filter #(= :fix/gates-failed (:log/event %))) (mapcat #(get-in % [:data :gates])) set)
+       (not= head (git! dir "rev-parse" "HEAD"))
+       @pushed]
+      (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 1} unreadable-head-starts-no-session-test
   (testing "outside a git repository the fix is refused before any session runs"
@@ -246,3 +265,23 @@
             (is (= @removal (git! dir "rev-parse" "HEAD")))
             (is (false? @pushed))))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} malformed-clojure-in-the-artifact-is-refused-test
+  (testing "an artifact entry with malformed Clojure, never written: the syntax gate refuses it, nothing is committed or pushed"
+    (let [dir (repo! {"README" "base\n"})
+          [gates committed? pushed?]
+          (syntax-refusal! dir (fn [] {:code/files [{:path "src/bad.clj" :content "(defn broken [" :action :create}]}))]
+      (is (contains? gates :syntax))
+      (is (false? committed?))
+      (is (false? pushed?)))))
+
+(deftest ^{:stratum 2} malformed-clojure-on-disk-is-refused-test
+  (testing "a session that wrote malformed Clojure the artifact does not list: the syntax gate refuses it, nothing is committed or pushed"
+    (let [dir (repo! {"README" "base\n"})
+          [gates committed? pushed?]
+          (syntax-refusal! dir (fn []
+                                 (write! dir "src/bad.clj" "(defn broken [")
+                                 (fix-files! dir {"fix.txt" "fixed\n"})))]
+      (is (contains? gates :syntax))
+      (is (false? committed?))
+      (is (false? pushed?)))))
