@@ -11,5 +11,6 @@
         ai.miniforge/fsm {:local/root "../../components/fsm"}
         ai.miniforge/job-contract {:local/root "../../components/job-contract"}
         ai.miniforge/job-run {:local/root "../../components/job-run"}
+        ai.miniforge/job-store {:local/root "../../components/job-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}}

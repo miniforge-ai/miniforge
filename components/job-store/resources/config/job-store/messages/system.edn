@@ -1,0 +1,14 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:job-store/messages
+ {:anomalies.job-store/invalid-input "Job store inputs failed validation"
+  :anomalies.job-store/invalid-limits "The job store's limits config does not match its schema"
+  :anomalies.job-store/unreadable-limits "The job store's limits config is missing or is not EDN"
+  :anomalies.job-store/idempotency-conflict "The idempotency key was already used for a different request"
+  :anomalies.job-store/run-id-taken "Another submission already holds this run id"
+  :anomalies.job-store/run-not-found "No run with this id is stored"
+  :anomalies.job-store/stale-revision "The run changed since the revision this write names; read it again"
+  :anomalies.job-store/history-broken "The run's stored history does not replay to its history hash"
+  :anomalies.job-store/store-unavailable "The job store's ledger did not answer; the write may be partly done, so read the run again"}}

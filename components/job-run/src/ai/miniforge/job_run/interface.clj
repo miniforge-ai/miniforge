@@ -29,6 +29,24 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} Admission
+  "The Malli schema of an admission, what `admit` takes: the run's id, its
+   workflow, when it was created and the policy revision it runs under."
+  schema/Admission)
+
+(def ^{:stratum 0} Event
+  "The Malli schema of an event, the shape `transition` checks before it
+   applies one: the dimension, the state it enters and when, and the
+   fields a control or a candidate carries."
+  schema/Event)
+
+(defn ^{:stratum 0} next-history-hash
+  "The `:run/history-hash` a run has after `event`, from `history-hash`, its
+   hash before it: the step `transition` chains. A store that keeps events
+   apart from the run checks each stored link with it."
+  [history-hash event]
+  (transition/next-history-hash history-hash event))
+
 (defn ^{:stratum 0} admit
   "A new run from `admission`, `{:run/id :run/workflow :run/created-at
    :run/policy-revision}`: every dimension in its initial state, no
