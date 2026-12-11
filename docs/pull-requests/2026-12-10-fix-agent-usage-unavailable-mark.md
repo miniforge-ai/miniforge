@@ -38,11 +38,16 @@ Application: the agent component's planner and tester response paths.
 ## Testing Plan
 
 1. `usage_unavailable_marker_test.clj` gains a test per role.
-   1. A planner turn that reported no usage gives metrics with
-      `:usage-unavailable? true`. One that reported 40 tokens gives
-      `:tokens 40` and no mark.
-   2. The same two cases for the tester.
-2. The agent suite passes.
+   1. A planner first turn that reported no usage gives metrics with
+      `:usage-unavailable? true`. So does a recovery turn that reported
+      none after a first turn that reported 10 tokens. A turn that
+      reported 40 tokens gives `:tokens 40` and no mark.
+   2. For the tester, a call that reported no usage gives the mark, and
+      one that reported 40 tokens gives `:tokens 40` and no mark.
+2. Revert checks, each run once against that test namespace, all caught:
+   the planner's mark removed; the planner reading the first turn only;
+   the tester's mark removed.
+3. The agent suite passes (644 tests, 3141 assertions).
 
 ## Deployment Plan
 
