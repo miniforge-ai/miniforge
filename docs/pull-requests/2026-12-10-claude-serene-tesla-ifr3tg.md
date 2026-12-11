@@ -48,7 +48,8 @@ candidates, for top-level rich comments only. On main, these still deny or
 pass wrongly:
 
 - A key that survives only in a rich comment or a `#_` form of the after
-  content counts as still present, so its removal passes.
+  content counts as still present, so its removal is not reported (denied
+  before miniforge-ai/miniforge#2801, a warning since).
 - Deleting a `#_` discarded def outside a rich comment removes its
   tokens.
 - A file edamame cannot read keeps its rich comments' tokens.
@@ -231,9 +232,10 @@ reader conditional, or nested in any form.
        `:no-secrets` and the def `workflow` passes. Before
        miniforge-ai/miniforge#2724 it was denied for `:workflow/id`,
        `:no-secrets`, `workflow` and `:gates`; on main it passes.
-     - Renaming a key in code is still denied while a rich comment or a
-       `#_` form keeps the old key, with `survives-in` empty. On main both
-       pass.
+     - Renaming a key in code is still reported while a rich comment or
+       a `#_` form keeps the old key, with `survives-in` empty: as a
+       warning, since miniforge-ai/miniforge#2801, merged into this
+       branch, warns on a removed keyword. On main neither is reported.
      - A rich comment whose string and character literal hold unbalanced
        parens does not hide the rename after it.
      - `code-text` blanks a rich comment holding a 200,000-character
@@ -252,7 +254,7 @@ reader conditional, or nested in any form.
        nothing.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
      also deletes a rich comment holding a char outside the BMP.
-2. On main, which has miniforge-ai/miniforge#2724, three new assertions
+2. On main, which has miniforge-ai/miniforge#2724 and #2801, three new assertions
    fail: both "still names" cases and the `removed-tokens` case for a
    `#_` def. On 28fb9bc, the previous head, the nested cases for a
    conditional `quote`, a fn and a splicing `case` fail (3). On 802b41e,

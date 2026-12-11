@@ -211,7 +211,7 @@
             {consumer (str "(ns runner (:require [producer :as p]))\n"
                            "(p/run {:workflow/id p/workflow :gates [:no-secrets]})")})))))
 
-(deftest ^{:stratum 2} check-denies-a-removal-an-unevaluated-form-still-names
+(deftest ^{:stratum 2} check-warns-on-a-removal-an-unevaluated-form-still-names
   (doseq [[shows kept] {"a rich comment" "(comment\n  {:ledger/skipped 0})"
                         "a discarded form" "#_{:ledger/skipped 0}"}]
     (testing (str "given a renamed key " shows " still names → the consumer
@@ -221,7 +221,7 @@
                    "(ns producer)\n(defn read-ledger [] {:ledger/skipped 0})"
                    (str "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})\n" kept)
                    {consumer "(ns runner)\n(get {} :ledger/skipped)"})
-                  :errors
+                  :warnings
                   (mapv (juxt :token :files :survives-in))))))))
 
 (deftest ^{:stratum 2} check-reads-the-code-after-a-rich-comment
@@ -234,5 +234,5 @@
                    (str "(ns producer)\n" example "(defn read-ledger [] {:ledger/skipped 0})")
                    (str "(ns producer)\n" example "(defn read-ledger [] {:ledger/torn 0})")
                    {consumer "(ns runner)\n(get {} :ledger/skipped)"})
-                  :errors
+                  :warnings
                   (mapv (juxt :token :files))))))))
