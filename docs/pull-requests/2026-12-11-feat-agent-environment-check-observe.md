@@ -286,13 +286,15 @@ Open questions:
    but `on-time` gives no answer for it, and an interrupt of the caller reaches the call's thread. The
    interrupt check fails for a provider that gives the expected answer without running the probe, one
    whose answer completes before the interrupt, and one that runs the check with nothing acquired, and
-   passes for one that starts its check 500 ms late. A provider without the port fails
-   both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
-   fails the judge check, as does one whose every check fails; a port that runs a check for another
-   UID fails the UID check. Each fake below passes the suite as it stood before the third review and
-   fails it now: one that runs a check against the namespace before refusing another UID; one that
-   takes a target without a UID as any UID, one without a namespace by its UID, or keywords by their
-   names; one whose answer for another UID may still run; and one that refuses every target. A suite
+   passes for one whose interrupt-check command is held on a latch until the suite has read
+   `checks-run` 50 times, past the 40 polls the old 200 ms cutoff allowed; the hold is counted, not
+   slept. A provider without the port fails both port checks while cleanup and receipts still pass; a
+   fake that reaches the absent Service fails the judge check, as does one whose every check fails; a
+   port that runs a check for another UID fails the UID check. Each fake below passes the suite as it
+   stood before the third review and fails it now: one that runs a check against the namespace before
+   refusing another UID; one that takes a target without a UID as any UID, one without a namespace by
+   its UID, or keywords by their names; one whose answer for another UID may still run; and one that
+   refuses every target. A suite
    run without `:checks-run`, or with one that sees nothing, fails the UID check. A provider whose
    acquire fails fails all four port checks. An interrupted check reported stopped, answered with
    another anomaly, or returned with the flag clear fails the interrupt check. A provider that answers
@@ -307,7 +309,7 @@ Open questions:
    `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
    marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
    The next exec and the release then succeed.
-7. The component's whole suite, run in one JVM: 248 tests, 1055 assertions, no failures.
+7. The component's whole suite, run in one JVM: 248 tests, 1056 assertions, no failures.
    The existing tests pass unchanged.
 8. Mutations, one at a time in one JVM, each reverted byte-identical: 110 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the

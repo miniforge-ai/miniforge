@@ -314,8 +314,20 @@
             label)))))
 
 (deftest ^{:stratum 1} test-a-check-that-starts-late-within-its-budget-passes-the-interrupt-check
-  (let [checking world/checking!]
+  (let [checking world/checking!
+        held (promise)
+        start (promise)
+        reads (atom 0)
+        late-reads 50 ; past the 40 polls the old 200 ms cutoff allowed at `fx/start-poll-ms`
+        counted (fn [p namespace-name]
+                  (when (and (realized? held) (= late-reads (swap! reads inc))) (deliver start true))
+                  (fake/checks p namespace-name))]
     (with-redefs [world/checking! (fn [state target observed-fn exec-fn check timeout-ms]
-                                    (when (= :conformance-sleep (:check/name check)) (Thread/sleep 500))
+                                    (when (and (= :conformance-sleep (:check/name check))
+                                               (= fx/exec-timeout-ms timeout-ms))
+                                      (deliver held true)
+                                      @start)
                                     (checking state target observed-fn exec-fn check timeout-ms))]
-      (is (= :check/passed (:check/readiness-interrupt-unseen (outcomes env/fake-provider)))))))
+      (testing "given the interrupt check's command held until the suite has looked for it 50 times → passed"
+        (is (= :check/passed (:check/readiness-interrupt-unseen (outcomes env/fake-provider counted))))
+        (is (= [true true] [(realized? held) (realized? start)]) "the hold happened, then the release")))))
