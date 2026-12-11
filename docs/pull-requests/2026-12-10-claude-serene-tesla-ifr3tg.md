@@ -48,8 +48,9 @@ pass wrongly:
 
 - A key that survives only in a rich comment or a `#_` form of the after
   content counts as still present, so its removal passes.
-- Deleting a `#_` discarded def outside a rich comment, or a rich comment
-  nested in a fn, removes its tokens.
+- Deleting a `#_` discarded def outside a rich comment, a rich comment
+  nested in a fn, or one right after a symbol ending in `'`, removes its
+  tokens.
 - A file edamame cannot read keeps its rich comments' tokens.
 
 This is the follow-up to the prose fix
@@ -150,8 +151,9 @@ on it (`^:m nil` is not readable).
      nested 100,000 deep comes back unchanged.
    - `stale-references-prose-test`, gate level, with git fixtures:
      - Deleting rich-comment lines that alone name `:workflow/id`,
-       `:no-secrets` and the def `workflow` passes. On main it is denied
-       for `:workflow/id`, `:no-secrets`, `workflow` and `:gates`.
+       `:no-secrets` and the def `workflow` passes. Before
+       miniforge-ai/miniforge#2724 it was denied for `:workflow/id`,
+       `:no-secrets`, `workflow` and `:gates`; on main it passes.
      - Renaming a key in code is still denied while a rich comment or a
        `#_` form keeps the old key, with `survives-in` empty. On main both
        pass.
