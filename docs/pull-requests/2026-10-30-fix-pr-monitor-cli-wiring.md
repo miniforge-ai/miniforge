@@ -309,11 +309,13 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        as written and as resolved, against the interpreters and launchers in `config/pr-lifecycle/fix-helpers.edn`
        (shells, python, node, deno, bun, perl, ruby, php, lua, Rscript, pwsh, tclsh, awk, sed, make, expect,
        osascript, and env, nice, nohup, timeout and xargs). From the first word that matches, the command is
-       refused when a later word is a code or module option (one dash with `c`, `e`, `m`, `r`, `I`, `M` or `p`
-       among its letters, or `--eval`, `--require`, `--import`, `--loader`, `--experimental-loader`, `--print`,
-       `--rcfile`, `--init-file`), when no later word names a script (it would read code from stdin, which for a
-       filter is the file), or when a later word that is not an option is not an absolute path resolving outside
-       the worktree and its git dirs. Because every word is checked, a launcher not on the list, as in
+       refused when a later word is a code or module option (one dash with `c`, `e`, `m`, `r`, `I`, `M`, `p`, `s`
+       or `i` among its letters, or `--eval`, `--require`, `--import`, `--loader`, `--experimental-loader`,
+       `--print`, `--rcfile`, `--init-file`, `--interactive`) or a lone `-`, when no later word names a script, or
+       when a later word that is not an option is not an absolute path resolving outside the worktree and its git
+       dirs, or is under `/dev` or `/proc`. Git gives a filter the file on stdin, so each of these runs the file:
+       no script, `sh -s` (commands from stdin), `-i` (an interactive interpreter reads stdin after the script),
+       `-` and `/dev/stdin`. Because every word is checked, a launcher not on the list, as in
        `stdbuf -o0 python3 -m mod`, does not get around the rule. That refuses `sh %f`, which git fills in with the
        worktree file.
     8. The environment variables that name a command git runs (`GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_ASKPASS`,
@@ -341,7 +343,9 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     `["core.sshcommand" ["b"]]` printed the same, so a changed helper matched the approved fingerprint.
 37. The fix's push passes `--no-follow-tags` (`release/push-commit!`). With `push.followTags` set, it also sent
     annotated tags reachable from the commit, which a session could create on the base commit with any annotation
-    and which no gate reads.
+    and which no gate reads. It also passes `--recurse-submodules=no`: with `push.recurseSubmodules=only`, git
+    pushes submodules only, leaves the branch unpushed and still succeeds, so the monitor would reply to a fix
+    that never reached the PR.
 38. A role file counts as an earlier session's leftover (`readers/stale-roles`) only when both its size and time and
     its bytes are unchanged. A rewrite that kept the size and the time was taken as stale, so the session's result
     was skipped and cleanup put the old bytes back.
@@ -558,11 +562,12 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        bare program, `alias.credential-x` as `!sh ./x` and as `status`, a `!` alias running a worktree script,
        `python3 -m mod`, `node x`, `perl -Ilib x.pl`, `sh -c '. ./x'`, `sh -ec <abs>`, `node --require=<abs> <abs>`,
        `py -m mod` through a link to python3, `env python3 -m mod`, `sh %f`, a bare `sh` filter, a bare `python3`
-       textconv, `stdbuf -o0 python3 -m mod`, `stdbuf py -m mod` and `xargs -I% %`; accepted:
+       textconv, `stdbuf -o0 python3 -m mod`, `stdbuf py -m mod`, `xargs -I% %`, `sh -s /dev/null`,
+       `sh -s <abs>`, `python3 -i <abs>`, `python3 - <abs>`, `node --interactive <abs>` and `sh /dev/stdin`; accepted:
        `<abs>/python3 <abs>/helper.py`, standing in for `/usr/bin/python3 /opt/tools/helper.py`, the same behind
        `<abs>/stdbuf -o0`, `alias.co=checkout` and a `!` alias running a program outside.
-       `fix-loop-trust-test/a-helper-running-a-checkout-file-is-refused-test`: `filter.run.clean=sh %f` is refused
-       at approval and at admission and the file never runs. `fix-loop-config-test/a-helper-in-the-environment-is-checked-test`:
+       `fix-loop-trust-test/a-helper-running-a-checkout-file-is-refused-test`: `filter.run.clean` set to `sh %f`
+       or to `sh -s /dev/null` is refused at approval and at admission, and the file never runs. `fix-loop-config-test/a-helper-in-the-environment-is-checked-test`:
        `GIT_SSH_COMMAND` naming a worktree file and `GIT_EXEC_PATH` in the worktree are named; an ssh command
        outside is not.
     4. `an-unsafe-path-refuses-bare-names-test`: an empty, a relative and a worktree PATH entry each refuse a bare
@@ -575,11 +580,12 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     6. `fix-loop-trust-test/a-changed-helper-is-refused-under-truncated-printing-test`: with `*print-length*` 1 at
        approval and at admission, a changed `core.sshCommand` is refused as `:fix-git-config-changed`.
     7. `git-env-test/push-commit-sends-the-named-commit-test`: with `push.followTags` and an annotated tag on the
-       pushed history, the remote gets the commit and no tag.
+       pushed history, the remote gets the commit and no tag; with `push.recurseSubmodules=only`, the remote still
+       gets the commit.
     8. `artifact-session-restore-test/a-role-file-rewritten-in-place-is-not-stale-test`: an untouched role file is
        stale; one rewritten with the same size and time, or with the same bytes and a new time, is not.
 
-    One mutant per rule and per fix: 17 new; with the earlier ones, 115, all killed.
+    One mutant per rule and per fix: 24 new; with the earlier ones, 122, all killed.
 
 ## Deployment Plan
 
