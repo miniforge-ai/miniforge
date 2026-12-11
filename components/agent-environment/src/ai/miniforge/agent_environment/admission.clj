@@ -19,7 +19,9 @@
   "Whether a request may be admitted: the acting context must be the tenant
    and principal it names, a live provision grant must cover its run and
    task, and the provider must declare the isolation and limits it asks for.
-   Each check returns nil or the refusal reason."
+   A request asking for a namespace key also needs the grant's scope to bind
+   it and the provider to declare it. Each check returns nil or the refusal
+   reason."
   (:require
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.execution-grant.interface :as grant]))
@@ -71,6 +73,12 @@
   (when (not= (:acting/principal-id acting) (:environment/principal-id request))
     :anomalies.agent-environment/foreign-principal))
 
+(defn ^{:stratum 0} key-asked?
+  "True when `request` asks for a namespace key. A grant allows one when its
+   scope binds the same key to true."
+  [request]
+  (true? (:environment/namespace-key? request)))
+
 (defn ^{:stratum 0} expiry-refusal
   [request now]
   (when (lease/expired? request now)
@@ -79,11 +87,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} provision-usage
-  "The usage an acquire presents: its run and task as the effect scope."
+  "The usage an acquire presents: its run and task, and whether it asks for
+   a namespace key, as the effect scope."
   [request]
   {:effect/scope (select-keys request [:environment/tenant-id
                                        :environment/run-id
-                                       :environment/task-id])
+                                       :environment/task-id
+                                       :environment/namespace-key?])
    :usage/count provision-count})
 
 (defn ^{:stratum 1} identity-refusal
@@ -100,15 +110,26 @@
     (conj :anomalies.agent-environment/isolation-unavailable)
 
     (limits-exceeded? (:capabilities/max-limits capabilities) (:environment/limits request))
-    (conj :anomalies.agent-environment/limits-exceeded)))
+    (conj :anomalies.agent-environment/limits-exceeded)
+
+    (and (key-asked? request) (not (true? (:capabilities/namespace-key? capabilities))))
+    (conj :anomalies.agent-environment/namespace-key-unavailable)))
+
+(defn ^{:stratum 1} key-ungranted?
+  "True when `request` asks for a namespace key that `grant`'s scope does not
+   bind. Scope containment alone lets a grant without the binding authorize
+   a request that adds it."
+  [grant request]
+  (and (key-asked? request) (not (true? (get-in grant [:grant/scope :environment/namespace-key?])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} grant-refusal
   "Nil when `grant` authorizes `acting` for an `effect-class` effect on
-   `request`'s run and task at `now`. Delegated grants are refused: no
-   ancestor lookup is supplied. Nothing is consumed: a count ceiling is
-   compared with one use per call, so rechecks never drain it."
+   `request`'s run and task at `now`, and for the namespace key it asks
+   for. Delegated grants are refused: no ancestor lookup is supplied.
+   Nothing is consumed: a count ceiling is compared with one use per call,
+   so rechecks never drain it."
   [effect-class grant acting request now]
   (let [result (grant/authorize grant (provision-usage request) now)]
     (cond
@@ -122,4 +143,7 @@
       :anomalies.agent-environment/grant-wrong-principal
 
       (not (grant/authorized? result))
-      (get grant-outcome->reason (:grant/outcome result) :anomalies.agent-environment/grant-denied))))
+      (get grant-outcome->reason (:grant/outcome result) :anomalies.agent-environment/grant-denied)
+
+      (key-ungranted? grant request)
+      :anomalies.agent-environment/namespace-key-ungranted)))

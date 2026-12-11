@@ -1,0 +1,93 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.namespace-key-test
+  "A namespace key through the controller: asked for in the request, allowed
+   by the provision grant's scope, offered by the provider."
+  (:require
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.fake.world :as world]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} offering
+  "The fake's capabilities with namespace keys offered."
+  (assoc world/default-capabilities :capabilities/namespace-key? true))
+
+(defn- ^{:stratum 0} world
+  "A world whose fake provider declares `capabilities`."
+  [capabilities]
+  (fx/world (env/fake-provider {:fake/capabilities capabilities}) :isolation/shared-kernel))
+
+(defn- ^{:stratum 0} keyed [w] (assoc (fx/request w (:a w)) :environment/namespace-key? true))
+
+(defn- ^{:stratum 0} key-grant
+  "Issue tenant a of `w` a provision grant for its run whose scope binds the
+   namespace key, and record it in `w`'s grant authority."
+  [w]
+  (let [acting (:a w)
+        scope {:environment/tenant-id (:acting/tenant-id acting) :environment/run-id (:run-id w) :environment/namespace-key? true}
+        issued (grant/issue {:principal (str (:acting/principal-id acting)) :effect-class :effect/provision
+                             :scope scope :expires-at (:expires-at w)}
+                            (:now w))]
+    (swap! (:grants w) assoc (:grant/id issued) issued)
+    issued))
+
+(defn- ^{:stratum 0} live [w] (fake/live-namespaces (:controller/provider (:c w))))
+
+(defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-keyed-request-under-a-grant-that-binds-the-key-is-acquired-and-worked-in
+  (let [w (world offering)
+        acquired (env/acquire! (:c w) (:a w) (key-grant w) (keyed w))
+        lease (:environment/lease acquired)]
+    (testing "given a provider offering keys and a grant binding the key → acquired, the key in the admitted request"
+      (is (true? (get-in acquired [:environment/request :environment/namespace-key?]))))
+    (testing "given that environment → exec passes the grant's recheck"
+      (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command)))))
+    (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease))))))
+
+(deftest ^{:stratum 1} test-a-keyed-request-under-a-grant-without-the-binding-provisions-nothing
+  (let [w (world offering)
+        refused (env/acquire! (:c w) (:a w) (fx/provision-grant w (:a w)) (keyed w))]
+    (testing "given a grant whose scope does not bind the key → refused, nothing provisioned"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted (reason refused)))
+      (is (= [:outcome/refused] (fx/outcomes w :environment/acquire)))
+      (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-a-grant-that-binds-the-key-admits-no-request-without-it
+  (let [w (world offering)
+        refused (env/acquire! (:c w) (:a w) (key-grant w) (fx/request w (:a w)))]
+    (testing "given a request that does not ask for the key → scope mismatch, nothing provisioned"
+      (is (= :anomalies.agent-environment/grant-scope-mismatch (reason refused)))
+      (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-a-keyed-request-fails-preflight-on-a-provider-without-keys
+  (let [w (world world/default-capabilities)]
+    (testing "given a provider that does not declare keys → preflight names namespace-key-unavailable"
+      (is (= [:anomalies.agent-environment/namespace-key-unavailable]
+             (:preflight/failures (env/preflight (:c w) (:a w) (keyed w))))))
+    (testing "given an acquire → refused as preflight-failed, nothing provisioned"
+      (is (= :anomalies.agent-environment/preflight-failed (reason (env/acquire! (:c w) (:a w) (key-grant w) (keyed w)))))
+      (is (empty? (live w))))))

@@ -99,7 +99,10 @@
    request again returns the same environment; a different request for the
    same run and task is refused. `grant` must be a live root
    `:effect/provision` grant issued to the acting principal whose scope
-   covers the request's tenant, run and task. A provision that stops part
+   covers the request's tenant, run and task. A request with
+   `:environment/namespace-key? true` also needs that scope to bind it to
+   true, and a provider declaring `:capabilities/namespace-key?`; a grant
+   that binds it admits only such requests. A provision that stops part
    way is cleaned up and receipted, and returns `provisioning-failed`."
   [c acting grant request]
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)

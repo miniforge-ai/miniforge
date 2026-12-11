@@ -104,7 +104,11 @@
    [:environment/policy-hash Sha256Hex]
    [:environment/isolation (into [:enum] isolation-levels)]
    [:environment/limits Limits]
-   [:environment/expires-at inst?]])
+   [:environment/expires-at inst?]
+   [:environment/namespace-key?
+    {:optional true
+     :description "True asks for an identity that may deploy only into the environment's own namespace; absent asks for none."}
+    :boolean]])
 
 (def ^{:stratum 1} Lease
   "The fencing token every call after acquire presents. A lease whose UID
@@ -122,7 +126,10 @@
   [:map {:closed true}
    [:capabilities/provider :keyword]
    [:capabilities/isolation [:set (into [:enum] isolation-levels)]]
-   [:capabilities/max-limits Limits]])
+   [:capabilities/max-limits Limits]
+   [:capabilities/namespace-key?
+    {:optional true :description "True when the provider can give an environment its namespace key; absent means it cannot."}
+    :boolean]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
