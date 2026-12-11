@@ -65,6 +65,11 @@
    :requires ([lint])
    :task (lint/stratum-staged)}
 
+  lint:stratum-files
+  {:doc  "Stratum-lint --fix then check over explicit file paths (the :lint gate runs this)"
+   :requires ([stratum])
+   :task (stratum/lint-files! *command-line-args*)}
+
   lint:malli-types
   {:doc  "Regenerate the clj-kondo types (.clj-kondo/metosin/malli-types-clj/config.edn) from every brick function's Malli schema; commit the result"
    :task (let [exit (run-clojure-stream! "-X:dev" "ai.miniforge.malli-types/emit!")]
