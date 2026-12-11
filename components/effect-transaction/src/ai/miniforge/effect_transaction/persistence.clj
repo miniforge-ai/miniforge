@@ -66,6 +66,14 @@
                        (msg/t :proposal/id-conflict)
                        {:effect/id (:effect/id record)}))
 
+(defn- ^{:stratum 0} too-deep
+  [record]
+  (anomaly/sub-anomaly :invalid-input
+                       :anomalies.effect-transaction/too-deep
+                       (msg/t :store/too-deep {:max-depth wire-text/max-depth})
+                       {:effect/id (:effect/id record)
+                        :effect/max-depth wire-text/max-depth}))
+
 (defn- ^{:stratum 0} lock-conflict
   [id]
   (anomaly/sub-anomaly :conflict
@@ -89,6 +97,16 @@
                           [StandardCopyOption/ATOMIC_MOVE
                            StandardCopyOption/REPLACE_EXISTING])))
 
+(defn- ^{:stratum 0} write-record!
+  "Write `record`, every instant in it an Instant, to `tmp` and publish it as
+   `target` through `publish!`. Returns the record as written."
+  [^File tmp ^File target record publish!]
+  (let [stored (wire-text/normalize-instants record)]
+    (io/make-parents target)
+    (spit tmp (wire-text/print-wire (codec/->wire stored)) :encoding "UTF-8")
+    (publish! tmp target)
+    stored))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-file
@@ -102,16 +120,16 @@
 (defn- ^{:stratum 1} persist!
   "Publish `record` through `publish!`. Returns it with every instant an
    Instant, as a later read gives it back, so it can be the next
-   transition's expected value."
+   transition's expected value. A record nested past
+   `wire-text/max-depth` is refused as `:invalid-input` and nothing is
+   written: writing it could overflow the stack."
   [^File target record publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (let [stored (wire-text/normalize-instants record)]
-        (io/make-parents target)
-        (spit tmp (wire-text/print-wire (codec/->wire stored)) :encoding "UTF-8")
-        (publish! tmp target)
-        stored)
+      (if (wire-text/within-depth? record)
+        (write-record! tmp target record publish!)
+        (too-deep record))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex

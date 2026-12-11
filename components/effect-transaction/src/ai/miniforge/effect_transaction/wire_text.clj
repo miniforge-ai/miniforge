@@ -33,16 +33,44 @@
 
    Printer bindings are fixed, so a caller's `*print-length*`,
    `*print-level*` or `*print-namespace-maps*` cannot change what is
-   written."
+   written.
+
+   The walk, the printer and the EDN reader each recurse once per level of
+   nesting, so a value nested deep enough overflows the stack, and a
+   StackOverflowError is an Error that callers catching Exception do not
+   catch. `within-depth?` checks a value against `max-depth` without
+   recursing; the store calls it before it normalizes or prints a record."
   (:require
    [ai.miniforge.effect-transaction.messages :as msg]
    [clojure.edn :as edn]
    [clojure.walk :as walk])
   (:import
    [java.sql Timestamp]
-   [java.time Instant]))
+   [java.time Instant]
+   [java.util Collection Map]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} max-depth
+  "Deepest nesting the store writes, counted as `within-depth?` counts it:
+   a record is depth 0, its proposal map depth 1. Not configuration: it
+   guards the stack, and a larger value brings the overflow back. It equals
+   runtime-signing's `max-depth`, so every record the runtime can sign can
+   be stored. Measured on JDK 21, the walk overflowed a 256 KiB thread
+   stack at about 80 levels of nested maps before the JIT compiled it. At
+   that cost, 64 levels take about a fifth of a 1 MiB stack."
+  64)
+
+(defn- ^{:stratum 0} children
+  "The values one level below `v`: a map's keys and values, and a set's or
+   sequence's items, as runtime-signing's canonical encoder counts them. A
+   Java map or collection counts too, since the printer writes it as an EDN
+   one. Nil for any other value."
+  [v]
+  (cond
+    (or (map? v) (instance? Map v)) (mapcat (juxt key val) v)
+    (or (coll? v) (instance? Collection v)) (seq v)
+    :else nil))
 
 (defn- ^{:stratum 0} ->instant
   "The Instant `v` names when it is `inst?`, otherwise `v`. A
@@ -101,18 +129,33 @@
   [^String text]
   (edn/read-string {:readers {'inst read-instant}} text))
 
+(defn ^{:stratum 1} within-depth?
+  "True when nothing in `value` sits deeper than `max-depth`, `value` itself
+   at depth 0 and its `children` one level below it. The parts still to
+   visit are kept on the heap, not the stack, and the visit stops at the
+   first part past the bound."
+  [value]
+  (loop [pending [[value 0]]]
+    (let [[v depth] (peek pending)]
+      (cond
+        (empty? pending) true
+        (< max-depth depth) false
+        :else (recur (into (pop pending) (map #(vector % (inc depth))) (children v)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} normalize-instants
   "`value` with every `inst?` in it as the Instant `read-wire` reads back for
    it, so the instants in a record the store returns equal those it reads.
-   Throws when a map or set in it holds two keys of the same moment."
+   Throws when a map or set in it holds two keys of the same moment.
+   Recurses once per level: check `within-depth?` first."
   [value]
   (walk-keys-kept ->instant value))
 
 (defn ^{:stratum 2} print-wire
   "EDN text for `wire`, every `inst?` in it printed as `#inst`. Throws when
-   a map or set in it holds two keys of the same moment."
+   a map or set in it holds two keys of the same moment. Recurses once per
+   level: check `within-depth?` first."
   ^String [wire]
   (binding [*print-length* nil
             *print-level* nil
