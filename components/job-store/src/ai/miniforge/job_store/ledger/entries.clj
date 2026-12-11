@@ -1,0 +1,141 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-store.ledger.entries
+  "The ledger adapter's keys and the reads and compare-and-set writes it
+   makes on them. A lost race comes back as the ledger's conflict; any
+   other ledger refusal as `store-unavailable`."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-store.history :as history]
+   [ai.miniforge.job-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} claim-key [scope idempotency-key] (into [:job-store/claim idempotency-key] scope))
+
+(defn ^{:stratum 0} scope-key [scope] (into [:job-store/scope] scope))
+
+(defn ^{:stratum 0} run-key [run-id] [:job-store/run run-id])
+
+(defn ^{:stratum 0} event-key [run-id history-hash] [:job-store/event run-id history-hash])
+
+(defn ^{:stratum 0} lost-race?
+  [result]
+  (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result)))
+
+(defn- ^{:stratum 0} answered
+  "`result` from the ledger, with any refusal but a lost race as unavailable."
+  [result]
+  (let [refused? (anomaly/anomaly? result)
+        lost? (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))]
+    (if (and refused? (not lost?)) (refusal/unavailable result) result)))
+
+(defn- ^{:stratum 0} open?
+  "True for a read that found no entry."
+  [found]
+  (not (or (anomaly/anomaly? found) (:ledger/entry found))))
+
+(defn- ^{:stratum 0} replaceable?
+  "True when a claim read as `found` may be written over: there is none, or
+   the run it names, read as `owner`, is held by another claim. Run entries
+   never change claim, so such a claim can never be kept."
+  [found owner claim-key]
+  (let [holder (get-in owner [:ledger/entry :job-store/claim])]
+    (and (not-any? anomaly/anomaly? [found owner])
+         (or (nil? (:ledger/entry found)) (and (some? holder) (not= holder claim-key))))))
+
+(defn- ^{:stratum 0} unlisted?
+  "True for a read of a scope's run ids that lacks `run-id`."
+  [found run-id]
+  (not (or (anomaly/anomaly? found) (some #{run-id} (get-in found [:ledger/entry :job-store/runs])))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read!
+  [store k]
+  (answered (ledger/read-entry store k)))
+
+(defn ^{:stratum 1} written!
+  [store k revision entry]
+  (answered (ledger/write-entry! store k revision entry)))
+
+(defn ^{:stratum 1} listing
+  [store]
+  (answered (ledger/entries store)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} held
+  "`[entry written?]`: the entry `k` holds once `entry` is written there when
+   it held none. Of two writers, the loser gets the winner's entry."
+  [store k entry]
+  (let [found (read! store k)
+        written (when (open? found) (written! store k (:ledger/revision found) entry))]
+    (cond (anomaly/anomaly? found) found
+          (:ledger/entry found) [(:ledger/entry found) false]
+          (lost-race? written) (recur store k entry)
+          (anomaly/anomaly? written) written
+          :else [entry true])))
+
+(defn ^{:stratum 2} claimed!
+  "The claim `claim-key` holds: the one found, unless the run it names is
+   another claim's, or else `submission` once written in its place. Of two
+   writers, the loser gets the winner's claim."
+  [store claim-key submission]
+  (let [found (read! store claim-key)
+        claim (:ledger/entry found)
+        owner (when claim (read! store (run-key (get-in claim [:submission/admission :run/id]))))
+        written (when (replaceable? found owner claim-key) (written! store claim-key (:ledger/revision found) submission))]
+    (cond (anomaly/anomaly? found) found
+          (anomaly/anomaly? owner) owner
+          (lost-race? written) (recur store claim-key submission)
+          (anomaly/anomaly? written) written
+          written submission
+          :else claim)))
+
+(defn ^{:stratum 2} listed!
+  "Add `run-id` to the run ids listed under `scope`, unless they hold it."
+  [store scope run-id]
+  (let [k (scope-key scope)
+        found (read! store k)
+        ids (conj (get-in found [:ledger/entry :job-store/runs] []) run-id)
+        written (when (unlisted? found run-id) (written! store k (:ledger/revision found) {:job-store/runs ids}))]
+    (cond (anomaly/anomaly? found) found
+          (lost-race? written) (recur store scope run-id)
+          :else written)))
+
+(defn ^{:stratum 2} stored-run
+  "The run's entry with its ledger revision, or `run-not-found`."
+  [store run-id]
+  (let [{:ledger/keys [entry revision] :as found} (read! store (run-key run-id))]
+    (cond (anomaly/anomaly? found) found
+          entry (assoc entry :ledger/revision revision)
+          :else (history/not-found run-id))))
+
+(defn ^{:stratum 2} chain
+  "`[[history-hash event]]` from the admission to `run`, oldest first, read
+   back along each event's previous hash; or `history-broken` for a missing
+   event."
+  [store {:run/keys [id revision history-hash]}]
+  (loop [h history-hash links () n revision]
+    (let [{:ledger/keys [entry] :as found} (when (pos? n) (read! store (event-key id h)))]
+      (cond (zero? n) (vec links)
+            (anomaly/anomaly? found) found
+            (nil? entry) (history/broken id :job-store/missing-event)
+            :else (recur (:job-store/previous entry) (conj links [h (:job-store/event entry)]) (dec n))))))

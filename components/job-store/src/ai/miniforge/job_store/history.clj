@@ -30,6 +30,11 @@
   [scope]
   (map #(subvec scope 0 %) (range 1 (inc (count scope)))))
 
+(defn ^{:stratum 0} within?
+  "True when `scope` is `prefix` or begins with it."
+  [prefix scope]
+  (= prefix (take (count prefix) scope)))
+
 (defn ^{:stratum 0} not-found
   [run-id]
   (refusal/refusal :not-found :anomalies.job-store/run-not-found {:run/id run-id}))
