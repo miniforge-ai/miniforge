@@ -62,6 +62,52 @@
   (sut/context (str base "/repo") [(str base "/repo/.git") (str base "/gitdir")]
                {"HOME" base "PATH" path} (str base "/exec")))
 
+(deftest ^{:stratum 0} url-helper-test
+  (let [helper (partial sut/url-helper #{"ssh" "git" "file" "ssh+git" "git+ssh"})]
+    (testing "a transport:: URL and a scheme git does not handle name a remote helper; a scheme may start with a digit"
+      (is (= "git-remote-custom" (helper "custom::x")))
+      (is (= "git-remote-s3" (helper "s3://bucket/repo")))
+      (is (= "git-remote-https" (helper "https://example.com/r.git")))
+      (is (= "git-remote-1x" (helper "1x://example.com/r"))))
+    (testing "git compares schemes case-sensitively: SSH://, Ssh:// and HTTPS:// name a helper, as written"
+      (is (= "git-remote-SSH" (helper "SSH://git@example.com/r.git")))
+      (is (= "git-remote-Ssh" (helper "Ssh://git@example.com/r.git")))
+      (is (= "git-remote-HTTPS" (helper "HTTPS://example.com/r.git"))))
+    (testing "ssh, git and file URLs, scp-like and local paths, and no URL name none"
+      (is (nil? (helper "ssh://git@example.com/r.git")))
+      (is (nil? (helper "git+ssh://git@example.com/r.git")))
+      (is (nil? (helper "file:///srv/r.git")))
+      (is (nil? (helper "git@example.com:r.git")))
+      (is (nil? (helper "/srv/r.git")))
+      (is (nil? (helper nil))))))
+
+(deftest ^{:stratum 0} text-of-test
+  (testing "a regular file within the limit is read; one byte over, a device, a missing file and a FIFO are not, and none blocks"
+    (let [base (str (fs/create-temp-dir {:prefix "text-of-"}))
+          f (str (fs/path base "config"))
+          fifo (str (fs/path base "fifo"))]
+      (try
+        (spit f "Host x\n")
+        (is (= "Host x\n" (sut/text-of 7 f)))
+        (is (nil? (sut/text-of 6 f)))
+        (is (nil? (sut/text-of 7 "/dev/zero")))
+        (is (nil? (sut/text-of 7 (str (fs/path base "missing")))))
+        (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" fifo])))
+        (let [reading (future (sut/text-of 7 fifo))
+              result (deref reading 10000 :blocked)]
+          (when (= :blocked result)
+            ;; Opening the FIFO blocked: open it for writing so that returns.
+            (spit fifo "")
+            (deref reading 10000 nil))
+          (is (nil? result)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 0} rewritten-urls-test
+  (testing "every prefix a URL starts with gives its base and the rest of the URL"
+    (is (= ["custom::x" "https://h/ztom::x"]
+           (sut/rewritten-urls [["zz" "cus"] ["z" "https://h/"] ["q" "never"]] "zztom::x")))
+    (is (empty? (sut/rewritten-urls [["q" "never"]] "zztom::x")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} each-bypass-is-refused-test
@@ -241,29 +287,20 @@
                          (real "gnupg-other/gpg.conf"))))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} remote-helper-test
-  (let [helper (partial sut/remote-helper #{"ssh" "git" "file" "ssh+git" "git+ssh"})]
-    (testing "a remote's vcs, a transport:: URL, an insteadOf base and a scheme git does not handle name a remote helper"
-      (is (= "git-remote-custom" (helper "remote.other.vcs" "custom")))
-      (is (= "git-remote-custom" (helper "remote.origin.url" "custom::x")))
-      (is (= "git-remote-s3" (helper "remote.origin.pushurl" "s3://bucket/repo")))
-      (is (= "git-remote-https" (helper "remote.origin.url" "https://example.com/r.git")))
-      (is (= "git-remote-custom" (helper "url.custom::x.insteadof" "short:"))))
-    (testing "ssh, git and file URLs in any case, scp-like and local paths, a blank vcs and other keys name none"
-      (is (nil? (helper "remote.origin.url" "ssh://git@example.com/r.git")))
-      (is (nil? (helper "remote.origin.url" "SSH://git@example.com/r.git")))
-      (is (nil? (helper "remote.origin.url" "git@example.com:r.git")))
-      (is (nil? (helper "remote.origin.url" "/srv/r.git")))
-      (is (nil? (helper "remote.other.vcs" " ")))
-      (is (nil? (helper "core.sshcommand" "custom::x"))))
-    (testing "remote-helpers collects them from a configuration, sorted and once each"
-      (let [base (layout!)]
-        (try
-          (is (= ["git-remote-custom" "git-remote-s3"]
-                 (vec (sut/remote-helpers (ctx base (str base "/bin"))
-                                          {"remote.a.vcs" ["custom"] "remote.b.url" ["s3://x" "custom::y"]
-                                           "remote.c.url" ["ssh://h/r"]}))))
-          (finally (fs/delete-tree base)))))))
+(deftest ^{:stratum 1} remote-helpers-test
+  (testing "a remote's vcs as written, and each remote URL as written and as insteadOf and pushInsteadOf rules rewrite it, sorted and once each"
+    (let [base (layout!)]
+      (try
+        (is (= ["git-remote- custom" "git-remote-SSH" "git-remote-custom" "git-remote-s3"]
+               (vec (sut/remote-helpers (ctx base (str base "/bin"))
+                                        {"remote.a.vcs" [" custom"]
+                                         "remote.b.url" ["SSH://h/r" "ssh://h/r"]
+                                         "remote.c.url" ["gh:org/r"]
+                                         "remote.d.pushurl" ["p:repo"]
+                                         "url.custom::https://example.com/.insteadof" ["gh:"]
+                                         "url.s3://b/.pushinsteadof" ["p:"]
+                                         "core.sshcommand" ["custom::x"]}))))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} git-checks-the-owner-execute-bit-test
   (testing "a file is owner-executable only with its owner execute bit; a missing file is not"

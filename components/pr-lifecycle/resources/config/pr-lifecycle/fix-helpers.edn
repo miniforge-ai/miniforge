@@ -40,12 +40,18 @@
 ;; :ssh-configs maps the configuration files ssh reads to the directory a
 ;; relative Include in them, or in a file they include, is taken from;
 ;; Includes are followed :ssh-include-depth levels deep, ssh's own limit.
-;; :native-schemes are the URL schemes git handles without a remote helper;
+;; :native-schemes are the URL schemes git handles without a remote helper,
+;; compared case-sensitively as git compares them (`SSH://` is not ssh);
 ;; a remote's vcs, a `<transport>::` URL or another scheme makes git run
 ;; `git-remote-<name>`, checked and digested as the :implicit-programs are.
+;; :refused-remote-helpers are remote helpers the fix loop never runs, in
+;; any case: git-remote-ext runs a command named in the URL, and a remote's
+;; vcs or an insteadOf rewrite reaches it as a URL on ext:: does.
 ;;
 ;; :max-digest-bytes bounds what a file digest reads; a larger file, or one
 ;; that is not a regular file, refuses the fix instead of being read.
+;; :max-config-bytes bounds the ssh and gpg configuration files the same
+;; way, and is all of an ssh configuration file read for its Includes.
 ;;
 ;; :gnupg-home is where gpg, gpgsm and gpg-agent read their .conf files
 ;; when GNUPGHOME is not set. The snapshot digests these files, so a
@@ -72,7 +78,9 @@
   "/etc/ssh/ssh_config" "/etc/ssh"}
  :fix-helpers/ssh-include-depth 16
  :fix-helpers/native-schemes ["ssh" "git" "file" "ssh+git" "git+ssh"]
+ :fix-helpers/refused-remote-helpers ["git-remote-ext"]
  :fix-helpers/max-digest-bytes 268435456
+ :fix-helpers/max-config-bytes 1048576
  :fix-helpers/gnupg-home "~/.gnupg"
  :fix-helpers/env-programs
  {"GIT_SSH_COMMAND"     "core.sshcommand"

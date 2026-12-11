@@ -36,7 +36,7 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
-   (java.io File)
+   (java.io File InputStream)
    (java.nio.file FileSystems Files LinkOption)
    (java.nio.file.attribute PosixFilePermission)))
 
@@ -78,25 +78,29 @@
                     (re-find #"(?i)^\s*ext::" (str value)))
                (re-matches #"(?i)url\.ext::.*\.(insteadof|pushinsteadof)" (str k)))))
 
-(defn ^{:stratum 0} remote-helper
-  "The remote helper, `git-remote-<name>`, git runs for config key `k`
-   with `value`, or nil: a remote's vcs, or the URL a remote's URL or push
-   URL or an insteadOf rule's base gives, when it is
-   `<transport>::<address>` or `<scheme>://...` with a scheme git does not
-   handle itself (`native-schemes`, lower case)."
-  [native-schemes k value]
-  (let [k (str k)
-        v (str/trim (str value))
-        url (cond
-              (re-matches #"remote\..+\.(url|pushurl)" k) v
-              :else (second (re-matches #"(?i)url\.(.+)\.(?:insteadof|pushinsteadof)" k)))
-        transport (when url
-                    (or (second (re-matches #"([A-Za-z0-9][A-Za-z0-9+.-]*)::.*" url))
-                        (let [scheme (second (re-matches #"([A-Za-z][A-Za-z0-9+.-]*)://.*" url))]
-                          (when-not (contains? native-schemes (some-> scheme str/lower-case)) scheme))))]
-    (cond
-      (re-matches #"remote\..+\.vcs" k) (when-not (str/blank? v) (str "git-remote-" v))
-      transport                          (str "git-remote-" transport))))
+(defn ^{:stratum 0} url-helper
+  "The remote helper, `git-remote-<name>`, git runs for `url`, or nil:
+   `<transport>::<address>`, or `<scheme>://...` with a scheme not in
+   `native-schemes`, the ones git handles itself. Both names are taken as
+   written, as git takes them: it compares schemes case-sensitively, so
+   `SSH://` runs `git-remote-SSH`. A name starts with a letter or digit,
+   as in git's `is_urlschemechar`."
+  [native-schemes url]
+  (let [url (str url)
+        [_ transport] (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::.*" url)
+        [_ scheme] (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)://.*" url)]
+    (some->> (or transport (when-not (contains? native-schemes scheme) scheme))
+             (str "git-remote-"))))
+
+(defn ^{:stratum 0} rewritten-urls
+  "The URLs git can make of `url` with `rewrites`, pairs of an insteadOf
+   or pushInsteadOf prefix and its base: the base and the rest of `url`,
+   for every prefix `url` starts with. Git uses only the longest prefix;
+   all are returned, so the URL git uses is among them."
+  [rewrites url]
+  (for [[prefix base] rewrites
+        :when (str/starts-with? (str url) (str prefix))]
+    (str base (subs (str url) (count (str prefix))))))
 
 (defn ^{:stratum 0} switch-value?
   "True when `value` of `k` is a git boolean where git reads one instead
@@ -218,9 +222,22 @@
        (filter #(.exists (io/file %)))))
 
 (defn ^{:stratum 0} text-of
-  "The text of file `path`, or nil when it cannot be read."
-  [path]
-  (try+ (slurp path) (catch Exception _ nil)))
+  "The text of regular file `path`, or nil when it is not one, holds more
+   than `limit` bytes, or cannot be read: a FIFO or a device could block
+   or never end, and a larger file is not held in memory."
+  [limit path]
+  (try+
+   (when (Files/isRegularFile (.toPath (io/file path)) (make-array LinkOption 0))
+     (with-open [^InputStream in (io/input-stream (io/file path))]
+       (let [^bytes bytes (.readNBytes in (int (inc limit)))]
+         (when (<= (alength bytes) limit) (String. bytes "UTF-8")))))
+   (catch Exception _ nil)))
+
+(defn ^{:stratum 0} refused-remote-helper?
+  "True when remote helper `program` is one the fix loop never runs in
+   context `ctx` (:refused-remote-helpers), compared in any case."
+  [ctx program]
+  (contains? (:refused-remote-helpers ctx) (str/lower-case (str program))))
 
 (defn ^{:stratum 0} path-candidates
   "Every entry named `n` on git's exec path and PATH in context `ctx`,
@@ -243,9 +260,10 @@
    `helper-rules`, the configuration files ssh and gpg read
    (:ssh-configs, each with the directory a relative Include is taken
    from, :ssh-include-depth and :gnupg-home, GNUPGHOME when `git-env`
-   sets it), the URL schemes git handles without a remote helper
-   (:native-schemes), the values in `git-env` of its :env-programs (:env),
-   :unsafe-path?, true when a
+   sets it, and :max-config-bytes, the most of one read), the URL schemes
+   git handles without a remote helper (:native-schemes) and the remote
+   helpers the fix loop never runs (:refused-remote-helpers), the values
+   in `git-env` of its :env-programs (:env), :unsafe-path?, true when a
    PATH entry is empty or relative, which git and its helpers resolve in
    the worktree they run in, or lies in the worktree or a git dir: a
    program found there, git's default ssh and gpg included, is one a
@@ -261,6 +279,8 @@
                          (:fix-helpers/ssh-configs @helper-rules))
      :ssh-include-depth (:fix-helpers/ssh-include-depth @helper-rules)
      :native-schemes (set (:fix-helpers/native-schemes @helper-rules))
+     :refused-remote-helpers (set (map str/lower-case (:fix-helpers/refused-remote-helpers @helper-rules)))
+     :max-config-bytes (:fix-helpers/max-config-bytes @helper-rules)
      :gnupg-home   (or (get git-env "GNUPGHOME") (expand-home home (:fix-helpers/gnupg-home @helper-rules)))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
@@ -282,15 +302,24 @@
   (into (sorted-map) (filter (comp program-key? key)) entries))
 
 (defn ^{:stratum 1} remote-helpers
-  "The remote helpers (`remote-helper`) config `entries` select in
-   context `ctx`, sorted: git runs each by name, as it runs the
-   :implicit-programs."
+  "The remote helpers config `entries` select in context `ctx`, sorted;
+   git runs each by name, as it runs the :implicit-programs. A remote's
+   vcs names `git-remote-<vcs>` as written. A remote's URL or push URL
+   names its `url-helper`, as written and as each insteadOf or
+   pushInsteadOf rule rewrites it (`rewritten-urls`), since a rule can
+   join a prefix and the rest of a URL into a `<transport>::` name."
   [ctx entries]
-  (into (sorted-set) (for [[k values] entries
-                           value values
-                           :let [helper (remote-helper (:native-schemes ctx) k value)]
-                           :when helper]
-                       helper)))
+  (let [values-of (fn [re] (for [[k values] entries :when (re-matches re (str k)) v values] v))
+        rewrites (for [[k values] entries
+                       :let [[_ base] (re-matches #"(?is)url\.(.+)\.(?:insteadof|pushinsteadof)" (str k))]
+                       :when base
+                       prefix values]
+                   [prefix base])
+        urls (values-of #"(?s)remote\..+\.(?:url|pushurl)")]
+    (into (sorted-set)
+          (concat (map #(str "git-remote-" %) (values-of #"(?s)remote\..+\.vcs"))
+                  (keep #(url-helper (:native-schemes ctx) %)
+                        (concat urls (mapcat #(rewritten-urls rewrites %) urls)))))))
 
 (defn ^{:stratum 1} program-path
   "The real path of the program `word` names, the first word of a helper
@@ -327,8 +356,10 @@
    of :ssh-configs that exists, and each file their Include lines name
    (`ssh-includes`, `glob-paths`), `~` expanded and a relative path taken
    from the directory :ssh-configs gives its root file, nested up to
-   :ssh-include-depth levels, ssh's own limit."
-  [{:keys [home ssh-configs ssh-include-depth]}]
+   :ssh-include-depth levels, ssh's own limit. A file is read for its
+   Includes only up to :max-config-bytes (`text-of`); a larger one is
+   listed, and its digest refuses the fix (`fix-config/helper-files`)."
+  [{:keys [home ssh-configs ssh-include-depth max-config-bytes]}]
   (loop [level ssh-configs
          depth 0
          found #{}]
@@ -339,7 +370,7 @@
       (if (or (empty? files) (> depth ssh-include-depth))
         found
         (recur (for [[real base] files
-                     word (ssh-includes (text-of real))
+                     word (ssh-includes (text-of max-config-bytes real))
                      :let [w (expand-home home word)]
                      :when w
                      p (glob-paths base w)]
