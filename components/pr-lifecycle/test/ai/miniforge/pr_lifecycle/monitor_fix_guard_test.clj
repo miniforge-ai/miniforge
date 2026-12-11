@@ -24,7 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git-commands with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git-commands unapproved-checkout! with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as sut]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -151,6 +151,21 @@
         (is (= :worktree-not-on-pr-branch
                (:reason (handlers/handle-change-request monitor pr-x (change-request 3)))))
         (is (= 2 @fixes))))))
+
+(deftest ^{:stratum 1} unapproved-checkout-is-refused-before-any-git-test
+  (testing "no approved git configuration: refused before the fix lock and in the guard, with no git command, and none is recorded"
+    (let [{:keys [base dir]} (unapproved-checkout!)
+          calls (atom 0)
+          cfg (assoc (config calls) :worktree-path dir)
+          pr-info (assoc pr-x :pr/sha (git! dir "rev-parse" "HEAD"))]
+      (try
+        (let [[reasons commands] (git-commands #(mapv :reason [(sut/record-refusal cfg pr-info)
+                                                              (sut/fix-refusal cfg pr-info nil)]))]
+          (is (= [:fix-config-unverified :fix-config-unverified] reasons))
+          (is (= [] commands)))
+        (is (zero? @calls))
+        (is (nil? (fix-trust/approved-record dir)))
+        (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

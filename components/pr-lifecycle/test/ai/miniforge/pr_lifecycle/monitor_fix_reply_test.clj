@@ -18,7 +18,9 @@
 (ns ai.miniforge.pr-lifecycle.monitor-fix-reply-test
   "A change request the monitor fixes gets one reply, naming the commit
    the fix pushed; one whose fix session changed the git configuration
-   quarantines the checkout, and the next request runs no git command.
+   quarantines the checkout, and the next request runs no git command;
+   so does one to a restarted monitor whose checkout has no approved git
+   configuration.
    The monitor runs as in production: fix lock and guard, budget files,
    fix loop and its review-thread follow-up, with git committing and
    pushing to a local origin. A canned generate-fn stands in for the LLM,
@@ -198,6 +200,17 @@
               sha (git! dir "rev-parse" "HEAD")]
           (is (:success? result))
           (is (= [[:pr-comment "7" (pr-reply sha)]] writes)))))))
+
+(deftest ^{:stratum 2} a-restarted-monitor-runs-no-git-until-approved-test
+  (testing "a monitor restarted on a repo with saved state and no approved record: the request is refused with no git command and no reply"
+    (with-pr-checkout
+      (fn [dir pr-info]
+        (poller/save-watermarks! (poller/advance-watermark (poller/empty-watermarks "acme/app")
+                                                           7 "2026-12-01T00:00:00Z"))
+        (let [[[result writes] commands] (git-commands #(route-change-request dir pr-info change-request true))]
+          (is (= :fix-config-unverified (:reason result)))
+          (is (= [] commands))
+          (is (= [] writes)))))))
 
 (deftest ^{:stratum 2} a-quarantined-checkout-runs-no-git-for-the-next-request-test
   (testing "a fix session sets core.sshCommand: refused; the next request is refused as quarantined with no git command"
