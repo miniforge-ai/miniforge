@@ -88,6 +88,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} gated-cancel-check
+  "A caller :cancelled? fn that delivers `entered`, waits up to `hung-ms`
+   for `proceed`, then answers false: a check still running when a cancel
+   arrives."
+  [entered proceed]
+  (deliver entered true)
+  (deref proceed hung-ms nil)
+  false)
+
 (defn- ^{:stratum 1} local-run
   "A local backend over a source whose extract delivers `started`, then
    waits up to `hung-ms` for `release` before it answers one issue. Returns
@@ -173,6 +182,22 @@
         (runner/submit backend issues-plan)
         (is (= expected (get-in (runner/await-result backend run-id hung-ms)
                                 [:pipeline-run :pipeline-run/status])))))))
+
+(deftest ^{:stratum 2} test-a-cancel-acknowledged-during-the-callers-check-stops-the-next-stage
+  (let [entered (promise)
+        proceed (promise)
+        {:keys [started release backend]} (local-run {:cancelled? (partial gated-cancel-check entered proceed)})
+        run-id  (:plan/run-id issues-plan)]
+    (deliver release true)
+    (runner/submit backend issues-plan)
+    (deref entered hung-ms nil)
+    (testing "given a cancel acknowledged while the caller's :cancelled? fn runs, which then answers false → the first stage never starts, and the run ends :cancelled"
+      (is (= :executing (:execution/status (runner/cancel-execution backend run-id))))
+      (deliver proceed true)
+      (let [result (runner/await-result backend run-id hung-ms)]
+        (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
+        (is (= :cancelled (:status (first (get-in result [:pipeline-run :pipeline-run/stage-runs])))))
+        (is (not (realized? started)))))))
 
 (deftest ^{:stratum 2} test-a-running-plan-reports-its-status-and-stops-when-cancelled
   (let [{:keys [started release backend]} (local-run)

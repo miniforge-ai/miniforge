@@ -105,7 +105,7 @@ plan it decoded.
 
 ## Testing Plan
 
-1. `backend-test`, 9 tests and 71 assertions, run against a source whose
+1. `backend-test`, 10 tests and 75 assertions, run against a source whose
    extract blocks until the test releases it:
    1. A submitted plan completes its stages under the plan's stage ids. A
       second submit while the first run is held at its gated stage returns
@@ -132,7 +132,10 @@ plan it decoded.
       are :unsupported, naming `[:local]`, and so is a nil kind when a
       backend is registered under a nil key.
    6. A worker context whose `:cancelled?` answers true ends the run
-      :cancelled; one holding nil is ignored and the run completes.
+      :cancelled; one holding nil is ignored and the run completes. A
+      cancel acknowledged while the caller's `:cancelled?` fn is still
+      running, which then answers false, still stops the first stage
+      from starting.
    7. The recording backend: the inner backend binds an equal plan that is
       not the identical object, so it was read back from JSON; the log
       holds submit, await-result and status in order; a plan with a
@@ -153,13 +156,14 @@ plan it decoded.
    12. Leaving `:execution/id` off a completed or a failed bind's result.
    13. Not checking the timeout, or allowing a negative one.
    14. Not catching the interrupt, or not setting the flag again.
-3. The pipeline-runner and pipeline-plan tests pass under bb: 99 tests,
-   533 assertions. With the ETL base tests, they pass on the JVM: 16
-   namespaces, 128 tests, 706 assertions. The strata audit reports 0
+   15. Not reading the cancel flag again after the caller's fn returns.
+3. The pipeline-runner and pipeline-plan tests pass under bb: 100 tests,
+   537 assertions. With the ETL base tests, they pass on the JVM: 16
+   namespaces, 129 tests, 710 assertions. The strata audit reports 0
    violations.
 4. Each backend test runs in under 100 ms, the component-test limit in
-   the polylith standard: from 0.1 to 9 ms, and 56 ms for the one that
-   waits out a 50 ms await. Waits are bounded by named constants.
+   the polylith standard: under 10 ms each, and about 60 ms for the one
+   that waits out a 50 ms await. Waits are bounded by named constants.
 
 ## Deployment Plan
 
