@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.observation :as observation]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]))
 
@@ -41,11 +42,12 @@
          (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state))))
   (testing "a Deployment's pods through its ReplicaSet, with reasons from every container and an exec format error"
     (is (= [{:pod/name "api-1-a" :pod/node-architecture "arm64" :pod/images []
-             :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"StartError"}
-             :pod/architecture-errors #{fx/exec-format-error}}
+             :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"Error"}
+             :pod/architecture-errors #{{:error/container "api" :error/source :source/message}}}
             {:pod/name "api-1-b" :pod/node-architecture nil :pod/images []
              :pod/waiting-reasons #{} :pod/terminated-reasons #{"Completed"}}]
-           (:workload/pods (first (:observed/workloads state)))))))
+           (:workload/pods (first (:observed/workloads state))))))
+  (is (not (str/includes? (pr-str state) "fixture-secret")) "no message text is kept"))
 
 (deftest ^{:stratum 1} test-services-jobs-and-current-refusals
   (testing "a routed Service with its ready endpoints, an endpoint without a ready condition counted ready"
@@ -60,8 +62,10 @@
   (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
                      :declaration/checks [{:check/name :api :check/kind :check/tcp :check/timeout-seconds 5
                                            :check/service "api" :check/port 80}]}
-        only-api (assoc state :observed/refusals [] :observed/jobs [] :observed/workloads [(first (:observed/workloads state))])]
-    (is (= :reason/image-architecture-mismatch
-           (:readiness/reason (readiness/classify declaration {:evidence/observed only-api
-                                                               :evidence/results [{:result/check :api :result/connected? true}]
-                                                               :evidence/command-exit-code nil}))))))
+        only-api (assoc state :observed/refusals [] :observed/jobs [] :observed/workloads [(first (:observed/workloads state))])
+        verdict (readiness/classify declaration {:evidence/observed only-api
+                                                 :evidence/results [{:result/check :api :result/connected? true}]
+                                                 :evidence/command-exit-code nil})]
+    (is (= :reason/image-architecture-mismatch (:readiness/reason verdict)))
+    (is (some #(= #{"api-1-a/api message"} (:step/causes %)) (:readiness/steps verdict)))
+    (is (not (str/includes? (pr-str verdict) "exec format error")) "the verdict names the container, not the text")))

@@ -50,11 +50,12 @@
   (boolean (some #(and (= type (:type %)) (= "True" (:status %))) (get-in object [:status :conditions]))))
 
 (defn- ^{:stratum 0} counts
-  "A workload's desired pods, its ready pods and its pods at the current revision."
+  "A workload's desired pods, ready pods, pods at the current revision and pods in all."
   [{:keys [kind spec status]}]
   (if (= "DaemonSet" kind)
-    [(get status :desiredNumberScheduled 0) (get status :numberReady 0) (get status :updatedNumberScheduled 0)]
-    [(get spec :replicas 1) (get status :readyReplicas 0) (get status :updatedReplicas 0)]))
+    [(get status :desiredNumberScheduled 0) (get status :numberReady 0) (get status :updatedNumberScheduled 0)
+     (get status :currentNumberScheduled 0)]
+    [(get spec :replicas 1) (get status :readyReplicas 0) (get status :updatedReplicas 0) (get status :replicas 0)]))
 
 (defn- ^{:stratum 0} short-of-pods?
   "True while a pod-making controller has made fewer pods than it wants, or a Job has not finished."
@@ -67,13 +68,18 @@
 (defn- ^{:stratum 0} pod-of
   "A pod's node architecture and the reasons in every container's current
    and last state, init containers included. Its images stay empty, the API
-   giving no architectures for them; a container's `exec format error`, the
-   sign of an image built for another architecture, is kept instead."
+   giving no architectures for them. A container whose status message holds
+   `exec format error`, the error for an image built for another
+   architecture, is named instead; the message is workload output and is
+   not kept."
   [architectures pod]
   (let [statuses (concat (get-in pod [:status :initContainerStatuses]) (get-in pod [:status :containerStatuses]))
         states (keep identity (mapcat (juxt :state :lastState) statuses))
         reasons #(into #{} (comp (keep (fn [state] (get-in state [% :reason]))) (remove str/blank?)) states)
-        errors (into #{} (comp (mapcat vals) (keep :message) (filter #(str/includes? % "exec format error"))) states)]
+        marked? (fn [status] (some #(str/includes? (str (:message %)) "exec format error")
+                                   (mapcat vals (keep status [:state :lastState]))))
+        errors (into #{} (comp (filter marked?) (map #(hash-map :error/container (:name %) :error/source :source/message)))
+                     statuses)]
     (cond-> {:pod/name (get-in pod [:metadata :name])
              :pod/node-architecture (get architectures (get-in pod [:spec :nodeName]))
              :pod/images []
@@ -93,25 +99,26 @@
                                   slices)})
 
 (defn ^{:stratum 0} node-architectures
-  "Each node's architecture by name from `node-query`'s output; a node without the label is left out."
+  "Each node's architecture by name from `node-query`'s output, nil for a node without the label."
   [out]
-  (into {} (keep #(let [[node arch] (str/split % #"\t")] (when-not (str/blank? arch) [node arch]))) (str/split-lines (str out))))
+  (into {} (map #(let [[node arch] (str/split % #"\t")] [node arch])) (str/split-lines (str out))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} workload-of
-  "A workload with its pods, a Deployment's through its ReplicaSets. Only pods at the current revision count as
-   ready, and none until the controller has seen the latest spec."
+  "A workload with its pods, a Deployment's through its ReplicaSets. Ready counts only pods at the current revision:
+   the ready pods less the pods of older revisions, which may be the ready ones. None count until the controller
+   has seen the latest spec."
   [architectures items {:keys [kind metadata status] :as workload}]
   (let [owners (if (= "Deployment" kind)
                  (into #{} (comp (filter #(owned-by? #{(:uid metadata)} %)) (map uid-of)) (of-kind "ReplicaSet" items))
                  #{(:uid metadata)})
-        [desired ready updated] (counts workload)
+        [desired ready updated total] (counts workload)
         current? (<= (get metadata :generation 0) (get status :observedGeneration 0))]
     {:workload/name (:name metadata)
      :workload/kind (str/lower-case kind)
      :workload/desired desired
-     :workload/ready (if current? (min ready updated) 0)
+     :workload/ready (if current? (min updated (max 0 (- ready (max 0 (- total updated))))) 0)
      :workload/pods (into [] (comp (filter #(owned-by? owners %)) (map #(pod-of architectures %))) (of-kind "Pod" items))}))
 
 (defn- ^{:stratum 1} job-of [job]

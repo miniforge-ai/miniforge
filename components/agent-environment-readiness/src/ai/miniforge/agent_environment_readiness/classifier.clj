@@ -67,9 +67,12 @@
 
 (defn- ^{:stratum 1} architecture-step
   "A mismatch when an image's architectures leave out its node's, or a
-   container reported an architecture error; the digests and errors are its causes."
+   container reported an architecture error. The causes are the images'
+   digests and each such container as `pod/container source`."
   [{pods :workload/pods :as workload}]
-  (let [causes (concat (map :image/digest (mapcat foreign-images pods)) (mapcat :pod/architecture-errors pods))]
+  (let [errors (for [{pod-name :pod/name :as pod} pods {:error/keys [container source]} (:pod/architecture-errors pod)]
+                 (str pod-name "/" container " " (name source)))
+        causes (concat (map :image/digest (mapcat foreign-images pods)) errors)]
     (step (keyword "architecture" (workload-subject workload)) (when (seq causes) :reason/image-architecture-mismatch)
           causes)))
 
