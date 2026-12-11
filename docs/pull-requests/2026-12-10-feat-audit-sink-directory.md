@@ -108,10 +108,24 @@ Infrastructure: an adapter over the local filesystem, behind the
       byte-identical one, is stored.
    5. A lost race is a conflict before anything is written, so it is
       returned without a read-back.
-7. Limit of the read-back: after `append-unknown`, the digest check
-   cannot tell this record from a byte-identical one another caller
-   stored at that sequence. Telling them apart needs the claim id inside
-   the entry, which changes the entry format #2774 set: a separate change.
+7. Limits:
+   1. After `append-unknown`, the digest check cannot tell this record
+      from a byte-identical one another caller stored at that sequence.
+      Telling them apart needs the claim id inside the entry, which
+      changes the entry format #2774 set: a separate change.
+   2. An append that finds another's claim pending stores its entry
+      without writing the claim again. `LedgerStore` guarantee (2) says
+      a read returns only acknowledged writes, which a durable store
+      keeps across a restart. The file ledger breaks it: when forcing
+      fails after the move, reads return the unacknowledged write. If
+      that claim is lost in a crash, its stored entry makes the next
+      append report `:chain/unclaimed`.
+   3. Writing the claim again on that path was tried and reverted. Each
+      write moves the revision, so two appenders settling one claim
+      undo each other's receipt writes and never finish; the two-sinks
+      test hung. The fix belongs in `ledger-store`: the file ledger must
+      not let a read return a write it did not acknowledge. That is a
+      separate PR.
 8. Imports point one way, with no cycle: `interface` → `directory` →
    `directory.files` → `file-durability.interface`, `anomalies` and
    `anomaly.interface`.
