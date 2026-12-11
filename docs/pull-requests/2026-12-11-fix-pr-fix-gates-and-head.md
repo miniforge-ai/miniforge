@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 3 of 13 that replace PR #2263. Based on PR 2 (`fix/pr-fix-agent-role-files`). The fix loop now runs the gate
+PR 3 of 14 that replace PR #2263. Based on PR 2 (`fix/pr-fix-agent-role-files`). The fix loop now runs the gate
 component's `:syntax` and `:no-secrets` gates on each fix before it is written, in the fix worktree and with an
 explicit git environment. It pins the base to the PR branch's tip on origin when it starts, and refuses a fix
 whose session moved HEAD or the PR branch. This tightens the fix loop main already runs through the workflow
@@ -132,9 +132,10 @@ base pinning is tested in PR 4, where a commit step can fail after it commits wi
 
 ## Related Issues/PRs
 
-Part of a stack of 13 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
+Part of a stack of 14 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
 budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14. This is PR 3.
 
+0. `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone.
 1. `fix/pr-fix-agent-config-files`: agent CLI config files restored byte for byte, never through a link.
 2. `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session.
 3. `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused (this PR).
