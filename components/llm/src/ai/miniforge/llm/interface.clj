@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
+   [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -52,6 +53,11 @@
    `:tokens`, `:cost-usd`, `:usage-unavailable?`. Returns `response`.
    (record-usage! ledger response)"
   usage-ledger/record!)
+
+(defn ^{:stratum 0} client-usage-ledger
+  "The usage ledger `client` was created with, or nil."
+  [client]
+  (:usage-ledger client))
 
 (defn ^{:stratum 0} usage-totals
   "The totals in a usage ledger: `:calls`, `:tokens`, `:cost-usd`, plus
@@ -482,6 +488,12 @@
    model-id string. Returns 0.0 for unknown / unpriced models.
    See ai.miniforge.llm.cost/estimate-cost."
   cost/estimate-cost)
+
+(def ^{:stratum 0} known-cost-estimate
+  "The cost-table estimate for `usage` on `model-id`, or nil when it cannot
+   be known: a missing count, prompt-cache tokens, an unpriced model, or a
+   prompt beyond the price's range."
+  cost-estimate/known-estimate)
 
 (def ^{:stratum 0} pricing-for-model
   "Look up {:input-per-1m :output-per-1m} pricing for a model-id.

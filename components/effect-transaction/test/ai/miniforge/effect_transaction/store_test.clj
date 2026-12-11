@@ -115,7 +115,7 @@
         (is (= :proposed (:effect/state from-disk)))
         (is (= (:effect/proposal t) (:effect/proposal from-disk)))
         (is (= now (:effect/at from-disk))
-            "the instant round-trips — EDN has no Instant reader, so it crosses as ISO-8601")))
+            "the instant round-trips — a top-level instant field crosses as ISO-8601 text")))
     (testing "an absent id reads as nil, not a fabricated record"
       (is (nil? (fx/read-record dir (random-uuid)))))))
 

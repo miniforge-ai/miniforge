@@ -20,6 +20,9 @@
 (defn- ^{:stratum 0} decode [arguments]
   (when (= 1 (count arguments)) (edn/read-string (first arguments))))
 
+(defn- ^{:stratum 0} unresolved-cleanup? [thrown]
+  (= :unresolved (get-in thrown [:anomaly/data :durability/cleanup])))
+
 (defn- ^{:stratum 0} verified? [{:probe/keys [peer lock-limits] expected :probe/identity :as request}]
   (let [root (fs/path ".")
         native-peer (update peer :peer/executable io/file)]
@@ -32,15 +35,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} complete? [arguments]
+(defn- ^{:stratum 1} status [arguments]
+  ;; The lock probe throws its unreaped-peer anomaly as a map; only the exit status reaches the parent.
   (try+
     (let [request (decode arguments)]
-      (and (m/validate spec/Request request) (verified? request)))
-    (catch Exception _ false)))
+      (if (and (m/validate spec/Request request) (verified? request)) 0 1))
+    (catch unresolved-cleanup? _ spec/unresolved-cleanup-status)
+    (catch Exception _ 1)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} -main [& arguments]
-  (System/exit (if (complete? arguments) 0 1)))
+  (System/exit (status arguments)))
 
-(comment (complete? []))
+(comment (status []))

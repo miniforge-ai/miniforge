@@ -13,6 +13,8 @@
                        "components/buzzword-bingo/src"
                        "components/buzzword-bingo/resources"
                        "components/content-hash/src"
+                       "components/runtime-signing/src"
+                       "components/runtime-signing/resources"
                        "components/file-durability/src"
                        "components/file-durability/resources"
                        "components/resource-cleanup/src"
@@ -52,17 +54,21 @@
                        "components/boundary/src"
                        "components/task/src"
                        "components/task/resources"
-                       "components/task-executor/src"
-                       "components/task-executor/resources"
                        "components/decision/src"
                        "components/agent-environment/src"
                        "components/agent-environment/resources"
                        "components/agent-environment-kubernetes/src"
                        "components/agent-environment-kubernetes/resources"
+                       "components/agent-environment-readiness/src"
+                       "components/agent-environment-readiness/resources"
                        "components/agent-worker/src"
                        "components/agent-worker/resources"
+                       "components/job-contract/src"
+                       "components/job-contract/resources"
                        "components/qualification/src"
                        "components/qualification/resources"
+                       "components/caller-identity/src"
+                       "components/caller-identity/resources"
                        "components/deliberation-workspace/src"
                        "components/deliberation-workspace/resources"
                        "components/deliberation-harness/src"
@@ -276,6 +282,7 @@
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}
                       ai.miniforge/content-hash {:local/root "components/content-hash"}
+                      ai.miniforge/runtime-signing {:local/root "components/runtime-signing"}
                       ai.miniforge/file-durability {:local/root "components/file-durability"}
                       ai.miniforge/redaction {:local/root "components/redaction"}
                       ai.miniforge/resource-cleanup {:local/root "components/resource-cleanup"}
@@ -299,7 +306,6 @@
                       ai.miniforge/response-chain {:local/root "components/response-chain"}
                       ai.miniforge/boundary {:local/root "components/boundary"}
                       ai.miniforge/task {:local/root "components/task"}
-                      ai.miniforge/task-executor {:local/root "components/task-executor"}
                       ai.miniforge/decision {:local/root "components/decision"}
                       ai.miniforge/loop {:local/root "components/loop"}
                       ai.miniforge/knowledge {:local/root "components/knowledge"}
@@ -421,6 +427,7 @@
                        "components/algorithms/test"
                        "components/buzzword-bingo/test"
                        "components/content-hash/test"
+                       "components/runtime-signing/test"
                        "components/redaction/test"
                        "components/opsv/test"
                        "components/opsv-actuation/test"
@@ -516,8 +523,11 @@
                        "components/context-pack/test"
                        "components/agent-environment/test"
                        "components/agent-environment-kubernetes/test"
+                       "components/agent-environment-readiness/test"
                        "components/agent-worker/test"
+                       "components/job-contract/test"
                        "components/qualification/test"
+                       "components/caller-identity/test"
                        "components/deliberation-workspace/test"
                        "components/deliberation-harness/test"
                        "bases/deliberation-lab/test"
@@ -528,7 +538,6 @@
                        "components/adapter-miniforge/test"
                        "components/adapter-claude-code/test"
                        "components/orchestrator/test"
-                       "components/task-executor/test"
                        "components/messages/test"
                        "components/patterns/test"
                        "components/phase-deployment/test"
@@ -537,6 +546,7 @@
                        "components/semantic-analyzer/test"
                        "bases/cli/test"
                        "bases/etl/test"
+                       "bases/etl/test-resources"
                        "components/workbench-etl-adapter/test"
                        "components/workbench-etl-adapter/resources"
                        "bases/lsp-mcp-bridge/test"
@@ -668,7 +678,6 @@
                       ai.miniforge/control-plane-adapter {:local/root "components/control-plane-adapter"}
                       ai.miniforge/adapter-miniforge {:local/root "components/adapter-miniforge"}
                       ai.miniforge/adapter-claude-code {:local/root "components/adapter-claude-code"}
-                      ai.miniforge/task-executor {:local/root "components/task-executor"}
                       ai.miniforge/phase-deployment {:local/root "components/phase-deployment"}
                       ai.miniforge/workflow-deployment {:local/root "components/workflow-deployment"}
                       ai.miniforge/workflow-chain-deployment {:local/root "components/workflow-chain-deployment"}
@@ -700,6 +709,8 @@
                               "components/algorithms/test"
                               "components/content-hash/src"
                               "components/content-hash/test"
+                              "components/runtime-signing/src"
+                              "components/runtime-signing/resources"
                               "components/opsv/src"
                               "components/opsv/test"
                               "components/logging/src"
