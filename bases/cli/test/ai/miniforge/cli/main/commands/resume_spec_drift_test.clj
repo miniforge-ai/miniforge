@@ -35,14 +35,16 @@
 
 (defn- ^{:stratum 0} resume-with
   "Resume `reconstructed`, whose manifest on disk reads as `manifest`, with
-   the runtime stubbed. Returns {:run-opts :thrown :out}."
+   the runtime stubbed. Returns {:run-opts :thrown :out :event-types}, the
+   last the types of the events the resume published."
   [reconstructed manifest opts]
   (let [run-opts (atom nil)
         thrown (atom nil)
+        stream (es/create-event-stream {:sinks []})
         out (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                           workflow/read-checkpoint-manifest (fn [_] manifest)
                           context/create-llm-client (fn [_ _ _] :llm-client)
-                          es/create-event-stream (fn [] :event-stream)
+                          es/create-event-stream (constantly stream)
                           supervisory/attach! (fn [_] nil)
                           correlator/attach! (fn [_] nil)
                           control/register-workflow-control! (fn [_ _ _] nil)
@@ -53,11 +55,16 @@
                                                           :workflow/version "1.0.0"
                                                           :workflow/pipeline [{:phase :plan}
                                                                               {:phase :implement}]}})
-                          sut/run-pipeline (fn [_ _ o] (reset! run-opts o) {:execution/status :completed})]
+                          ;; As the runner: the owner hook runs once the run is claimed.
+                          sut/run-pipeline (fn [_ _ o]
+                                             ((:on-run-owned o) (:workflow-id o))
+                                             (reset! run-opts o)
+                                             {:execution/status :completed})]
               (with-out-str
                 (try (sut/resume-workflow (str (random-uuid)) (assoc opts :quiet true))
                      (catch clojure.lang.ExceptionInfo e (reset! thrown e)))))]
-    {:run-opts @run-opts :thrown @thrown :out out}))
+    {:run-opts @run-opts :thrown @thrown :out out
+     :event-types (mapv :event/type (es/get-events stream))}))
 
 (deftest ^{:stratum 0} resume-accepts-force
   (let [seen (atom nil)]
@@ -74,13 +81,15 @@
     (let [spec (str (fs/path dir "task.spec.edn"))
           manifest (manifest-for spec "original")]
       (spit spec "edited")
-      (testing "without --force nothing runs and the error names --force"
-        (let [{:keys [run-opts thrown]} (resume-with events-only manifest {})]
+      (testing "without --force nothing runs, no resume is published, and the error names --force"
+        (let [{:keys [run-opts thrown event-types]} (resume-with events-only manifest {})]
           (is (nil? run-opts))
+          (is (empty? event-types))
           (is (str/includes? (ex-message thrown) "--force"))))
-      (testing "with --force it runs, after a warning"
-        (let [{:keys [run-opts out]} (resume-with events-only manifest {:force true})]
+      (testing "with --force it runs, after a warning, and publishes the resume"
+        (let [{:keys [run-opts out event-types]} (resume-with events-only manifest {:force true})]
           (is (some? run-opts))
+          (is (= [:workflow/resumed] event-types))
           (is (str/includes? out "--force"))))
       (testing "an unchanged spec resumes without a word"
         (let [{:keys [run-opts out]} (resume-with events-only (manifest-for spec "edited") {})]
