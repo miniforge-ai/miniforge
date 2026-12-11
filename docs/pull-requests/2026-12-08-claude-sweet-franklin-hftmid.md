@@ -177,9 +177,9 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
   platform, also routes only through a new require.
 - A key a carrier's base built from a string, `(keyword "k")`, is not
   named there, so rewriting it as `:k` looks like a gain.
-- Known since Copilot's review of b6f9a65, and left unfixed under the
-  approved budget cap. A rename beside either rewrite is excused as a
-  warning:
+- Known since Copilot's reviews of b6f9a65 and 587211f, and left
+  unfixed under the approved budget cap. A rename beside any of these
+  rewrites is excused as a warning:
   - A producer base is read by its first ns form, but Clojure
     evaluates each one. With `(ns a)` before
     `(ns a (:require [b]))`, merging the two makes `b` look newly
@@ -187,6 +187,10 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
   - A carrier base's metadata is not read. A key held only there,
     `(def sample ^{:skipped 0} {})`, looks gained when the carrier
     writes it directly.
+  - A carrier's `::k` in a form before its ns form is read in the
+    namespace that form declares, but Clojure reads it in the namespace
+    current at load time. Adding `(def sample {::k 0})` there looks
+    like a gain of the declared namespace's `k`.
 - A namespace with more than one non-test source that can declare it,
   such as a `.clj` beside a `.cljc` or a copy under `doc/`, is no
   carrier. No namespace in this repo has more than one under a `src`
