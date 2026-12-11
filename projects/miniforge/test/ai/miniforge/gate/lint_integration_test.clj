@@ -71,6 +71,27 @@
   "A namespace whose only clj-kondo finding is a warning: an unused binding."
   "(ns ai.miniforge.tool.operational)\n\n(defn breaker [tool] {})\n")
 
+(def ^{:stratum 0} callee-path
+  "A namespace whose fn `f` a round changes and a later round restores."
+  "src/a/x.clj")
+
+(def ^{:stratum 0} callee-at-base
+  "`f` at the task base: three args, as its caller calls it."
+  "(ns a.x)\n(defn f [a b c] [a b c])\n")
+
+(def ^{:stratum 0} callee-in-round-1
+  "`f` as round 1 rewrote it, with two args."
+  "(ns a.x)\n(defn f [a b] [a b])\n")
+
+(def ^{:stratum 0} caller-path
+  "The namespace calling `f` with three args."
+  "src/a/y.clj")
+
+(defn ^{:stratum 0} caller-source
+  "The caller, with COMMENT after its call so a round can change it."
+  [comment]
+  (str "(ns a.y (:require [a.x :as x]))\n(x/f 1 2 3)\n;; " comment "\n"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} repo-file
@@ -104,4 +125,18 @@
         (is (str/includes? (:message error) "clojure.core/defonce is called with 3 args but expects 2"))))
     (testing "given only a warning → passes: the declaration fails on errors only"
       (check-test/write! dir {run-27-path warning-only-source})
+      (is (= [true nil] ((juxt :passed? :errors) (check-test/check dir base)))))))
+
+(deftest ^{:stratum 2} test-an-earlier-round-s-lint-cannot-deny-a-later-one
+  (testing "given round 1 changed f's arity and round 2 restored it → round 2's caller passes"
+    (let [dir  (git-fixture/temp-git-repo
+                {".miniforge/config.edn" (slurp (repo-file ".miniforge/config.edn"))
+                 ".clj-kondo/config.edn" "{}"
+                 callee-path             callee-at-base
+                 caller-path             (caller-source "base")})
+          base (git-fixture/head-of dir)]
+      (check-test/write! dir {callee-path callee-in-round-1})
+      (is (true? (:passed? (check-test/check dir base))) "round 1 lints only a.x, which is clean")
+      (check-test/write! dir {callee-path callee-at-base
+                              caller-path (caller-source "round 2")})
       (is (= [true nil] ((juxt :passed? :errors) (check-test/check dir base)))))))

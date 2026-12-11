@@ -9,9 +9,11 @@
 ;; clj-kondo fails on :error findings only (`--fail-level error`): warnings
 ;; do not deny, so they cannot drip-feed redirects. Without clj-kondo where
 ;; the checkout is (on the host for local runs, in the capsule for governed
-;; ones) the linter cannot start, and the gate denies.
+;; ones) the linter cannot start, and the gate denies. `--cache false`:
+;; a cache left by an earlier round holds that round's arities, and a
+;; namespace reverted since would deny a correct caller.
 {:lint/linters
  [{:id         :clj-kondo
    :extensions ["clj" "cljc" "cljs" "bb" "edn"]
-   :command    ["clj-kondo" "--fail-level" "error" "--lint"]
+   :command    ["clj-kondo" "--cache" "false" "--fail-level" "error" "--lint"]
    :timeout-ms 60000}]}
