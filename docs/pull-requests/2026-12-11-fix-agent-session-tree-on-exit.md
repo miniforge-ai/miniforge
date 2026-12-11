@@ -223,7 +223,10 @@ project's `:integration` alias puts on its classpath.
       is nil.
    8. `termination-guard-test/interrupted-listing-test`: with this thread interrupted, the listing is nil and
       the interrupt is set again. That the ps is stopped is not asserted: `ps -A` exits within milliseconds
-      on its own, so the check would pass either way.
+      on its own, so the check would pass either way. The JDK's timed `waitFor` returns true, and does not
+      throw, when the process has already exited, even with the interrupt set; checked on JDK 21.0.6.
+      `ps-column` therefore also gives nil when the interrupt is set as the wait returns. Without that, this
+      test's result would depend on whether ps had exited before `waitFor` was called.
 3. Items 3 to 6 are in the project's `llm.agent-process-exit-integration-test`.
    `test-an-exited-agent-leaves-nothing-in-its-group` starts a stub agent
    through `agent-processes/start!`. The stub starts a child and a detached grandchild that holds its

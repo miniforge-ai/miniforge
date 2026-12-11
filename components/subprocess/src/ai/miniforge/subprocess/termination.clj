@@ -94,7 +94,9 @@
    not finish within `timeout-ms`. The output goes to a temp file in
    `dir` (nil: the JVM's temp directory), so the wait is bounded whatever
    ps does; a temp file that cannot be made gives nil too. An interrupt
-   while waiting stops ps, gives nil and is set again."
+   while waiting stops ps, gives nil and is set again. So does one set
+   before ps ended, which the JDK's wait does not throw for once ps has
+   exited."
   [^File dir timeout-ms column]
   (try
     (let [out (File/createTempFile "ps-groups" ".txt" dir)]
@@ -103,7 +105,9 @@
                           (.redirectOutput out)
                           (.redirectError ProcessBuilder$Redirect/DISCARD)))]
           (try
-            (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS) (zero? (.exitValue p)))
+            (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS)
+                     (not (.isInterrupted (Thread/currentThread)))
+                     (zero? (.exitValue p)))
               (into {}
                     (keep #(let [[pid value] (str/split (str/trim %) #"\s+")]
                              (when (and pid value) [(parse-long pid) (parse-long value)])))
