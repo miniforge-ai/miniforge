@@ -32,7 +32,9 @@ Base branch: `main`.
 1. `group-leader` reads the pid and start time of a child once it has started, and, while it runs, its
    session id (`:session`, item 9) from `ps -A -o pid= -o sid=`. It lists again, up to 5 times in all, while
    the session id read is not the pid: the launcher's `setsid` can run just after the JVM's start returns.
-   Where ps gives no session ids, `:session` is nil.
+   It keeps `:session` only when the id read is the pid. Any other id is the session the child was started
+   in, the JVM's or its caller's, whose processes are not the agent's, so after 5 reads that never give the
+   pid it leaves `:session` out. Where ps gives no session ids, `:session` is left out too.
 2. `stop-group!` runs once the leader has exited. It lists every process's group with
    `ps -A -o pid= -o pgid=` (output to a temp file, bounded wait; a temp file that cannot be made gives no
    listing), makes a `ProcessHandle` for each process
@@ -156,10 +158,10 @@ own still holds the pipe until the stream's timeout, as before.
    agent's pid, a job-control parent in another session moves an older child of its own into that group
    with `setpgid`, and the group's new leader exits, all between the agent's exit and the listing. That
    child passes the start-time check and is signalled.
-10. Where ps gives session ids, an agent that exits before `group-leader` reads its session id leaves
-    `:session` nil, and its stop is refused as `:session-unknown`. `group-leader` runs ps at each agent
-    launch: once, or up to 5 times while the launcher's `setsid` has not yet run; on macOS, once, which
-    fails.
+10. Where ps gives session ids, an agent that exits before `group-leader` reads its session id, or whose
+    launcher's `setsid` has not run by the fifth read, has no `:session`, and its stop is refused as
+    `:session-unknown`. `group-leader` runs ps at each agent launch: once, or up to 5 times while the
+    launcher's `setsid` has not yet run; on macOS, once, which fails.
 
 ## Testing
 
@@ -211,14 +213,18 @@ own still holds the pipe until the stream's timeout, as before.
    session ids in the listing and none recorded the start-time check alone decides; a recorded session with
    a listing that gives no ids, or the reverse, gives `:session-unknown`. Nothing is signalled on a refusal.
    `process-sessions-test`: a listing that gives this process a session id above 0 is kept; one that gives
-   0, none, or no listing is nil. `termination-group-test/an-exited-leaders-group-is-stopped-test` also
-   checks that where ps gives session ids, the real leader's `:session` is its own pid.
+   0, none, or no listing is nil. `group-leader-session-test`, with the session listing stubbed: a session
+   id that is never the leader's pid leaves `:session` out after 5 listings, and that leader's stop is
+   refused as `:session-unknown`, even for a member in the session that was read; the pid read on the third
+   listing is kept; with no session ids, one listing and no `:session`.
+   `termination-group-test/an-exited-leaders-group-is-stopped-test` also checks that where ps gives session
+   ids, the real leader's `:session` is its own pid.
 10. `subprocess.config-test/load-termination-config-test`: the margin loads as 1000 ms and as the default
     when the key is left out; 999, 0 and a string throw at load.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 365 tests, 1986 assertions, 0 failures.
+Every test namespace of `llm` and `subprocess` (35 namespaces): 366 tests, 1994 assertions, 0 failures.
 
 ### Mutants
 
@@ -229,11 +235,12 @@ temp file that cannot be made throws. All 13 were killed. A thirteenth showed th
 check for a missing listing was redundant, since a missing listing also lacks this process; that check was
 removed.
 
-The ownership, margin and session checks have 6 mutants: the ownership check is dropped; the margin is
+The ownership, margin and session checks have 7 mutants: the ownership check is dropped; the margin is
 ignored in `ownership-shown?`; the schema takes a margin below 1000 ms; the session check is dropped; a
-recorded session with a listing that gives no session ids counts as a match; and `process-sessions` keeps a
-listing that gives this process no session id. Their tests stub every lookup and handle, or only load
-config, so they ran here. All 6 were killed. An earlier mutant that set the margin in `termination.edn` to
+recorded session with a listing that gives no session ids counts as a match; `process-sessions` keeps a
+listing that gives this process no session id; and `group-leader` keeps the last session id read when none
+was its pid. Their tests stub every lookup and handle, or only load config, so they ran here. All 7 were
+killed. An earlier mutant that set the margin in `termination.edn` to
 0 now fails at load, which the schema mutant covers.
 
 The handoff mutants edit code that sends no signal, and their tests stub `stop-group!`, so they ran here.
