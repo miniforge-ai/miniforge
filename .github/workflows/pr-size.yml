@@ -37,15 +37,13 @@ jobs:
           cli: latest
           bb: latest
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      # Restore only: bb.edn's deps, from the cache ci.yml's Structure job
+      # saves on main.
+      - name: Restore dependencies
+        uses: ./.github/actions/deps-restore
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          job: structure
+          prefetch: bb prepare
 
       - name: Check PR size budget
         env:

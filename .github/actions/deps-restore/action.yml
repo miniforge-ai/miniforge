@@ -1,0 +1,81 @@
+name: Restore dependencies
+description: >-
+  Restores ~/.m2/repository and ~/.gitlibs from the newest cache a push to
+  main saved for one CI job, then fetches the given classpaths, retrying
+  each with backoff. Pair with deps-save at the end of the job.
+inputs:
+  job:
+    description: >-
+      Cache name: the ci.yml job whose runs on main save this cache.
+    required: true
+  prefetch:
+    description: >-
+      Commands that download dependencies, one per line, each run from the
+      repository root. Leave empty to skip the prefetch.
+    default: ''
+outputs:
+  key:
+    description: The key deps-save saves under; unique to this run attempt.
+    value: ${{ steps.key.outputs.key }}
+  files:
+    description: Files in the cached directories after the restore.
+    value: ${{ steps.count.outputs.files }}
+runs:
+  using: composite
+  steps:
+    # One cache line per job, newest first. A run never hits its own key, so
+    # the restore takes the newest cache with the prefix, and deps-save can
+    # write a new one whenever the job fetched something the cache lacked.
+    # Bump deps-v1 to start every line from empty (e.g. when old artifact
+    # versions pile up).
+    - id: key
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: |
+        prefix="deps-v1-${RUNNER_OS}-${JOB}-run-"
+        echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+        echo "key=${prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.gitlibs
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+
+    - id: count
+      shell: bash
+      run: |
+        set -o pipefail
+        mkdir -p ~/.m2/repository ~/.gitlibs
+        files=$(find ~/.m2/repository ~/.gitlibs -type f | wc -l)
+        echo "files=$((files))" >> "$GITHUB_OUTPUT"
+        echo "Restored $((files)) dependency files."
+
+    # Maven Central and Clojars answer bursts from shared runner addresses
+    # with HTTP 429. Each command gets five attempts, 10, 20, 40 and 80 s
+    # apart. A command that still fails is only a warning here: the step that
+    # needs it fails as it would have without the prefetch.
+    - if: inputs.prefetch != ''
+      shell: bash
+      env:
+        PREFETCH: ${{ inputs.prefetch }}
+      run: |
+        while IFS= read -r command; do
+          [ -n "${command}" ] || continue
+          delay=10
+          for attempt in 1 2 3 4 5; do
+            if bash -c "${command}"; then
+              break
+            fi
+            if [ "${attempt}" -eq 5 ]; then
+              echo "::warning::Prefetch failed 5 times: ${command}"
+              break
+            fi
+            echo "Attempt ${attempt} failed: ${command}; retrying in ${delay} s."
+            sleep "${delay}"
+            delay=$((delay * 2))
+          done
+        done <<< "${PREFETCH}"
