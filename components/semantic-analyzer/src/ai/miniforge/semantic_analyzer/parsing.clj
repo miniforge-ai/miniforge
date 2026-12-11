@@ -61,7 +61,8 @@
   "Message key for each way the judge can fail to give a judgement."
   {:call-failed       :judge/call-failed
    :unparseable       :judge/unparseable
-   :deadline-exceeded :judge/deadline-exceeded})
+   :deadline-exceeded :judge/deadline-exceeded
+   :symlink           :judge/symlink})
 
 (defn ^{:stratum 0} index-by-rule
   "Fold a flat seq of canonical violations onto `by-rule` as
@@ -108,8 +109,8 @@
 
 (defn ^{:stratum 2} judge-failure-violation
   "A violation standing in for a judgement the judge did not give on
-   `file-path`. `failure` is :call-failed, :unparseable or
-   :deadline-exceeded; `detail` fills the message. It blocks `rule` like a
+   `file-path`. `failure` is :call-failed, :unparseable,
+   :deadline-exceeded or :symlink; `detail` fills the message. It blocks `rule` like a
    finding, so a judge outage never reads as compliance."
   [rule file-path failure detail]
   (assoc (raw->violation rule file-path

@@ -10,6 +10,11 @@
   :judge/deadline-exceeded
   "The policy judge reached its {detail} ms deadline before judging this file"
 
+  ;; {detail} is the file's repo path. A link put in place of a selected file
+  ;; is not followed, since it could reach a file Git does not track.
+  :judge/symlink
+  "{detail} became a symbolic link after it was selected, so it was not read or judged"
+
   ;; A repo scan whose tracked-file listing failed, such as for a corrupt index
   ;; or a safe.directory refusal. {stderr} is git's own message.
   :selection/listing-failed
