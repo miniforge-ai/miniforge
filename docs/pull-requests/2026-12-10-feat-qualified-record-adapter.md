@@ -46,5 +46,5 @@ Builds on #2555 and #2768. Kernel adoption and full-stop behavior remain separat
 
 ## Checklist
 
-- [ ] Reapply the adapter on merged main and preserve the native suites.
+- [x] Reapply the adapter on merged main and preserve the native suites.
 - [ ] Complete the runtime checks, CI, and both reviews.
