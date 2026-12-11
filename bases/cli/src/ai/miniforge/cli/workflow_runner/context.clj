@@ -177,6 +177,16 @@
                                       {:backend llm-backend})]
          (throw+ unknown (:anomaly/message unknown)))))))
 
+(defn ^{:stratum 0} client-for-mode
+  "`llm-client` as a run in `mode` uses it. A governed run's client is
+   marked governed (`llm/governed-client`), so no call through it starts
+   the agent CLI as a host process (N11 §6.1). The workflow runner marks
+   the run's client again when it builds the run's context; this mark
+   covers the CLI's own calls before then, such as workflow selection."
+  [mode llm-client]
+  (cond-> llm-client
+    (= :governed mode) llm/governed-client))
+
 (defn ^{:stratum 0} refuse-network-access-when-governed!
   "Throw an :anomalies/forbidden anomaly when a run in `mode` :governed has
    an `llm-client` whose Codex agent may reach the network

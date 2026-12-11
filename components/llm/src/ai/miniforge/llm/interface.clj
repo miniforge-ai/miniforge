@@ -25,6 +25,7 @@
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
@@ -180,6 +181,32 @@
   [client]
   (and (satisfies? p/LLMClient client)
        (true? (:network-access? (p/get-config client)))))
+
+(defn ^{:stratum 0} governed-client
+  "`client` marked for a governed run (N11 §6.1): from then on a call on a
+   CLI backend that would start the agent CLI as a host process returns a
+   failed response whose anomaly is :unauthorized with subtype
+   :anomalies.llm/host-exec-refused, and starts nothing. Only a capsule
+   exec function (`capsule-exec-fn`) runs such a call. A client derived
+   from a marked one with `assoc` or `assoc-in`, as an agent role's model
+   is set, stays marked. A value that is not a map is returned unchanged."
+  [client]
+  (governed/governed-client client))
+
+(defn ^{:stratum 0} client-governed?
+  "True when `client` is an LLMClient marked for a governed run
+   (`governed-client`); false otherwise."
+  [client]
+  (and (satisfies? p/LLMClient client)
+       (true? (:governed? (p/get-config client)))))
+
+(defn ^{:stratum 0} client-with-model
+  "A client derived from `client` that sends `model` and keeps everything
+   else: backend, exec functions, usage ledger and settings, the governed
+   mark (`governed-client`) included. Derive a client this way rather than
+   create one from another client's backend, which would drop the mark."
+  [client model]
+  (assoc-in client [:config :model] model))
 
 (defn ^{:stratum 0} client-model
   "Return the model id an LLM client sends, or nil when it names none (the

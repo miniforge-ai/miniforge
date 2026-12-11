@@ -67,6 +67,11 @@
   :backend.system/request-failed
   "LLM backend request failed"
 
+  ;; A governed client's call refused before it started anything: one of
+  ;; its exec functions would run the agent CLI on the host.
+  :client.system/host-exec-refused
+  "A governed run starts the {backend} agent CLI only in its task capsule, and this call has no capsule exec function for it: nothing was started"
+
   :client/network-access-invalid
   ":network-access? takes true or false, and true only on the codex backend; got {value} on {backend}"
 

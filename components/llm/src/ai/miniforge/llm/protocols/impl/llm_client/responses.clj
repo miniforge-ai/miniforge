@@ -78,7 +78,8 @@
    :anomalies/forbidden          :unauthorized
    :anomalies/not-found          :not-found
    :anomalies.agent/llm-error    :fault
-   :anomalies.agent/rate-limited :unavailable})
+   :anomalies.agent/rate-limited :unavailable
+   :anomalies.llm/host-exec-refused :unauthorized})
 
 (def ^{:stratum 0} ^:private generic-standard-categories
   "Subset of the cognitect-standard categories (per the runbook
