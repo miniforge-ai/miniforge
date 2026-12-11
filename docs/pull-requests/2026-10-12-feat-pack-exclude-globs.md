@@ -126,8 +126,9 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    would otherwise carry an untracked file's content. `judge/analyze-file-in-repo` then reads the selected file
    with `compliance-scanner/read-in-repo`, which checks again at read time (Symlinks Are Not Read or Written,
    item 4). A file that is, or sits under, a link put in after selection is not read or sent: it gets a
-   `:symlink` judge-failure violation, which blocks the rule like any file the judge did not judge. Any other I/O
-   error is rethrown.
+   `:symlink` judge-failure violation, which blocks the rule like any file the judge did not judge. A file that
+   cannot be read for another reason, such as one deleted after selection, gets an `:unreadable` judge failure,
+   which blocks the rule the same way.
 3. An unmerged path, which `git ls-files` lists once per stage, is selected once.
 4. Git runs without the variables that bind it to one repository (`git rev-parse --local-env-vars`), so a git
    hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index. The listing starts from the
@@ -270,12 +271,14 @@ effect for every file under it.
 4. The scan's read, the patch's read and write, and the semantic judge's read check again when they run, in one
    helper: `symlink/read-in-repo` and `symlink/write-in-repo!`. Each resolves the file's real path and requires
    it to equal the repo root's real path joined with the file's repo path. A link at the file or at any
-   directory between the root and it makes the two differ, and the file is treated as a link: `:linked`, which
-   the scan reads as no content, `patch-file!` as the same `:invalid-input` anomaly as for a link the first check
-   found, and the judge as a `:symlink` failure. The file is then opened with `NOFOLLOW_LINKS`, so a final link
-   swapped in after the recheck fails the open and gives `:linked` too. JDK 21 and Babashka raise a plain
-   `IOException` there, not a `FileSystemException`, so the catch matches the system's ELOOP text
-   (`Too many levels of symbolic links`) and rethrows any other I/O error. No atomic-write
+   directory between the root and it makes the two differ, and the helper returns the `:invalid-input` anomaly,
+   with `{:reason :symlink}`, that `patch-file!` returns for a link the first check found. The scan reads it as no
+   content, `patch-file!` returns it, and the judge turns it into a `:symlink` failure. The file is then opened
+   with `NOFOLLOW_LINKS`, so a final link swapped in after the recheck fails the open and gives the same anomaly.
+   JDK 21 and Babashka raise a plain `IOException` there, not a `FileSystemException`, so the catch matches the
+   system's ELOOP text (`Too many levels of symbolic links`). Any other I/O error, such as a missing file, becomes
+   a `:fault` anomaly (rule 005) instead of a throw: `execute!` lists the file under `:files-refused` and goes on
+   with the other files, and the judge gives an `:unreadable` failure. Before this change both threw. No atomic-write
    helper fits this case. `file-durability` publishes through a temporary file and an atomic rename; its
    interface does not expose the rename alone, and a rename would give the patched file a new inode and the
    temporary file's mode. Truncating the existing file with `NOFOLLOW_LINKS` keeps both and refuses a final link
@@ -497,10 +500,12 @@ effect for every file under it.
     request carries the secret; a missing file still throws. Two mutants, loaded the same way and run against
     `judge_test`, `parsing_test` and `core_test`, were killed: reading the file with `slurp` again, and taking
     any I/O error for a link. The judge's source SHA-256 matched before and after. The semantic-analyzer suites
-    with the cli `scan-test`: 48 tests, 279 assertions, all passing. With the real-path recheck, the compliance-scanner,
-    workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 786 assertions, all
-    passing. Three mutants are killed: dropping the recheck from `read-in-repo`, dropping it from `write-in-repo!`, and
-    the judge reading the file directly.
+    with the cli `scan-test`: 48 tests, 279 assertions, all passing. With the real-path recheck and its anomaly returns,
+    the
+    compliance-scanner, workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 785
+    assertions, all passing. Six mutants are killed: dropping the recheck from `read-in-repo`, dropping it from
+    `write-in-repo!`, taking any I/O error for a link, rethrowing a non-link I/O error, the judge reading the file
+    directly, and the judge calling every read anomaly a link.
 
 ## Deployment Plan
 
