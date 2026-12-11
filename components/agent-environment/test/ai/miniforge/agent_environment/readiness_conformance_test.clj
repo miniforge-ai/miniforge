@@ -39,7 +39,17 @@
 (defn- ^{:stratum 0} suite-within
   "The suite's results for `make-provider`, or `fx/no-answer` when it has not finished within `ms`."
   [ms make-provider]
-  (fx/within ms #(env/run-readiness-conformance {:make-provider make-provider :checks-run fake/checks})))
+  (fx/on-time (fx/within ms #(env/run-readiness-conformance {:make-provider make-provider :checks-run fake/checks}))))
+
+(defn- ^{:stratum 0} by-id
+  "The suite's `results` by check id; none when it did not finish."
+  [results]
+  (into {} (map (juxt :check/id identity)) (when (sequential? results) results)))
+
+(defn- ^{:stratum 0} detail-of
+  "Check `id`'s outcome and the detail under `k`."
+  [results id k]
+  ((juxt :check/outcome (comp k :check/detail)) (get results id)))
 
 (defn- ^{:stratum 0} hung
   "Waits until its thread is interrupted, then throws as a blocking call does."
@@ -70,23 +80,29 @@
                                 (env/run-readiness-conformance {:make-provider env/fake-provider
                                                                 :checks-run checks-run})))))))
 
-(deftest ^{:stratum 0} test-within-answers-or-interrupts-at-its-bound
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-within-answers-or-interrupts-at-its-bound
   (let [interrupted (promise)
         daemon (promise)]
-    (testing "given a call that returns in time → its value; one that throws → the throw"
-      (is (= 3 (fx/within 1000 #(+ 1 2))))
-      (is (thrown? IllegalStateException (fx/within 1000 #(throw (IllegalStateException. "no"))))))
-    (testing "given a call still running at the bound → no answer, its daemon thread interrupted"
-      (is (= fx/no-answer
-             (fx/within 50 #(do (deliver daemon (.isDaemon (Thread/currentThread)))
-                                (try @(promise) (catch InterruptedException _ (deliver interrupted true)))))))
-      (is (= [true true] [(deref daemon 1000 false) (deref interrupted 1000 false)])))))
-
-;------------------------------------------------------------------------------ Layer 1
+    (testing "given a call that returns in time → its value; one that throws → the throw, thrown again"
+      (is (= {:within/ended :within/returned :within/value 3} (fx/within 1000 #(+ 1 2))))
+      (is (= 3 (fx/on-time (fx/within 1000 #(+ 1 2)))))
+      (is (thrown? IllegalStateException (fx/on-time (fx/within 1000 #(throw (IllegalStateException. "no")))))))
+    (testing "given a call still running at the bound → interrupted on its daemon thread, its late answer no answer"
+      (let [ended (fx/within 50 #(do (deliver daemon (.isDaemon (Thread/currentThread)))
+                                     (try @(promise) (catch InterruptedException _ (deliver interrupted true) :late))))]
+        (is (= {:within/ended :within/interrupted :within/value :late} ended))
+        (is (= fx/no-answer (fx/on-time ended)))
+        (is (= [true true] [(deref daemon 1000 false) (deref interrupted 1000 false)]))))
+    (testing "given a call that ignores the interrupt → no answer after the interrupt's wait"
+      (with-redefs [fx/interrupt-answer-ms 50]
+        (is (= {:within/ended :within/interrupted :within/value fx/no-answer} (fx/within 50 never-returning)))))))
 
 (deftest ^{:stratum 1} test-a-provider-without-the-port-or-reaching-an-absent-service-fails
   (is (= {:check/judge-reads-state-and-runs-checks :check/failed :check/readiness-port-refuses-another-uid :check/failed
           :check/readiness-observe-bounded :check/failed :check/readiness-interrupt-unseen :check/failed
+          :check/readiness-check-bounded :check/failed
           :check/receipts-valid-and-unqualified :check/passed :check/cleanup-confirmed :check/passed}
          (outcomes #(faults/counting (env/fake-provider) (atom {}) (atom {})))))
   (is (= :check/failed (:check/judge-reads-state-and-runs-checks (outcomes serving-the-absent-service)))))
@@ -134,10 +150,12 @@
 
 (deftest ^{:stratum 1} test-a-failed-acquire-fails-every-readiness-check
   (is (= {:check/judge-reads-state-and-runs-checks :check/failed :check/readiness-port-refuses-another-uid :check/failed
-          :check/readiness-observe-bounded :check/failed :check/readiness-interrupt-unseen :check/failed}
+          :check/readiness-observe-bounded :check/failed :check/readiness-interrupt-unseen :check/failed
+          :check/readiness-check-bounded :check/failed}
          (select-keys (outcomes #(env/fake-provider {:fake/fail-step :step/workload}))
                       [:check/judge-reads-state-and-runs-checks :check/readiness-port-refuses-another-uid
-                       :check/readiness-observe-bounded :check/readiness-interrupt-unseen]))))
+                       :check/readiness-observe-bounded :check/readiness-interrupt-unseen
+                       :check/readiness-check-bounded]))))
 
 (deftest ^{:stratum 1} test-a-check-whose-interrupt-breaks-the-port-promise-fails
   (doseq [[label interrupted]
@@ -177,18 +195,17 @@
     (is (= :check/failed (:check/readiness-observe-bounded (outcomes overrunning nil {:clock-ms #(deref now)}))))))
 
 (deftest ^{:stratum 1} test-a-port-whose-read-never-returns-fails-within-the-bounds
-  (with-redefs [fx/check-answer-ms 500 fx/observe-slack-ms 100]
-    (let [results (suite-within 10000 #(env/fake-provider {:fake/observe-ms 1 :fake/wait! hung}))
-          by-id (into {} (map (juxt :check/id identity)) (when (sequential? results) results))]
-      (testing "given a read that never returns → the bounded read fails at its own bound, budget and slack"
-        (is (= [:check/failed fx/no-answer]
-               ((juxt :check/outcome (comp :answer :check/detail)) (:check/readiness-observe-bounded by-id)))))
+  (with-redefs [fx/check-answer-ms 500 fx/slack-ms 100]
+    (let [results (by-id (suite-within 10000 #(env/fake-provider {:fake/observe-ms 1 :fake/wait! hung})))]
+      (testing "given a read or command check that never returns → each fails at its own bound, budget and slack"
+        (is (= [:check/failed fx/no-answer] (detail-of results :check/readiness-observe-bounded :answer)))
+        (is (= [:check/failed fx/no-answer] (detail-of results :check/readiness-check-bounded :answer))))
       (testing "given checks that wait on that read → each fails at the suite's bound on a check"
         (is (= [[:check/failed {:no-answer-ms 500}] [:check/failed {:no-answer-ms 500}]]
-               (map (comp (juxt :check/outcome :check/detail) by-id)
+               (map (comp (juxt :check/outcome :check/detail) results)
                     [:check/judge-reads-state-and-runs-checks :check/readiness-port-refuses-another-uid]))))
       (testing "given those calls still running → every environment is still released"
-        (is (= :check/passed (:check/outcome (:check/cleanup-confirmed by-id))))))))
+        (is (= :check/passed (:check/outcome (:check/cleanup-confirmed results))))))))
 
 (deftest ^{:stratum 1} test-a-check-that-never-returns-fails-the-interrupt-check-at-its-bound
   (with-redefs [fx/interrupt-answer-ms 200]

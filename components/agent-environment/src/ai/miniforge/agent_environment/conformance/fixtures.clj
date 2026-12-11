@@ -61,9 +61,11 @@
   "Content a write then read must return unchanged."
   "conformance probe")
 
-(def ^{:stratum 0} observe-budget-ms "The budget a bounded read is given." 100)
+(def ^{:stratum 0} short-budget-ms "The budget a bounded read or command check is given." 100)
 
-(def ^{:stratum 0} observe-slack-ms "How far past its budget a bounded read may return." 1000)
+(def ^{:stratum 0} slack-ms "How far past its budget a port or judge call the suite bounds may return." 1000)
+
+(def ^{:stratum 0} declared-timeout-seconds "The timeout each declaration the suite judges carries." 60)
 
 (def ^{:stratum 0} passing-check "A readiness check every environment image passes."
   {:check/name :conformance-true :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"]
@@ -89,14 +91,11 @@
    reaches it."
   600000)
 
-(def ^{:stratum 0} no-answer "What `within` returns for a call still running at its bound." :conformance/no-answer)
+(def ^{:stratum 0} no-answer "A bounded call's value when the suite had to interrupt it." :conformance/no-answer)
 
 (def ^{:stratum 0} absent-check "A readiness check on a Service no environment has."
   {:check/name :conformance-absent :check/kind :check/tcp :check/timeout-seconds 5
    :check/service "mf-conformance-absent" :check/port 80})
-
-(defn ^{:stratum 0} declaring [& checks]
-  {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60 :declaration/checks (vec checks)})
 
 (defn ^{:stratum 0} acting-for [tenant-name now]
   (tenancy/establish-acting (tenancy/operator-identity tenant-name now) now))
@@ -148,20 +147,37 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} declaring [& checks]
+  {:declaration/contract readiness/contract-version :declaration/timeout-seconds declared-timeout-seconds
+   :declaration/checks (vec checks)})
+
 ;; Plain try: this component has no slingshot dependency (rule 211).
 (defn ^{:stratum 1} within
-  "`(f)`'s value, or what it threw, once it returns within `ms` of wall-clock time; else `no-answer`, with
-   the call's thread interrupted. The call runs on a daemon thread, so one that ignores the interrupt
-   cannot keep the JVM alive."
+  "How `(f)` ended, run on a daemon thread for at most `ms` of wall-clock time: `:within/returned` on its
+   own, with `:within/value`; `:within/threw`, the throwable as the value; or `:within/interrupted`, still
+   running at `ms`. Its thread is then interrupted, and `:within/value` is what it returned within
+   `interrupt-answer-ms` after, or `no-answer`: waiting lets its receipts land before the check's
+   cleanup. An interrupt of the waiting caller interrupts the call too and is thrown on. A daemon
+   thread, so a call that ignores the interrupt cannot keep the JVM alive."
   [ms f]
   (let [answer (promise)
-        run (bound-fn [] (deliver answer (try [:value (f)] (catch Throwable t [:thrown t]))))
+        run (bound-fn [] (deliver answer (try [:within/returned (f)] (catch Throwable t [:within/threw t]))))
         running (doto (Thread. ^Runnable run "conformance-call") (.setDaemon true) .start)
-        [kind value] (deref answer ms [:no-answer])]
-    (case kind
-      :value value
-      :thrown (throw value)
-      (do (.interrupt running) no-answer))))
+        [ended value] (try (deref answer ms nil) (catch InterruptedException e (.interrupt running) (throw e)))]
+    (if ended
+      {:within/ended ended :within/value value}
+      (do (.interrupt running)
+          {:within/ended :within/interrupted
+           :within/value (second (deref answer interrupt-answer-ms [nil no-answer]))}))))
+
+(defn ^{:stratum 1} on-time
+  "The value of a call `within` saw return on its own; what it threw, thrown again; `no-answer` for a call
+   the suite had to interrupt, whatever it returned after: the port did not keep its budget."
+  [{:within/keys [ended value]}]
+  (case ended
+    :within/returned value
+    :within/threw (throw value)
+    no-answer))
 
 (def ^{:stratum 1} probe-command
   "A command every environment image can run and exit zero."

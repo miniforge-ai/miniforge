@@ -122,43 +122,22 @@
                     (= 1 (count (fx/outcomes w :environment/release))))
                {:acquire (fx/outcomes w :environment/acquire) :release (fx/outcomes w :environment/release)})))
 
-(defn- ^{:stratum 0} judged
-  "A ready environment is judged ready, and not ready by a check on a Service it lacks."
-  [{:keys [c a] :as w} await-ready]
-  (let [lease (:environment/lease (fx/acquire w a (fx/request w a)))
-        _ (await-ready #(lifecycle/readiness c a lease))
-        ready (lifecycle/judge! c a lease (fx/declaring fx/passing-check) 0)
-        once (assoc-in c [:controller/judge :judge/max-attempts] 1)
-        absent (lifecycle/judge! once a lease (fx/declaring fx/passing-check fx/absent-check) 0)]
-    (fx/result :check/judge-reads-state-and-runs-checks
-               (and (true? (:readiness/ready? ready)) (= :reason/check-failed (:readiness/reason absent))
-                    (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
-               {:ready ready :absent absent})))
+(defn- ^{:stratum 0} target-of
+  "The port target naming acquired environment `env`."
+  [env]
+  {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
+   :target/generation (get-in env [:environment/lease :lease/generation])})
+
+(defn- ^{:stratum 0} bounded
+  "`(call)`'s value when it returned on its own within `budget-ms` and the slack; else as `fx/on-time`: a
+   call the suite had to interrupt is `fx/no-answer`, since the port did not keep the budget it was given."
+  [budget-ms call]
+  (fx/on-time (fx/within (+ budget-ms fx/slack-ms) call)))
 
 (defn- ^{:stratum 0} runs-in
   "How many checks `checks-run` says `p` has run in `env`'s namespace; 0 without it."
   [checks-run p env]
   (count (when checks-run (checks-run p (:environment/namespace env)))))
-
-(defn- ^{:stratum 0} observe-bounded
-  "A read of the acquired environment given a short budget returns within
-   it, give or take the slack, on `clock-ms`: a state or an anomaly. A
-   failed acquire proves nothing, so it fails. The read runs `fx/within`
-   the budget and slack of wall-clock time, so a read that never returns
-   fails the check then instead of holding the suite."
-  [w clock-ms]
-  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
-        target {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
-                :target/generation (get-in env [:environment/lease :lease/generation])}
-        started (clock-ms)
-        answer (fx/within (+ fx/observe-budget-ms fx/observe-slack-ms)
-                          #(protocol/observe-state (get-in w [:c :controller/provider]) target fx/observe-budget-ms))
-        ms (- (clock-ms) started)]
-    (fx/result :check/readiness-observe-bounded
-               (and (some? (:environment/uid env))
-                    (<= ms (+ fx/observe-budget-ms fx/observe-slack-ms))
-                    (or (anomaly/anomaly? answer) (m/validate readiness/ObservedState answer)))
-               {:ms ms :answer answer})))
 
 (defn- ^{:stratum 0} receipts-unqualified [worlds]
   (let [all (mapcat (comp deref :receipts) worlds)
@@ -181,7 +160,7 @@
   "`check` run `fx/within` `ms`: failed as `id` when it has not answered by then, its thread interrupted."
   [id ms check]
   (fn [w]
-    (let [result (fx/within ms #(check w))]
+    (let [result (fx/on-time (fx/within ms #(check w)))]
       (if (= fx/no-answer result) (fx/result id false {:no-answer-ms ms}) result))))
 
 (defn- ^{:stratum 0} checked
@@ -197,35 +176,87 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} judged
+  "A ready environment is judged ready, and not ready by a check on a Service it lacks. Each judge call
+   must return on its own within the declaration's timeout and the slack."
+  [{:keys [c a] :as w} await-ready]
+  (let [lease (:environment/lease (fx/acquire w a (fx/request w a)))
+        _ (await-ready #(lifecycle/readiness c a lease))
+        judging (fn [controller & checks]
+                  (let [declaration (apply fx/declaring checks)]
+                    (bounded (* 1000 (:declaration/timeout-seconds declaration))
+                             #(lifecycle/judge! controller a lease declaration 0))))
+        ready (judging c fx/passing-check)
+        absent (judging (assoc-in c [:controller/judge :judge/max-attempts] 1) fx/passing-check fx/absent-check)]
+    (fx/result :check/judge-reads-state-and-runs-checks
+               (and (true? (:readiness/ready? ready)) (= :reason/check-failed (:readiness/reason absent))
+                    (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
+               {:ready ready :absent absent})))
+
+(defn- ^{:stratum 1} observe-bounded
+  "A read of the acquired environment given a short budget returns on its
+   own within it, give or take the slack, on `clock-ms`: a state or an
+   anomaly. A read the suite had to interrupt at the budget and slack of
+   wall-clock time fails, whatever it returned after, and so does a failed
+   acquire, which proves nothing."
+  [w clock-ms]
+  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
+        started (clock-ms)
+        answer (bounded fx/short-budget-ms #(protocol/observe-state (get-in w [:c :controller/provider]) (target-of env)
+                                                                    fx/short-budget-ms))
+        ms (- (clock-ms) started)]
+    (fx/result :check/readiness-observe-bounded
+               (and (some? (:environment/uid env))
+                    (<= ms (+ fx/short-budget-ms fx/slack-ms))
+                    (or (anomaly/anomaly? answer) (m/validate readiness/ObservedState answer)))
+               {:ms ms :answer answer})))
+
+(defn- ^{:stratum 1} check-bounded
+  "A command check that outlasts a short budget is stopped at it: the port
+   returns on its own, within the budget and slack on `clock-ms`, the
+   check's timed-out result. A call the suite had to interrupt fails,
+   whatever it returned after, and so does a failed acquire."
+  [w clock-ms]
+  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
+        started (clock-ms)
+        answer (bounded fx/short-budget-ms #(protocol/run-check! (get-in w [:c :controller/provider]) (target-of env)
+                                                                 fx/sleeping-check fx/short-budget-ms))
+        ms (- (clock-ms) started)]
+    (fx/result :check/readiness-check-bounded
+               (and (some? (:environment/uid env))
+                    (<= ms (+ fx/short-budget-ms fx/slack-ms))
+                    (= {:result/check (:check/name fx/sleeping-check) :result/timed-out? true} answer))
+               {:ms ms :answer answer})))
+
 (defn- ^{:stratum 1} readiness-port-fenced
   "Both port operations refuse a target with another UID, or one missing
    its UID or namespace or holding them as the wrong types, and run nothing
    in the environment's namespace, as `(checks-run provider namespace)`
    counts; an answer marked as one that may still run is no refusal. Then
-   the environment's own target reads as a state and its check is counted,
-   so a failed acquire, a port that refuses every target, or a missing or
-   blind `checks-run` fails the check."
+   the environment's own target reads as a state and its check exits 0 and
+   is counted, so a failed acquire, a port that refuses every target, or a
+   missing or blind `checks-run` fails the check. Each call must return on
+   its own within its budget and the slack."
   [w checks-run]
   (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
-        own {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
-             :target/generation (get-in env [:environment/lease :lease/generation])}
+        own (target-of env)
         wrong [(assoc own :target/uid "conformance-other-uid") (dissoc own :target/uid) (dissoc own :target/namespace)
                (-> own (update :target/namespace keyword) (update :target/uid keyword))]
         p (get-in w [:c :controller/provider])
         ran #(runs-in checks-run p env)
         before (ran)
-        answers (into [] (mapcat #(vector (protocol/observe-state p % fx/exec-timeout-ms)
-                                          (protocol/run-check! p % fx/passing-check fx/exec-timeout-ms)))
-                      wrong)
+        read #(bounded fx/exec-timeout-ms (fn [] (protocol/observe-state p % fx/exec-timeout-ms)))
+        check #(bounded fx/exec-timeout-ms (fn [] (protocol/run-check! p % fx/passing-check fx/exec-timeout-ms)))
+        answers (into [] (mapcat (juxt read check)) wrong)
         after-wrong (ran)
-        state (protocol/observe-state p own fx/exec-timeout-ms)
-        checked-own (protocol/run-check! p own fx/passing-check fx/exec-timeout-ms)
+        state (read own)
+        checked-own (check own)
         after-own (ran)]
     (fx/result :check/readiness-port-refuses-another-uid
                (and (every? #(and (anomaly/anomaly? %) (not (get-in % [:anomaly/data :call/may-still-run?]))) answers)
                     (= before after-wrong)
                     (m/validate readiness/ObservedState state)
-                    (not (anomaly/anomaly? checked-own))
+                    (= {:result/check (:check/name fx/passing-check) :result/exit-code 0} checked-own)
                     (= (inc after-wrong) after-own))
                {:answers answers :runs [before after-wrong after-own] :state state :checked-own checked-own})))
 
@@ -238,8 +269,7 @@
    shows the check started, or after `interrupt-after-ms` at most."
   [w checks-run]
   (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
-        own {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
-             :target/generation (get-in env [:environment/lease :lease/generation])}
+        own (target-of env)
         p (get-in w [:c :controller/provider])
         before (runs-in checks-run p env)
         answer (promise)
@@ -285,14 +315,16 @@
 (defn ^{:stratum 2} run-readiness
   "The readiness port's suite, apart from `run` until every provider has the port; `run`'s options and shape,
    plus `:checks-run`, `(checks-run provider namespace)`: the checks the provider has run in `namespace`,
-   and `:clock-ms`, the clock a bounded read is timed on, the JVM's monotonic clock unless given. Each
-   check that has not answered after `fx/check-answer-ms` fails, so a port that never returns fails
-   the suite instead of holding it."
+   and `:clock-ms`, the clock a bounded read or check is timed on, the JVM's monotonic clock unless given.
+   Each port and judge call must return on its own within its budget and `fx/slack-ms`; one the suite
+   had to interrupt fails its check. Each check that has not answered after `fx/check-answer-ms` fails,
+   so a port that never returns fails the suite instead of holding it."
   [{:keys [make-provider checks-run] :as opts}]
   (let [fresh #(fx/world (make-provider) (get opts :isolation default-isolation))
         runs [[:check/judge-reads-state-and-runs-checks #(judged % (get opts :await-ready call-once)) (fresh)]
               [:check/readiness-port-refuses-another-uid #(readiness-port-fenced % checks-run) (fresh)]
               [:check/readiness-observe-bounded #(observe-bounded % (get opts :clock-ms fx/monotonic-ms)) (fresh)]
+              [:check/readiness-check-bounded #(check-bounded % (get opts :clock-ms fx/monotonic-ms)) (fresh)]
               [:check/readiness-interrupt-unseen #(interrupt-unseen % checks-run) (fresh)]]
         outcomes (mapv (fn [[id check w]] (checked [id (answered-in id fx/check-answer-ms check) w])) runs)]
     (conj (mapv first outcomes) (receipts-unqualified (mapv last runs)) (cleanup-confirmed (mapv second outcomes)))))
