@@ -43,8 +43,9 @@
 (defn ^{:stratum 0} session-stop
   "What the context's :execution/session-check-fn returns when called
    after an agent session, before any git command reads the working tree
-   the session wrote: nil to go on, anything else to stop, so that no
-   such command runs. Nil when the context has no check. A session can
+   the session wrote: nil to go on, anything else, `false` included, to
+   stop, so that no such command runs. Nil when the context has no check.
+   Callers call it once per session and pass the result on. A session can
    write the repository's git config, and `git status` runs the
    fsmonitor hook and the filters it names."
   [context]
@@ -67,9 +68,10 @@
 (defn ^{:stratum 1} collect-session-artifact
   "Collect a file artifact from the promoted or written working tree,
    without the session checkpoint (`without-session-checkpoint`); nil,
-   and no git command run, when `session-stop` stops it."
-  [context session-mode working-dir pre-session-snapshot]
-  (when-not (session-stop context)
+   and no git command run, when `stop`, the session's `session-stop`
+   result, is not nil."
+  [context session-mode working-dir pre-session-snapshot stop]
+  (when (nil? stop)
     (or (without-session-checkpoint
          (collect-promoted-artifact context session-mode working-dir))
         (without-session-checkpoint
@@ -90,11 +92,12 @@
   "Re-normalize a session's raw channels into the implementer result shape,
    re-collecting the file artifact from what was written this turn. Used by the
    submission-recovery turn (the main turn normalizes inline so it can also
-   surface the file artifact for its fallback log)."
+   surface the file artifact for its fallback log). Called only for a
+   session the session check let go on."
   [{:keys [llm-result artifact worktree-artifacts pre-session-snapshot session-mode]}
    context working-dir]
   (let [file-artifact (collect-session-artifact context session-mode working-dir
-                                                pre-session-snapshot)]
+                                                pre-session-snapshot nil)]
     (result-boundary/normalize-llm-result
      {:role :implement
       :response llm-result

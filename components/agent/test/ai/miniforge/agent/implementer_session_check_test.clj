@@ -19,7 +19,9 @@
   "An implementer turn that the context's :execution/session-check-fn
    stops after its session reads nothing the session wrote: no file
    collection, which runs git, no recovery session, and an error that
-   carries what the check returned."
+   carries what the check returned. Any non-nil result stops it, `false`
+   included; the check runs once per session; a recovery session it
+   stops ends the turn with that error, whatever the recovery submitted."
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
@@ -40,13 +42,21 @@
    :artifact-path "/tmp/miniforge-artifact-test/artifact.edn"
    :pre-session-snapshot {:untracked #{} :modified #{} :deleted #{} :added #{}}})
 
+(defn- ^{:stratum 0} checks!
+  "A session check returning `results` in order, one per call, and the
+   atom counting its calls."
+  [& results]
+  (let [calls (atom 0)]
+    [(fn [] (nth results (dec (swap! calls inc)) nil)) calls]))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} turn!
   "One implementer turn whose session answers with prose and no
-   artifact, with `check` as :execution/session-check-fn. Returns
-   [result steps]: the collection and recovery steps that ran."
-  [check]
+   artifact, with `check` as :execution/session-check-fn and a recovery
+   session returning `recovery` (nil by default). Returns [result steps]:
+   the collection and recovery steps that ran."
+  [check & [recovery]]
   (let [steps (atom [])
         step (fn [k] (fn [& _] (swap! steps conj k) nil))
         [logger _] (log/collecting-logger {:min-level :trace})]
@@ -62,7 +72,7 @@
                   llm/get-content :content
                   file-artifacts/collect-worktree-files (step :collect-worktree)
                   file-artifacts/collect-written-files (step :collect-written)
-                  submission-recovery/run-recovery-session (step :recovery)]
+                  submission-recovery/run-recovery-session (fn [& _] (swap! steps conj :recovery) recovery)]
       [(@#'implementer/invoke-with-llm nil "prompt" "system" {}
          {:execution/session-check-fn check} nil logger [] {})
        @steps])))
@@ -78,4 +88,42 @@
       (is (= {:changed ["core.fsmonitor"]} (get-in result [:error :data :session-check])))))
   (testing "a check that lets it go on: the files are collected and the prose-only turn gets a recovery session"
     (is (= #{:collect-worktree :collect-written :recovery}
-           (set (second (turn! (constantly nil))))))))
+           (set (second (turn! (constantly nil)))))))
+  (testing "false stops the turn too"
+    (let [[result steps] (turn! (constantly false))]
+      (is (= [] steps))
+      (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
+      (is (false? (get-in result [:error :data :session-check]))))))
+
+(deftest ^{:stratum 2} the-check-runs-once-per-session-test
+  (testing "a refusal then nil: the primary session stops the turn, and the check runs once"
+    (let [[check calls] (checks! {:changed ["a"]} nil)
+          [result steps] (turn! check)]
+      (is (= [] steps))
+      (is (= 1 @calls))
+      (is (= {:changed ["a"]} (get-in result [:error :data :session-check])))))
+  (testing "nil then a refusal: the recovery session stops the turn, and nothing is collected after it"
+    (let [[check calls] (checks! nil {:changed ["b"]})
+          [result steps] (turn! check)]
+      (is (= :recovery (last steps)))
+      (is (= 2 @calls))
+      (is (= :session-check (get-in result [:error :data :implementer/stopped-by])))
+      (is (= {:changed ["b"]} (get-in result [:error :data :session-check]))))))
+
+(deftest ^{:stratum 2} a-stopped-recovery-that-submits-code-is-refused-test
+  (doseq [stop [{:changed ["c"]} false]]
+    (testing (str "the recovery session submits a valid artifact, then the check returns " (pr-str stop)
+                  ": the result is the stop error, with both turns' tokens")
+      (let [[check _] (checks! nil stop)
+            code {:code/id (random-uuid)
+                  :code/files [{:path "src/a.clj" :content "(ns a)" :action :create}]}
+            [result steps] (turn! check {:llm-result {:success true :content "Done." :tokens 2}
+                                         :artifact code
+                                         :session-mode :host
+                                         :pre-session-snapshot (:pre-session-snapshot session)})]
+        (is (= :recovery (last steps)))
+        (is (= :error (:status result)))
+        (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
+        (is (= stop (get-in result [:error :data :session-check])))
+        (is (nil? (:output result)))
+        (is (= 3 (get-in result [:metrics :tokens])) "1 from the primary turn, 2 from the recovery")))))
