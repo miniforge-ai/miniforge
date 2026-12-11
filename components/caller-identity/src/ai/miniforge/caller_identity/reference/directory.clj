@@ -21,6 +21,7 @@
    their own runs and on any run in their tenant, for runs of the workflows their grants
    name. Not the production identity model."
   (:require
+   [ai.miniforge.caller-identity.reference.request :as request]
    [ai.miniforge.caller-identity.refusal :as refusal]
    [ai.miniforge.caller-identity.schema :as schema]
    [ai.miniforge.tenancy.interface :as tenancy]
@@ -36,7 +37,9 @@
 
 (def ^{:stratum 0} Directory
   "CLOSED. Tenants and members are keyed by id, callers by caller id. A member's grants
-   hold only on runs of the workflows `:member/workflows` names by id, every version."
+   hold only on runs of the workflows `:member/workflows` names by id, every version.
+   `:directory/signing-keys` holds each caller's request-signing key, which only the
+   signed-request adapter reads; the directory file is then a secret."
   [:map {:closed true}
    [:directory/tenants [:map-of :uuid tenancy/Tenant]]
    [:directory/members [:map-of :uuid [:map {:closed true}
@@ -44,7 +47,8 @@
                                        [:member/own-runs [:set schema/Action]]
                                        [:member/tenant-runs [:set schema/Action]]
                                        [:member/workflows [:set schema/NonBlank]]]]]
-   [:directory/callers [:map-of schema/NonBlank [:set :uuid]]]])
+   [:directory/callers [:map-of schema/NonBlank [:set :uuid]]]
+   [:directory/signing-keys {:optional true} [:map-of schema/NonBlank request/SigningKey]]])
 
 (defn- ^{:stratum 0} mismatched-ids [id-path entries]
   (vec (for [[k v] entries :when (not= k (get-in v id-path))] k)))
@@ -75,16 +79,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} reference-problems [{:directory/keys [tenants members callers]}]
+(defn- ^{:stratum 1} reference-problems [{:directory/keys [tenants members callers signing-keys]}]
   (let [tenant-keys (mismatched-ids [:tenant/id] tenants)
         member-keys (mismatched-ids [:member/principal :principal/id] members)
         member-tenants (undefined tenants (map tenant-id-of (vals members)))
-        delegated (undefined members (mapcat seq (vals callers)))]
+        delegated (undefined members (mapcat seq (vals callers)))
+        keyed (undefined callers (keys signing-keys))]
     (into {} (filter (comp seq val))
           {:tenant/key-not-id tenant-keys
            :member/key-not-id member-keys
            :member/undefined-tenant member-tenants
-           :caller/undefined-principal delegated})))
+           :caller/undefined-principal delegated
+           :signing-key/undefined-caller keyed})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

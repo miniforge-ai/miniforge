@@ -29,6 +29,7 @@
    [ai.miniforge.caller-identity.port :as port]
    [ai.miniforge.caller-identity.reference.adapter :as adapter]
    [ai.miniforge.caller-identity.reference.directory :as directory]
+   [ai.miniforge.caller-identity.reference.request :as request]
    [ai.miniforge.caller-identity.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -82,6 +83,14 @@
    the caller id as given."
   [directory]
   (adapter/reference-adapter directory))
+
+(defn ^{:stratum 0} request-signature
+  "What a caller sends as its signature: lowercase hex HMAC-SHA256 of the canonical form
+   of the request `material` describes, under `signing-key`, lowercase hex of 32 to 64
+   bytes; or invalid-input, naming no key, for any other key. `material` is as
+   `signed-reference-adapter` takes it; its signature is unused."
+  [signing-key material]
+  (request/signature signing-key material))
 
 ;------------------------------------------------------------------------------ Layer 1
 
