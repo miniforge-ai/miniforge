@@ -99,11 +99,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-file
+  "The record `file` holds, or a `read-failed` anomaly when its bytes do not
+   read as one. The store bounds what it writes (`wire-text/past-bound`), but
+   a file it did not write can nest deep enough to overflow the EDN reader."
   [^File file]
   ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
   (try
     (stored-bytes/decode (Files/readAllBytes (.toPath file)))
     (catch Exception ex
+      (read-failure file ex))
+    ;; Rule 211: the one StackOverflowError catch in this component. These
+    ;; bytes come from disk, not from data `past-bound` checked, so a file
+    ;; nested this deep is corrupt input. The reader's frames have unwound
+    ;; by the time this runs, so the store can return the anomaly.
+    (catch StackOverflowError ex
       (read-failure file ex))))
 
 (defn- ^{:stratum 1} persist!

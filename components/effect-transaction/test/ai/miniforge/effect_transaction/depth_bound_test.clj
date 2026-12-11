@@ -19,7 +19,8 @@
   "The store refuses a record nested past `wire-text/max-depth` as
    `:invalid-input` and writes nothing. Without the bound, writing a record
    nested about 100,000 levels deep threw StackOverflowError, an Error that
-   escaped `propose!` and every lifecycle write instead of an anomaly."
+   escaped `propose!` and every lifecycle write instead of an anomaly. A
+   store file nested that deep reads as the corrupt-record anomaly."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.fixtures :as fixture]
@@ -50,6 +51,8 @@
 (def ^{:stratum 0} too-deep-subtype :anomalies.effect-transaction/too-deep)
 
 (def ^{:stratum 0} too-large-subtype :anomalies.effect-transaction/too-large)
+
+(def ^{:stratum 0} read-failed-subtype :anomalies.effect-transaction/read-failed)
 
 (def ^{:stratum 0} check-timeout-ms
   "How long a test waits for the store to answer, so a walk that realizes an
@@ -110,6 +113,15 @@
     (is (= :invalid-input (:anomaly/type result)))
     (is (= too-deep-subtype (anomaly/subtype result)))
     (is (= [] records) "nothing was recorded")))
+
+(deftest ^{:stratum 1} store-file-nested-far-past-the-bound-reads-as-corrupt-test
+  ;; The store never writes such a file; a foreign or tampered one overflowed
+  ;; the EDN reader, and StackOverflowError escaped every read.
+  (let [dir (fixture/tmp-dir)
+        id (random-uuid)]
+    (spit (store/record-file dir id) (fixture/nested-brackets fixture/far-past-the-bound) :encoding "UTF-8")
+    (is (= read-failed-subtype (anomaly/subtype (fx/read-record dir id))))
+    (is (= read-failed-subtype (anomaly/subtype (fx/list-records dir))))))
 
 (deftest ^{:stratum 1} infinite-sequence-above-the-bound-is-refused-test
   ;; Every item sits within max-depth, so only the part count ends the walk.
