@@ -116,4 +116,8 @@
       (is (<= 8 (count accesses)) (str "found " (count accesses) " accesses")))
     (testing "every literal user-config path in src is in the schema"
       (doseq [[path files] (sort-by (comp str key) accesses)]
-        (is (known-path? path) (str path " read in " (str/join ", " (sort files))))))))
+        (is (known-path? path)
+            (str path " read in " (str/join ", " (sort files))
+                 ". If that map is not the user config, list the file in"
+                 " not-user-config with what the map is; if it is, add the"
+                 " path to the config schema."))))))
