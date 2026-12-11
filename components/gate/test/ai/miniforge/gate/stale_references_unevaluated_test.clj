@@ -144,6 +144,9 @@
             unchanged, and no Error escapes"
     (let [deep (str (apply str (repeat 100000 "[")) "(comment :gone/key)")]
       (is (= deep (unevaluated/evaluated-text deep)))))
+  (testing "given any other Error → it escapes"
+    (with-redefs [unevaluated/blank-spans (fn [& _] (throw (Error. "other")))]
+      (is (thrown-with-msg? Error #"other" (unevaluated/evaluated-text "(comment)")))))
   (testing "given a discarded form in quoted data → it is blanked, as the
             reader discards it there too"
     (is (= (str "'[:kept/key " (blanked "#_:gone/key") "]")

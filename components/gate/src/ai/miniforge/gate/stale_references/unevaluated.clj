@@ -21,7 +21,8 @@
    (`form-spans`), and the file with each replaced by a stand-in
    (`evaluated-text`)."
   (:require [ai.miniforge.gate.stale-references.lexical :as lexical]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -85,6 +86,12 @@
         :else
         [pos spans]))))
 
+(defn ^{:stratum 0} stack-overflow?
+  "Whether E, a thrown value, is a StackOverflowError, matched by class
+   name: Babashka 1.12.215, the minimum version, cannot resolve the class."
+  [e]
+  (= "java.lang.StackOverflowError" (.getName (class e))))
+
 (defn ^{:stratum 0} stand-in
   "What replaces S, the text of a span of KIND, keeping its length and
    line breaks so every offset holds (`subs` counts UTF-16 chars):
@@ -145,9 +152,9 @@
    it."
   [content]
   (let [text (str content)]
-    (try
+    (try+
       (blank-spans text (second (read-forms form-spans (lexical/masked-text text) 0 (repeat :code) :top)))
-      (catch StackOverflowError _ text))))
+      (catch stack-overflow? _ text))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
