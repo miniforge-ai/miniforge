@@ -12,7 +12,7 @@
 always prints `#:pr{:base "main", ...}`, whatever the calling thread has bound. A new function,
 `content-hash-flat-maps`, prints the same canonical form with the var pinned false; agent-environment's ledger uses it
 to keep the request digests it has already stored. No digest that this repository stores and later checks moves,
-apart from those computed on threads that saw false; see "Digests this PR still moves".
+apart from those computed on threads that saw false; see "Compatibility".
 
 API surface: `content-hash-flat-maps` is new in `ai.miniforge.content-hash.interface`. `content-hash` and
 `canonical-edn` keep their signatures; their output changes only where the caller's thread saw false.
@@ -121,14 +121,61 @@ The explicit false bindings stay. `plain-printing` no longer wraps `plain-conten
 record bytes and the transfer key text. Qualification's binding no longer reaches its content hashes, but still
 covers the report's other printing.
 
-## Digests this PR still moves
+## Compatibility
 
-1. Digests computed on a JVM thread started without conveyed bindings were in the false form before this change,
-   and those move. A future in clojure.main conveys the binding; a raw `Thread`, an executor thread or a server
-   thread does not. The tests run on threads that see true and cannot show which production paths ran on such
-   threads.
-2. thesium-workflows depends on this component by `:local/root`. Its records were hashed under whatever its threads
-   saw, so those hashed on a thread that saw false move once it builds against this change. It is not changed here.
+Pinning true moves a digest only where it was computed on a JVM thread that does not convey bindings. These checks
+show that no shipped code path stored a digest in that form. All data was read without writing.
+
+Which threads convey the binding, measured with the caller binding the var true:
+
+1. Babashka 1.12.217: every thread sees true, including a raw `Thread.`, an `ExecutorService`, a
+   `ScheduledExecutorService` and a raw `Thread` started outside any binding.
+2. JVM, Clojure 1.12.0 and core.async 1.6.681 (the versions in deps.edn): `future`, `pmap`, `send`, `send-off`,
+   core.async `thread` and `go`, and `bound-fn` convey true. A raw `Thread.`, an `ExecutorService` and a
+   `ScheduledExecutorService` see the root value, false.
+
+What ships, and on which runtime:
+
+1. `release.yml` publishes one artifact, `miniforge.jar`. Every launcher it writes (Linux, macOS, Windows `mf.cmd`,
+   Homebrew) runs `bb --jar ... -m ai.miniforge.cli.main`. None of its 20 revisions launches with `java`, and every
+   revision since 2026-04-14 uses `bb --jar`; the content-hash component was added on 2026-04-27. The kernel CLI is
+   also built with `bb-uberjar`.
+2. `miniforge-tui` runs on the JVM through clojure.main, but it is built and installed locally by `bb install:tui`;
+   both app profiles set `:tui-package nil`. Its launcher hard-codes the `tui` command. The require closure of
+   `tui-views` and `tui-engine` (524 namespaces) reaches none of evidence-bundle, opsv, opsv-actuation, phase-opsv,
+   knowledge-pack, agent-worker or workflow, and reaches knowledge only through `policy-pack.loader`, which calls
+   `make-pack-ref` and `validate-transitive-trust`; neither computes a zettel digest.
+3. data-foundry runs `clojure -M -m ai.miniforge.etl.main`, through clojure.main; its uberjar alias is marked as not
+   shipped. Its closure reaches the workbench-etl-adapter hashes, exported metadata over unqualified keys, and the
+   artifact publication digests, which hash strings and vectors.
+4. agent-environments has no main. Its stored request digests come from `content-hash-flat-maps`, pinned false on
+   every thread.
+
+So the evidence seal, OPSV seals, PR effects, comparison pins, knowledge packs, agent-worker config digest and zettel
+revision ids were only computed by shipped code under babashka, in the true form.
+
+Retained data on the operator machine where this branch was developed, every store under `~/.miniforge`:
+
+| Store | Files | Verify on main | Verify on branch | Moved |
+| --- | --- | --- | --- | --- |
+| Evidence bundles, `~/.miniforge/evidence` | directory absent | 0 | 0 | 0 |
+| Zettels, `~/.miniforge/knowledge` | empty | 0 | 0 | 0 |
+| OPSV seals, preparations, recovery plans | none: `:opsv/artifact-directory` is set by tests only | 0 | 0 | 0 |
+| Effect records, `~/.miniforge/effects` | 1615 merge and deploy records, none with a hash field | 0 | 0 | 0 |
+| Knowledge packs, agent-worker bindings, agent-environment ledgers | none on disk | 0 | 0 | 0 |
+
+A scan of every EDN file under `~/.miniforge`, in both printed forms, for a 64-hex value under any hash, digest or
+revision-id key found one file: a workflow checkpoint holding `:evidence/source-hash` values, which no code in this
+repository produces.
+
+thesium-workflows depends on content-hash by `:local/root` into its own `miniforge` git submodule, pinned at
+`78c37251` (2026-10-04), whose content-hash pins no printer var. It sees this change only when that pointer moves.
+Its `inference-evidence` component has no caller outside its own component and tests in any local checkout, its tests
+run under clojure.main on threads that see true, and no inference-evidence record exists under `~/.miniforge`. It is
+not changed here.
+
+What could still move: a digest stored by a deployment that ran these components on a JVM thread without conveyed
+bindings, outside the shipped CLI. This repository contains no such path for the digests above.
 
 ## Testing Plan
 
@@ -166,7 +213,7 @@ covers the report's other printing.
 ## Deployment Plan
 
 No data migration. Digests `mf` stored under true keep verifying, and agent-environment's stored request digests
-keep matching. The digests under "Digests this PR still moves" are the exceptions.
+keep matching. "Compatibility" lists what was checked.
 
 ## Related Issues/PRs
 
