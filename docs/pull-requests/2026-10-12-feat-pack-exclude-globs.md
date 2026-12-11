@@ -191,7 +191,7 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    an `:invalid-input` anomaly whose message names the directory and the cause, with data
    `{:standards-dir :duplicate-slugs}`. A missing directory returns a `:not-found` anomaly.
    `standards-refusals` reads the refusals from any of these results. A missing directory gives none, since it
-   defines no rule: `miniforge scan` defaults to `.standards`, and a scan of a repo without that directory stays
+   defines no rule: a scan without `--standards`, in a repo that lacks the default `standards/miniforge`, stays
    complete.
 2. `scan-repo` adds those to `:rules-refused` when it compiles the standards itself (no `:pack`), beside the
    rules whose globs do not compile. The `:rules` selector cannot exclude them: a file that does not compile has no
@@ -219,9 +219,37 @@ layers), so each was split first, in commits with no behavior change. `scan.opti
 selector resolution, `scan.semantic` the semantic pass, and `pr-review.render` the table layout and the posted
 summary body. The refusal printing is in `scan.refusals`, which both commands call.
 
-A `--standards` path the user names and that does not exist is still a scan with no standards rules and no
-refusal, like the default `.standards` in a repo without one. Telling the two apart needs the CLI to know which
-path was given, so it is left out here.
+A `--standards` path the user names that does not exist, or is not a directory, is refused: `miniforge scan`
+prints `Standards path <path> is not a directory, so none of its rules can run` and exits 1 before scanning. The
+user asked for rules that would never run. The scan spec used to set `:default "standards/miniforge"`, so the
+command could not tell a named path from none. The spec now only describes the default (`:default-desc`), and
+`scan.clj` applies it. With no `--standards`, a missing default stays silent.
+
+## Symlinks Are Not Read or Written
+
+The broadened matcher makes a rule with no file globs cover every path, root-level ones included. A tracked
+symlink such as `linked.clj -> ../outside.clj` is listed by `git ls-tree` like any file, so `scan-repo` read its
+target, and `--execute` wrote to it. A tracked directory that the working tree replaced with a link had the same
+effect for every file under it.
+
+1. `compliance-scanner/symlink` checks each path component below the repo root with `Files/isSymbolicLink`,
+   which reads the link and does not follow it. The repo root itself is not checked, since a repo may sit under a
+   linked directory such as `/tmp` on macOS. Real paths are not resolved and compared.
+2. `scan-repo` does not read a file that a content rule covers when the file, or a directory above it, is a link.
+   It lists each under `:files-skipped` as `{:path p :reason :symlink}` and leaves it out of `:files-scanned`.
+   `pr-review` carries the list as `:pr-review/files-skipped`. `miniforge scan` and `miniforge pr review` print
+   `Not scanned (symlink): <path>` for each. A skipped file does not make the scan incomplete: every rule ran.
+3. `patch-file!` refuses the same files. It reads and writes nothing and returns an `:invalid-input` anomaly
+   naming the file. `execute!` lists each under `:files-refused`, per rule and in total, and does not stage or
+   count it. A rule whose files were all refused makes no commit, push or PR. `scan --execute` prints each
+   refused file. Committing and opening the PR moved into `commit-and-open-pr!` first, in a commit with no
+   behavior change.
+4. The scan's read and the patch's read and write open the file with `NOFOLLOW_LINKS`. A final link swapped in
+   between the check and the open fails the open (an exception) instead of being followed. No atomic-write
+   helper fits this case. `file-durability` publishes through a temporary file and an atomic rename; its
+   interface does not expose the rename alone, and a rename would give the patched file a new inode and the
+   temporary file's mode. Truncating the existing file with `NOFOLLOW_LINKS` keeps both and refuses a final link
+   as the rename would.
 
 ## Testing Plan
 
@@ -380,12 +408,50 @@ path was given, so it is left out here.
 14. After the refusal reporting and the directory refusal: the policy-pack, compliance-scanner and
     workflow-compliance-scanner suites with the cli `scan-test`, `command-exit-code-test`, `main-exit-code-test`,
     `pr-review-test` and `pr-list-test`: 512 tests, 5206 assertions, all passing.
+15. `symlink_test` builds a git repo with a regular file, a committed `linked.clj -> ../outside.clj`, and a
+    committed `sub/inner.clj` whose directory the working tree replaces with a link to a directory outside the
+    repo. Each file holds a violation. `scan-repo` and `pr-review` report only the regular file's and list both
+    linked files as skipped. `execute!` patches the regular file, refuses both linked files, and leaves both
+    outside files byte-identical. A plan holding only one linked file makes no git or gh call.
+16. The cli `scan-test` checks that a named `--standards` path that is missing, or is a file, exits 1 with one
+    line naming it and no scan; that a scan with no `--standards` does not exit; that skipped and refused files are
+    printed; and that the scan spec sets no `--standards` default. The cli `pr-review-test` checks the skipped
+    line.
+17. Mutants of the symlink handling and the `--standards` check, loaded the same way in one JVM and run against
+    `symlink_test`, the cli `scan-test` and the cli `pr-review-test`. All eight source files' SHA-256 matched
+    before and after. Each mutant was killed:
+    1. `scan-repo` without the symlink check.
+    2. `scan-repo` listing the skipped files but scanning them anyway.
+    3. `patch-file!` without the symlink check. The directory case fails on the outside file's bytes; the
+       root-level link fails the `NOFOLLOW_LINKS` open.
+    4. `execute!` counting a refused file as patched.
+    5. A rule with every file refused still committing and opening a PR.
+    6. `execute!` dropping `:files-refused`.
+    7. `pr-review` dropping the skipped files.
+    8. `scan` without the `--standards` check.
+    9. `scan-cmd` printing the `--standards` refusal a second time as a parse error.
+    10. `scan` not printing skipped files; `scan --execute` not printing refused files; `pr review` not printing
+        skipped files, each as its own mutant.
+    11. The scan spec given back its `--standards` default.
+18. After the symlink handling and the `--standards` check: the suites of item 14 with `symlink_test` and the cli
+    `parse-errors-test`: 525 tests, 5281 assertions, all passing.
 
 ## Deployment Plan
 
 No configuration or data change. The shipped pack already carries `:exclude-globs` on `:std/bb-over-shell`. The
 judge sends more files for rules with no file globs (Behavior Changes item 1). To narrow that, declare file globs
 on those rules upstream.
+
+## Follow-ups
+
+1. Locale of the refusal messages (rule 050). The compile refusals' text lives in policy-pack's `system.edn`, its
+   only catalog, and reaches `miniforge scan` output as is. It is not in the CLI's locale catalog.
+2. `miniforge pr review` and `pr review-monitor` still set a `--standards` default in their specs, so a named
+   path that is not a directory is not refused there yet.
+3. Other readers that meet a tracked link. repo-index counts the lines of a link's target. The semantic pass and
+   the exceptions-as-data linter already leave linked files out, but do not list them as skipped.
+4. `NOFOLLOW_LINKS` covers only the final path component. A directory swapped for a link between the check and
+   the open is still followed.
 
 ## Related Issues/PRs
 
@@ -404,4 +470,6 @@ on those rules upstream.
 - [x] A rule glob that does not compile is refused at load and where a rule's scope is applied, naming the pattern
 - [x] A refused or uncompiled rule makes a scan incomplete, and the scan and review callers report it
 - [x] A standards directory that does not compile is refused, and the `:compliance-scan` phase fails on any refusal
+- [x] A named `--standards` path that is not a directory is refused
+- [x] A file reached through a symlink is neither scanned nor patched, and each is listed
 - [x] Suites of touched components and callers green on the merged tree
