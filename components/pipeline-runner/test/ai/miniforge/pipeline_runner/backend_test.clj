@@ -44,25 +44,23 @@
                                                      :stage/family :ingest}]}}
               nil))
 
-(defn- ^{:stratum 0} gated-source
-  "A source whose extract delivers `started`, then waits for `release`
-   before it answers one issue."
-  [started release]
-  (reify
-    conn/Connector
-    (connect [_ _config _auth]
-      {:connection/handle :issues-handle})
-    (close [_ _handle]
-      {:connector/status :closed})
-    conn/SourceConnector
-    (discover [_ _handle _opts]
-      {:schemas []})
-    (extract [_ _handle _schema-name _opts]
-      (deliver started true)
-      (deref release 10000 nil)
-      {:records [{:iid 1}]})
-    (checkpoint [_ _handle _connector-id _cursor-state]
-      {})))
+(def ^{:stratum 0} ^:private hung-ms
+  "The longest any wait in these tests may take. A gate or run still
+   waiting after this has hung; a passing test returns well within it."
+  10000)
+
+(def ^{:stratum 0} ^:private short-await-ms
+  "An await short enough to time out while a gated stage still runs, and
+   to keep the test under the component-test budget."
+  50)
+
+(defn- ^{:stratum 0} run-threads
+  "The live threads the local backend started for run `run-id`, which it
+   names pipeline-run-<id>."
+  [run-id]
+  (let [thread-name (str "pipeline-run-" run-id)]
+    (filterv #(= thread-name (.getName ^Thread %))
+             (keys (Thread/getAllStackTraces)))))
 
 (defn- ^{:stratum 0} bind-issues
   "Bind `admitted` as a worker would: each stage an ingest stage over the
@@ -91,33 +89,37 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} local-run
-  "A local backend over a gated source, with the atom of plans it bound and
-   the source's started and release promises."
-  []
-  (let [bound   (atom [])
-        started (promise)
-        release (promise)]
-    {:bound   bound
-     :started started
-     :release release
-     :backend (runner/local-backend {:bind       (partial bind-issues bound)
-                                     :connectors {:issues (gated-source started release)}
-                                     :context    {}})}))
-
-(deftest ^{:stratum 1} test-a-caller-cancel-fn-still-cancels-and-a-nil-one-is-ignored
-  (doseq [[label cancelled? expected]
-          [["answers true" (constantly true) :cancelled]
-           ["is nil" nil :completed]]]
-    (testing (str "given a worker context whose :cancelled? " label " → the run ends " expected)
-      (let [bound   (atom [])
-            release (doto (promise) (deliver true))
-            backend (runner/local-backend {:bind       (partial bind-issues bound)
-                                           :connectors {:issues (gated-source (promise) release)}
-                                           :context    {:cancelled? cancelled?}})
-            run-id  (:plan/run-id issues-plan)]
-        (runner/submit backend issues-plan)
-        (is (= expected (get-in (runner/await-result backend run-id 10000)
-                                [:pipeline-run :pipeline-run/status])))))))
+  "A local backend over a source whose extract delivers `started`, then
+   waits up to `hung-ms` for `release` before it answers one issue. Returns
+   the backend, the atom of plans it bound, and the two promises.
+   `context` is the worker's context, {} when not given."
+  ([]
+   (local-run {}))
+  ([context]
+   (let [bound   (atom [])
+         started (promise)
+         release (promise)
+         source  (reify
+                   conn/Connector
+                   (connect [_ _config _auth]
+                     {:connection/handle :issues-handle})
+                   (close [_ _handle]
+                     {:connector/status :closed})
+                   conn/SourceConnector
+                   (discover [_ _handle _opts]
+                     {:schemas []})
+                   (extract [_ _handle _schema-name _opts]
+                     (deliver started true)
+                     (deref release hung-ms nil)
+                     {:records [{:iid 1}]})
+                   (checkpoint [_ _handle _connector-id _cursor-state]
+                     {}))]
+     {:bound   bound
+      :started started
+      :release release
+      :backend (runner/local-backend {:bind       (partial bind-issues bound)
+                                      :connectors {:issues source}
+                                      :context    context})})))
 
 (deftest ^{:stratum 1} test-a-plan-that-does-not-bind-fails-its-run
   (doseq [[label bind expected]
@@ -131,7 +133,7 @@
                                            :context    {}})
             run-id  (:plan/run-id issues-plan)]
         (runner/submit backend issues-plan)
-        (let [result (runner/await-result backend run-id 10000)]
+        (let [result (runner/await-result backend run-id hung-ms)]
           (is (false? (:success? result)))
           (is (= run-id (:execution/id result)))
           (is (str/includes? (str (:error result)) expected))
@@ -140,41 +142,50 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-submitted-plan-runs-to-its-result
-  (let [{:keys [bound release backend]} (local-run)
+  (let [{:keys [bound started release backend]} (local-run)
         run-id (:plan/run-id issues-plan)]
-    (deliver release true)
-    (testing "given an admitted plan → submit answers with its run id, and the run completes the plan's stages"
+    (testing "given an admitted plan → submit answers with its run id"
+      (is (= {:execution/id run-id} (runner/submit backend issues-plan))))
+    (deref started hung-ms nil)
+    (testing "given the same plan again while it runs → the same id, and no second run starts or binds"
       (is (= {:execution/id run-id} (runner/submit backend issues-plan)))
-      (let [result (runner/await-result backend run-id 10000)]
+      (is (= 1 (count (run-threads run-id))))
+      (is (= 1 (count @bound))))
+    (deliver release true)
+    (testing "given the run released → it completes the plan's stages, and its result names the run"
+      (let [result (runner/await-result backend run-id hung-ms)]
         (is (:success? result))
         (is (= run-id (:execution/id result)))
-        (is (= :completed (:execution/status (runner/execution-status backend (:execution/id result)))))
         (is (= (mapv :stage/id (:plan/stages issues-plan))
                (mapv :stage/id (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
         (is (= {:execution/id     run-id
                 :execution/status :completed}
-               (runner/execution-status backend run-id)))))
-    (testing "given the same plan again → the same id, and the plan is not bound or run again"
-      (let [rebound (promise)]
-        (add-watch bound ::rebound (fn [_ _ _ plans]
-                                     (when (< 1 (count plans))
-                                       (deliver rebound true))))
-        (is (= {:execution/id run-id} (runner/submit backend issues-plan)))
-        (is (nil? (deref rebound 500 nil)))
-        (is (= 1 (count @bound)))))))
+               (runner/execution-status backend (:execution/id result))))))))
+
+(deftest ^{:stratum 2} test-a-caller-cancel-fn-still-cancels-and-a-nil-one-is-ignored
+  (doseq [[label cancelled? expected]
+          [["answers true" (constantly true) :cancelled]
+           ["is nil" nil :completed]]]
+    (testing (str "given a worker context whose :cancelled? " label " → the run ends " expected)
+      (let [{:keys [release backend]} (local-run {:cancelled? cancelled?})
+            run-id (:plan/run-id issues-plan)]
+        (deliver release true)
+        (runner/submit backend issues-plan)
+        (is (= expected (get-in (runner/await-result backend run-id hung-ms)
+                                [:pipeline-run :pipeline-run/status])))))))
 
 (deftest ^{:stratum 2} test-a-running-plan-reports-its-status-and-stops-when-cancelled
   (let [{:keys [started release backend]} (local-run)
         run-id (:plan/run-id issues-plan)]
     (runner/submit backend issues-plan)
-    (deref started 10000 nil)
+    (deref started hung-ms nil)
     (testing "given a run whose first stage is running → it is :executing, and a short await times out"
       (is (= :executing (:execution/status (runner/execution-status backend run-id))))
-      (is (= :timeout (:anomaly/type (runner/await-result backend run-id 50)))))
+      (is (= :timeout (:anomaly/type (runner/await-result backend run-id short-await-ms)))))
     (testing "given a cancel while the first stage runs → that stage finishes, the next does not start, and the run ends :cancelled"
       (is (= :executing (:execution/status (runner/cancel-execution backend run-id))))
       (deliver release true)
-      (let [result (runner/await-result backend run-id 10000)]
+      (let [result (runner/await-result backend run-id hung-ms)]
         (is (= [:completed :cancelled]
                (mapv :status (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
         (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
@@ -184,11 +195,11 @@
   (let [{:keys [started release backend]} (local-run)
         run-id (:plan/run-id one-stage-plan)]
     (runner/submit backend one-stage-plan)
-    (deref started 10000 nil)
+    (deref started hung-ms nil)
     (testing "given a cancel while the only stage runs → the stage finishes and the run ends :completed, as its effects did"
       (is (= :executing (:execution/status (runner/cancel-execution backend run-id))))
       (deliver release true)
-      (let [result (runner/await-result backend run-id 10000)]
+      (let [result (runner/await-result backend run-id hung-ms)]
         (is (= [:completed] (mapv :status (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
         (is (= :completed (get-in result [:pipeline-run :pipeline-run/status])))
         (is (= :completed (:execution/status (runner/execution-status backend run-id))))))))
@@ -200,14 +211,14 @@
         run-id    (:plan/run-id issues-plan)
         outcome   (promise)
         waiter    (Thread. ^Runnable (fn []
-                                       (let [result (runner/await-result recording run-id 10000)]
+                                       (let [result (runner/await-result recording run-id hung-ms)]
                                          (deliver outcome {:result       result
                                                            :interrupted? (Thread/interrupted)}))))]
     (runner/submit recording issues-plan)
-    (deref started 10000 nil)
+    (deref started hung-ms nil)
     (.start waiter)
     (.interrupt waiter)
-    (let [{:keys [result interrupted?]} (deref outcome 10000 nil)]
+    (let [{:keys [result interrupted?]} (deref outcome hung-ms nil)]
       (testing "given a thread awaiting a running run that is interrupted → :unavailable, its interrupt flag set again, and the call logged"
         (is (= :unavailable (:anomaly/type result)))
         (is (true? interrupted?))
@@ -216,7 +227,7 @@
       (testing "given that interrupt → the run goes on and completes"
         (is (= :executing (:execution/status (runner/execution-status backend run-id))))
         (deliver release true)
-        (is (:success? (runner/await-result backend run-id 10000)))))))
+        (is (:success? (runner/await-result backend run-id hung-ms)))))))
 
 (deftest ^{:stratum 2} test-unknown-runs-and-unidentified-plans-are-anomalies
   (let [{:keys [bound release backend]} (local-run)
@@ -224,7 +235,7 @@
     (testing "given a run id the backend was not given → status, await and cancel are :not-found"
       (is (= [:not-found :not-found :not-found]
              (mapv :anomaly/type [(runner/execution-status backend unknown)
-                                  (runner/await-result backend unknown 10)
+                                  (runner/await-result backend unknown short-await-ms)
                                   (runner/cancel-execution backend unknown)]))))
     (testing "given a value with no uuid run id, or a plan altered after admission with its ids and hashes kept → submit is :invalid-input, and nothing is bound or run"
       (let [altered (assoc-in issues-plan [:plan/stages 0 :stage/config] {:issues/state "closed"})]
@@ -235,10 +246,10 @@
     (testing "given a known run and a timeout that is not a whole number of milliseconds, 0 or more, that fits a long → await is :invalid-input; a whole one of any integer type waits"
       (deliver release true)
       (runner/submit backend issues-plan)
-      (doseq [timeout [nil "10000" -1 1.5 (inc' Long/MAX_VALUE)]]
+      (doseq [timeout [nil (str hung-ms) -1 1.5 (inc' Long/MAX_VALUE)]]
         (is (= :invalid-input (:anomaly/type (runner/await-result backend (:plan/run-id issues-plan) timeout)))
             (pr-str timeout)))
-      (doseq [timeout [(int 10000) 10000N]]
+      (doseq [timeout [(int hung-ms) (bigint hung-ms)]]
         (is (:success? (runner/await-result backend (:plan/run-id issues-plan) timeout)))))))
 
 (deftest ^{:stratum 2} test-selection-names-a-backend-or-fails
@@ -262,7 +273,7 @@
     (deliver release true)
     (testing "given an admitted plan → the inner backend binds the plan read back from its JSON, and the log holds each operation in order"
       (is (= {:execution/id run-id} (runner/submit recording issues-plan)))
-      (is (:success? (runner/await-result recording run-id 10000)))
+      (is (:success? (runner/await-result recording run-id hung-ms)))
       (is (= :completed (:execution/status (runner/execution-status recording run-id))))
       (is (= [:submit :await-result :status] (mapv :recorded/op @log)))
       (is (= issues-plan (plan/decode (:recorded/plan (first @log)))))

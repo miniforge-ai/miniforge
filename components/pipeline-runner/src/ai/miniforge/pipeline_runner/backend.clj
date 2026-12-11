@@ -139,7 +139,8 @@
   "A backend that runs each plan in this process. `worker` is {:bind
    (fn [plan]) :connectors {...} :context {...}}; bind returns
    schema/success with :pipeline, or a schema/failure that becomes the
-   run's result. A run starts on a new thread at submit."
+   run's result. A run starts at submit, on a new thread named
+   pipeline-run-<its run id>."
   [worker]
   (let [runs (atom {})]
     (reify backend/ExecutionBackend
