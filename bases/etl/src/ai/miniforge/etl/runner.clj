@@ -41,18 +41,21 @@
 
 ;; Env + pipeline assembly
 (defn- ^{:stratum 0} load-inputs
-  "Load pipeline + env EDNs. On success, returns
-   `(schema/success :inputs {:pipeline <edn> :env-config <edn>})`;
-   otherwise propagates the first `schema/failure` encountered."
+  "Load the pipeline EDN and read the env EDN once. On success, returns
+   `(schema/success :inputs {:pipeline <edn> :written <env as written>
+   :env-config <env, placeholders resolved>})`: both env forms come from
+   the one read, so admission hashes the file the connectors are built
+   from. Otherwise propagates the first `schema/failure` encountered."
   [pipeline-path env-path]
   (let [pipeline (pc/load-pipeline pipeline-path)]
     (if (schema/failed? pipeline)
       pipeline
-      (let [env (pc/load-env-config env-path)]
+      (let [env (pc/read-env-config env-path)]
         (if (schema/failed? env)
           env
           (schema/success :inputs {:pipeline   (:pipeline pipeline)
-                                   :env-config (:env-config env)}))))))
+                                   :written    (:env-config env)
+                                   :env-config (pc/resolve-env-config (:env-config env))}))))))
 
 (defn- ^{:stratum 0} unsupported-types
   "Connector types referenced by the env that the registry can't
@@ -113,30 +116,26 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} admit-and-bind
-  "Admit the pipeline with the environment as written at `env-path`, under
-   `context`'s :request/key or, when it has none, `pipeline-path`, and bind
-   the plan. Returns `(schema/success :admission {:plan :bind :pipeline
+  "Admit the pipeline with the environment as written, under `context`'s
+   :request/key or, when it has none, `pipeline-path`, and bind the plan to
+   connectors built from the same read of the environment. Returns `(schema/success :admission {:plan :bind :pipeline
    :connectors})`, where :bind binds a plan as the backend's worker will;
-   otherwise the read, admission or bind failure."
-  [pipeline-path env-path {:keys [pipeline env-config]} context]
-  (let [written (pc/read-env-config env-path)]
-    (if (schema/failed? written)
-      written
-      (let [{:keys [connectors resolution-context]} (instantiate env-config)
-            environment (:env-config written)
-            bind        (partial bind-with {:environment environment} resolution-context)
-            admitted    (plan/admit {:request/key         (get context :request/key pipeline-path)
-                                     :request/pipeline    pipeline
-                                     :request/environment environment}
-                                    nil)
-            bound       (when-not (anomaly/anomaly? admitted) (bind admitted))]
-        (cond
-          (anomaly/anomaly? admitted) (refused admitted)
-          (schema/failed? bound)      bound
-          :else                       (schema/success :admission {:plan       admitted
-                                                                  :bind       bind
-                                                                  :pipeline   (:pipeline bound)
-                                                                  :connectors connectors}))))))
+   otherwise the admission or bind failure."
+  [pipeline-path {:keys [pipeline written env-config]} context]
+  (let [{:keys [connectors resolution-context]} (instantiate env-config)
+        bind     (partial bind-with {:environment written} resolution-context)
+        admitted (plan/admit {:request/key         (get context :request/key pipeline-path)
+                              :request/pipeline    pipeline
+                              :request/environment written}
+                             nil)
+        bound    (when-not (anomaly/anomaly? admitted) (bind admitted))]
+    (cond
+      (anomaly/anomaly? admitted) (refused admitted)
+      (schema/failed? bound)      bound
+      :else                       (schema/success :admission {:plan       admitted
+                                                              :bind       bind
+                                                              :pipeline   (:pipeline bound)
+                                                              :connectors connectors}))))
 
 (defn- ^{:stratum 1} run-on-backend
   "Run admitted `plan` on the backend `context` names under
@@ -222,7 +221,7 @@
              unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
          (if (seq unknown)
            (unsupported-types-failure unknown)
-           (let [admission (admit-and-bind pipeline-path env-path inputs context)]
+           (let [admission (admit-and-bind pipeline-path inputs context)]
              (if (schema/failed? admission)
                admission
                (let [{:keys [plan bind pipeline connectors]} (:admission admission)
@@ -252,7 +251,7 @@
             unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
         (if (seq unknown)
           (unsupported-types-failure unknown)
-          (let [admission (admit-and-bind pipeline-path env-path inputs {})]
+          (let [admission (admit-and-bind pipeline-path inputs {})]
             (if (schema/failed? admission)
               admission
               (preflighted (:admission admission)))))))))

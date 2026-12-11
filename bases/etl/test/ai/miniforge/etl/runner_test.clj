@@ -18,6 +18,7 @@
 (ns ai.miniforge.etl.runner-test
   (:require
    [ai.miniforge.etl.runner :as runner]
+   [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -254,6 +255,30 @@
           (is (schema/failed? result))
           (is (= :invalid-input (get-in result [:anomaly :anomaly/type]))))
         (is (not (.exists (io/file output))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(deftest ^{:stratum 2} test-a-run-and-a-validation-each-read-the-environment-once
+  (testing "given one run, then one validation → each reads the env file once, so admission and the connectors see one snapshot"
+    (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                             "etl-env-once" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input    (write-edn! dir "input.edn" ratio-input-records)
+          output   (.getPath (io/file dir "output.edn"))
+          pipeline (write-edn! dir "pipeline.edn" ratio-pipeline)
+          env      (write-edn! dir "env.edn" (file-env input output))
+          reads    (atom 0)
+          read-env pc/read-env-config
+          load-env pc/load-env-config]
+      (try
+        (with-redefs [pc/read-env-config (fn [path] (swap! reads inc) (read-env path))
+                      pc/load-env-config (fn [path] (swap! reads inc) (load-env path))]
+          (let [run       (runner/run-pack pipeline env)
+                run-reads @reads
+                validated (runner/validate-pack pipeline env)]
+            (is (schema/succeeded? run))
+            (is (= 1 run-reads))
+            (is (schema/succeeded? validated))
+            (is (= 2 @reads))))
         (finally
           (run! io/delete-file (reverse (file-seq dir))))))))
 

@@ -8,7 +8,8 @@
 
 ## Layer
 
-Adapter (the ETL base).
+Adapter (the ETL base), plus one pass-through on the pipeline-config
+interface that exposes its existing placeholder resolver.
 
 ## Depends on
 
@@ -32,9 +33,11 @@ called `execute-pipeline` directly.
 
 ## Changes in Detail
 
-1. `run-pack` loads the pipeline and environment as before, then:
-   1. Reads the environment as written, placeholders unresolved, and
-      admits the pipeline with it under `context`'s `:request/key`, or the
+1. `run-pack` loads the pipeline, reads the environment file once, and
+   resolves its placeholders from that same read, so admission hashes the
+   file the connectors are built from even if it changes during the run.
+   Then it:
+   1. Admits the pipeline with the environment as written under `context`'s `:request/key`, or the
       pipeline path when there is none. Stage ids derive from that key
       and the stage names, so running the same pack under the same key
       gives the same ids.
@@ -56,7 +59,11 @@ called `execute-pipeline` directly.
    preflights the bound pipeline. `instantiate+resolve` is gone. The
    runner no longer calls `pc/resolve-pipeline`, which stays in
    pipeline-config: thesium-workflows' research lens calls it directly.
-4. `runner.clj` and `runner_test.clj` gain the `(comment …)` block rule
+4. `pipeline-config`'s interface gains `resolve-env-config`, a
+   pass-through to the resolver `load-env-config` already applies after
+   its read.
+5. `runner.clj`, `runner_test.clj` and pipeline-config's
+   `interface_test.clj` gain the `(comment …)` block rule
    210 asks of every namespace a PR edits.
 
 ## Testing Plan
@@ -69,16 +76,21 @@ called `execute-pipeline` directly.
       no output file.
    3. A pipeline with two stages of the same name fails validation and
       the run with admission's `:invalid-input`, and publishes nothing.
-2. The existing ETL tests run every pack through admission and binding:
+   4. A run, then a validation, each read the environment file once.
+2. `resolve-env-config-test` in pipeline-config: placeholders resolve,
+   and other values are kept.
+3. The existing ETL tests run every pack through admission and binding:
    the shipped data-foundry packs validate with their stage counts, the
    preflight qualification fixtures refuse as before, incremental cursors
    carry across runs, and the ratio pack publishes.
-3. Each of these changes fails a runner test: ignoring `:request/key`,
-   running an unknown backend's plan locally, and validating with the old
-   resolve path instead of admission.
-4. On the JVM, with #2815's latest head merged in, the ETL base,
-   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 130
-   tests, 715 assertions. The strata audit reports 0 violations.
+4. Each of these changes fails a runner test: ignoring `:request/key`,
+   running an unknown backend's plan locally, validating with the old
+   resolve path instead of admission, and reading the environment a
+   second time for the resolved form.
+5. On the JVM, with #2815's latest head merged in, the ETL base,
+   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 131
+   tests, 719 assertions. The pipeline-config interface tests pass: 27
+   tests, 65 assertions. The strata audit reports 0 violations.
 
 ## Deployment Plan
 
