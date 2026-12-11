@@ -69,15 +69,17 @@ which added `code-text`. This PR extends `code-text`.
    its head (`form-heads`): `#_`, metadata (`^` or the older `#^`), a
    quote or syntax quote, an
    unquote or deref, a dispatch (`#(`, `#{`, `#?(`), a tag, a collection,
-   or a token or string, which is whole. `form-end` bounds the
-   form by balanced delimiters, reading the forms each kind holds
-   (`forms-read`).
+   or a token or string, which is whole. A tag holds a `#` after its
+   first char, and a number ends at a reader macro or `:`, as the readers
+   end them. `form-end` bounds the form by balanced delimiters, reading
+   the forms each kind holds (`forms-read`), and a run of `#_` in a loop.
 2. `stale-references.unevaluated` (new, 3 strata). `form-spans` reads the
    masked text form by form, as the reader does. At top level, a list
    headed by `comment` or `clojure.core/comment`, past any `#_` or
    metadata before the head (`list-head`), is a rich comment. Anywhere,
    `#_` with the form it discards is a span: the reader discards it in
-   data too. A comment list nested in a form is kept, because whether it
+   data too. A run of them is read in a loop, so its length costs no
+   stack. A comment list nested in a form is kept, because whether it
    is evaluated rests on the forms around it: a quote, `case`, a local
    named `comment`, a reader conditional supplying `quote`, a splicing
    conditional, or any macro. The repo's 1,915 rich comments are all top
@@ -165,6 +167,19 @@ reader conditional, or nested in any form.
   is. A top-level form sits in no collection, so the stand-ins the
   nested rule needed (`nil`, the offset, `##NaN`) and the contexts
   (quoted data, a dispatch's list or a metadata target) went with it.
+- Copilot's review of 802b41e found three faults in the lexer, each
+  reproduced against JVM Clojure, edamame 1.6.42 and tools.reader 1.5.2:
+  - A number ran on through a reader macro, so `#_1':k` discarded `1'`
+    and the quoted `:k` with it. The readers end a number at a reader
+    macro, and edamame and tools.reader at `:` too, so `#_0:k` reads
+    `:k` in bb and ClojureScript (the JVM refuses it).
+  - A tag stopped at `#`, so `#my/config#_ {...}` read as a tag and a
+    `#_` that discarded the payload. The readers keep the `#` in the tag.
+  - Each `#_` in a flat run recursed, so a run of 5,000 overflowed the
+    stack and the whole file came back unchanged, its discarded defs
+    counted again. `form-spans` and `form-end` now read a run in a loop.
+
+  The first two blanked a live key, so its removal passed.
 - edamame can report locations (`:location?`, `:end-location`) and calls an
   `:uneval` hook for `#_`. miniforge-ai/miniforge#2724 used the locations
   for top-level comments. A reader-based version needs row/column to
@@ -177,15 +192,20 @@ reader conditional, or nested in any form.
 
 1. New tests:
    - `stale-references-lexical-test`: `masked-text`, `form-head`'s kind
-     for each head (`#^` among them), and `form-end` on a token, a string
-     or character literal holding a paren, a collection, each prefix
-     kind, `#_`, metadata, a tagged literal, a reader conditional, a
-     closing delimiter and an unclosed collection.
+     for each head (`#^` among them) and where a number before a reader
+     macro or `:`, and a tag holding `#`, end, and `form-end` on a token,
+     a string or character literal holding a paren, a collection, each
+     prefix kind, `#_`, metadata, a tagged literal (one whose tag holds
+     `#_` too), a reader conditional, a closing delimiter and an unclosed
+     collection.
    - `stale-references-unevaluated-test`: `evaluated-text` blanks 14
      top-level rich-comment shapes and 11 discarded-form shapes whole, and
-     keeps the code on both sides. It keeps 15 look-alikes and nested
+     keeps the code on both sides. It keeps 16 look-alikes and nested
      comment lists: quoted data, a fn, a map value, a reader conditional,
-     a call to a local named `comment`. It runs an unclosed rich comment
+     a call to a local named `comment`, a tag holding `#_`. It blanks only
+     the number a `#_` discards before a reader macro or `:`, and a run of
+     50,000 `#_` forms at top level and in a rich comment. It runs an
+     unclosed rich comment
      to the end, stops a `#_` at its vector's closing bracket, in code and
      in quoted data, and blanks forms at the start, at the end, side by
      side, and right after a token, a symbol ending in a quote or a
@@ -211,26 +231,34 @@ reader conditional, or nested in any form.
        `(^:m quote ...)`, `(#^:m quote ...)`), under a `quote` a reader
        conditional supplies, in a fn, as a call to a local named
        `comment`, and in a `case` clause a splicing conditional supplies.
+       So is a key a reader reads after a discarded number (`#_0:k`,
+       `#_1':k`), or in the form a tag holding `#_` takes.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
      also deletes a rich comment holding a char outside the BMP.
 2. On main, which has miniforge-ai/miniforge#2724, three new assertions
    fail: both "still names" cases and the `removed-tokens` case for a
    `#_` def. On 28fb9bc, the previous head, the nested cases for a
-   conditional `quote`, a fn and a splicing `case` fail (3). The
+   conditional `quote`, a fn and a splicing `case` fail (3). On 802b41e,
+   13 of the 16 number, tag and run assertions fail; the other three pin
+   ends it already had (`@`, `~`, `##Inf`). The
    rich-comment deletion test passes on main since
    miniforge-ai/miniforge#2724 and failed before it. The unbalanced-paren
    test passes on main too: it guards the new scanner, not the old gate.
 3. Mutants, each killed (failures in brackets):
    - no prose masking (9);
-   - `#_` reading one form (2);
+   - `form-end` stopping a `#_` at the form it discards (2);
+   - `form-end` (1) or `form-spans` (1) recursing on a run of `#_`;
    - `#^` read as a token, not metadata (3);
    - a character literal masked as `x`s (3);
    - a list head not read past `#_` (6), or past metadata (4);
    - nested comment lists blanked too (21);
-   - no rich comment blanked (33), only unqualified ones (1), or only
-     qualified ones (32);
+   - no rich comment blanked (34), only unqualified ones (1), or only
+     qualified ones (33);
    - line breaks blanked too (2);
-   - a nested `#_` kept (2);
+   - a nested `#_` kept (3);
+   - a tag stopping at `#` (4), or starting with one (1);
+   - no number arm (7); a number not ending at `:` (3), `'` (2), `#` (2)
+     or `%` (1); a number without a sign (1);
    - `stack-overflow?` matching every Error (1) or none (1 error).
 4. Repo-wide oracle over 4,278 `.clj`, `.cljc`, `.cljs` and `.bb` files
    under `bases`, `components`, `projects`, `development`, `tasks`, `scripts`
@@ -242,18 +270,18 @@ reader conditional, or nested in any form.
      with auto-gensym numbers normalized.
    - All 4,278 files agree.
 5. Cost: `evaluated-text` on a 780,000-character file holding 40,000
-   unevaluated forms takes 669 ms, and it grows linearly with the file.
+   unevaluated forms takes 683 ms, and it grows linearly with the file.
    A first version blanked one span at a time by copying the whole text
    and took 25 s on that file.
-6. Every gate test namespace: 341 tests, 1,355 assertions, 0 failures
+6. Every gate test namespace: 341 tests, 1,371 assertions, 0 failures
    (`LANG=C.UTF-8`). Without a UTF-8 locale, two existing tests fail on
    main and here because their `café.clj` fixture name is mangled.
 7. `clj-kondo --lint` on the changed files: 0 errors, 0 warnings.
 8. Babashka 1.12.215, the declared minimum, runs the CI job's steps:
    `bb check:bb-classpaths` loads every task's namespaces and
    `bb miniforge --help` starts. There `evaluated-text` gives the JVM's
-   results, returns 100,000-deep text unchanged and lets any other Error
-   escape. 1.13.229 gives the same results.
+   results, the number, tag and 50,000-form run cases included, returns
+   100,000-deep text unchanged and lets any other Error escape. 1.13.229 gives the same results.
 9. Every commit ran the full pre-commit hook, with no bypass and no warn
    mode. That includes stratum-lint at the hook's pinned revision: every
    changed Clojure file passes with no findings. The merge of main skips

@@ -77,6 +77,7 @@
    "a comment list after a spaced quote" "' (clojure.core/comment :kept/key)"
    "a comment list in a quote form"    "(quote (clojure.core/comment :kept/key))"
    "a comment list with metadata"      "^:m (clojure.core/comment :kept/key)"
+   "a tag holding #_"                  "(def config #my/config#_ {:kept/key 0})"
    "a comment list in a fn"            "(defn f [] (clojure.core/comment (def b 2)) :kept/key)"
    "a comment list as a map value"     "(def opts {:example (clojure.core/comment :kept/key)})"
    "a comment list in a conditional"   "#?(:clj (clojure.core/comment :kept/key) :cljs 1)"
@@ -120,6 +121,15 @@
     (is (= (blanked "#_:gone/a (comment :gone/b)#_:gone/c") (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c")))
     (doseq [before [":kept/a" "value'" "\\a"]]
       (is (= (str before (blanked "(comment :gone/b)")) (unevaluated/evaluated-text (str before "(comment :gone/b)"))))))
+  (testing "given `#_` before a number a reader macro or `:` ends → only the
+            number is blanked"
+    (is (= (str "[" (blanked "#_0") ":kept/a " (blanked "#_1") "':kept/b " (blanked "#_2#_ :gone/c") " :kept/d]")
+           (unevaluated/evaluated-text "[#_0:kept/a #_1':kept/b #_2#_ :gone/c :kept/d]"))))
+  (testing "given a run of discarded forms longer than the stack is deep, at
+            top level or in a rich comment → it is blanked"
+    (let [run (apply str (repeat 50000 "#_ :gone/key "))]
+      (is (= (str (blanked run) ":kept/key") (unevaluated/evaluated-text (str run ":kept/key"))))
+      (is (= (blanked (str "(comment " run ")")) (unevaluated/evaluated-text (str "(comment " run ")"))))))
   (testing "given a local named comment → a nested call to it is kept, and a
             top-level rich comment is still blanked"
     (is (= (str "(fn [comment] (comment :kept/key))\n" (blanked "(comment :gone/key)"))

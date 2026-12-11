@@ -61,6 +61,11 @@
                     "(fn [] (clojure.core/comment {:ledger/skipped 0}))" "(fn [comment] (comment {:ledger/skipped 0}))"
                     "(fn [x] (case x #?@(:clj (clojure.core/comment {:ledger/skipped 0})) {}))"]]
       (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " nested ")")]
+                                                       ["(ns a)\n(def defaults '[])"])))))
+  (testing "given a key a reader reads after a discarded number, or in the
+            form a tag holding `#_` takes → removing it is removed"
+    (doseq [live ["[#_0:ledger/skipped]" "[#_1':ledger/skipped]" "#my/config#_ {:ledger/skipped 0}"]]
+      (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " live ")")]
                                                        ["(ns a)\n(def defaults '[])"]))))))
 
 ;------------------------------------------------------------------------------ Layer 1

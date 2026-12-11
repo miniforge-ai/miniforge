@@ -86,16 +86,18 @@
 (defn ^{:stratum 1} form-spans
   "[end spans]: where the form at index I of MASKED (`lexical/form-head`)
    ends, and the spans [start end] in it of what the reader never
-   evaluates, in order: `#_` with the form it discards, at any depth,
-   and, when TOP?, a list headed by a rich comment's head
-   (`comment-heads`)."
+   evaluates, in order: `#_` with the form it discards, at any depth, a
+   run of them in a loop so its length costs no stack, and, when TOP?, a
+   list headed by a rich comment's head (`comment-heads`)."
   [masked i top?]
   (let [[start kind after] (lexical/form-head masked i)]
     (cond
       (= :discard kind)
-      (let [gone        (lexical/form-end masked after)
-            [end spans] (form-spans masked gone top?)]
-        [end (into [[start gone]] spans)])
+      (loop [pos start, spans []]
+        (let [[from head past] (lexical/form-head masked pos)]
+          (if (= :discard head)
+            (let [gone (lexical/form-end masked past)] (recur gone (conj spans [from gone])))
+            (let [[end found] (form-spans masked pos top?)] [end (into spans found)]))))
 
       (and top? (contains? comment-heads (list-head masked start)))
       (let [end (lexical/form-end masked start)]

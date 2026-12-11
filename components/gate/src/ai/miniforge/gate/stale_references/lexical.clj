@@ -45,22 +45,24 @@
    `#_` (:discard); `^` or `#^` (:meta); a quote or syntax quote (:quote); an
    unquote or deref (:unquote); the `#` of a fn or set literal, or a
    reader conditional (:dispatch); a var quote, read-eval, the `#` of a
-   regex literal, or a tagged literal's tag (:tag); an opening delimiter
-   (:collection); and a string literal or token, which is whole (:token)."
+   regex literal, or a tagged literal's tag, a `#` inside it included
+   (:tag); an opening delimiter (:collection); and a number, which ends
+   at a reader macro or `:` as the readers end it, a string literal, or a
+   token, which is whole, a quote or `#` inside it included (:token)."
   [[#"#_" :discard]
    [#"#?\^" :meta]
    [#"'|`" :quote]
    [#"~@?|@" :unquote]
    [#"#\?@?|#(?=[({])" :dispatch]
-   [#"#'|#=|#(?=\")|#[^\p{javaWhitespace},\";@^`~()\[\]{}\\#]+" :tag]
+   [#"#'|#=|#(?=\")|#[^\p{javaWhitespace},\";@^`~()\[\]{}\\#][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+" :tag]
    [#"[(\[{]" :collection]
-   [#"\"[^\"]*+\"?|[^\p{javaWhitespace},\";@^`~()\[\]{}\\]++" :token]])
+   [#"[+-]?\d[^\p{javaWhitespace},\";@^`~()\[\]{}\\'#%:]*+|\"[^\"]*+\"?|[^\p{javaWhitespace},\";@^`~()\[\]{}\\]++" :token]])
 
 (def ^{:stratum 0} forms-read
-  "How many forms after its head a form of each kind (`form-heads`)
-   holds: 2 after `#_`, which discards the first, and after `^`, whose
-   first is metadata on the second; 1 after a prefix; 0 after a token."
-  {:discard 2 :meta 2 :quote 1 :unquote 1 :dispatch 1 :tag 1 :token 0})
+  "How many forms after its head a form of each kind (`form-heads`) but
+   `#_` holds: 2 after `^`, whose first is metadata on the second; 1
+   after a prefix; 0 after a token."
+  {:meta 2 :quote 1 :unquote 1 :dispatch 1 :tag 1 :token 0})
 
 (defn ^{:stratum 0} prose-mask
   "What `masked-text` leaves of a `prose-pattern` match, as long as the
@@ -109,15 +111,18 @@
 
 (defn ^{:stratum 2} form-end
   "The index in MASKED (`masked-text`) past the form at index I
-   (`form-head`): past a token or string literal, past a head and the
-   forms it holds (`forms-read`), or past a collection's elements and
-   closing delimiter (the end of MASKED when none closes it). Where no
-   form begins -- a closing delimiter, or the end -- the index of that."
+   (`form-head`): past a token or string literal; past a head and the
+   forms it holds (`forms-read`); past `#_`, the form it discards and the
+   form after it, a run of `#_` in a loop so its length costs no stack;
+   or past a collection's elements and closing delimiter (the end of
+   MASKED when none closes it). Where no form begins -- a closing
+   delimiter, or the end -- the index of that."
   [masked i]
   (let [[start kind after] (form-head masked i)]
     (case kind
       nil         start
       :collection (min (inc (fixpoint #(form-end masked %) after)) (count masked))
+      :discard    (recur masked (form-end masked after))
       (nth (iterate #(form-end masked %) after) (forms-read kind)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

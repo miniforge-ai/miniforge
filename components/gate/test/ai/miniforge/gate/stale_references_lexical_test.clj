@@ -37,6 +37,7 @@
    "a discarded form and the form after it"  "#_ a b"
    "metadata and the form it is on"          "^:private x"
    "a tagged literal"                        "#inst \"2026\""
+   "a tagged literal whose tag holds #_"     "#my/config#_ {:a 1}"
    "a reader conditional"                    "#?(:clj a)"
    "a set literal"                           "#{:a}"
    "a regex literal holding a paren"         "#\"(\""
@@ -53,9 +54,13 @@
     (doseq [[text kind] {"#_ a" :discard "^:m a" :meta "'a" :quote "`a" :quote "~a" :unquote
                          "~@a" :unquote "@a" :unquote "#(f)" :dispatch "#{1}" :dispatch
                          "#?(:clj 1)" :dispatch "#'a" :tag "#inst \"x\"" :tag "(a)" :collection
-                         "#^:m a" :meta "a'#b" :token ")" nil}]
+                         "#^:m a" :meta "a'#b" :token "##Inf" :token ")" nil}]
       (is (= kind (second (lexical/form-head (lexical/masked-text text) 0))) text))
-    (is (= [1 :token 5] (lexical/form-head " a'#b" 0)))))
+    (is (= [1 :token 5] (lexical/form-head " a'#b" 0))))
+  (testing "given a number before a reader macro or `:`, or a tag holding `#`
+            → the number ends there, as the readers end it, and the tag holds it"
+    (doseq [[text end] {"1':k" 1 "0:k" 1 "-1#_ a" 2 "1.5e3%a" 5 "0x1F@x" 4 "2r101~x" 5 "#my/config#_ {}" 12}]
+      (is (= end (nth (lexical/form-head text 0) 2)) text))))
 
 (deftest ^{:stratum 0} masked-text-hides-prose-delimiters
   (testing "given a string, a character literal and a line comment holding
