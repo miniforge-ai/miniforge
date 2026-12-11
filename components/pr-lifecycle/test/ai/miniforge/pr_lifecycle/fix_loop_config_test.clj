@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-helpers :as fix-helpers]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! run-fix! with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
@@ -58,6 +59,21 @@
   [directory]
   (let [env (release/local-git-env)]
     (assoc env "PATH" (str directory ":" (get env "PATH")))))
+
+(deftest ^{:stratum 0} file-digest-reads-only-bounded-regular-files-test
+  (testing "a regular file within :fix-helpers/max-digest-bytes is digested; a larger one, a device or a missing file is not read"
+    (let [base (fs/create-temp-dir {:prefix "file-digest-"})
+          f (str (fs/path base "five"))
+          rules @fix-helpers/helper-rules]
+      (try
+        (spit f "12345")
+        (with-redefs [fix-helpers/helper-rules (delay (assoc rules :fix-helpers/max-digest-bytes 5))]
+          (is (re-matches #"[0-9a-f]{64}" (fix-config/file-digest f))))
+        (with-redefs [fix-helpers/helper-rules (delay (assoc rules :fix-helpers/max-digest-bytes 4))]
+          (is (= :unreadable (fix-config/file-digest f))))
+        (is (= :unreadable (fix-config/file-digest "/dev/zero")))
+        (is (nil? (fix-config/file-digest (str (fs/path base "missing")))))
+        (finally (fs/delete-tree base))))))
 
 (defn- ^{:stratum 0} run-session!
   "`run-fix!` in `dir` with `session` and `redefs`, counting the gate
@@ -181,21 +197,25 @@
   "Set up, below `base` and outside the checkout `dir`, a helper file
    running `cat`, named the way `how` says: :script-operand (filter fake
    on fix.txt runs `sh <file>`), :program (it runs the file), :env-command
-   (GIT_SSH_COMMAND names the file) or :path-ssh (the file is ssh in a
-   PATH directory). Returns {:target file :env git's environment}."
+   (GIT_SSH_COMMAND names the file), :path-ssh (the file is ssh in a
+   PATH directory) or :remote-vcs (it is git-remote-custom there, which
+   remote.other.vcs custom selects). Returns {:target file :env git's
+   environment}."
   [how base dir]
   (let [helpers (str (fs/path base "helpers"))
-        target (str (fs/path helpers (if (= how :path-ssh) "ssh" "helper")))]
+        target (str (fs/path helpers (case how :path-ssh "ssh" :remote-vcs "git-remote-custom" "helper")))]
     (fs/create-dirs helpers)
     (spit target "#!/bin/sh\ncat\n")
     (fs/set-posix-file-permissions target "rwx------")
     (when (#{:script-operand :program} how)
       (assign-filter! dir)
       (git! dir "config" "filter.fake.clean" (if (= how :script-operand) (str "sh " target) target)))
+    (when (= how :remote-vcs)
+      (git! dir "config" "remote.other.vcs" "custom"))
     {:target target
      :env (case how
             :env-command (assoc (release/local-git-env) "GIT_SSH_COMMAND" target)
-            :path-ssh (path-first helpers)
+            (:path-ssh :remote-vcs) (path-first helpers)
             (release/local-git-env))}))
 
 (deftest ^{:stratum 1} a-session-adding-ssh-command-is-refused-test
@@ -308,6 +328,34 @@
             (is (= ["helper-files"] (:changed result))))
           (finally (fs/delete-tree base)))))))
 
+(deftest ^{:stratum 1} an-attributes-file-that-is-not-a-regular-file-is-refused-test
+  (testing "the session replaces info/attributes with a FIFO: refused naming it, without opening it"
+    (let [{:keys [base dir] :as co} (checkout!)
+          attributes (io/file dir ".git" "info" "attributes")
+          fifo! #(do (io/make-parents attributes)
+                     (fs/delete-if-exists attributes)
+                     (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" (str attributes)]))))]
+      (try
+        (let [run (future (run-session! dir fifo! {}))
+              result (deref run 60000 :timed-out)]
+          (when (= :timed-out result)
+            ;; A snapshot is blocked opening the FIFO: open it for writing
+            ;; so that open returns and the loop, and its redefs, end.
+            (spit attributes "")
+            (deref run 60000 nil))
+          (is (refused-before-commit? co result))
+          (is (= ["info/attributes"] (:changed result))))
+        (finally (fs/delete-tree base)))))
+  (testing "info/attributes is a link to /dev/zero before the fix: refused at admission as unreadable"
+    (let [{:keys [base dir]} (checkout!)
+          attributes (io/file dir ".git" "info" "attributes")]
+      (try
+        (io/make-parents attributes)
+        (fs/delete-if-exists attributes)
+        (fs/create-sym-link (.toPath attributes) (fs/path "/dev/zero"))
+        (is (= :fix-config-unreadable (:reason (deref (future (run-fix! dir (fn []) {})) 60000 :timed-out))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-helper-file-rewritten-after-the-commit-stops-the-push-test
@@ -330,7 +378,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 2} a-helper-file-rewritten-in-a-session-is-refused-test
-  (doseq [how [:script-operand :program :env-command :path-ssh]]
+  (doseq [how [:script-operand :program :env-command :path-ssh :remote-vcs]]
     (testing (str (name how) ": the session rewrites the helper's file outside the worktree through a hard link and removes the link: refused before any gate, and the new content never runs")
       (let [{:keys [base dir marker] :as co} (checkout!)]
         (try

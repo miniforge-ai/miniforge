@@ -144,8 +144,15 @@
   (testing "filter.lfs.process runs git-lfs filter-process, found on PATH outside the checkout: approved and listed with its value, and the fix is pushed"
     (let [{:keys [base dir remote]} (unapproved-checkout!)
           bin (str (fs/path base "bin"))
-          env (update (release/local-git-env) "PATH" #(str bin ":" %))]
+          global (str (fs/path base "global.gitconfig"))
+          ;; Neither the user's nor the system's config: a CI runner's
+          ;; global git-lfs install sets filter.lfs.process too, and the
+          ;; listing would show its value twice.
+          env (-> (release/local-git-env)
+                  (update "PATH" #(str bin ":" %))
+                  (assoc "GIT_CONFIG_GLOBAL" global "GIT_CONFIG_NOSYSTEM" "1"))]
       (try
+        (spit global "")
         (fs/create-dirs bin)
         (spit (str (fs/path bin "git-lfs")) "#!/bin/sh\nexit 1\n")
         (.setExecutable (io/file bin "git-lfs") true)
@@ -246,27 +253,29 @@
           (finally (fs/delete-tree base)))))))
 
 (deftest ^{:stratum 1} ssh-linked-into-the-checkout-is-refused-test
-  (testing "no ssh command is configured, and ssh in a PATH directory outside the checkout links to a checkout file: refused at approval and at admission, naming ssh; the file never runs"
-    (let [{:keys [base dir marker]} (unapproved-checkout!)
-          bin (str (fs/path base "bin"))
-          linked (io/file dir "tools-ssh")
-          env (assoc (release/local-git-env) "PATH" (str bin ":" (System/getenv "PATH")))]
-      (try
-        (fs/create-dirs bin)
-        (spit linked (str "#!/bin/sh\ntouch '" marker "'\n"))
-        (.setExecutable linked true)
-        (fs/create-sym-link (fs/path bin "ssh") (.toPath linked))
-        (with-redefs [release/local-git-env (constantly env)]
-          (let [refused (fix-trust/approve! dir)]
-            (is (anomaly/anomaly? refused))
-            (is (= ["ssh"] (get-in refused [:anomaly/data :keys]))))
-          (is (not (fs/exists? (approved-file dir))))
-          (fix-trust/adopt! dir))
-        (let [result (run-fix! dir (fn []) {#'release/local-git-env (constantly env)})]
-          (is (= :fix-helper-in-worktree (:reason result)))
-          (is (= ["ssh"] (:keys result))))
-        (is (not (fs/exists? marker)))
-        (finally (fs/delete-tree base))))))
+  (doseq [[program config] [["ssh" nil] ["git-remote-custom" ["remote.other.vcs" "custom"]]]]
+    (testing (str program ", which git runs by name (no ssh command is configured, or remote.other.vcs selects it), in a PATH directory outside the checkout links to a checkout file: refused at approval and at admission, naming it; the file never runs")
+      (let [{:keys [base dir marker]} (unapproved-checkout!)
+            bin (str (fs/path base "bin"))
+            linked (io/file dir (str "tools-" program))
+            env (assoc (release/local-git-env) "PATH" (str bin ":" (System/getenv "PATH")))]
+        (try
+          (when config (apply git! dir "config" config))
+          (fs/create-dirs bin)
+          (spit linked (str "#!/bin/sh\ntouch '" marker "'\n"))
+          (.setExecutable linked true)
+          (fs/create-sym-link (fs/path bin program) (.toPath linked))
+          (with-redefs [release/local-git-env (constantly env)]
+            (let [refused (fix-trust/approve! dir)]
+              (is (anomaly/anomaly? refused))
+              (is (= [program] (get-in refused [:anomaly/data :keys]))))
+            (is (not (fs/exists? (approved-file dir))))
+            (fix-trust/adopt! dir))
+          (let [result (run-fix! dir (fn []) {#'release/local-git-env (constantly env)})]
+            (is (= :fix-helper-in-worktree (:reason result)))
+            (is (= [program] (:keys result))))
+          (is (not (fs/exists? marker)))
+          (finally (fs/delete-tree base)))))))
 
 (deftest ^{:stratum 1} a-new-monitor-approves-the-config-it-starts-on-test
   (testing "a monitor with no saved state approves its checkout's config; a change after it is refused before ls-remote, also after another new monitor starts there"
