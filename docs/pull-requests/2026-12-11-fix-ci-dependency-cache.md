@@ -57,9 +57,10 @@ logic and keep it in step. A per-job cache holds what that job's own run on main
 without that list. The prefetch lists in `ci.yml` cover only the classpaths the clojure CLI builds. If one goes
 stale, the job loses the retries for that classpath, not its cache.
 
-The jars on every classpath measure about 116 MB locally, so the per-job caches together come to a few hundred
-MB. Because a save happens only when the cache grew, a deps.edn change that adds only `:local/root` bricks does
-not write new caches.
+Run 1 of this PR started from empty and saved these caches: Test 110.5 MiB, Lint 76.1 MiB, Build 55.0 MiB,
+Structure 23.1 MiB, Windows test 8.8 MiB and Babashka minimum version 5.6 MiB, 279.1 MiB in all. Because a save
+happens only when the cache grew, a deps.edn change that adds only `:local/root` bricks does not write new
+caches.
 
 ### Cache lifetime
 
@@ -68,7 +69,12 @@ not write new caches.
    the repository nears its 10 GB limit. The per-run keys therefore do not accumulate past the limit.
 2. The old `clojure-*` caches are not deleted. Nothing in `ci.yml`, `pr-size.yml` or the Copilot setup restores
    them any more, so the same eviction removes them as the new caches are written.
-3. Old artifact versions stay in a job's cache, because each save starts from the last restore. The `deps-v1`
+3. Overlapping pushes to main can both restore the same cache. If both fetched new dependencies, the one that
+   saves last becomes the newest cache and lacks what only the other one fetched. The next run that needs those
+   dependencies fetches them once more and saves, because its cache grew. Serializing the jobs across main runs
+   would close that gap but queue every main run behind the previous one; the scheme accepts the occasional
+   repeated fetch instead.
+4. Old artifact versions stay in a job's cache, because each save starts from the last restore. The `deps-v1`
    prefix in `deps-restore` is the reset: changing it to `deps-v2` starts every job's cache from empty.
 
 ## Testing Plan
@@ -82,15 +88,31 @@ it, and every run after that used the final workflow code. A cache saved by a PR
 (`refs/pull/2836/merge`): main and other PRs cannot restore it, so the temporary saves affect no one else. The
 first push to main after the merge starts cold and saves the first `deps-v1` caches main and PRs use.
 
-1. Run 1 (temporary commit, cold): RUN1.
-2. Run 2 (temporary clause removed): RUN2.
+1. Run 1, head 86de71826 (temporary clause in): CI 48864940279, pr-size 48864940292, Copilot setup
+   48864940260. Every restore logged `Cache not found`, every job fetched its dependencies, and each CI job
+   saved one `deps-v1-…-run-48864940279-1` cache. All jobs passed; no prefetch command needed a retry.
+2. Run 2, head c433dbcb6 (temporary clause removed): CI 48872271684, pr-size 48872271536, Copilot setup
+   48872271579. Every restore logged `Cache restored from key: deps-v1-…-run-48864940279-1`. All jobs passed.
 
-Maven and Clojars artifacts downloaded per job (`Downloading: … from central|clojars` lines in the run log):
+Maven Central and Clojars artifacts downloaded per job, counted as `Downloading: … from central|clojars` lines
+in each job's log. The main column is run 48843231655 under the old scheme. The 162nd download line in its
+Lint job was the clj-kondo zip from GitHub, not a Maven artifact.
 
-TABLE
+| Job | Main 48843231655 | PR run 1 (empty cache) | PR run 2 |
+|---|---|---|---|
+| Structure | 0 | 287 | 0 |
+| Lint | 161 | 314 | 0 |
+| Test | 240 | 644 | 0 |
+| Babashka minimum version | 49 | 49 | 0 |
+| Build | 52 | 458 | 0 |
+| Test (Windows) | 0 | 61 | 0 |
+| PR Size | not in that run | 48 | 0 |
+| Copilot setup steps | not in that run | 458 | 0 |
 
-Each job logs `Dependency files: N after the restore, M now.` from deps-save; on run 2, N equals M for every
-job, so a main run in the same state would not save.
+On run 2 every CI job's deps-save logged equal counts, for example Test's
+`Dependency files: 1814 after the restore, 1814 now.`. A main run in the same state would therefore not save.
+With every dependency present, the prefetch on run 2 took about 11 s in Test and Lint and 4 s in Structure and
+Build.
 
 ### Only confirmable after merge
 
