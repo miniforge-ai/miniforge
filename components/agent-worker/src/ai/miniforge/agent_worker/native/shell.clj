@@ -82,16 +82,18 @@
   (str (str/replace workdir #"/+\z" "") "/" run-root "/" attempt "-" turn))
 
 (defn ^{:stratum 1} status-of
-  "A Status from the status script's output."
+  "A Status from the status script's output. An exit is a shell status, 0
+   to 255; other text, such as a longer number something in the
+   environment wrote to the exit file, is unknown."
   [out]
-  (let [line (str/trim (str out))]
+  (let [line (str/trim (str out))
+        code (when (re-matches #"\d{1,3}" line) (parse-long line))]
     (cond
       (= "running" line) {:status/state :state/running :status/exit nil}
-      (re-matches #"\d+" line) (let [code (parse-long line)]
-                                 {:status/state (cond (zero? code) :state/completed
-                                                      (= sigterm-exit code) :state/cancelled
-                                                      :else :state/failed)
-                                  :status/exit code})
+      (and code (<= code 255)) {:status/state (cond (zero? code) :state/completed
+                                                    (= sigterm-exit code) :state/cancelled
+                                                    :else :state/failed)
+                                :status/exit code}
       :else {:status/state :state/unknown :status/exit nil})))
 
 (defn ^{:stratum 1} command-line [argv] (str/join " " (map quote-arg argv)))

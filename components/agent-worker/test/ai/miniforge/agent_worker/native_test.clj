@@ -87,6 +87,13 @@
       (is (= :anomalies.agent-worker/native-config-invalid
              (reason (codex-claims :capabilities/budget :budget/observed))
              (reason (codex-claims :capabilities/steering :steering/between-turns)))))
+    (testing "given a resource that is not EDN → refused, naming the read error, not thrown"
+      (let [file (java.io.File/createTempFile "native" ".edn")]
+        (.deleteOnExit file)
+        (spit file "{:agent-worker/native")
+        (let [unread (settings/parsed settings/config-resource (.toURL file))]
+          (is (= :anomalies.agent-worker/native-config-invalid (reason unread)))
+          (is (seq (get-in unread [:anomaly/data :errors :config/edn]))))))
     (testing "given Codex's settings under the Claude key → refused"
       (is (= :anomalies.agent-worker/native-config-invalid (reason (settings/validated settings/config-resource (assoc-in shipped (pop claude-capabilities) (get-in shipped (pop codex-capabilities))))))))))
 

@@ -101,6 +101,10 @@
     (is (= :state/running (:status/state (shell/status-of "running"))))
     (is (= :state/unknown (:status/state (shell/status-of "gone"))))
     (is (= :state/unknown (:status/state (shell/status-of nil)))))
+  (testing "given an exit outside 0 to 255, such as one too long for a long → unknown, not a thrown parse"
+    (is (= {:status/state :state/failed :status/exit 255} (shell/status-of "255\n")))
+    (is (= :state/unknown (:status/state (shell/status-of "256"))))
+    (is (= :state/unknown (:status/state (shell/status-of "99999999999999999999")))))
   (let [status (shell/status-script "/w/d" "42")]
     (is (str/starts-with? status "[ -d /proc/self/task ] || exit 1;"))
     (is (str/includes? status "read -r _ _ _ _ a < /proc/loadavg || exit 1; for f in /proc/[0-9]*/task/[0-9]*/stat; do"))

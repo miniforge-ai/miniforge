@@ -37,6 +37,19 @@
    (the harness itself runs in the background)."
   30000)
 
+(defn ^{:stratum 0} parsed
+  "The EDN at `url`, or the anomaly `validated` gives an invalid config when
+   it cannot be read or is not EDN, so a malformed resource answers like an
+   invalid one rather than throwing. A plain `try`: this component has no
+   slingshot dependency and this is its only catch (dewey 211, exemption 1)."
+  [resource url]
+  (try
+    (edn/read-string (slurp url))
+    (catch Exception e
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-worker/native-config-invalid
+                           (msg/t :anomalies.agent-worker/native-config-invalid)
+                           {:config/resource resource :errors {:config/edn [(ex-message e)]}}))))
+
 (defn ^{:stratum 0} validated
   "`config` when it matches `schema/NativeConfig`; otherwise an anomaly whose
    `:errors` name each invalid key, so no worker starts on a bad config."
@@ -52,8 +65,10 @@
 (def ^{:stratum 1} native-config
   "The native settings, read and validated once. A missing resource leaves no
    settings, so `create` answers worker-unavailable rather than throwing; an
-   invalid one is the anomaly `validated` returns."
-  (delay (some->> (io/resource config-resource) slurp edn/read-string (validated config-resource))))
+   unreadable or invalid one is the anomaly `parsed` or `validated` returns."
+  (delay (when-let [url (io/resource config-resource)]
+           (anomaly/let-ok [config (parsed config-resource url)]
+             (validated config-resource config)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
