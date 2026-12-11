@@ -139,6 +139,11 @@
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
 
+  test:stratum-lint-files
+  {:doc  "Integration test: stratum/lint-files! exit-code paths (uses git-dep, may fetch on first run)"
+   :requires ([stratum-lint-files-test])
+   :task (stratum-lint-files-test/run!)}
+
   test
   {:doc  "Run stable-derived changed-and-affected project tests"
    :task (let [exit (run-stream! "bb" "scripts/test-since-stable.bb")]

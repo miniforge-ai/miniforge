@@ -44,19 +44,23 @@
    CI included — never fetch the sibling repo; only the pre-commit gate
    and `bb lint:stratum-files` pay the one-time clone."
   [mode files]
-  (apply p/sh {:out :string :err :string}
-         "bb" "-Sdeps" (pr-str {:deps {'io.github.miniforge-ai/stratum-lint
-                                       {:git/sha "ccde3a1182a3c68e6579a10bcc18506db3a5e469"
-                                        :deps/root "clojure"}}})
-         "-m" "stratum-lint.interface"
-         (if (= :fix mode) (cons "--fix" files) files)))
+  (let [stratum-lint-deps (pr-str {:deps {'io.github.miniforge-ai/stratum-lint
+                                          {:git/sha "ccde3a1182a3c68e6579a10bcc18506db3a5e469"
+                                           :deps/root "clojure"}}})]
+    (apply p/sh {:out :string :err :string}
+           "bb" "-Sdeps" stratum-lint-deps
+           "-m" "stratum-lint.interface"
+           (if (= :fix mode) (cons "--fix" files) files))))
 
 (defn- ^{:stratum 0} finding-or-tool-error
   "The exit code to report for a nonzero stratum-lint `exit`: 1 stays 1
    (findings, or in --fix mode a file --fix cannot resolve); anything else
-   is 2, a failure of the tool or its invocation."
+   becomes 2, so a caller can tell a broken tool from findings. A local,
+   not a def: a same-file def would push this function, and the chain
+   above it, one layer up."
   [exit]
-  (if (= 1 exit) 1 2))
+  (let [tool-error-exit-code 2]
+    (if (= 1 exit) 1 tool-error-exit-code)))
 
 (defn ^{:stratum 0} restage!
   "Re-stage `files` after autofix; fails the commit if `git add` itself
