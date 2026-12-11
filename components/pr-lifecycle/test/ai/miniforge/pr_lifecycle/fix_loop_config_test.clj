@@ -191,6 +191,28 @@
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} an-ssh-config-too-large-to-read-is-refused-test
+  (testing "~/.ssh/config grows past :fix-helpers/max-config-bytes before the fix: its Includes go unread, and admission refuses it as unreadable"
+    (let [{:keys [base dir]} (checkout!)
+          home (str (fs/path base "home"))
+          env (-> (release/local-git-env) (assoc "HOME" home) (dissoc "GNUPGHOME"))
+          rules @fix-helpers/helper-rules]
+      (try
+        (io/make-parents (io/file home ".ssh" "config"))
+        (spit (io/file home ".ssh" "config") "Host x\n")
+        ;; Above every config file ssh reads now, the system's included.
+        (let [limit (+ 64 (reduce max 0 (map fs/size (fix-helpers/config-files
+                                                         (fix-helpers/context dir [] env nil)))))
+              small (delay (assoc rules :fix-helpers/max-config-bytes limit))]
+          (with-redefs [release/local-git-env (constantly env)
+                        fix-helpers/helper-rules small]
+            (is (contains? (fix-trust/approve! dir) :keys)))
+          (spit (io/file home ".ssh" "config") (str/join (repeat (inc limit) "#")) :append true)
+          (is (= :fix-config-unreadable
+                 (:reason (run-fix! dir (fn []) {#'release/local-git-env (constantly env)
+                                                #'fix-helpers/helper-rules small})))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} helper-outside!
@@ -327,6 +349,20 @@
             (is (refused-before-commit? co result))
             (is (= ["helper-files"] (:changed result))))
           (finally (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} reordered-config-keys-are-refused-test
+  (testing "the session moves one of two insteadOf rules with the same prefix after the other, which changes the URL git uses but no key's values: refused naming config-order"
+    (let [{:keys [base dir] :as co} (checkout!)]
+      (try
+        (git! dir "config" "url.https://a.example/.insteadOf" "p:")
+        (git! dir "config" "url.https://b.example/.insteadOf" "p:")
+        (is (contains? (fix-trust/approve! dir) :keys))
+        (let [result (run-session! dir #(do (git! dir "config" "--remove-section" "url.https://a.example/")
+                                            (git! dir "config" "url.https://a.example/.insteadOf" "p:"))
+                                   {})]
+          (is (refused-before-commit? co result))
+          (is (= ["config-order"] (:changed result))))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} an-attributes-file-that-is-not-a-regular-file-is-refused-test
   (testing "the session replaces info/attributes with a FIFO: refused naming it, without opening it"

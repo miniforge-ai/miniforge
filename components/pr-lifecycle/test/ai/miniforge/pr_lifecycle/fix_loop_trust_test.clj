@@ -34,6 +34,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-helpers :as fix-helpers]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! git-commands run-fix! unapproved-checkout!
                                                          with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -181,6 +182,28 @@
             (is (some #{"core.sshcommand"} (:changed result)))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} ext-selected-by-a-vcs-or-a-rewrite-is-refused-test
+  (doseq [[how url config] [[:vcs identity [["remote.origin.vcs" "ext"]]]
+                            [:rewrite #(str "zzt::" %) [["url.ex.insteadOf" "zz"]]]]]
+    (testing (str (name how) ": with protocol.ext.allow=always, origin reaches git-remote-ext, which runs its URL as a command, through its vcs or an insteadOf rule that joins it into ext::: refused at approval and at admission, naming git-remote-ext; the command never runs")
+      (let [{:keys [base dir marker]} (unapproved-checkout!)
+            script (str (fs/path base "ext.sh"))]
+        (try
+          (spit script (str "#!/bin/sh\ntouch '" marker "'\n"))
+          (fs/set-posix-file-permissions script "rwx------")
+          (git! dir "config" "protocol.ext.allow" "always")
+          (git! dir "remote" "set-url" "origin" (url script))
+          (doseq [[k v] config] (git! dir "config" k v))
+          (let [refused (fix-trust/approve! dir)]
+            (is (anomaly/anomaly? refused))
+            (is (= ["git-remote-ext"] (get-in refused [:anomaly/data :keys]))))
+          (fix-trust/adopt! dir)
+          (let [result (run-fix! dir (fn []) {})]
+            (is (= :fix-helper-in-worktree (:reason result)))
+            (is (= ["git-remote-ext"] (:keys result))))
+          (is (not (fs/exists? marker)))
+          (finally (fs/delete-tree base)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-poisoned-config-stops-the-next-loop-before-ls-remote-test
@@ -252,9 +275,23 @@
           (is (not (fs/exists? marker)))
           (finally (fs/delete-tree base)))))))
 
+(deftest ^{:stratum 1} a-helper-too-large-to-digest-is-refused-test
+  (testing "a helper git runs, such as ssh, is larger than :fix-helpers/max-digest-bytes: approval and admission refuse it as unreadable, since a session could rewrite it without changing its digest"
+    (let [{:keys [base dir]} (unapproved-checkout!)
+          rules @fix-helpers/helper-rules
+          small (delay (assoc rules :fix-helpers/max-digest-bytes 4))]
+      (try
+        (with-redefs [fix-helpers/helper-rules small]
+          (is (anomaly/anomaly? (fix-trust/approve! dir)))
+          (is (not (fs/exists? (approved-file dir)))))
+        (is (contains? (fix-trust/approve! dir) :keys))
+        (is (= :fix-config-unreadable (:reason (run-fix! dir (fn []) {#'fix-helpers/helper-rules small}))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} ssh-linked-into-the-checkout-is-refused-test
-  (doseq [[program config] [["ssh" nil] ["git-remote-custom" ["remote.other.vcs" "custom"]]]]
-    (testing (str program ", which git runs by name (no ssh command is configured, or remote.other.vcs selects it), in a PATH directory outside the checkout links to a checkout file: refused at approval and at admission, naming it; the file never runs")
+  (doseq [[program config] [["ssh" nil] ["git-remote-custom" ["remote.other.vcs" "custom"]]
+                            ["git-remote-SSH" ["remote.other.url" "SSH://example.com/r"]]]]
+    (testing (str program ", which git runs by name (no ssh command is configured, or remote.other's vcs or URL selects it), in a PATH directory outside the checkout links to a checkout file: refused at approval and at admission, naming it; the file never runs")
       (let [{:keys [base dir marker]} (unapproved-checkout!)
             bin (str (fs/path base "bin"))
             linked (io/file dir (str "tools-" program))
