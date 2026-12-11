@@ -126,19 +126,27 @@
   "Stage the turn's prompt (and settings), start the harness, and return its
    native references; a launch that printed no pid failed. A turn launches
    once: when an earlier launch recorded its pid (its reply may have been
-   lost), this returns that pid and writes and starts nothing. Inputs go to a
+   lost, or come back as a failure after the harness started), this returns
+   that pid and writes and starts nothing, but only when that launch's prompt
+   is `text`; another prompt means the turn runs other text, and the call is
+   refused as `turn-uncertain`. Inputs go to a
    staging directory of this call's own, so a call that loses the claim to
    a launch still in flight never rewrites the turn's inputs."
   [native handle config attempt turn text native-id]
   (let [dir (shell/run-dir (:config/workdir config) attempt turn)
         staging (shell/turn-file dir (str "inputs-" (random-uuid)))
         recorded (recorded-launch handle config attempt turn)
+        launched-text (when (and recorded (not (anomaly/anomaly? recorded)))
+                        (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt")))
         pid (when-not recorded
               (launched-pid (anomaly/let-ok [_ (write-inputs! native handle staging text)]
                               (run-script! handle (shell/launch-script (:config/workdir config) dir staging
                                                                        (command/argv native config dir native-id))))))]
     (cond
-      recorded (if (anomaly/anomaly? recorded) recorded (assoc recorded :native/id native-id))
+      (anomaly/anomaly? recorded) recorded
+      (anomaly/anomaly? launched-text) launched-text
+      (and recorded (not= text launched-text)) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
+      recorded (assoc recorded :native/id native-id)
       (anomaly/anomaly? pid) pid
       :else {:native/id native-id :native/process-ref (shell/process-ref dir pid)})))
 

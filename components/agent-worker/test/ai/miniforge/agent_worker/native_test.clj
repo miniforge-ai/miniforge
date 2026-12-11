@@ -165,6 +165,26 @@
         (is (= :unavailable (:anomaly/type (worker/usage (:wc w) (:acting w) session))))
         (is (= :unavailable (:anomaly/type (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))))
 
+(deftest ^{:stratum 1} test-a-turn-whose-launch-failed-after-starting-is-adopted-only-by-its-own-text
+  (let [w (nf/native-world :worker/claude :launch-uncleared)
+        session (fx/start! w (fx/config :worker/claude) 1 prompt)
+        steer #(worker/send-input! (:wc w) (:acting w) (:spend w) session %)
+        written! #(env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/" %1) %2)
+        second-launches #(count (filter (fn [s] (str/includes? s nf/second-turn-dir)) (nf/launched-scripts w)))]
+    (nf/write-stream! w claude-result)
+    (testing "given a steer whose harness started but whose call came back as a plain failure → that failure"
+      (is (= :fault (:anomaly/type (steer "Go on.")))))
+    (written! "launch/pid" "4343\n")
+    (written! "prompt.txt" "Go on.")
+    (testing "given other text → refused, since that turn runs the first text; nothing launched"
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (steer "Stop."))))
+      (is (= 1 (second-launches))))
+    (testing "given the same text → that turn, nothing launched"
+      (let [steered (steer "Go on.")]
+        (is (= 2 (:session/turn steered)))
+        (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered))))
+      (is (= 1 (second-launches))))))
+
 (deftest ^{:stratum 1} test-a-turn-whose-launch-reply-was-lost-launches-once
   (let [w (nf/native-world :worker/claude :launch-reply)
         session (fx/start! w (fx/config :worker/claude) 1 prompt)

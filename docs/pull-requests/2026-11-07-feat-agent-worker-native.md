@@ -99,10 +99,12 @@ expose real capability differences.
    it too. A turn settles only while the record still holds the session it started from, so a late
    settle cannot clear a newer turn's reservation, and a steer returns the session the record holds
    for its turn, which a concurrent recovery may have recorded first. A recovering steer whose
-   session the record no longer holds after the readiness wait is refused as `unknown-session`. An uncertain start or
-   steer stays
-   uncertain until a session replaces it, so a failed retry leaves it retryable, and a recorded
-   session is never replaced by a later failure.
+   session the record no longer holds after the readiness wait is refused as `unknown-session`.
+   A launch can also start the harness and still come back as a plain failure, when the environment
+   cannot clear the call's admission; a later launch of that turn finds its recorded pid and adopts
+   it only when the turn's `prompt.txt` is the same text, and otherwise refuses as `turn-uncertain`.
+   An uncertain start or steer stays uncertain until a session replaces it, so a failed retry leaves
+   it retryable, and a recorded session is never replaced by a later failure.
    The recorded pid that recovery reads is in the workspace, which the harness can write, so after a
    lost reply a harness can point it at another process group. That gives it nothing it lacks: like
    a tool that calls `setsid` itself, its processes then go untracked, and releasing the environment
