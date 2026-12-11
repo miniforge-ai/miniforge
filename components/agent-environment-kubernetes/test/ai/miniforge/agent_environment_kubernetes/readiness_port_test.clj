@@ -17,8 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.readiness-port-test
   (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.observation :as observation]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -53,6 +55,15 @@
 (def ^{:stratum 0} command-check
   {:check/name :ok :check/kind :check/command :check/timeout-seconds 1 :check/argv ["true"] :check/expect-exit-code 0})
 
+(def ^{:stratum 0} http-check
+  {:check/name :web :check/kind :check/http :check/timeout-seconds 5 :check/service "web" :check/port 80
+   :check/path "/" :check/expect-status 200})
+
+(def ^{:stratum 0} answered-200
+  "A read of an HTTP check's pod whose probe wrote status 200."
+  (fx/result 0 (json/generate-string {:status {:containerStatuses [{:name manifests/check-container-name
+                                                                     :state {:terminated {:exitCode 0 :message "200"}}}]}})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} provider [calls overrides]
@@ -64,6 +75,25 @@
   (let [calls (atom [])
         p (kubernetes/create-provider (fx/settings) (fx/provider-runner calls (into (vec overrides) answers)))]
     [(protocol/run-check! p fx/target check timeout-ms) (filterv #(= "exec" (first (:args %))) @calls)]))
+
+(deftest ^{:stratum 1} test-an-http-check-pod-is-placed-as-its-namespace-records
+  (let [calls (atom [])
+        timeouts (atom #{})
+        {:kubernetes/keys [check-grace-ms check-start-ms]} (fx/settings)
+        run (fx/provider-runner calls (into [[["get" "service"] (fx/result 0 (str "ClusterIP/" fx/service-ip))]
+                                             [["get" "pod"] answered-200]]
+                                            answers))
+        recording (fn [settings args stdin]
+                    (when-not (= cluster/endpoint-query args)
+                      (swap! timeouts conj (:kubernetes/command-timeout-ms settings)))
+                    (run settings args stdin))
+        result (protocol/run-check! (kubernetes/create-provider (fx/settings) recording) fx/target http-check ample-ms)
+        manifest (json/parse-string (:stdin (first (filter #(= "create" (first (:args %))) @calls))) true)]
+    (is (= {:result/check :web :result/status 200} result))
+    (is (= ["dedicated-kernel" fx/kata] [(get-in manifest [:metadata :labels :miniforge.ai/isolation])
+                                         (get-in manifest [:spec :runtimeClassName])]))
+    (testing "every call after the endpoint read has the check's timeout, the grace and the time its pod has to start"
+      (is (= #{(+ ample-ms check-grace-ms check-start-ms)} @timeouts)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
