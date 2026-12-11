@@ -141,14 +141,16 @@
    signal far more than the turn. Before signalling it marks the turn
    `cancel` in `dir`, which the wrapper checks after it forks the harness,
    so a TERM that reaches the wrapper before the harness exists still stops
-   it. The mark is written by `true` in a group, not `:`: dash and busybox
-   exit on a failed redirection of a special builtin, which would skip the
-   signal. Exits nonzero when nothing was signalled, so the request reports
-   false; it then removes its mark, so a request reported false leaves
-   nothing behind to stop a later start."
+   it. The mark is a directory: `mkdir` follows no link, and anything at
+   that name counts as the mark, a dangling link included. Exits nonzero
+   when nothing was signalled, so the request reports false, and then
+   removes the mark it made, leaving nothing behind to stop a later start.
+   A mark it can neither make nor find still signals, but exits nonzero:
+   a harness not started yet could then still start."
   [dir pid]
-  (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; { true > " (quote-arg (turn-file dir cancel-mark))
-       "; } 2>/dev/null; kill -TERM -\"$p\" 2>/dev/null || { rm -f " (quote-arg (turn-file dir cancel-mark)) "; exit 1; }"))
+  (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m=" (quote-arg (turn-file dir cancel-mark))
+       "; mkdir \"$m\" 2>/dev/null && made=1; [ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null"
+       " || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit ${k:-0}"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 
@@ -176,17 +178,19 @@
    the background with the prompt on stdin and its stream and errors in files,
    and prints the pid it started, not the file the harness can write. Before it
    runs the harness, the wrapper records its own pid, written aside and renamed
-   so no reader sees it half written, and exits without running the harness
-   when it cannot. So a launch shell that dies right after starting the wrapper
+   so no reader sees it half written, ignoring TERM meanwhile so a cancel
+   cannot kill the rename half done; when it cannot record the pid it writes
+   exit 1 and exits without running the harness. So a launch shell that dies right after starting the wrapper
    leaves no harness running unrecorded. A claim whose wrapper never ran stays
    without a pid, so its turn stays in flight. The wrapper runs under
    `group-tool`, which does not fork for a background job, so it leads a group
-   whose id is that pid and the harness runs in it. The wrapper handles TERM (a
-   handler, not an ignore, so the harness keeps the default) and writes the
-   exit status once the harness ends. It runs the harness from a subshell,
-   which resets that handler, checks for the cancel mark and execs it: a cancel
-   marks before it signals, so either the subshell sees the mark and exits
-   `sigterm-exit`, or the signal finds the harness's process. When moving the
+   whose id is that pid and the harness runs in it. The wrapper then handles
+   TERM by noting it (a handler, not an ignore, so the harness keeps the
+   default) and writes the exit status once the harness ends. It runs the
+   harness from a subshell, which resets that handler, checks for the cancel
+   mark or a noted TERM and execs it: a cancel marks before it signals, so
+   either the subshell sees the mark and exits `sigterm-exit`, or the signal
+   finds the harness's process. When moving the
    inputs fails, nothing started, so that call removes the claim and its staged
    inputs and exits 1, and a retry can launch; once the start is attempted the
    claim stays. A call that finds the turn claimed removes its own staged
@@ -195,9 +199,11 @@
    none is recorded yet."
   [workdir dir staging argv]
   (let [pid-file (turn-file dir launch-pid)
-        wrapper (str "trap : TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
-                     " " (quote-arg pid-file) " || exit 1; ( [ ! -e " (quote-arg (turn-file dir cancel-mark)) " ] || exit "
-                     sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
+        mark (quote-arg (turn-file dir cancel-mark))
+        wrapper (str "trap \"\" TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
+                     " " (quote-arg pid-file) " || { echo 1 > " (quote-arg (turn-file dir "exit")) "; exit 1; }; trap c=1 TERM; "
+                     "( { [ -e " mark " ] || [ -L " mark " ] || [ \"$c\" = 1 ]; } && exit " sigterm-exit
+                     "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; echo $? > " (quote-arg (turn-file dir "exit")))

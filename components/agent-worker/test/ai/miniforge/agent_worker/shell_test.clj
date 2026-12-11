@@ -34,23 +34,26 @@
   (is (= "'a b' '$HOME'" (shell/command-line ["a b" "$HOME"]))))
 
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
-  (is (str/ends-with? (shell/cancel-script "/w/1-1" "42") "kill -TERM -\"$p\" 2>/dev/null || { rm -f '/w/1-1/cancel'; exit 1; }")
-      "a failed signal removes the mark and fails the line"))
+  (is (str/ends-with? (shell/cancel-script "/w/1-1" "42")
+                      "kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit ${k:-0}")
+      "a failed signal removes the mark it made and fails the line; a missing mark fails it too"))
 
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
         launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
-    (is (str/includes? launch (str "'setsid' 'sh' '-c' 'trap : TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
-                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || exit 1; ( [ ! -e '\\''"
-                                   dir "/cancel'\\'' ] || exit 143; exec \"$@\" ) <")))
+    (is (str/includes? launch (str "'setsid' 'sh' '-c' 'trap \"\" TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
+                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || { echo 1 > '\\''" dir "/exit'\\''; exit 1; }; "
+                                   "trap c=1 TERM; ( { [ -e '\\''" dir "/cancel'\\'' ] || [ -L '\\''" dir "/cancel'\\'' ] || "
+                                   "[ \"$c\" = 1 ]; } && exit 143; exec \"$@\" ) <")))
     (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\"; }"))
     (is (not (str/includes? launch "pgid")))
     (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then {")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
-    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; { true > '" dir "/cancel'; } 2>/dev/null; "
-                "kill -TERM -\"$p\" 2>/dev/null || { rm -f '" dir "/cancel'; exit 1; }")
+    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m='" dir "/cancel'; mkdir \"$m\" 2>/dev/null && made=1; "
+                "[ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; "
+                "exit ${k:-0}")
            (shell/cancel-script dir "42")))))
 
 (deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim
@@ -65,20 +68,24 @@
 
 (deftest ^{:stratum 0} test-a-turn-marked-cancelled-before-its-harness-starts-never-starts-it
   (when (.exists (io/file "/proc/self/stat"))
-    (let [root (str (Files/createTempDirectory "cancel" (make-array FileAttribute 0)))
-          dir (str root "/1-1")
-          staging (str dir "/inputs-1")
-          exit (io/file dir "exit")]
-      (.mkdirs (io/file staging))
-      (spit (io/file staging "prompt.txt") "hi")
-      (spit (io/file dir shell/cancel-mark) "")
-      (is (zero? (:exit (sh/sh "sh" "-c" (shell/launch-script root dir staging ["touch" (str root "/ran")])))))
-      (loop [n 0]
-        (when (and (< n 50) (str/blank? (when (.exists exit) (slurp exit))))
-          (Thread/sleep 100)
-          (recur (inc n))))
-      (is (= (str shell/sigterm-exit) (str/trim (slurp exit))))
-      (is (not (.exists (io/file root "ran"))) "the harness never ran"))))
+    (doseq [[given mark!] [["a mark" #(.mkdir (io/file %))]
+                           ["a dangling link at the mark" #(Files/createSymbolicLink (.toPath (io/file %)) (.toPath (io/file % "nowhere"))
+                                                                                     (make-array FileAttribute 0))]]]
+      (let [root (str (Files/createTempDirectory "cancel" (make-array FileAttribute 0)))
+            dir (str root "/1-1")
+            staging (str dir "/inputs-1")
+            exit (io/file dir "exit")]
+        (.mkdirs (io/file staging))
+        (spit (io/file staging "prompt.txt") "hi")
+        (mark! (str dir "/" shell/cancel-mark))
+        (is (zero? (:exit (sh/sh "sh" "-c" (shell/launch-script root dir staging ["touch" (str root "/ran")])))))
+        (loop [n 0]
+          (when (and (< n 50) (str/blank? (when (.exists exit) (slurp exit))))
+            (Thread/sleep 100)
+            (recur (inc n))))
+        (testing (str "given " given " → the harness never runs and the turn exits as cancelled")
+          (is (= (str shell/sigterm-exit) (str/trim (slurp exit))))
+          (is (not (.exists (io/file root "ran")))))))))
 
 (deftest ^{:stratum 0} test-absence-is-confirmed-only-when-nothing-is-at-the-path
   (let [root (str (Files/createTempDirectory "absent" (make-array FileAttribute 0)))
@@ -191,8 +198,8 @@
           (testing (str "given " (first argv) " → the decoy's group, checked to be its own above 1, is stopped by TERM")
             (is own?)
             (when own?
-              (is (zero? (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/nonexistent/1-1" group)))))
-                  "a cancel mark it cannot write does not stop the signal")
+              (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/nonexistent/1-1" group)))))
+                  "a cancel mark it cannot make still signals, but reports the cancel not requested")
               (is (.waitFor decoy 5 TimeUnit/SECONDS))
               (is (= 143 (.exitValue decoy)))))
           (testing (str "given " (first argv) " and no group id, or 1 → nothing is signalled and the line fails")

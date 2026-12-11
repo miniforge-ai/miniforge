@@ -42,7 +42,9 @@ expose real capability differences.
 3. The backend's own stream parser reads the native session id and usage. Claude reports tokens and
    cost; Codex reports tokens only, so its cost stays nil. Input counts every billed input token: Claude reports
    cache writes and reads apart from its input tokens, so they are added; Codex's cached tokens are
-   already part of its input, so they are not. A Claude turn cut before its result
+   already part of its input, so they are not. The stream is written inside the environment, so a
+   token count that is not a non-negative integer, or a sum that would overflow a long, reads as
+   unknown rather than throwing or escaping the usage schema. A Claude turn cut before its result
    frame reports the tokens its messages billed, once per message, with cost nil. Its next turn
    resumes the session the CLI announced in its `system` init frame: the llm Claude parser now
    carries that id as `:announced-session-id`, a new key the llm client and stream callbacks do not
@@ -67,11 +69,15 @@ expose real capability differences.
    starts the harness from a subshell that resets its handler and checks the mark before exec, so a
    TERM that reaches the wrapper before the harness exists still stops the turn (exit 143). In
    busybox, cancelling as soon as the pid appeared let the harness run on in 300 of 300 trials
-   before and none after. The mark is written with `true` in a group: dash and busybox exit on a
-   failed redirection of `:`, which would skip the signal. A cancel whose signal fails removes its
-   mark, so a request reported false leaves nothing to stop a later start. The signal is `kill -TERM
-   -<id>`, the
-   form busybox ash, dash and bash all read
+   before and none after. The mark is a directory made with `mkdir`, which follows no link, and
+   anything at that name counts as the mark, a dangling link included. A cancel whose signal fails
+   removes the mark it made, so a request reported false leaves nothing to stop a later start; one
+   that can neither make nor find the mark still signals but reports false. The wrapper ignores TERM
+   while it records its pid, so a cancel cannot kill the rename half done, and writes exit 1 when it
+   cannot record it; after that it notes a TERM in a variable the subshell also checks. In busybox,
+   a dangling link at the mark, a cancel during a slow rename and a TERM with no mark each let the
+   harness run, or left no pid and no exit, before; each now ends the turn with 143 and the pid
+   recorded. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
    as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
    more than the turn. A turn is running while any live, non-zombie member of its group remains: the
    wrapper until it records the exit, and any tool that ignored TERM and outlived it, which must not

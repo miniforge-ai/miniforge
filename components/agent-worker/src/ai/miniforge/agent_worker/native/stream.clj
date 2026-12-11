@@ -46,43 +46,56 @@
   [chunks]
   (or (some #(or (:session-id %) (:invocation-id %)) chunks) (some :announced-session-id chunks)))
 
+(defn- ^{:stratum 0} total
+  "The sum of token `counts`, nil when there are none. The stream is written
+   inside the environment, so a count can be negative, fractional or large
+   enough to overflow; when one is not a `nat-int?` or the sum would pass a
+   long, the total is unknown (`::invalid`)."
+  [counts]
+  (when (seq counts)
+    (reduce (fn [a b] (if (and (nat-int? a) (nat-int? b) (<= a (- Long/MAX_VALUE b))) (+ a b) ::invalid)) 0 counts)))
+
+(defn- ^{:stratum 0} billed-input
+  "Every billed input count `usage` reports. Claude reports cache writes and
+   reads apart from :input-tokens; Codex's :cached-input-tokens is inside its
+   :input-tokens, so it is not counted again."
+  [usage]
+  (keep #(get usage %) [:input-tokens :cache-creation-input-tokens :cache-read-input-tokens]))
+
 (defn- ^{:stratum 0} add-message
-  "Add one assistant frame's usage, once per message (frames of one message
-   repeat its id and its usage). Only reported quantities are added, so one
-   nobody reported stays absent."
-  [acc {:keys [message-id message-usage]}]
+  "Collect one assistant frame's counts, once per message (frames of one
+   message repeat its id and its usage); its billed input counts are
+   `::input`. Only reported counts are collected, so a quantity nobody
+   reported stays absent."
+  [acc {:keys [message-id message-usage] ::keys [input]}]
   (if (and message-id (= message-id (::message-id acc)))
     acc
-    (cond-> (assoc acc ::message-id message-id)
-      (:input-tokens message-usage) (update :input-tokens (fnil + 0) (:input-tokens message-usage))
-      (:output-tokens message-usage) (update :output-tokens (fnil + 0) (:output-tokens message-usage)))))
-
-(defn- ^{:stratum 0} with-billed-input
-  "`usage` with :input-tokens counting every billed input token. Claude reports cache writes and
-   reads apart from :input-tokens; Codex's :cached-input-tokens is inside its :input-tokens, so it
-   is not added again. A usage that reports none of them keeps :input-tokens absent."
-  [usage]
-  (let [counts (filter number? (map #(get usage %) [:input-tokens :cache-creation-input-tokens :cache-read-input-tokens]))]
-    (cond-> usage (seq counts) (assoc :input-tokens (reduce + counts)))))
+    (-> (assoc acc ::message-id message-id)
+        (update :input-tokens into input)
+        (update :output-tokens into (keep :output-tokens [message-usage])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reported-usage
   "The final usage, else (a cancelled or crashed turn) the tokens its calls
-   billed, summed per message; and the reported cost. Input counts every
-   billed input token, cache included (`with-billed-input`). A quantity
-   nobody reported is absent, and so is a cost that is not a `schema/Cost`:
-   the stream is written inside the environment, where a negative or NaN
-   cost could raise the budget a resumed turn is given."
+   billed, once per message; and the reported cost. Input counts every
+   billed input token, cache included (`billed-input`). A quantity nobody
+   reported is absent, and so is a token total that is unknown (`total`)
+   and a cost that is not a `schema/Cost`: the stream is written inside the
+   environment, where a negative or NaN cost could raise the budget a
+   resumed turn is given."
   [chunks]
   (let [final (last (keep :usage chunks))
-        frames (seq (map #(update % :message-usage with-billed-input) (filter :message-usage chunks)))
-        usage (or (some-> final with-billed-input)
-                  (when frames (dissoc (reduce add-message {} frames) ::message-id)))
+        counts (if final
+                 {:input-tokens (billed-input final) :output-tokens (keep :output-tokens [final])}
+                 (reduce add-message {:input-tokens [] :output-tokens []}
+                         (map #(assoc % ::input (billed-input (:message-usage %))) (filter :message-usage chunks))))
+        input (total (:input-tokens counts))
+        output (total (:output-tokens counts))
         cost (last (keep :cost-usd chunks))]
     (cond-> {}
-      (number? (:input-tokens usage)) (assoc :usage/input-tokens (:input-tokens usage))
-      (number? (:output-tokens usage)) (assoc :usage/output-tokens (:output-tokens usage))
+      (nat-int? input) (assoc :usage/input-tokens input)
+      (nat-int? output) (assoc :usage/output-tokens output)
       (m/validate schema/Cost cost) (assoc :usage/cost-usd cost))))
 
 ;------------------------------------------------------------------------------ Layer 2
