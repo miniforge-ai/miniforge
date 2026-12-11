@@ -92,7 +92,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      require.
    - `carried-keywords` gives the keywords a namespace writes in the
      code Clojure loads (`written-keywords` over `positions/children`).
-     A key a fn destructures is not carried: its callers write it. A
+     A key a fn destructures is not carried: its callers write it. Nor
+     is a `defmethod`'s dispatch value, which the method reads. A
      `(comment ...)` body, a `#_` form, a `:cljs` branch, a docstring
      and a read carry nothing; a quoted `(comment ...)` is data, so its
      keys are carried. `::a/k` reads through the ns form's name and
@@ -106,9 +107,13 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      classpath, so none is a carrier. It gives the keywords the carrier
      writes now, and every keyword its base names in all it reads, with
      nothing stripped, as written and as each platform reads it, as
-     `produced/names` reads them (`produced/named-keywords`, which walks
-     tagged literals and adds the keys a map destructures, so a `:keys`
-     vector a reader conditional chooses names its keys). So a key the
+     `produced/names` reads them (`base-names` over
+     `produced/named-keywords`, which walks tagged literals and adds the
+     keys a map destructures, so a `:keys` vector a reader conditional
+     chooses names its keys). An auto-resolved base keyword, `::s/k`,
+     names `k` in every namespace, whatever alias it reads through, so a
+     run-time `(alias 's 'shared)` or a `:cljs`-only alias hides
+     nothing. So a key the
      base built through a call such as `hash-map`, a destructuring
      default, a tagged literal or syntax-quote output, held as a `case`
      constant or in a comment, or only read, does not seem gained. The
@@ -116,7 +121,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      carrier moved from `.cljc` to `.clj` does not seem to gain its
      keywords; it is unknown unless that source declares the namespace.
      `carries-route?` holds when the carrier writes the token now and
-     either named it nowhere at the base or was not required before. An
+     either named it nowhere at the base, by its namespace or through
+     any alias, or was not required before. An
      unknown base, of the carrier or of the producer's requires, gains
      or adds nothing.
 2. **`stale_references/check.clj`**. `producer-removals` and
@@ -161,6 +167,9 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
   in an ns form, is data.
 - `::alias/k` with an alias the carrier's `:clj` ns form does not bind
   is not carried.
+- An auto-resolved keyword in a carrier's base, `::s/k`, names `k` in
+  every namespace, so that carrier routes `:other/k` only through a new
+  require.
 - A carrier no base source declares carries nothing at the base, so it
   routes only through a new require. A require that named the namespace
   before it existed stays denied. A carrier whose base named the
@@ -201,8 +210,11 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - the trap-bench rename stays denied where the producer already
      required a sibling that writes `:skipped` in another sense. It
      stays denied where that sibling gains `:skipped` only in a `#_`
-     form, a `(comment ...)` body, a `:cljs` branch, a read or a
-     destructured argument. It stays denied where the ledger drops
+     form, a `(comment ...)` body, a `:cljs` branch, a read, a
+     destructured argument or a `defmethod` dispatch value. It stays
+     denied, for `:shared/skipped`, where the sibling's base wrote
+     `::s/skipped` through a run-time `(alias 's 'shared)` or a
+     `:cljs`-only alias. It stays denied where the ledger drops
      `#{::report/x :report/x}`. It stays denied where a cleanup makes the
      sibling's unreadable base readable, makes the ledger's own base
      readable, or rewrites the sibling's ns form from `(ns, ...)` or from
@@ -240,7 +252,7 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    go through `producer-removals` and `judged-removals`, and a routed
    token that another producer still owes stays a candidate.
-3. **Mutations, each reverted.** Thirty-five mutants were run against
+3. **Mutations, each reverted.** Thirty-nine mutants were run against
    these tests, and each failed them:
    - no route at all;
    - a per-producer cap before routing;
@@ -248,6 +260,10 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - a carrier base read for its writes only, walked blind to tagged
      literals and `:keys`, read with comments stripped, or read raw only,
      not as each platform reads it;
+   - a carrier base's auto-resolved keyword kept under its alias, or
+     not matched by name;
+   - a `defmethod`'s dispatch value read as written, or its body
+     dropped;
    - an ns form's `(comment ...)` prefix list stripped;
    - a libspec's `:reload`, or `:reload-all`, ignored;
    - a clause's flags ignored, or its head not read as one;
@@ -275,11 +291,11 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-4. All 340 gate tests pass, with 1343 assertions; the two namespaces
-   above hold 44 tests with 214 assertions. clj-kondo reports no
+4. All 340 gate tests pass, with 1347 assertions; the two namespaces
+   above hold 44 tests with 218 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
-   `required-names` and `carried-keywords` read all 4064 `.clj` and
-   `.cljc` files under `components`, `bases`, `projects` and
+   `required-names`, `carried-keywords` and `base-names` read all 4064
+   `.clj` and `.cljc` files under `components`, `bases`, `projects` and
    `development` without an error.
 
 ## Deployment Plan
@@ -301,4 +317,8 @@ Ships with the next build. No configuration or data migration.
 - [x] All three dogfood shapes pass, and the trap-bench rename is still denied
 - [x] Fail-open guards and per-file judging unchanged
 - [x] Every changed namespace within three strata
-- [x] Commit budgets checked; the PR is within the 600-line budget
+- [x] Commit budgets checked; each commit is under 200 reportable lines
+- [x] The PR is 615 reportable lines, 15 over the 600 budget, under a
+  `MINIFORGE_PR_BUDGET_OVERRIDE` line in the PR description that the
+  operator approved for the round-22 fixes. Any later finding is
+  recorded under Limits instead of growing the PR.
