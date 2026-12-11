@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.config :as config]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as job-service]
    [ai.miniforge.job-store.interface :as job-store]
@@ -199,5 +200,12 @@
     (is (m/validate ceiling/Ceilings ceiling/shipped))
     (is (= ceiling/shipped (:ceilings (job-service/service (dissoc (f/ports {}) :ceilings)))))
     (is (= [:anomalies.job-service/unreadable-ceilings :anomalies.job-service/invalid-ceilings]
-           (map anomaly/subtype [(ceiling/read-ceilings (StringReader. "{:job-service/ceilings"))
-                                 (ceiling/checked (assoc f/ceilings :cpu-millicores 0))])))))
+           (map anomaly/subtype
+                [(config/read-edn (StringReader. "{:job-service/ceilings") :job-service/ceilings
+                                  :anomalies.job-service/unreadable-ceilings)
+                 (config/checked ceiling/Ceilings :anomalies.job-service/invalid-ceilings
+                                 (assoc f/ceilings :cpu-millicores 0))])))
+    (is (= :anomalies.job-service/unreadable-ceilings
+           (anomaly/subtype (config/shipped "config/job-service/absent.edn" :job-service/ceilings ceiling/Ceilings
+                                            :anomalies.job-service/unreadable-ceilings
+                                            :anomalies.job-service/invalid-ceilings))))))
