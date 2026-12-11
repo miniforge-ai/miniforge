@@ -909,7 +909,7 @@
   :scan/rule-error           "  {rule}: error — {message}"
   :scan/rule-findings        "  {rule}: {count} finding(s) ({files} files, {duration-ms}ms)"
   :scan/rule-refused         "{rule}: refused — {reason}"
-  :scan/incomplete           "Scan incomplete: {count} rule(s) refused and not run, so the findings above do not cover them"
+  :scan/incomplete           "Scan incomplete: {count} refusal(s) above, so the findings do not cover every rule"
 
   :scan/exec-banner          "Executing auto-fixes..."
   :scan/exec-summary         "Fixed {fixed} violation(s) across {files} file(s)"

@@ -14,6 +14,7 @@
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.policy-pack.interface :as policy-pack]
+   [ai.miniforge.semantic-analyzer.interface :as semantic]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell])
   (:import [java.io File]))
@@ -68,6 +69,21 @@
       (f (str repo) (str pack) (str std))
       (finally
         (.delete pack)
+        (doseq [dir [repo std] file (reverse (file-seq dir))] (.delete file))))))
+
+(defn- ^{:stratum 0} with-duplicate-standards
+  "Call `f` with a temp repo directory and a standards directory holding
+   `a/dup.mdc` and `b/dup.mdc`, which fail the whole directory."
+  [f]
+  (let [repo (doto (File/createTempFile "scan-dup-repo" nil) (.delete) (.mkdirs))
+        std  (doto (File/createTempFile "scan-dup-standards" nil) (.delete) (.mkdirs))]
+    (try
+      (doseq [sub ["a" "b"]]
+        (let [mdc (io/file std sub "dup.mdc")]
+          (io/make-parents mdc)
+          (spit mdc "---\ndewey: \"001\"\n---\nBody")))
+      (f (str repo) (str std))
+      (finally
         (doseq [dir [repo std] file (reverse (file-seq dir))] (.delete file))))))
 
 (defn- ^{:stratum 0} run-scan-cmd
@@ -157,7 +173,15 @@
                    (binding [*err* *out*]
                      (refusals/print-refusals!
                       [(anomaly/anomaly :invalid-input "bad glob" {:rule/id nil})])))]
-      (is (re-find #"unknown: refused — bad glob" output)))))
+      (is (re-find #"unknown: refused — bad glob" output))))
+  (testing "a standards directory's refusal prints its message, which names the directory"
+    (let [output (with-out-str
+                   (binding [*err* *out*]
+                     (refusals/print-refusals!
+                      [(anomaly/anomaly :invalid-input "Standards directory s did not compile"
+                                        {:standards-dir "s"})])))]
+      (is (re-find #"Error: Standards directory s did not compile" output))
+      (is (not (re-find #"unknown" output))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -173,7 +197,7 @@
           (is (= [1] exits))
           (is (re-find #"shebang: refused — rule :std/shebang has :exclude-globs pattern 'vendor/\{a,b'"
                        output))
-          (is (re-find #"Scan incomplete: 1 rule\(s\) refused" output))
+          (is (re-find #"Scan incomplete: 1 refusal\(s\) above" output))
           (is (not (re-find #"Failed to parse EDN" output))))))))
 
 (deftest ^{:stratum 1} scan-cmd-reports-uncompiled-standards-rule-test
@@ -185,17 +209,38 @@
           (is (= [1] exits))
           (is (re-find #"bad: refused — Failed to compile bad\.mdc: frontmatter excludeGlobs has 'vendor/\{a,b'"
                        output))
-          (is (re-find #"Scan incomplete: 1 rule\(s\) refused" output))))
+          (is (re-find #"Scan incomplete: 1 refusal\(s\) above" output))))
       (testing "with --semantic, which compiles the same standards, the rule is reported once"
         (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true})]
           (is (= [1] exits))
           (is (= 1 (count (re-seq #"bad: refused" output))))
-          (is (re-find #"Scan incomplete: 1 rule\(s\) refused" output))))
+          (is (re-find #"Scan incomplete: 1 refusal\(s\) above" output))))
       (testing "with --pack only the semantic pass compiles the standards, and it reports the rule"
         (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true
                                                     :pack "kubernetes-1.0.0"})]
           (is (= [1] exits))
           (is (= 1 (count (re-seq #"bad: refused" output)))))))))
+
+(deftest ^{:stratum 1} scan-cmd-reports-standards-directory-that-does-not-compile-test
+  (with-duplicate-standards
+    (fn [repo std]
+      (let [line (re-pattern (str "Standards directory " std " did not compile, so none of its"
+                                  " rules ran: more than one file is named dup"))]
+        (testing "two standards files of one name: the scan prints the directory and the
+                  cause, says it is incomplete, and exits 1"
+          (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std})]
+            (is (= [1] exits))
+            (is (re-find line output))
+            (is (re-find #"Scan incomplete: 1 refusal\(s\) above" output))))
+        (testing "with --semantic the directory is reported once"
+          (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true})]
+            (is (= [1] exits))
+            (is (= 1 (count (re-seq line output))))))
+        (testing "with --pack only the semantic pass compiles the standards, and it reports them"
+          (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true
+                                                      :pack "kubernetes-1.0.0"})]
+            (is (= [1] exits))
+            (is (re-find line output))))))))
 
 ;; ============================================================================
 ;; Rule selector parsing
@@ -308,3 +353,19 @@
           (is (= {:violations [] :rules-refused []} @result))
           (is (re-find #"r: error — git could not list the tracked files" output))
           (is (not (re-find #"Skipped" output))))))))
+
+(deftest ^{:stratum 1} semantic-analysis-keeps-refusals-when-judging-throws-test
+  (testing "when the LLM client cannot be created, the pass judges nothing and still
+            returns the standards' refusals"
+    (with-refusal-fixtures
+      (fn [_ _ std]
+        (let [result (atom nil)
+              output (with-out-str
+                       (with-redefs [semantic/behavioral-rules     (fn [_] [{:rule/id :std/r}])
+                                     semantic/select-files-for-rule (fn [& _] ["core.clj"])
+                                     llm/create-client (fn [& _] (throw (ex-info "no LLM" {})))]
+                         (reset! result (run-semantic-analysis "." std))))]
+          (is (re-find #"no LLM" output))
+          (is (= [] (:violations @result)))
+          (is (= [{:rule/id :std/bad :filename "bad.mdc"}]
+                 (mapv :anomaly/data (:rules-refused @result)))))))))

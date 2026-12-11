@@ -20,8 +20,9 @@
    scan that refused any is incomplete: its findings say nothing about
    that rule. The scan command and pr-review print the same line per rule.
 
-   Layer 0: one line per refused rule, one refusal per distinct rule
-   Layer 1: the scan command's incomplete-scan report"
+   Layer 0: the line for one refusal, one refusal per distinct rule
+   Layer 1: printing the refusals
+   Layer 2: the scan command's incomplete-scan report"
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.display :as display]
@@ -29,16 +30,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} print-refusals!
-  "Print one error line per refusal in `refused`: the rule's name and the
-   refusal's message, which gives the reason. A `--pack` rule read without
-   the schema may have no id; its refusal carries a nil `:rule/id`."
-  [refused]
-  (doseq [refusal refused]
-    (display/print-error
-     (messages/t :scan/rule-refused
-                 {:rule   (name (or (get-in refusal [:anomaly/data :rule/id]) :unknown))
-                  :reason (:anomaly/message refusal)}))))
+(defn- ^{:stratum 0} refusal-line
+  "The line for one refusal: the rule's name and the refusal's message, which
+   gives the reason. A `--pack` rule read without the schema may have no id;
+   its refusal carries a nil `:rule/id`. A standards directory that did not
+   compile refused all its rules, and its message names the directory, so
+   that message is the line."
+  [{:anomaly/keys [data message]}]
+  (if (contains? data :standards-dir)
+    message
+    (messages/t :scan/rule-refused
+                {:rule   (name (or (get data :rule/id) :unknown))
+                 :reason message})))
 
 (defn ^{:stratum 0} distinct-refusals
   "One refusal per distinct `:anomaly/data`, ordered by rule id. Without
@@ -54,7 +57,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} report-incomplete-scan!
+(defn ^{:stratum 1} print-refusals!
+  "Print one error line per refusal in `refused`."
+  [refused]
+  (doseq [refusal refused]
+    (display/print-error (refusal-line refusal))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} report-incomplete-scan!
   "When `refused` holds a refusal, print each distinct one, then a line
    saying the scan is incomplete, and return an `:invalid-input` anomaly
    (subtype `:anomalies.scan/rules-refused`) carrying them. Nil otherwise."

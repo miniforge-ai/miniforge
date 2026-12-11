@@ -20,7 +20,8 @@
    split out of `commands.scan` (rule 210: that namespace measured 6
    layers, max 3).
 
-   Layer 0: per-rule result printing, the matching-files check
+   Layer 0: per-rule result printing, the matching-files check, the
+            bundled pack
    Layer 1: the pass over every behavioral rule"
   (:require
    [clojure.edn :as edn]
@@ -55,32 +56,39 @@
   [repo-path rule]
   (seq (semantic/select-files-for-rule repo-path rule)))
 
+(defn- ^{:stratum 0} bundled-pack
+  "The bundled standards pack, judged when the standards do not compile, or
+   nil when it is not on the classpath."
+  []
+  (when-let [url (io/resource "packs/miniforge-standards.pack.edn")]
+    (edn/read-string (slurp url))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-semantic-analysis
   "Run LLM-based semantic analysis on behavioral rules in parallel.
    Only runs rules that have matching files in the repo.
 
-   Returns `{:violations [...] :rules-refused [...]}`, or nil when neither
-   the standards nor the bundled pack loads. `:rules-refused` holds the
-   compile refusal of each standards file that did not compile: the pass
-   has no rule for that file, so it cannot judge it. When the pass throws
-   it prints that semantic analysis is unavailable and judges no rule."
+   Returns `{:violations [...] :rules-refused [...]}`. `:rules-refused`
+   holds the compile refusal of each standards file that did not compile,
+   or of the standards directory when it did not compile as a whole: the
+   pass has no rule for those, so it cannot judge them. When the standards
+   do not compile it judges the bundled pack's rules. Returns nil when
+   neither loads and nothing was refused. When judging throws it prints
+   that semantic analysis is unavailable, judges no rule, and still returns
+   the refusals."
   [repo-path standards-path]
-  (try
-    (let [compile-result (let [r (policy-pack/compile-standards-pack standards-path)]
-                           (if (:success? r)
-                             r
-                             (when-let [url (io/resource "packs/miniforge-standards.pack.edn")]
-                               {:success? true :pack (edn/read-string (slurp url))})))]
-      (when (:success? compile-result)
-        (let [all-rules   (semantic/behavioral-rules (get-in compile-result [:pack :pack/rules]))
+  (let [compiled (policy-pack/compile-standards-pack standards-path)
+        refused  (policy-pack/standards-refusals compiled)]
+    (try
+      (if-let [pack (if (:success? compiled) (:pack compiled) (bundled-pack))]
+        (let [all-rules   (semantic/behavioral-rules (:pack/rules pack))
               ;; Only run rules that have matching files — skip wrong-language rules
               rules       (filterv #(rule-has-matching-files? repo-path %) all-rules)
               skipped     (- (count all-rules) (count rules))]
           (when (pos? skipped)
             (display/print-info (messages/t :scan/semantic-skipped {:count skipped})))
-          {:rules-refused (get compile-result :rules-refused [])
+          {:rules-refused refused
            :violations
            (if (seq rules)
              (let [client  (llm/create-client)
@@ -91,8 +99,9 @@
                             {:timeout-ms 120000 :max-parallel 4})]
                (doseq [r results] (print-rule-result r))
                (vec (mapcat :violations results)))
-             [])})))
-    (catch Exception e
-      (display/print-info (messages/t :scan/semantic-unavailable
-                                      {:message (.getMessage e)}))
-      {:violations [] :rules-refused []})))
+             [])})
+        (when (seq refused) {:violations [] :rules-refused refused}))
+      (catch Exception e
+        (display/print-info (messages/t :scan/semantic-unavailable
+                                        {:message (.getMessage e)}))
+        {:violations [] :rules-refused refused}))))
