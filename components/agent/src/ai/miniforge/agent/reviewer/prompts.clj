@@ -98,10 +98,12 @@
    each `{:gate :warnings}` entry."
   [gate-warnings]
   (str/join "\n"
-            (for [{:keys [gate warnings] :or {gate :unknown}} gate-warnings
+            (for [{:keys [gate warnings]} gate-warnings
                   warning warnings]
-              (str "- [" (name gate) "] "
-                   (get warning :message (pr-str warning))))))
+              ;; An entry built from a gate result with no :gate holds
+              ;; :gate nil, and :or does not replace an explicit nil.
+              (str "- [" (name (or gate :unknown)) "] "
+                   (or (:message warning) (pr-str warning))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

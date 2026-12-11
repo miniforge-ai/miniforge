@@ -214,6 +214,9 @@
         (is (str/includes? prompt "- [lint] unused binding x"))
         (is (< (.indexOf ^String prompt "## Gate Warnings")
                (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given a warning from a result with no gate → it renders as unknown"
+      (is (str/includes? (prompt-with [{:gate nil :warnings [{:message "orphan"}]}])
+                         "- [unknown] orphan")))
     (testing "given no gate warnings → no section"
       (is (not (str/includes? (prompt-with []) "## Gate Warnings"))))))
 
