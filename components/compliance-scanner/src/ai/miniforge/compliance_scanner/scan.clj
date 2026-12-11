@@ -75,7 +75,8 @@
    - opts           - map with:
        :rules           - selector: :all, :always-apply, keyword, or set of keywords
        :since           - git ref for incremental mode + diff-analysis
-       :pack            - pre-compiled PackManifest (optional, bypasses compilation)
+       :pack            - pre-compiled PackManifest (optional). When given it is
+                          the only rule source: standards-path is not compiled
        :terraform-plan  - plan output string for :plan-output rules
 
    Returns ScanResult map. A content-scan rule whose glob does not compile
@@ -106,7 +107,7 @@
         ;; Resolve all rule configs (content-scan detection configs;
         ;; diff/plan rules are resolved separately below from the same
         ;; compiled pack via pack-rules)
-        all-cfgs   (or (scan-rules/get-rule-configs opts+pack standards-path) [])
+        all-cfgs   (scan-rules/get-rule-configs opts+pack)
 
         ;; Content-scan rules use the detection config format (from pack-rule->detection-config)
         content-cfgs (filterv #(contains? % :detect-mode) all-cfgs)

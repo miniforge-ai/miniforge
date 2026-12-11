@@ -285,6 +285,34 @@
           (doseq [f (reverse (file-seq tmp-dir))]
             (.delete f)))))))
 
+(deftest ^{:stratum 1} scan-repo-with-an-explicit-pack-never-scans-standards
+  (testing "an explicit pack none of whose rules pass the filter runs no rule: the
+            standards directory is not compiled and scanned in its place, so neither
+            its rules nor its refusals come from a source the caller did not choose"
+    (let [tmp-dir (doto (io/file (System/getProperty "java.io.tmpdir")
+                                 (str "cs-explicit-pack-" (System/currentTimeMillis)))
+                    .mkdirs)]
+      (try
+        (let [run! (partial run-in-dir! tmp-dir)]
+          (run! "git" "init")
+          (run! "git" "config" "commit.gpgsign" "false")
+          ;; The pattern matches notes.txt but not its own text in marker.mdc.
+          (write-temp-file! tmp-dir "marker.mdc"
+                            "---\ndewey: \"001\"\nalwaysApply: true\ndetection.pattern: 'FORBID+EN'\n---\nBody")
+          (write-temp-file! tmp-dir "notes.txt" "FORBIDDEN\n")
+          (run! "git" "add" ".")
+          (run! "git" "-c" "user.email=test@test.com" "-c" "user.name=Test" "commit" "-m" "add"))
+        (let [path (.getAbsolutePath tmp-dir)
+              scan (fn [opts] (select-keys (scan/scan-repo path path opts) [:violations :rules-scanned]))]
+          (testing "compiled from the directory, the standards rule flags the file"
+            (is (= ["notes.txt"] (mapv :file (:violations (scan {:rules #{:std/marker}}))))))
+          (testing "with an explicit pack that lacks the rule, nothing runs"
+            (is (= {:violations [] :rules-scanned []}
+                   (scan {:rules #{:std/marker} :pack (shebang-pack nil)})))))
+        (finally
+          (doseq [f (reverse (file-seq tmp-dir))]
+            (.delete f)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} scan-repo-honours-rule-exclude-globs
