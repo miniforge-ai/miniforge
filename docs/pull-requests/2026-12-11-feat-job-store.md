@@ -115,7 +115,7 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 ## Testing Plan
 
 1. `conformance_test`:
-   1. The memory adapter passes all 19 checks:
+   1. The memory adapter passes all 20 checks:
       1. Create: admit, replay with the same digest, replay with another digest, a replay after that refusal
          still returning the run, a replay after appends returning the current run (equal to what `read-run`
          returns), the same key in another scope, a run id another submission holds, retries after that refusal in
@@ -131,10 +131,12 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
       5. List: by tenant, by caller, an element holding `/`, another tenant, and an unknown scope. Three runs created
          newest first, alternating between two callers of one tenant, then two that share one `:run/created-at`,
          created in descending run-id order and split across the callers: the tenant's listing and each caller's
-         return them oldest first, the tied two by run id.
+         return them oldest first, the tied two by run id. A run under `["tenant-g" "ivan" "proj-1"]` and one under
+         its sibling `"proj-2"`: the tenant's and ivan's listings hold both, and `proj-1`'s only its own.
    2. A test adapter that loses history, knows every run id, and lists a caller's runs as its tenant's fails exactly the
-     five checks that cover those: the history replay, the race (its history lacks the winner's event), unknown runs,
-     scoped listing, and the listing order (a caller's listing holds the other caller's run).
+     six checks that cover those: the history replay, the race (its history lacks the winner's event), unknown runs,
+     scoped listing, the listing order (a caller's listing holds the other caller's run), and the deep scope (`proj-1`'s
+     listing holds its sibling's run).
 2. `interface_test`: inputs of the wrong shape are `:invalid-input`. Scope elements that are empty, blank,
    spaced, control, non-ASCII or a lone surrogate are refused, as are lists, keywords and UUIDs. A scope at
    the configured depth and element length is accepted and one past either is refused, with the bounds read
@@ -151,13 +153,13 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 5. Counts: 7 tests, 50 assertions, 0 failures for `job-store` (`poly test project:js
   brick:job-store:job-run:job-contract`); `job-run` 17 tests, 227 assertions; `job-contract` 29 tests,
    249 assertions; poly check OK; the opt-in profile test 2 tests, 7 assertions.
-6. Mutants: 32 of 32 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
-   file byte-identically, checked by SHA-256. They ran in six groups, each on the code as it stood: mutants 1 to 20
+6. Mutants: 33 of 33 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
+   file byte-identically, checked by SHA-256. They ran in seven groups, each on the code as it stood: mutants 1 to 20
    on 18efbcbc7, with a passing baseline (6 tests, 41 assertions); mutant 21, from the admission fix, on its own on
    b8647764e; mutants 22 to 27, from the overview fixes, on b0a2c9b69's tree, with a passing baseline (7 tests,
    50 assertions); mutants 28 and 29, from the second overview, on fb974a902; mutants 30 and 31, from the listing
-   order, on 910640052; and mutant 32, from the tie-break thread, on 5296d644d. Twenty-nine mutants failed an
-   assertion. Three raised an error instead:
+   order, on 910640052; mutant 32, from the tie-break thread, on 5296d644d; and mutant 33, from the third overview, on
+   85bb6d327. Thirty mutants failed an assertion. Three raised an error instead:
    1. Mutant 14, in `invalid-input-test`, where a keyword reaches the adapter as a store.
    2. Mutant 20, in `non-ascii-digit-locale-test`, where reloading `limits` under `ar-EG` throws
       `PatternSyntaxException`, the fault the test exists for.
@@ -167,7 +169,8 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    refusing it, the other reports an append without writing it. Both fail `:update/one-of-two-racing-writers`.
    Mutant 28 returns the admitted run on a replay and fails the replay checks, the new one after appends included.
    Mutant 29 returns a created run without storing it and fails most checks, `:create/at-once-admits-each-key-once`
-   among them. Mutants 30, 31 and 32 fail `:list/oldest-first-in-every-scope`.
+   among them. Mutants 30, 31 and 32 fail `:list/oldest-first-in-every-scope`. Mutant 33 lists a run under its tenant
+   and its whole scope only, and fails `:list/every-prefix-of-a-deep-scope`.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -203,13 +206,14 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 | 30 | memory: list-runs returns the scope list's order | `ai/miniforge/job_store/memory.clj` | caught |
 | 31 | history: oldest-first sorts by run id alone | `ai/miniforge/job_store/history.clj` | caught |
 | 32 | history: oldest-first sorts by created-at alone | `ai/miniforge/job_store/history.clj` | caught |
+| 33 | memory: a run is listed under its tenant and whole scope only | `ai/miniforge/job_store/memory.clj` | caught |
 
 1. Other checks: poly check, clj-kondo, stratum-lint and the stratum autofix dry run are clean; the
    opt-in profile test passes with `job-store` in the opt-in brick list.
 
 ## Size
 
-`bb pr-budget` counts 713 reportable lines, over the 600 ceiling, measured from its merge base with `main`
+`bb pr-budget` counts 723 reportable lines, over the 600 ceiling, measured from its merge base with `main`
 after #2804 merged. It was 544 when the PR opened. Review found these faults in the port and its checks:
 
 1. The scope pattern failed to load under a locale whose digits are not ASCII.
@@ -220,16 +224,17 @@ after #2804 merged. It was 544 when the PR opened. Review found these faults in 
 6. The replay and concurrent-create checks passed an adapter that returned a stale or unstored run.
 7. `list-runs` promised an order that the ledger adapter's per-scope indexes cannot keep.
 8. The ledger adapter trusted each stored event's previous hash, because job-run exported no hash step to check it with.
+9. No check used a scope of more than two parts, so skipping the parts between went unseen.
 
-Their fixes, tests and the three job-run exports added 169 lines. They guard the port's own inputs and
+Their fixes, tests and the three job-run exports added 179 lines. They guard the port's own inputs and
 checks, so they stay with the port rather than in a later PR. The whole store measured 697, so the ledger
 adapter follows in its own PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 713 reportable lines. The lines over 600 are fixes from review to the port's contract
+MINIFORGE_PR_BUDGET_OVERRIDE: 723 reportable lines. The lines over 600 are fixes from review to the port's contract
 and boundary checks (the locale-safe scope pattern, the event and admission checks with job-run's Admission and Event
 exports, job-run's next-history-hash export for the ledger adapter's link check, the limits' outer bounds and read
-fault, the race, replay and concurrent-create checks' stored-state assertions, and the listing order) that belong with
-the port they define.
+fault, the race, replay and concurrent-create checks' stored-state assertions, the listing order and the deep-scope
+check) that belong with the port they define.
 
 ## Deployment Plan
 
