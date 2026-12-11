@@ -81,7 +81,7 @@ role file or `.miniforge/` with a link, so putting it back wrote outside the wor
    the check's result.
 5. `artifact-session-test` and `artifact-session-error-test`: the `with-session` tests write their role file in
    the session body.
-6. Every agent test namespace: 659 tests, 3202 assertions, 0 failures.
+6. Every agent test namespace, with PR 1's review fixes merged in: 664 tests, 3228 assertions, 0 failures.
 7. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 10
    mutants, 9 killed here: collection after a stopping check (S1); a stopped turn that is not an error (S2) or
    gets a recovery session (S3); a role-file restore that ignores links on the path (N7) or writes through a link
