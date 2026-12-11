@@ -296,7 +296,8 @@ path was given, so it is left out here.
        `scan-repo` lists it, and `pr-review` and `compliance-run!` return the anomaly and write nothing. The cli
        `scan-test`: `scan-cmd` exits 1 and prints the directory line and the incomplete line, once with
        `--semantic`, and from the semantic pass alone under `--pack`. The semantic pass keeps a file's refusal
-       when the LLM client cannot be created. The workflow-compliance-scanner `scan-refusal-test` (a new
+       when the LLM client cannot be created, and `scan-cmd` with `--pack --semantic` then still prints it and exits 1.
+       The workflow-compliance-scanner `scan-refusal-test` (a new
        namespace, since `phases-test` measures 4 layers): a refused rule fails the phase with the refusals in
        `[:phase :error :data]` and no completed count; the same scan without it completes.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
@@ -378,7 +379,7 @@ path was given, so it is left out here.
     391 tests, 1611 assertions, all passing. Every bundled pack passes `compile-pack-checks`.
 14. After the refusal reporting and the directory refusal: the policy-pack, compliance-scanner and
     workflow-compliance-scanner suites with the cli `scan-test`, `command-exit-code-test`, `main-exit-code-test`,
-    `pr-review-test` and `pr-list-test`: 511 tests, 5203 assertions, all passing.
+    `pr-review-test` and `pr-list-test`: 512 tests, 5206 assertions, all passing.
 
 ## Deployment Plan
 

@@ -221,6 +221,19 @@
           (is (= [1] exits))
           (is (= 1 (count (re-seq #"bad: refused" output)))))))))
 
+(deftest ^{:stratum 1} scan-cmd-keeps-semantic-refusals-when-judging-throws-test
+  (testing "--pack with --semantic: only the semantic pass compiles the standards; when
+            judging throws (no LLM client) the scan still prints the refused rule and exits 1"
+    (with-refusal-fixtures
+      (fn [repo _ std]
+        (with-redefs [semantic/behavioral-rules     (fn [_] [{:rule/id :std/r}])
+                      semantic/select-files-for-rule (fn [& _] ["core.clj"])]
+          (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true
+                                                      :pack "kubernetes-1.0.0"})]
+            (is (re-find #"Semantic analysis unavailable: no LLM in tests" output))
+            (is (= 1 (count (re-seq #"bad: refused" output))))
+            (is (= [1] exits))))))))
+
 (deftest ^{:stratum 1} scan-cmd-reports-standards-directory-that-does-not-compile-test
   (with-duplicate-standards
     (fn [repo std]
