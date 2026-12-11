@@ -172,3 +172,16 @@
       (fix! worktree {".miniforge/implement.edn" (pr-str {:status :already-implemented
                                                           :summary "Nothing to change"})})
       (is (= ["fix.txt"] (fix! worktree {"fix.txt" "fixed"}))))))
+
+(deftest ^{:stratum 2} fix-session-ignores-inherited-repository-env-test
+  (testing "GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE of another repository: the fix is collected from its worktree"
+    (let [worktree (repo! {"README" "fix"})
+          other (repo! {"README" "other"})
+          _ (spit (io/file other "elsewhere.txt") "not this fix")
+          ;; The JVM's environment cannot change, so the binding stands in
+          ;; for it: every sh call without :env starts from *sh-env*.
+          inherited (assoc (into {} (System/getenv))
+                           "GIT_DIR" (str other "/.git")
+                           "GIT_WORK_TREE" other
+                           "GIT_INDEX_FILE" (str other "/.git/index"))]
+      (is (= ["fix.txt"] (shell/with-sh-env inherited (fix! worktree {"fix.txt" "fixed"})))))))

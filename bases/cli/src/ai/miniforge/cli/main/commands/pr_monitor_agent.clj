@@ -26,6 +26,8 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.release-executor.interface :as release]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -60,11 +62,17 @@
    and returns its {:artifact :tokens}. The fix loop runs its own
    generate, validate and repair loop around it. The implementer renders
    its prompt from :task/description; the fix loop writes the prompt to
-   :description."
+   :description.
+
+   The session's local git calls (its pre-session snapshot and file
+   collection) run with `release/local-git-env`, as the fix guard's and
+   the fix commit's do: a GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE this
+   process inherited would point them at another repository."
   [llm-client]
   (let [implementer (agent/create-implementer {:llm-backend llm-client})]
     (fn [task ctx]
-      (let [result (agent/invoke implementer (assoc task :task/description (:description task)) ctx)]
+      (let [result (shell/with-sh-env (release/local-git-env)
+                     (agent/invoke implementer (assoc task :task/description (:description task)) ctx))]
         {:artifact (:artifact result)
          :tokens (get-in result [:metrics :tokens] 0)}))))
 
