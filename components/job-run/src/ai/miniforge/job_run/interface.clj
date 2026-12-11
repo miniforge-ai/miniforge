@@ -18,9 +18,11 @@
 (ns ai.miniforge.job-run.interface
   "API surface class 1 (internal EDN). The state model of a hosted job's run:
    fsm machines for execution, environment, domain, delivery and each control,
-   and invariants across them, read from `config/job-run/model.edn`. Pure."
+   and invariants across them, read from `config/job-run/model.edn`, and the
+   run's projection onto job-contract's `Job` record. Pure."
   (:require
    [ai.miniforge.job-run.model :as model]
+   [ai.miniforge.job-run.projection :as projection]
    [ai.miniforge.job-run.refusal :as refusal]
    [ai.miniforge.job-run.schema :as schema]
    [ai.miniforge.job-run.transition :as transition]))
@@ -50,3 +52,11 @@
   (or (refusal/invalid schema/Run run)
       (refusal/invalid schema/Event event)
       (transition/transition model/model run event)))
+
+(defn ^{:stratum 0} job
+  "`run` as job-contract's `Job` record. Pending approvals are not part of
+   the run model yet, so that list is empty. An :invalid-input anomaly for
+   a run of another shape."
+  [run]
+  (or (refusal/invalid schema/Run run)
+      (projection/job run)))

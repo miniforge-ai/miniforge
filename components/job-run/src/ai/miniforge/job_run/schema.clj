@@ -55,6 +55,11 @@
   [{:keys [kind] :as control}]
   (= (contract/decision-kind? kind) (contains? control :decision)))
 
+(def ^{:stratum 0 :private true} StateEntered
+  "An instance that has the time it entered its current state."
+  [:fn {:error/message (refusal/t :schema.job-run/state-entered)}
+   (fn [{:keys [state entered-at]}] (contains? entered-at state))])
+
 (defn ^{:stratum 0} machines
   "Every machine of `definition`, keyed by the dimension it runs."
   [definition]
@@ -83,8 +88,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Run
-  "A run as `admit` makes it and `transition` keeps it. Every control has
-   the time it was queued, which its status reports as requested."
+  "A run as `admit` makes it and `transition` keeps it. Each instance has
+   the time it entered its current state, and each control the time it was
+   queued, which its status reports as requested."
   (into Admission
         [[:run/revision [:int {:min 0}]]
          [:run/attempt [:int {:min 0}]]
@@ -92,12 +98,13 @@
          [:run/candidate-hash {:optional true} contract/Sha256Hex]
          [:run/dimensions (into [:map {:closed true}]
                                 (for [[dimension states] (dissoc contract/run-states :control)]
-                                  [dimension (instance states)]))]
+                                  [dimension [:and (instance states) StateEntered]]))]
          [:run/controls [:map-of :uuid [:and
                                         (conj (instance (:control contract/run-states))
                                               [:kind contract/ControlKind]
                                               [:decision {:optional true} contract/Decision])
                                         [:map [:entered-at [:map [:queued contract/Timestamp]]]]
+                                        StateEntered
                                         [:fn {:error/message (refusal/t :schema.job-run/control-decision)}
                                          decision-fits-the-kind?]]]]]))
 

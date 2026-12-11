@@ -44,6 +44,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} at
+  [seconds]
+  (.plusSeconds ^Instant t0 seconds))
+
 (def ^{:stratum 1} admission
   {:run/id              #uuid "0f8fad5b-d9cb-469f-a165-70867728950e"
    :run/workflow        {:id "widget-fix" :version "1.2.0"}

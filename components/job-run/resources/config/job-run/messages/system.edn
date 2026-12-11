@@ -8,4 +8,5 @@
   :anomalies.job-run/transition-refused "The machine has no transition from its current state to this one"
   :anomalies.job-run/unknown-control    "The run has no control with this id"
   :anomalies.job-run/invariant-broken   "The event would leave the run breaking an invariant"
-  :schema.job-run/control-decision      "A control of a decision kind carries its decision; other kinds carry none"}}
+  :schema.job-run/control-decision      "A control of a decision kind carries its decision; other kinds carry none"
+  :schema.job-run/state-entered         "An instance lacks the time it entered its current state"}}
