@@ -206,6 +206,56 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     commit stays unpushed. The config stays as the session left it, for the operator. The push already ran with
     `-c core.hooksPath=/dev/null` (`push-fix`), so no pre-push hook runs; `commit-fix-runs-git-with-hooks-disabled-test`
     covers it.
+25. A worktree's git configuration is approved once, outside the worktree and its git dir, and a fix starts only
+    while the configuration is unchanged. Change 24 compared within one loop only, against a snapshot read when that
+    loop started. A refused session left its config in place, and the next loop took that config as its baseline;
+    its first git command, `ls-remote` for the base, already ran a `core.sshCommand` the session set. Now
+    `fix-trust` keeps an approved snapshot and a quarantine record per worktree in the monitor's state directory
+    (`<miniforge home>/state/pr-monitor/worktrees/<SHA-256 of the canonical path>/`). A snapshot holds SHA-256
+    digests of the config entries and attributes files, never values. It is recorded when a PR monitor is created
+    on the worktree and none exists (`create-monitor` through `fix-trust/adopt!`); a restart compares against it. A
+    fix loop in a worktree no monitor was created on (the workflow controller's) records it when it first starts
+    there. The fix loop, before `ls-remote`, and the monitor's fix guard, before `git status`, refuse a quarantined
+    worktree (`:fix-quarantined`) and a config that is not the approved one (`:fix-git-config-changed`, which also
+    quarantines it). A `:fix-git-config-changed` or `:fix-head-moved` refusal from the fix loop quarantines the
+    worktree too. It stays refused until the operator runs `mf pr monitor --approve-config --repo <path>`, which
+    approves the current config, clears the quarantine, and prints the key names it approved, subsections as `*`.
+26. The config is compared again just before staging and just before the commit (`config-guard`, passed to
+    `commit-fix`); a change stops the fix there, and a staged index is discarded. Every git command of the fix loop,
+    its gates and the monitor's fix guard passes `-c core.fsmonitor=false` next to `-c core.hooksPath=/dev/null`, so
+    an fsmonitor hook the approved config names never runs. The snapshot leaves those two options out (scope
+    `command` in `git config --show-scope`); `release/local-git-env` removes `GIT_CONFIG_PARAMETERS` and
+    `GIT_CONFIG_COUNT`, so nothing else has that scope.
+27. The snapshot also holds the user's attributes file: the file `core.attributesFile` names, else
+    `$XDG_CONFIG_HOME/git/attributes`, else `~/.config/git/attributes`. Like `info/attributes`, it can assign a filter
+    driver to any path and is not in the worktree the gates read.
+28. A quarantined worktree is refused before any git command. Change 25 read the configuration first, so the request
+    after a refusal still ran `git config` and `git rev-parse` there, and the monitor's fix lock ran
+    `git rev-parse --absolute-git-dir` before the guard. `fix-trust/quarantine-refusal` reads only the quarantine
+    record, and the monitor checks it before it takes the fix lock. `admission-refusal!` takes the configuration
+    snapshot as a delay and forces it only when the worktree is not quarantined; the fix loop and the guard call it
+    that way.
+29. The configuration is compared after each session, before the implementer's own git commands read the worktree.
+    The implementer collects the fix with `git status` and `git diff` (`file-artifacts`), which run the fsmonitor
+    hook and the filters the configuration names, and it did so before the fix loop compared the configuration. The
+    fix loop now passes its compare to generate-fn in the context as `:execution/session-check-fn`. The implementer
+    calls it right after each session (`impl-collect/session-stop`); when it returns a change, the implementer
+    collects nothing, starts no recovery session, and fails the turn with the check's result. After generate-fn
+    returns, the fix loop compares the configuration before it reads HEAD. The CLI's fix generate-fn also runs the
+    implementer's git with `core.fsmonitor=false` and `core.hooksPath=/dev/null`, set as `GIT_CONFIG_COUNT`,
+    `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n` (`pr-lifecycle/hooks-disabled-git-env`), so an fsmonitor hook the
+    approved configuration names does not run there either. The agent CLI's environment is built apart from this one
+    and does not get them.
+30. Session cleanup no longer follows a link at `.codex/config.toml`, `.cursor/mcp.json` or `.cursor/cli.json`. A
+    session could replace one with a link to an outside file holding the recorded bytes, so the restore wrote
+    through it, or link `.codex/` or `.cursor/`, so the restore, the delete or the entry-removing cleanup reached
+    outside. `cleanup-session!` now leaves such a file alone, restore and fallback cleanup both, when any entry on
+    its path below the worktree is a link (`artifact-session/linked-config?`, through `readers/linked-entry`).
+    `cli-config/restore-config!` writes through a temp file moved over the file (`readers/replace-file!`).
+    `write-mcp-config!` does not write a file with a link on its path when the session starts, and a role's
+    allowlist rewrite (`write-cursor-permissions-for-session!`) skips a linked `cli.json`. Otherwise a link already
+    in the worktree would get the session's entry and keep it, now that cleanup does not follow it. The agent CLI
+    then runs without miniforge's entry in that file.
 
 ## Testing Plan
 
@@ -331,6 +381,50 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     before an attempt, the config compare after the session (three tests) and before the push, the config read
     without includes or from the repository only, `info/attributes` left out, a subsection shown in a key name, and
     the push's hook setting.
+16. Changes 25 to 27, with a real bare origin and a temporary `MINIFORGE_HOME` (the `with-temp-home` fixture):
+    1. `fix-loop-trust-test`: a refused session sets `core.sshCommand` to a command that creates a marker file and
+       points origin at an ssh URL. The next loop is refused as quarantined and, with the quarantine record deleted,
+       as not approved. The marker never exists: `ls-remote` never ran the command.
+    2. A session that commits quarantines the worktree; with the checkout reset it is still refused, and after
+       `fix-trust/approve!` the fix is pushed.
+    3. The config set while `check-fix` runs: nothing is staged. Set while the fix is staged: nothing is committed
+       and no index lock is left.
+    4. A session that edits the file `core.attributesFile` names, or the XDG default: refused.
+    5. A `core.fsmonitor` hook in the approved config: the fix is pushed and the hook never runs; a plain
+       `git status` in the same checkout runs it.
+    6. A monitor created on the worktree approves its config; a change after it, across a second `create-monitor`,
+       is refused before `ls-remote`.
+    7. `monitor-fix-guard-test`: a quarantined checkout is refused before `git status`. `pr-monitor-test`:
+       `--approve-config` prints the key names, subsections as `*`, and starts no monitor. `fix-loop-config-test`:
+       each refusal of change 24 now also shows that no gate ran.
+
+    Each guard fails a test with it removed, one mutant at a time: the quarantine check, the approved compare,
+    `ls-remote` before admission, a refusal that does not quarantine, the compare before staging and before the
+    commit, either attributes file left out, the fix guard's admission, the fsmonitor setting in the fix loop's and
+    the gate's git commands, the `command` scope kept, an approval that keeps the quarantine, a monitor that does not
+    approve, and a restart that approves again. With the earlier ones, 42 mutants, all killed.
+17. Changes 28 to 30:
+    1. `monitor-fix-reply-test`: one monitor gets two change requests. The first fix session points origin at an
+       ssh URL and sets `core.sshCommand` to a command that creates a marker: refused as `:fix-git-config-changed`.
+       The second is refused as `:fix-quarantined` with no git command started, counted at
+       `babashka.process/process*` and `clojure.java.shell/sh` (`fix-loop-fixtures/git-commands`), and the marker
+       never exists. `fix-loop-trust-test` and `monitor-fix-guard-test` show the same for the fix loop and the guard.
+    2. `pr-monitor-agent-test`, through the CLI's generate-fn and the real implementer: a session that sets
+       `core.fsmonitor` is refused, and no git command runs through `clojure.java.shell` after it. With
+       `core.fsmonitor` in the approved configuration the fix is pushed and the hook never runs.
+       `implementer-session-check-test`: a stopped turn collects nothing, starts no recovery session, and fails with
+       the check's result. `fix-loop-trust-test`: after a session changes the configuration, the loop is refused
+       without reading HEAD again.
+    3. `artifact-session-link-test`: a link at `.codex/config.toml` or at `.codex/`, with the outside file holding what
+       the session wrote or another config with the session's entry. The outside file keeps its bytes and the link
+       stays. `restore-config!` on a link replaces it and leaves the target as it was. With `.codex/` and `.cursor/`
+       linked when the session starts, no outside file is written, by the session or by a role's allowlist rewrite.
+
+    The new guards, one mutant at a time: the quarantine check before the fix lock, the config read before the
+    quarantine in `admission-refusal!`, the fix loop and the guard, collection after a stopping check, a stopped turn
+    that is not an error or gets a recovery session, no check passed to the implementer, HEAD read before the
+    compare, the implementer's git without the hook settings, cleanup through a link, a restore that writes through
+    one, and each config file written through one at the start. 18 new mutants; with the earlier ones, 60, all killed.
 
 ## Deployment Plan
 
@@ -342,8 +436,28 @@ monitor's change requests for that checkout are refused and not retried. After a
 or `:fix-commit-rejected`, the checkout stays as it was left, unpushed commits included, and the guard refuses later
 fixes until the operator restores it. After `:fix-git-config-changed`, the configuration stays as the session left
 it. The fix loop asks origin for the PR branch's tip when it starts, so origin must be reachable then.
+A checkout's git configuration is approved when the first PR monitor is created on it. After a refusal as
+`:fix-git-config-changed` or `:fix-head-moved`, or a config change, fixes in that checkout stop until the operator
+inspects it and runs `mf pr monitor --approve-config --repo <path>`. A push to the PR between the monitor's poll and
+the fix loop's start also stops the loop as `:fix-head-moved`, and so quarantines the checkout. In a worktree where
+`.codex/config.toml`, `.cursor/mcp.json` or `.cursor/cli.json` is a link, or sits under a linked directory, an agent
+session no longer writes miniforge's entry into that file, so that agent CLI runs without it.
 
 ## Security Considerations
+
+The approved configuration is only as trustworthy as the moment it is recorded. `mf pr monitor` adopts a checkout
+the operator set up, so the first monitor created on it records the operator's config. A workflow worktree is
+different: the observe phase creates its monitor after the implement phase's agents have run in it, so a config
+change made during implement would be approved. Follow-up: record the snapshot in the dag-executor right after it
+creates the worktree, through a function in a lower shared component, so dag-executor does not depend on
+pr-lifecycle.
+
+A `.gitattributes` the session writes in the worktree stays allowed. It can only assign drivers the approved config
+defines, and the second gate run reads the committed blobs, after any clean filter ran (change 20).
+
+`release/remote-branch-sha!` (`git remote get-url`, `git ls-remote`) takes no extra git options. Neither command reads
+the index or runs a hook. `ls-remote` can run what the config names, such as `core.sshCommand`, which is why the fix
+loop calls it only after admission.
 
 A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through
 `agent-processes`), but when it exits normally nothing in miniforge stops what it started. Its process tree is
@@ -351,10 +465,12 @@ killed only when the call fails (timeout, stream anomaly, network drop, cancella
 CLI that does not exit after closing its output) and at miniforge's exit, and then only the processes still listed as
 its descendants. A command the agent's Bash tool starts in the background and detaches keeps running. Such a
 process can rewrite files, move refs, or change the git config after the checks above. The commit check, the second
-gate run and the config compare before the push keep its changes out of what is pushed, but a filter,
-`core.fsmonitor` or `gpg.program` it sets between the session check and the commit runs during the gates or the
-commit, and it can swap a role file for a link between the restore's check and its move. Stopping such processes is
-not in this PR.
+gate run and the config compares keep its changes out of what is pushed. The compares after the session, before
+staging and before the commit narrow what still runs: a filter it sets between a compare and the next git command
+runs there, such as the implementer's `git status` after the session check or `git add` after the compare before
+staging, and a `gpg.program` it sets between the compare before the commit and the commit runs at the commit. It
+can also swap a role file or an agent config file for a link between the cleanup's check and its move.
+Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
 
 ## Related Issues/PRs
 
@@ -370,7 +486,8 @@ not in this PR.
   capsule sessions do not yet restore their role files; the inner loop's built-in gates still read only
   `:artifact/content`; strip push credentials from the session's environment: changes 19 and 20 cover what the
   fix loop pushes, not a push the agent's own tools make during the session; stop what a session leaves running
-  (see Security Considerations).
+  (`fix/agent-session-tree-on-exit`, see Security Considerations); record a workflow worktree's approved git
+  configuration in the dag-executor when it creates the worktree (see Security Considerations).
 
 ## Checklist
 
