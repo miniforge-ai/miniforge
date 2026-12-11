@@ -86,9 +86,11 @@ Not instrumented here; each would time its own calls on its own clock:
 2. `config_test`: the shipped buckets and their edges. Refused, naming the failing key: edges out of order,
    equal edges, an edge of 0, a bucket without an edge, a bucket with an unknown key, an unqualified bucket
    name, no buckets, buckets as a map, no `:latency/beyond`, and an unknown top-level key. No config at all
-   is refused; a good config is returned as given.
-3. Mutations, one at a time in one JVM, each reverted byte-identical: 18 mutants, each caught. They make an
+   is refused; a good config is returned as given. With bad shipped buckets, `timed` throws before its work
+   runs.
+3. Mutations, one at a time in one JVM, each reverted byte-identical: 19 mutants, each caught. They make an
    edge inclusive, drop the name beyond the edges, reverse a span's duration, read the clock after the thunk,
+   read the buckets after the thunk,
    pick the last of equal parts or the smallest part as the largest, divide by a 0 ms call, drop the call's
    attributes, bucket a span by its start or a summary by a fixed name, accept equal edges, an edge of 0, a
    bucket with an unknown key, no buckets or an unknown top-level key, skip the config check, bucket every

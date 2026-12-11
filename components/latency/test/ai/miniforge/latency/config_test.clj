@@ -18,6 +18,7 @@
 (ns ai.miniforge.latency.config-test
   (:require
    [ai.miniforge.latency.config :as config]
+   [ai.miniforge.latency.interface :as latency]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -62,6 +63,13 @@
       (is (some? (get-in (:errors (ex-data thrown)) [:latency/buckets 0 :latency/below-ms])))))
   (testing "given good buckets → the config as given"
     (is (= (config-of 100 1000) (config/checked (config-of 100 1000))))))
+
+(deftest ^{:stratum 1} test-a-bad-config-fails-before-timed-work-runs
+  (let [ran (atom false)]
+    (testing "given bad shipped buckets → timing throws and the work never runs"
+      (with-redefs [config/shipped (delay (config/checked (config-of 1000 100)))]
+        (is (thrown? clojure.lang.ExceptionInfo (latency/timed (constantly 0) {:span/name :work} #(reset! ran true)))))
+      (is (false? @ran)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

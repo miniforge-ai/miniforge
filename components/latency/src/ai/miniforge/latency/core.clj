@@ -35,15 +35,17 @@
   "Call `thunk` between two reads of `clock`, a no-argument function
    returning milliseconds. Returns `{:latency/value v :latency/span s}`:
    `fields` with the start, end, milliseconds and bucket added. A thunk that
-   throws leaves no span."
+   throws leaves no span. The buckets are read first, so a bad config fails
+   before `thunk` runs."
   [clock fields thunk]
-  (let [start (clock)
+  (let [config @config/shipped
+        start (clock)
         value (thunk)
         end (clock)
         ms (- end start)]
     {:latency/value value
      :latency/span (assoc fields :span/start-ms start :span/end-ms end :span/ms ms
-                          :span/bucket (bucket-in @config/shipped ms))}))
+                          :span/bucket (bucket-in config ms))}))
 
 (defn ^{:stratum 1} summary
   "Where `call`'s time went, from `parts`, the spans inside it: each part
