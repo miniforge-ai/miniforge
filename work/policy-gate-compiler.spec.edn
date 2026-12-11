@@ -65,7 +65,6 @@
     (:violation/rule-id, :violation/severity from the rule,
     :violation/message, :violation/auto-fixable?, :violation/remediation,
     :violation/location); the gate runtime completes it into a violation.
-    Reuse the clj-kondo invocation gate :pre-verify-lint already makes.
   - :format runs cljfmt check (or a production-injected
     :format-check-fn backed by it) over the content in `artifacts` and
     reports each unformatted file as a §3.3.1 finding.

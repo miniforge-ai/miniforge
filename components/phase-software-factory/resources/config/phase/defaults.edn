@@ -19,7 +19,10 @@
   {:agent nil
    ;; No :coverage: nothing measures coverage yet, and the gate fails
    ;; without a measurement.
-   :gates [:pre-verify-lint :tests-pass :policy-verify]
+   ;; :lint runs the repo's declared linters over the task's changed
+   ;; files, as in implement, so a workflow whose implement gates omit it
+   ;; still lints before the tests run.
+   :gates [:lint :tests-pass :policy-verify]
    :budget {:tokens 0
             :iterations 3
             :time-seconds 300}

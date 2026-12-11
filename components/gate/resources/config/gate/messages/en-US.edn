@@ -287,10 +287,6 @@
   :policy-gate/description
   "Validates code against loaded policy packs by enforcement action"
 
-  ;; Pre-verify lint gate — registry description
-  :pre-verify-lint/description
-  "Run language linters before test execution to catch errors fast"
-
   ;; Pre-commit discipline gate — violations need a human fix, with the steps
   :precommit/repair-impossible
   "Pre-commit discipline violations cannot be automatically repaired.\n\nTo fix:\n1. Review the flagged commits and their documentation\n2. If commit is recent and local, amend with proper documentation\n3. If commit is pushed, add corrective commit with proper practices\n4. Ensure future commits follow pre-commit discipline guidelines\n\nSee .cursor/rules/workflows/pre-commit-discipline.mdc for details."

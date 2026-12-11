@@ -49,6 +49,10 @@
   "A namespace the stand-in reports over budget (by its name)."
   "(ns wide)\n")
 
+(def ^{:stratum 0} verify-artifact
+  "The artifact verify's gates check: the test verdict, naming no base."
+  {:verify/tests-passed? true})
+
 (defn ^{:stratum 0} write!
   "Write `files` ({path content}) into the worktree DIR without committing."
   [dir files]
@@ -161,6 +165,17 @@
       (is (str/includes? (:message error) (str "src/wide.clj:40:1: " sl003-finding))))
     (testing "a changed file without a declared extension is never given to it"
       (is (not (str/includes? (:message error) "README.md"))))))
+
+(deftest ^{:stratum 2} test-verify-lints-from-the-environment-base
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-of dir)
+        _    (write! dir {"src/wide.clj" wide-src})
+        ctx  {:execution/worktree-path dir}
+        env  {:execution/environment-metadata {:base-sha base}}]
+    (testing "given verify's artifact and the environment's base SHA → the declared linter runs"
+      (is (= [:stratum-lint] (mapv :linter (:errors (gate/check-gate :lint verify-artifact (merge ctx env)))))))
+    (testing "given neither → skipped with a warning, never a silent pass"
+      (is (= :lint-skipped (-> (gate/check-gate :lint verify-artifact ctx) :warnings first :type))))))
 
 (deftest ^{:stratum 2} test-only-changed-files-are-linted
   (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/wide.clj" wide-src))
