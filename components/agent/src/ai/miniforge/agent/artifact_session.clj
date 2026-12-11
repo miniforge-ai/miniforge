@@ -37,8 +37,8 @@
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.llm.interface :as llm]
+   [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [malli.core :as m]
    [slingshot.slingshot :refer [try+]])
@@ -527,7 +527,9 @@
    left there (or deletes it if miniforge created it).
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
-   it, would follow the link out of the worktree.
+   it, would follow the link out of the worktree. The session directory,
+   which holds them when there is no workdir, is deleted without
+   following links (`fs/delete-tree`).
 
    Arguments:
    - session - Session map from create-session!"
@@ -542,12 +544,9 @@
         (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
         (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
                                            path (get-in (:mcp-config-restore session) [path :original])))))
-  ;; Delete temp session directory
-  (try
-    (let [dir (io/file (:dir session))]
-      (doseq [f (reverse (file-seq dir))]
-        (.delete ^java.io.File f)))
-    (catch Exception _ nil)))
+  (try+
+   (fs/delete-tree (:dir session))
+   (catch Object _ nil)))
 
 (defn ^{:stratum 1} validate-session
   "Validate a session map against the Session schema.

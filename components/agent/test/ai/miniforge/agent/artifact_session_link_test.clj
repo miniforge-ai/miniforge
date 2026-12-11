@@ -23,7 +23,8 @@
    the file, never writing through it, so a hard link there is never
    written through either. .cursor/cli.json's
    pre-session bytes are kept in memory, never in a file in the worktree.
-   Cursor is not run when its role allowlist could not be installed."
+   Cursor is not run when its role allowlist could not be installed, and
+   the session directory is deleted without following links."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
@@ -193,6 +194,18 @@
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) [:Write])))
       (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor [:Write])) "a capsule writes none")
       (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} default-session-teardown-keeps-a-linked-directory-test
+  (testing "no workdir, .codex replaced with a link to an outside directory: the outside file survives teardown"
+    (let [out (temp-dir "link-out-")
+          s (-> (session/create-session! {}) session/write-mcp-config!)
+          codex (fs/path (:dir s) ".codex")]
+      (spit (str (fs/path out "keep.txt")) "keep\n")
+      (fs/delete-tree codex)
+      (fs/create-sym-link codex out)
+      (session/cleanup-session! s)
+      (is (= "keep\n" (slurp (str (fs/path out "keep.txt")))))
+      (is (not (fs/exists? (:dir s) {:nofollow-links true}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
