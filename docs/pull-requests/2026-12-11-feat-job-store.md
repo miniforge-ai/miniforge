@@ -65,7 +65,9 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 8. Wiring: `deps.edn` paths, the `job-service` project and its `:necessary` list, and the opt-in brick list
    in `development/test/opt_in_profile_test.clj`.
 9. `job-run`: its interface exports `Admission` and `Event`, the Malli schemas `admit` and `transition` check, so the
-  store checks admissions and events without a second copy of either shape. `job-contract`'s digest test upper-cases UUIDs
+  store checks admissions and events without a second copy of either shape. It also exports `next-history-hash`, the
+  hash step `transition` chains, which the ledger adapter (#2814) uses to check each stored history link without a
+  second copy of the step. `job-contract`'s digest test upper-cases UUIDs
    with `Locale/ROOT`.
 
 ## Design Notes
@@ -144,9 +146,10 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    call this test fails with `PatternSyntaxException`. A spy adapter that records every call shows that a malformed
    admission is `:invalid-input` and reaches no adapter, and that a valid one does.
 3. `memory_test`: a stored history that no longer replays to its run is `history-broken`.
-4. job-run's `transition_test`: the exported `Admission` and `Event` accept and refuse what `admit` and `transition` do.
+4. job-run's `transition_test`: the exported `Admission` and `Event` accept and refuse what `admit` and `transition` do,
+   and `next-history-hash` gives the hash `transition` records for each event of a path.
 5. Counts: 7 tests, 50 assertions, 0 failures for `job-store` (`poly test project:js
-  brick:job-store:job-run:job-contract`); `job-run` 17 tests, 226 assertions; `job-contract` 29 tests,
+  brick:job-store:job-run:job-contract`); `job-run` 17 tests, 227 assertions; `job-contract` 29 tests,
    249 assertions; poly check OK; the opt-in profile test 2 tests, 7 assertions.
 6. Mutants: 32 of 32 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
    file byte-identically, checked by SHA-256. They ran in six groups, each on the code as it stood: mutants 1 to 20
@@ -206,7 +209,7 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 
 ## Size
 
-`bb pr-budget` counts 687 reportable lines, over the 600 ceiling, measured from its merge base with `main`
+`bb pr-budget` counts 713 reportable lines, over the 600 ceiling, measured from its merge base with `main`
 after #2804 merged. It was 544 when the PR opened. Review found these faults in the port and its checks:
 
 1. The scope pattern failed to load under a locale whose digits are not ASCII.
@@ -216,15 +219,17 @@ after #2804 merged. It was 544 when the PR opened. Review found these faults in 
 5. The race check passed an adapter that stored the wrong outcome.
 6. The replay and concurrent-create checks passed an adapter that returned a stale or unstored run.
 7. `list-runs` promised an order that the ledger adapter's per-scope indexes cannot keep.
+8. The ledger adapter trusted each stored event's previous hash, because job-run exported no hash step to check it with.
 
-Their fixes, tests and the two job-run schema exports added 143 lines. They guard the port's own inputs and
+Their fixes, tests and the three job-run exports added 169 lines. They guard the port's own inputs and
 checks, so they stay with the port rather than in a later PR. The whole store measured 697, so the ledger
 adapter follows in its own PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 687 reportable lines. The lines over 600 are fixes from review to the port's contract and
-boundary checks (the locale-safe scope pattern, the event and admission checks with job-run's Admission and Event
-exports, the limits' outer bounds and read fault, the race, replay and concurrent-create checks' stored-state
-assertions, and the listing order) that belong with the port they define.
+MINIFORGE_PR_BUDGET_OVERRIDE: 713 reportable lines. The lines over 600 are fixes from review to the port's contract
+and boundary checks (the locale-safe scope pattern, the event and admission checks with job-run's Admission and Event
+exports, job-run's next-history-hash export for the ledger adapter's link check, the limits' outer bounds and read
+fault, the race, replay and concurrent-create checks' stored-state assertions, and the listing order) that belong with
+the port they define.
 
 ## Deployment Plan
 
