@@ -92,6 +92,18 @@
       (is (nil? (refusal plan)))
       (is (identical? plan (plan/admit numbered plan))))))
 
+(deftest ^{:stratum 1} test-mixed-number-keys-reuse-in-any-order
+  (testing "given map keys mixing ratios, longs, doubles and decimals but not a ratio with a decimal, or values mixing a ratio and a decimal → admitted, and the same entries in another order reuse the plan"
+    (let [inputs-of (fn [by] (assoc request :request/inputs {:by    by
+                                                             :value {:third 1/3 :price 0.4M}}))
+          ratios    (inputs-of (array-map 1/3 :a 1 :b 0.35 :c))
+          decimals  (inputs-of (array-map 0.4M :a 1 :b 0.35 :c))]
+      (doseq [[admitted-as reordered] [[ratios (inputs-of (array-map 0.35 :c 1 :b 1/3 :a))]
+                                       [decimals (inputs-of (array-map 0.35 :c 1 :b 0.4M :a))]]]
+        (let [plan (plan/admit admitted-as nil)]
+          (is (nil? (refusal plan)))
+          (is (identical? plan (plan/admit reordered plan))))))))
+
 (deftest ^{:stratum 1} test-surrogate-pairs-are-admitted
   (testing "given a request key and stage name with a paired surrogate → admitted, with ids apart from the same text written with ?"
     (let [paired   (str "k" (String. (Character/toChars 0x1F600)))
@@ -168,6 +180,8 @@
                [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] -0.0) nil]
                [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] (float -0.0)) nil]
                [:admit/number-spelling (assoc-in request [:request/inputs :floor] (float -0.0)) admitted]
+               [:admit/unordered-numbers (assoc-in request [:request/inputs :by] (array-map 1/3 :a 0.4M :b 0.35 :c)) nil]
+               [:admit/unordered-numbers (assoc-in request [:request/pipeline :pipeline/stages 2 :stage/config :s] #{[1/3] [0.4M]}) nil]
                [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
                [:admit/invalid-prior request {:plan/version 1}]
                [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]

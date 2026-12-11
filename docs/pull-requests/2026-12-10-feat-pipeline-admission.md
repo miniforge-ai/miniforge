@@ -42,7 +42,11 @@ reuse, and survives JSON.
       hashing would print as given, so equal requests could hash apart; a
       number that equals another number written differently (`1N`, a
       BigInteger, `1.0M`, `1E+2M`, `-0.0` as a Double or a Float), for the
-      same reason; two
+      same reason; a map whose keys, or a set whose elements, mix a ratio
+      and a decimal at any depth (content hashing sorts them with
+      `compare`, which throws between `1/3` and `0.4M` and falls back to
+      printed text, so they can sort in a cycle by insertion order and
+      equal maps hash apart); two
       stages with one name; a dependency on no stage; and a dependency
       cycle.
    2. With no prior plan, builds one: stages keep their declared data, gain
@@ -114,15 +118,19 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       hash alike, so the first plan is reused.
    6. Numbers in their one spelling (`1`, a large `N` integer, `1.5M`,
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
+      Map keys mixing ratios or decimals with longs and doubles, but not a
+      ratio with a decimal, are admitted, and the same entries in another
+      order reuse the plan; so are values mixing a ratio and a decimal.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Thirty-three invalid requests or priors each give their own reason,
+   7. Thirty-five invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
       them), a lone surrogate in the request key and in a stage name, an
       `AtomicLong` in a stage config, a stage written as a sorted map, a
-      stage config sorted by a custom comparator, and
+      stage config sorted by a custom comparator, input keys mixing `1/3`
+      and `0.4M`, a set of `[1/3]` and `[0.4M]` in a stage config, and
       a prior altered after
       admission (another stage config, another run id, an equal `10N` or
       `AtomicLong` in place of `10`, hashes as a record, a version of
@@ -143,7 +151,7 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
    check, the plain-data (or its collection-class part), read-back,
-   UTF-8, collection-key or number-spelling
+   UTF-8, collection-key, number-spelling or mixed-number
    check, hashing before the checks in `rebuilds?`, skipping the
    admission checks on a prior's request, the whole-plan value check or
    its number-spelling part, copying the
