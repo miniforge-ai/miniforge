@@ -87,26 +87,15 @@
   (adapter/reference-adapter directory))
 
 (defn ^{:stratum 0} signed-reference-adapter
-  "The reference adapter behind signed requests, over a static `directory` that holds a
-   `:directory/signing-keys` key for every caller; or an anomaly naming each problem.
-   Each request's material is `:material/caller-id`, `:material/principal-id` (a UUID,
-   signed in its lowercase hyphenated form), `:material/timestamp` (Unix seconds, as
-   sent), `:material/signature` (lowercase hex) and `:material/request`, the request as
-   the server received it: `:request/method`, `:request/target` (path and query),
-   `:request/idempotency-key` and `:request/content-type` when those headers came, and
-   `:request/body-sha256`. A signature that is not `request-signature` of that material
-   under the caller's key, from an unknown caller too, or a timestamp further from the
-   clock than `config/caller-identity/signed-requests.edn` allows, is refused; then the
-   directory decides as `reference-adapter` does. `options` may hold `:now`, a function
-   of no arguments answering the current `Instant`."
+  "Authenticate `signed/Material` using `:directory/signing-keys` and the
+   configured timestamp skew, then check the directory's grants.
+   `options` may supply a zero-argument `:now` function returning an Instant."
   ([directory] (signed-reference-adapter directory {}))
   ([directory options] (signed/signed-adapter directory options)))
 
 (defn ^{:stratum 0} request-signature
-  "What a caller sends as its signature: lowercase hex HMAC-SHA256 of the canonical form
-   of the request `material` describes, under `signing-key`, lowercase hex of 32 to 64
-   bytes; or invalid-input, naming no key, for any other key. `material` is as
-   `signed-reference-adapter` takes it; its signature is unused."
+  "Sign `signed/Material` using a 32-byte lowercase hexadecimal key.
+   Returns lowercase HMAC-SHA256 hex or an invalid-input anomaly."
   [signing-key material]
   (request/signature signing-key material))
 
