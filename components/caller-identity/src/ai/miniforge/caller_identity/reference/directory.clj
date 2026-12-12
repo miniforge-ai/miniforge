@@ -27,6 +27,7 @@
    [ai.miniforge.tenancy.interface :as tenancy]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
+   [clojure.walk :as walk]
    [malli.core :as m]
    [malli.error :as me]
    [slingshot.slingshot :refer [throw+ try+]])
@@ -70,11 +71,12 @@
                id))))
 
 (defn- ^{:stratum 0} redacted
-  "`explained` saying only that the signing keys are malformed: malli names a failing
-   map entry by its key, which an operator's mistake can make a signing key."
+  "`explained` naming entries only by schema field or UUID: malli names a failing or
+   unexpected map entry by its key, which an operator's mistake can make a signing key.
+   Any other key reads `:directory/entry`."
   [explained]
-  (cond-> explained
-    (contains? explained :directory/signing-keys) (assoc :directory/signing-keys [:signing-key/malformed])))
+  (walk/postwalk #(if (map? %) (update-keys % (fn [k] (if (or (keyword? k) (uuid? k)) k :directory/entry))) %)
+                 explained))
 
 ;; A local file only, never a URL. It holds exactly one EDN value: a second form, whole or
 ;; truncated, is refused, so an edit appended to the file is never silently ignored.
@@ -92,7 +94,8 @@
            value
            (unreadable {:problem :directory/more-than-one-form}))))
      (catch Error _ (throw+))
-     (catch Object _ (unreadable {:message (ex-message (:throwable &throw-context))})))))
+     ;; Not the reader's message: it can quote the text it stopped at, a signing key included.
+     (catch Object _ (unreadable {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -107,7 +110,11 @@
                    :member/key-not-id member-keys
                    :member/undefined-tenant member-tenants
                    :caller/undefined-principal delegated
-                   :signing-key/shared (shared-keys callers signing-keys)})
+                   :signing-key/shared (shared-keys callers signing-keys)
+                   ;; HMAC's empty key, and the stand-in an unknown caller is checked against.
+                   :signing-key/zero (vec (sort (for [[id k] (select-keys signing-keys (keys callers))
+                                                      :when (= "" (request/effective-key k))]
+                                                  id)))})
       ;; Counted, not named: a mistake can put a signing key where a caller id goes.
       (seq keyed) (assoc :signing-key/undefined-callers (count keyed)))))
 
