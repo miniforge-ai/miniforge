@@ -52,9 +52,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-pending
-  [checkpoint record]
-  (assoc checkpoint :audit/pending
-         (entry/encode (next-sequence checkpoint) (:audit/digest checkpoint) record)))
+  "`checkpoint` naming `record`'s entry pending, claimed by the append
+   whose own id is `claim`."
+  [checkpoint record claim]
+  (assoc checkpoint
+         :audit/pending (entry/encode (next-sequence checkpoint) (:audit/digest checkpoint) record)
+         :audit/claim claim))
 
 (defn ^{:stratum 1} readable?
   "True when `checkpoint` is one a sink writes: nil, or a map holding a
@@ -107,12 +110,44 @@
 
 (defn ^{:stratum 1} own-receipt
   "The receipt of the entry `claimed` named pending, once settling it gave
-   `settled`. A conflict means another append stored that entry first."
+   `settled`. A conflict means another append stored that entry first. A
+   broken chain stays that anomaly. Any other anomaly leaves the entry
+   pending for the next append to store: `append-pending`, carrying the
+   receipt, so the caller does not append the record again."
   [claimed settled]
-  (if (conflict? settled)
-    (entry/text-receipt (:audit/pending claimed))
-    settled))
+  (let [receipt (entry/text-receipt (:audit/pending claimed))]
+    (cond
+      (conflict? settled) receipt
+      (anomalies/chain-broken? settled) settled
+      (anomaly/anomaly? settled) (anomalies/append-pending receipt settled)
+      :else settled)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} claim-outcome
+  "What an append returns once writing `claimed` as the checkpoint failed
+   at `failed`, not a lost race. A ledger can make a write visible and
+   then fail to force it, so the checkpoint is read again. Still `claimed`,
+   its claim id included: the claim is written again, and settled once
+   that write succeeds, so its entry is never stored ahead of a claim
+   that may not survive a crash. Its text
+   stored at its sequence: another append settled it, or stored a
+   byte-identical record there, so `append-unknown`. Neither: it was not
+   written, and `failed` is returned, to retry. A ledger or store that
+   cannot answer, or a claim not written again, gives `append-unknown`."
+  [entries ledger k claimed failed]
+  (let [text (:audit/pending claimed)
+        unknown (anomalies/append-unknown (entry/text-receipt text) failed)
+        now (ledger/read-entry ledger k)
+        stored (delay (store/entry-text entries (next-sequence claimed)))
+        again (delay (ledger/write-entry! ledger k (:ledger/revision now) claimed))]
+    (cond
+      (anomaly/anomaly? now) unknown
+      (and (= claimed (:ledger/entry now)) (anomaly/anomaly? @again)) unknown
+      (= claimed (:ledger/entry now)) (own-receipt claimed (settle! entries ledger k (assoc @again :ledger/entry claimed)))
+      (or (= text @stored) (anomaly/anomaly? @stored)) unknown
+      :else failed)))
 
 (comment
   (readable? {:audit/sequence 1 :audit/digest "ab"})
-  (with-pending nil {:event :start}))
+  (with-pending nil {:event :start} (random-uuid)))
