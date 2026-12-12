@@ -15,6 +15,8 @@
       (deref (p/process args {:dir dir :env env :out :string :err :string})))
     (defn checked [dir args]
       (let [r (command dir (System/getenv) args)]
+        (when-not (zero? (:exit r))
+          (println "Setup category" (or (re-find (re-pattern "(?i)notfound|forbidden|too many requests|timed out|unknown flag|unauthorized|connection refused|not found|rate limit|failed to resolve|progress deadline exceeded") (:err r)) "other")))
         (ensure! (zero? (:exit r)) (str (first args) " " (second args) " failed with exit " (:exit r)))
         (str/trim (:out r))))
     (defn verify! [path expected]
@@ -61,7 +63,11 @@
         (checked "." (into k ["wait" "--for=condition=Ready" "node/mf2511" "--timeout=180s"]))
         (ensure! (= "node/mf2511" (checked "." (into k ["get" "nodes" "-o" "name"]))) "Unexpected nodes")
         (println (checked "." (into k ["version"])))
+        (println "Waiting for CoreDNS deployment")
+        (checked "." (into k ["-n" "kube-system" "wait" "--for=create" "deployment/coredns" "--timeout=180s"]))
+        (println "Waiting for CoreDNS availability")
         (checked "." (into k ["-n" "kube-system" "rollout" "status" "deployment/coredns" "--timeout=180s"]))
+        (println "Preloading pinned BusyBox")
         (checked "." ["sudo" "/usr/local/bin/k3s" "ctr" "images" "pull"
                       "docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"])
         (-> (into {} (System/getenv))
