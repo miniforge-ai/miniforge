@@ -1,0 +1,4 @@
+{:paths ["src" "resources"]
+ :deps {metosin/malli {:mvn/version "0.16.4"}
+        slingshot/slingshot {:mvn/version "0.12.2"}}
+ :aliases {:test {:extra-paths ["test"]}}}
