@@ -21,7 +21,11 @@
    and never replaces one, so a read returns the last record's entry and
    every earlier revision stays on disk. A record changed, missing or out
    of place makes the key's ledger unavailable rather than reading as
-   another history. `history` verifies a whole chain again."
+   another history. `history` verifies a whole chain again. Reads hold the
+   key's lock, and a write that fails once its record is linked removes it
+   before letting go, so no read returns a write that was not
+   acknowledged. If that removal fails, the store refuses the key until it
+   is reopened."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.chain :as chain]
@@ -50,16 +54,22 @@
     {:ledger/key k :ledger/entry (:chain/entry current) :ledger/revision (:chain/revision current)}
     (assoc ledger/absent :ledger/key k)))
 
-(defn ^{:stratum 0} history
+(defn- ^{:stratum 0} verified-history
   "Every record of `k`'s chain under `dir`, oldest first, the whole chain
-   verified again; or the refusal for the first record that does not hold."
+   verified again; or the refusal for the first record that does not hold.
+   The listing reads later records lazily, so this runs under the lock."
   [dir k]
-  (anomaly/let-ok [_ (disk/key-refusal k)
-                   on-disk (chain-files/listing dir k 0)
+  (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
                    _ (chain/extended k nil on-disk)]
     (mapv (comp chain/hashed second) (:chain/records on-disk))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} history
+  "`verified-history` of `k` under `dir`, read holding the key's lock."
+  [dir k]
+  (let [dir (io/file dir)]
+    (or (disk/key-refusal k) (disk/with-lock dir k (partial verified-history dir k)))))
 
 (defn- ^{:stratum 1} written
   "Append `entry` as `k`'s next record while `revision` is still the
@@ -82,9 +92,9 @@
   [seen dir]
   (anomaly/let-ok [listed-keys (chain-files/chain-keys dir)]
     (let [ks (vec (distinct (concat listed-keys (keys @seen))))
-          heads (mapv (partial head seen dir) ks)]
+          heads (mapv #(disk/with-lock dir % (partial head seen dir %)) ks)]
       (or (first (filter anomaly/anomaly? heads))
-          (mapv row ks heads)))))
+          (filterv :ledger/revision (mapv row ks heads))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -92,9 +102,12 @@
   "The journal ledger store under `dir`."
   [dir]
   (let [dir (io/file dir)
-        seen (atom {})]
+        seen (atom {})
+        unsettled-keys (atom #{})]
     (reify ledger/LedgerStore
-      (read-entry [_ k] (or (disk/key-refusal k) (stored seen dir k)))
+      (read-entry [_ k]
+        (or (disk/key-refusal k) (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial stored seen dir k)))))
       (write-entry! [_ k revision entry]
-        (or (disk/key-refusal k) (disk/with-lock dir k (partial written seen dir k revision entry))))
-      (entries [_] (listed seen dir)))))
+        (or (disk/key-refusal k)
+            (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written seen dir k revision entry)))))
+      (entries [_] (disk/settled-listing unsettled-keys (listed seen dir))))))

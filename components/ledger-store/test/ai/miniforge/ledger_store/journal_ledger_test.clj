@@ -18,10 +18,13 @@
 (ns ai.miniforge.ledger-store.journal-ledger-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.ledger-store.chain :as chain]
    [ai.miniforge.ledger-store.chain-files :as chain-files]
    [ai.miniforge.ledger-store.codec :as codec]
    [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.fixtures :refer [arrived? arriving failing-placements forcing-failed latch-timeout-ms pausing
+                                               placed-then-failing restore-ledger-history!]]
    [ai.miniforge.ledger-store.interface :as env]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
@@ -55,10 +58,6 @@
   "An entry the content hash cannot canonicalize: a Date and an Instant for one moment."
   {:entry/at #{(Date. 0) (Instant/ofEpochMilli 0)}})
 
-(def ^{:stratum 0} latch-timeout-ms
-  "How long either side of a paused read waits, so a broken pause fails rather than hangs."
-  5000)
-
 (defn- ^{:stratum 0} entry-at [n] {:entry/state :state/provisioning :entry/generation n})
 
 (defn- ^{:stratum 0} temp-dir
@@ -81,9 +80,7 @@
 
 (defn- ^{:stratum 0} chain-dir [dir key] (.getParentFile (chain-files/chain-file dir key 1)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} paused-listing
+(defn- ^{:stratum 0} paused-listing
   "`real`, except that the first call once `paused?` is set opens `listed`
    after listing and waits for `resume`: a reader paused between reading
    the chain and keeping the head it verified."
@@ -93,6 +90,8 @@
       (.countDown listed)
       (.await resume latch-timeout-ms TimeUnit/MILLISECONDS))
     result))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} uncanonical-entries
   "Entries the content hash mishandles, the collapsible set first so a record follows it."
@@ -128,6 +127,7 @@
         s (env/journal-ledger dir)]
     (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k nil {:entry/handle (Object.)}))))
     (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
+    (is (nil? (get-in (store/write-entry! s k nil {:entry/handle (Object.)}) [:anomaly/data :ledger/undo])))
     (is (= [] (env/ledger-history dir k)))))
 
 (deftest ^{:stratum 1} test-a-read-returns-the-stored-entry-not-a-shared-object
@@ -154,6 +154,25 @@
       (let [s (store-at (temp-dir))]
         (store/write-entry! s [1 "run" :task] nil (entry-at 1))
         (is (= (entry-at 1) (:ledger/entry (store/read-entry s [(int 1) "run" :task]))))))))
+
+(deftest ^{:stratum 1} test-an-export-never-holds-a-first-append-that-failed
+  (testing "given an export queued behind a key's first append, which fails → the export holds no chain, and restores"
+    (let [dir (temp-dir)
+          export (str (io/file (temp-dir) "export.edn"))
+          placed (CountDownLatch. 1)
+          resume (CountDownLatch. 1)
+          arrived (CountDownLatch. 2)] ; the writer and the exporter
+      (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))
+                    disk/with-lock (arriving disk/with-lock arrived)]
+        (let [writer (future (store/write-entry! (env/journal-ledger dir) k nil (entry-at 1)))
+              _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+              exporter (future (env/export-ledger-history! dir export))]
+          (is (arrived? arrived))
+          (is (not (realized? exporter)))
+          (.countDown resume)
+          (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
+          (is (= [0 0] ((juxt :ledger-history/keys :ledger-history/records) (deref exporter latch-timeout-ms nil))))))
+      (is (not (anomaly/anomaly? (restore-ledger-history! (temp-dir) export)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -258,16 +277,81 @@
         s (env/journal-ledger dir)
         listed (CountDownLatch. 1)
         resume (CountDownLatch. 1)
+        arrived (CountDownLatch. 2) ; the paused reader and the writer
         real-listing chain-files/listing]
     (store/read-entry s k)
-    (with-redefs [chain-files/listing (partial paused-listing real-listing (atom true) listed resume)]
-      (let [reader (future (store/read-entry s k))]
-        (.await listed latch-timeout-ms TimeUnit/MILLISECONDS)
-        (store/write-entry! s k revisions (entry-at (inc revisions)))
+    (with-redefs [chain-files/listing (partial paused-listing real-listing (atom true) listed resume)
+                  disk/with-lock (arriving disk/with-lock arrived)]
+      (let [reader (future (store/read-entry s k))
+            _ (.await listed latch-timeout-ms TimeUnit/MILLISECONDS)
+            writer (future (store/write-entry! s k revisions (entry-at (inc revisions))))]
+        (is (arrived? arrived))
+        (is (not (realized? writer)))
         (.countDown resume)
-        @reader))
+        (deref reader latch-timeout-ms nil)
+        (is (= {:ledger/revision (inc revisions)} (deref writer latch-timeout-ms nil)))))
     (io/delete-file (chain-files/chain-file dir k (inc revisions)))
     (is (= {:ledger/detail :history/missing-record :ledger/revision (inc revisions)} (refusal-detail (store/read-entry s k))))))
+
+(deftest ^{:stratum 2} test-a-record-linked-but-not-forced-is-removed
+  (testing "given the next record not forced → it is removed, and the next write appends at its revision"
+    (let [dir (written-chain)
+          s (env/journal-ledger dir)
+          failed (with-redefs [durability/publish-bytes! (failing-placements 1)]
+                   (store/write-entry! s k revisions (entry-at 9)))]
+      (is (= [:anomalies.agent-environment/ledger-unavailable nil]
+             [(reason failed) (get-in failed [:anomaly/data :ledger/undo])]))
+      (is (not (.exists (chain-files/chain-file dir k (inc revisions)))))
+      (is (= {:ledger/entry (entry-at revisions) :ledger/revision revisions} (store/read-entry s k)))
+      (is (= {:ledger/revision (inc revisions)} (store/write-entry! s k revisions (entry-at 9))))
+      (is (= (conj (mapv entry-at (range 1 (inc revisions))) (entry-at 9))
+             (mapv :ledger/entry (env/ledger-history dir k)))))))
+
+(deftest ^{:stratum 2} test-a-removal-not-forced-either-is-named
+  (testing "given the removal not forced either → the refusal names it"
+    (let [dir (written-chain)
+          failed (with-redefs [durability/publish-bytes! (failing-placements 1)
+                               durability/sync-ancestry! (constantly forcing-failed)]
+                   (store/write-entry! (env/journal-ledger dir) k revisions (entry-at 9)))]
+      (is (= :withdraw (get-in failed [:anomaly/data :ledger/undo :ledger/operation])))
+      (is (= {:ledger/entry (entry-at revisions) :ledger/revision revisions}
+             (store/read-entry (env/journal-ledger dir) k))))))
+
+(deftest ^{:stratum 2} test-a-read-waits-for-a-write-to-finish-or-undo
+  (let [dir (written-chain)
+        s (env/journal-ledger dir)
+        export (str (io/file (temp-dir) "export.edn"))
+        placed (CountDownLatch. 1)
+        resume (CountDownLatch. 1)
+        arrived (CountDownLatch. 5) ; the writer and the four readers
+        pause (pausing placed resume)]
+    (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 pause)
+                  disk/with-lock (arriving disk/with-lock arrived)]
+      (let [writer (future (store/write-entry! s k revisions (entry-at 9)))
+            _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+            reads [(future (store/read-entry (env/journal-ledger dir) k))
+                   (future (env/ledger-history dir k))
+                   (future (store/entries (env/journal-ledger dir)))
+                   (future (env/export-ledger-history! dir export))]]
+        (is (arrived? arrived))
+        (is (not-any? realized? reads))
+        (.countDown resume)
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
+        (let [[entry history listing exported] (mapv #(deref % latch-timeout-ms nil) reads)]
+          (is (= {:ledger/entry (entry-at revisions) :ledger/revision revisions} entry))
+          (is (= revisions (count history)))
+          (is (= [revisions] (mapv :ledger/revision listing)))
+          (is (= revisions (:ledger-history/records exported))))))))
+
+(deftest ^{:stratum 2} test-a-failed-write-never-removes-a-record-it-did-not-place
+  (let [dir (written-chain)
+        later (inc revisions)
+        _ (store/write-entry! (env/journal-ledger dir) k revisions (entry-at later))
+        listed disk/record-files
+        refused (with-redefs [disk/record-files (comp (partial without-name (chain/record-name later)) listed)]
+                  (store/write-entry! (env/journal-ledger dir) k revisions (entry-at 9)))]
+    (is (= :anomalies.agent-environment/ledger-unavailable (reason refused)))
+    (is (= {:ledger/entry (entry-at later) :ledger/revision later} (store/read-entry (env/journal-ledger dir) k)))))
 
 (deftest ^{:stratum 2} test-a-record-a-listing-misses-is-read-by-name
   (let [dir (written-chain)
