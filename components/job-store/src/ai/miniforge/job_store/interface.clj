@@ -25,6 +25,7 @@
    named. Functions return a value or an anomaly; none throws."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.conformance-faults :as faults]
    [ai.miniforge.job-store.interface.protocol :as protocol]
@@ -32,7 +33,8 @@
    [ai.miniforge.job-store.limits :as limits]
    [ai.miniforge.job-store.memory :as memory]
    [ai.miniforge.job-store.refusal :as refusal]
-   [ai.miniforge.ledger-store.interface.protocol :as ledger-store]))
+   [ai.miniforge.ledger-store.interface.protocol :as ledger-store]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,6 +45,14 @@
 (defn- ^{:stratum 0} ledger-store?
   [x]
   (satisfies? ledger-store/LedgerStore x))
+
+(defn- ^{:stratum 0} request-refusal
+  [{:submission/keys [request request-digest admission] :as submission}]
+  (when (and (contains? submission :submission/request)
+             (not (and (m/validate contract/SubmitRequest request)
+                       (= (:run/workflow admission) (:workflow request))
+                       (= request-digest (contract/request-hash :submit request)))))
+    (refusal/refusal :invalid-input :anomalies.job-store/invalid-input {})))
 
 (defn ^{:stratum 0} memory-store
   "An empty job store in memory. It does not survive its process."
@@ -91,13 +101,18 @@
    configured depth and length; `k` visible ASCII; `a` as `job-run/admit`
    takes it. A replay with the same request digest returns the stored run,
    `created?` false; another digest is an `idempotency-conflict`, and a run
-   id another submission holds `run-id-taken`."
+   id another submission holds `run-id-taken`. Optional
+   `:submission/request` is a decoded SubmitRequest for the admitted
+   workflow, bound to the request digest. The store keeps the winning
+   claim's request for internal recovery."
   [store submission]
-  (or (refusal-for (juxt :submission) [store submission])
+  (or (refusal-for (juxt :submission) [store (cond-> submission (map? submission) (dissoc :submission/request))])
+      (request-refusal submission)
       (protocol/create-run! store submission)))
 
 (defn ^{:stratum 2} read-run
-  "`{:job-store/run r :job-store/scope s}` for `run-id`, or `run-not-found`."
+  "`{:job-store/run r :job-store/scope s}` for `run-id`, plus
+   `:job-store/request` when the winning claim supplied it, or `run-not-found`."
   [store run-id]
   (or (refusal-for (constantly [:uuid]) [store run-id])
       (protocol/read-run store run-id)))

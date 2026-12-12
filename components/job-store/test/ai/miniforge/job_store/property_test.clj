@@ -52,6 +52,12 @@
 (defn ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "job-store-walk" (make-array FileAttribute 0))))
 
+(def ^{:stratum 0} request
+  (contract/read-submit
+   (str "{\"api_version\":\"1.0\",\"workflow\":{\"id\":\"widget-fix\",\"version\":\"1.2.0\"},"
+        "\"inputs\":{\"priority\":2,\"notes\":[\"recovery\",true]},"
+        "\"resources\":{\"cpu_millicores\":500,\"memory_mib\":256}}")))
+
 (defn ^{:stratum 0} valid-steps
   "`[event next-run]` for each of `events` the run model accepts from `run`."
   [events run]
@@ -72,6 +78,44 @@
         appended (when event (job-store/append-event! store (:run/id run) (:run/revision run) event))]
     (is (= next-run (:job-store/run appended)))
     (if event [next-run (conj accepted event)] (reduced [run accepted]))))
+
+(deftest ^{:stratum 1} test-admitted-request-survives-replay-and-reopen
+  (doseq [open-ledger [ledger-store/file-ledger ledger-store/journal-ledger]
+          :let [dir (temp-dir)
+                opened #(job-store/ledger-backed-store (open-ledger dir))
+                store (opened)
+                legacy (sc/submission ["tenant-a"] "old" :a 1)
+                submission (assoc (sc/submission ["tenant-a"] "with-request" :a 2)
+                                  :submission/request request
+                                  :submission/request-digest (contract/request-hash :submit request))
+                run-id (sc/id 2)]]
+    (testing "given a legacy run and an admitted request → each keeps its original data after reopen"
+      (is (true? (:job-store/created? (job-store/create-run! store legacy))))
+      (let [created (job-store/create-run! store submission)
+            resumed (opened)
+            replay (job-store/create-run! resumed (assoc-in submission [:submission/admission :run/id] (sc/id 3)))]
+        (is (true? (:job-store/created? created)))
+        (is (= (assoc created :job-store/created? false) replay))
+        (is (not (contains? (job-store/read-run resumed (sc/id 1)) :job-store/request)))
+        (is (not (contains? created :job-store/request)))
+        (is (= request (:job-store/request (job-store/read-run resumed run-id))))
+        (is (= 1 (get-in (job-store/append-event! resumed run-id 0 (sc/event :execution :running))
+                         [:job-store/run :run/revision])))
+        (is (= request (:job-store/request (job-store/read-run (opened) run-id))))))))
+
+(deftest ^{:stratum 1} test-request-matches-the-admission-before-it-is-stored
+  (let [store (job-store/memory-store)
+        submission (assoc (sc/submission ["tenant-a"] "with-request" :a 1)
+                          :submission/request request
+                          :submission/request-digest (contract/request-hash :submit request))]
+    (doseq [invalid [(assoc submission :submission/request nil)
+                     (assoc submission :submission/request-digest (sc/digests :a))
+                     (assoc-in submission [:submission/admission :run/workflow :id] "other")]]
+      (is (= [:anomalies.job-store/invalid-input {}]
+             ((juxt anomaly/subtype :anomaly/data) (job-store/create-run! store invalid)))))
+    (is (= [] (job-store/list-runs store ["tenant-a"])))
+    (is (true? (:job-store/created? (job-store/create-run! store submission))))
+    (is (= request (:job-store/request (job-store/read-run store (sc/id 1)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
