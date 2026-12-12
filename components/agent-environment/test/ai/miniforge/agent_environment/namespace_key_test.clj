@@ -1,0 +1,157 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.namespace-key-test
+  "A namespace key through the controller: asked for in the request, allowed
+   by the provision grant's scope, offered by the provider."
+  (:require
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.fake.world :as world]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.ledger :as ledger]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} offering
+  "The fake's capabilities with namespace keys offered."
+  (assoc world/default-capabilities :capabilities/namespace-key? true))
+
+(defn- ^{:stratum 0} world
+  "A world whose fake provider declares `capabilities`."
+  [capabilities]
+  (fx/world (env/fake-provider {:fake/capabilities capabilities}) :isolation/shared-kernel))
+
+(defn- ^{:stratum 0} keyed [w] (assoc (fx/request w (:a w)) :environment/namespace-key? true))
+
+(defn- ^{:stratum 0} key-grant
+  "Issue tenant a of `w` a provision grant for its run whose scope binds the
+   namespace key, and record it in `w`'s grant authority."
+  [w]
+  (let [acting (:a w)
+        scope {:environment/tenant-id (:acting/tenant-id acting) :environment/run-id (:run-id w) :environment/namespace-key? true}
+        issued (grant/issue {:principal (str (:acting/principal-id acting)) :effect-class :effect/provision
+                             :scope scope :expires-at (:expires-at w)}
+                            (:now w))]
+    (swap! (:grants w) assoc (:grant/id issued) issued)
+    issued))
+
+(defn- ^{:stratum 0} live [w] (fake/live-namespaces (:controller/provider (:c w))))
+
+(defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-keyed-request-under-a-grant-that-binds-the-key-is-acquired-and-worked-in
+  (let [w (world offering)
+        acquired (env/acquire! (:c w) (:a w) (key-grant w) (keyed w))
+        lease (:environment/lease acquired)]
+    (testing "given a provider offering keys and a grant binding the key → acquired, the key in the admitted request"
+      (is (true? (get-in acquired [:environment/request :environment/namespace-key?]))))
+    (testing "given that environment → exec passes the grant's recheck"
+      (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command)))))
+    (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease))))))
+
+(deftest ^{:stratum 1} test-a-keyed-request-under-a-grant-without-the-binding-provisions-nothing
+  (let [w (world offering)
+        refused (env/acquire! (:c w) (:a w) (fx/provision-grant w (:a w)) (keyed w))]
+    (testing "given a grant whose scope does not bind the key → refused, nothing provisioned"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted (reason refused)))
+      (is (= [:outcome/refused] (fx/outcomes w :environment/acquire)))
+      (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-a-grant-that-binds-the-key-admits-no-request-without-it
+  (let [w (world offering)
+        refused (env/acquire! (:c w) (:a w) (key-grant w) (fx/request w (:a w)))]
+    (testing "given a request that does not ask for the key → scope mismatch, nothing provisioned"
+      (is (= :anomalies.agent-environment/grant-scope-mismatch (reason refused)))
+      (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-a-keyed-request-fails-preflight-on-a-provider-without-keys
+  (let [w (world world/default-capabilities)]
+    (testing "given a provider that does not declare keys → preflight names namespace-key-unavailable"
+      (is (= [:anomalies.agent-environment/namespace-key-unavailable]
+             (:preflight/failures (env/preflight (:c w) (:a w) (keyed w))))))
+    (testing "given an acquire → refused as preflight-failed, nothing provisioned"
+      (is (= :anomalies.agent-environment/preflight-failed (reason (env/acquire! (:c w) (:a w) (key-grant w) (keyed w)))))
+      (is (empty? (live w))))))
+
+(deftest ^{:stratum 1} test-acquire-is-decided-by-the-authoritys-record-not-the-copy-presented
+  (let [w (world offering)
+        plain (fx/provision-grant w (:a w))
+        another-run (assoc (fx/request w (:a w)) :environment/run-id (random-uuid))
+        refused #(reason (env/acquire! (:c w) (:a w) %1 %2))]
+    (testing "given a copy covering every run, the record only its own → scope mismatch for an unkeyed request"
+      (is (= :anomalies.agent-environment/grant-scope-mismatch
+             (refused (update plain :grant/scope dissoc :environment/run-id) another-run))))
+    (testing "given a copy binding the key, the record without it → namespace-key-ungranted"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted
+             (refused (assoc-in plain [:grant/scope :environment/namespace-key?] true) (keyed w)))))
+    (testing "given a live copy of a revoked record → grant-inactive"
+      (swap! (:grants w) update (:grant/id plain) grant/revoke :revocation/operator)
+      (is (= :anomalies.agent-environment/grant-inactive (refused plain (fx/request w (:a w))))))
+    (testing "given a copy naming the caller of a record issued to a colleague → grant-wrong-principal"
+      (let [colleague (assoc (:a w) :acting/principal-id (random-uuid))
+            theirs (fx/provision-grant w colleague)]
+        (is (= :anomalies.agent-environment/grant-wrong-principal
+               (refused (assoc theirs :grant/principal (str (:acting/principal-id (:a w)))) (fx/request w (:a w)))))))
+    (testing "given the authority unreadable → grant-unavailable; given no record → grant-absent; each receipted"
+      (let [fresh (fx/provision-grant w (:a w))]
+        (swap! (:grants w) assoc (:grant/id fresh) (anomaly/anomaly :unavailable "authority down" {}))
+        (is (= :anomalies.agent-environment/grant-unavailable (refused fresh (fx/request w (:a w)))))
+        (swap! (:grants w) dissoc (:grant/id fresh))
+        (is (= :anomalies.agent-environment/grant-absent (refused fresh (fx/request w (:a w)))))))
+    (is (= (repeat 6 :outcome/refused) (fx/outcomes w :environment/acquire)))
+    (is (empty? (live w)))))
+
+(deftest ^{:stratum 1} test-acquire-judges-the-record-after-reading-it
+  (let [w (world offering)
+        later (.plusSeconds ^java.time.Instant (:now w) 120)
+        clock (atom (:now w))
+        record (grant/issue {:principal (str (:acting/principal-id (:a w))) :effect-class :effect/provision
+                             :scope {:environment/tenant-id (:acting/tenant-id (:a w)) :environment/run-id (:run-id w)}
+                             :expires-at (.plusSeconds ^java.time.Instant (:now w) 60)}
+                            (:now w))
+        slow (assoc (:c w)
+                    :controller/clock #(deref clock)
+                    :controller/current-grant (fn [id] (reset! clock later) (get {(:grant/id record) record} id)))]
+    (testing "given a grant that expires while the authority answers → grant-inactive, nothing provisioned"
+      (is (= :anomalies.agent-environment/grant-inactive
+             (reason (env/acquire! slow (:a w) record (fx/request w (:a w))))))
+      (is (empty? (live w))))
+    (testing "given a request that expires while the authority answers → request-expired, nothing provisioned"
+      (let [plain (fx/provision-grant w (:a w))
+            authority (get-in w [:c :controller/current-grant])
+            slow (assoc slow :controller/current-grant (fn [id] (reset! clock later) (authority id)))
+            soon (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds ^java.time.Instant (:now w) 60))]
+        (reset! clock (:now w))
+        (is (= :anomalies.agent-environment/request-expired (reason (env/acquire! slow (:a w) plain soon))))
+        (is (= 120 (.getSeconds (java.time.Duration/between (:now w) @clock))) "the lookup moved the clock")
+        (is (empty? (live w)))
+        (is (= [] (ledger/all-entries (get-in w [:c :controller/ledger]))) "nothing claimed")))))
+
+(deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key
+  (let [w (world offering)
+        granted (key-grant w)
+        lease (:environment/lease (env/acquire! (:c w) (:a w) granted (keyed w)))]
+    (swap! (:grants w) update (:grant/id granted) update :grant/scope dissoc :environment/namespace-key?)
+    (testing "given the authority's record without the binding → exec refused as namespace-key-ungranted"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted (reason (env/exec! (:c w) (:a w) lease fx/probe-command)))))
+    (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease))))))
