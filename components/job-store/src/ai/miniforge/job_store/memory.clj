@@ -36,9 +36,10 @@
 (defn- ^{:stratum 0} with-run
   "`state` holding `claim` under `claim-key`, its run `admitted`, and the run
    listed under each prefix of its scope."
-  [state claim-key {:submission/keys [scope] :as claim} admitted]
+  [state claim-key {:submission/keys [scope request] :as claim} admitted]
   (let [run-id (:run/id admitted)
-        stored {:job-store/claim claim-key :job-store/scope scope :job-store/run admitted :job-store/events []}
+        stored (cond-> {:job-store/claim claim-key :job-store/scope scope :job-store/run admitted :job-store/events []}
+                 request (assoc :job-store/request request))
         held (-> state (assoc-in [:claims claim-key] claim) (assoc-in [:runs run-id] stored))]
     (reduce #(update-in %1 [:scopes %2] (fnil conj []) run-id) held (history/prefixes scope))))
 
@@ -95,7 +96,7 @@
       (swapped! state created admitted submission)))
   (read-run [_ run-id]
     (if-let [stored (get-in @state [:runs run-id])]
-      (select-keys stored [:job-store/run :job-store/scope])
+      (select-keys stored [:job-store/run :job-store/scope :job-store/request])
       (history/not-found run-id)))
   (list-runs [_ scope]
     (let [now @state]

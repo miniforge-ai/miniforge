@@ -37,7 +37,8 @@
     "`{:job-store/run r :job-store/created? b}`: the run admitted from
      `submission`, or the one its scope and idempotency key already hold.")
   (read-run [store run-id]
-    "`{:job-store/run r :job-store/scope s}`, or `run-not-found`.")
+    "`{:job-store/run r :job-store/scope s}` with `:job-store/request`
+     when the winning claim supplied it, or `run-not-found`.")
   (list-runs [store scope]
     "The runs listed under `scope`, oldest first by `:run/created-at`, ties
      by run id.")
