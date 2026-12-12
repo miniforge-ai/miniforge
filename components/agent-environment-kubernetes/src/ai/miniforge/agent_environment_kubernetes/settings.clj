@@ -106,7 +106,9 @@
    and timeout; an acquire waits up to `:kubernetes/ready-timeout-seconds`
    for all of them. `:kubernetes/cluster-domain` is the DNS domain the
    cluster serves, and a readiness check's call may take
-   `:kubernetes/check-grace-ms` past the check's own timeout."
+   `:kubernetes/check-grace-ms` past the check's own timeout. A check run in
+   a pod of its own runs `:kubernetes/check-image` with
+   `:kubernetes/check-limits`."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
@@ -138,6 +140,8 @@
     [:kubernetes/probe-timeout-seconds pos-int?]
     [:kubernetes/cluster-domain readiness/ClusterDomain]
     [:kubernetes/check-grace-ms pos-int?]
+    [:kubernetes/check-image PinnedImage]
+    [:kubernetes/check-limits Limits]
     [:kubernetes/services {:optional true} [:vector [:map {:closed true}
                                                      [:service/name ServiceName]
                                                      [:service/image PinnedImage]

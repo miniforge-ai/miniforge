@@ -29,7 +29,8 @@
 
 (def ^{:stratum 0} Timestamp
   "A `java.time.Instant`; an ISO-8601 UTC string on the wire."
-  [:fn {:decode/json spelling/->instant :encode/json str} spelling/instant?])
+  [:fn {:decode/json spelling/->instant :encode/json str :json-schema {:type "string" :format "date-time"}}
+   spelling/instant?])
 
 (def ^{:stratum 0} execution-states [:admitted :running :completed :failed :cancelled])
 
@@ -50,9 +51,11 @@
 (def ^{:stratum 0} effect-outcomes [:applied :failed :uncertain])
 
 (def ^{:stratum 0} error-codes
-  "What a client branches on in an error body. Closed, like every enum here."
+  "What a client branches on in an error body. Closed, like every enum here.
+   `internal` is a fault on the service's side. `timeout` is a request the
+   service did not answer in time; its work may still finish."
   [:invalid-request :unsupported :not-authenticated :forbidden :not-found :key-conflict
-   :stale :gone :not-write-ready :cursor-diverged :cursor-ahead :cursor-expired])
+   :stale :gone :not-write-ready :cursor-diverged :cursor-ahead :cursor-expired :internal :timeout])
 
 (defn- ^{:stratum 0} state-of
   "A closed map holding a `:state` from `states`, then `entries`."
@@ -65,6 +68,12 @@
    [:api-versions [:vector schema/ApiVersion]]
    [:schema-digests [:map-of schema/Name schema/Sha256Hex]]])
 
+(def ^{:stratum 0} JobRef
+  "Body of a submit replay whose run the caller may no longer read: the
+   run's id and nothing else."
+  [:map {:closed true}
+   [:run-id :uuid]])
+
 (def ^{:stratum 0} WorkflowDescriptor
   "One entry of `GET /v1/workflows`: a published workflow the caller may
    run. `input-schema` is the JSON Schema its `inputs` must meet."
@@ -75,6 +84,12 @@
    [:input-schema schema/JsonObject]])
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} Workflows
+  "Body of `GET /v1/workflows`. An object rather than a bare array, so a
+   later minor revision can add fields beside the list."
+  [:map {:closed true}
+   [:workflows [:vector WorkflowDescriptor]]])
 
 (def ^{:stratum 1} run-states
   "Each state dimension of a run and the values it takes. The run model
@@ -138,3 +153,7 @@
    [:cleanup Timeline]
    [:pending-approvals [:vector PendingApproval]]
    [:controls [:vector ControlStatus]]])
+
+(comment
+  run-states
+  (state-of delivery-states))

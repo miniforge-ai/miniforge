@@ -63,8 +63,8 @@
       (doseq [other [(str/upper-case signature) (str (subs signature 1) "0")
                      (request/signature (get f/signing-keys "app-b") material) "" nil]]
         (is (not (request/signed? app-a-key (assoc material :material/signature other))) (pr-str other))))
-    (testing "given a key that is not 32 to 64 bytes of lowercase hex → invalid-input, naming no key"
-      (doseq [bad [(subs app-a-key 1) (str/upper-case app-a-key) (subs app-a-key 0 62) nil]]
+    (testing "given a key that is not exactly 32 bytes of lowercase hex → invalid-input, naming no key"
+      (doseq [bad [(subs app-a-key 1) (str/upper-case app-a-key) (subs app-a-key 0 62) (str app-a-key "00") nil]]
         (let [refusal (request/signature bad material)]
           (is (= :anomalies.caller-identity/invalid-input (anomaly/subtype refusal)) (pr-str bad))
           (is (not (str/includes? (str/lower-case (pr-str refusal)) (subs app-a-key 2 40))) (pr-str bad)))))))

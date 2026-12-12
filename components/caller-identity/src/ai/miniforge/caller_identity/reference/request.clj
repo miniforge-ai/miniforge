@@ -40,8 +40,12 @@
 (def ^{:stratum 0} algorithm "HmacSHA256")
 
 (def ^{:stratum 0} SigningKey
-  "A caller's request-signing key: 32 to 64 bytes as lowercase hex."
-  [:re #"\A(?:[0-9a-f]{2}){32,64}\z"])
+  "A caller's request-signing key: exactly 32 bytes as lowercase hex."
+  [:re #"\A[0-9a-f]{64}\z"])
+
+(def ^{:stratum 0} zero-key
+  "Reserved for computing an HMAC when a caller has no signing key."
+  (apply str (repeat 64 "0")))
 
 (def ^{:stratum 0} Line
   "Text without a line break, so a field cannot stand in for the fields after it."
@@ -77,6 +81,8 @@
    [:request/body-sha256 [:re #"\A[0-9a-f]{64}\z"]]])
 
 (defn ^{:stratum 1} canonical
+  "The text a caller signs for `material`. The principal id is written in its lowercase
+   hyphenated UUID form, whatever form the caller sent; the timestamp and headers as sent."
   [{:material/keys [caller-id principal-id timestamp request]}]
   (let [{:request/keys [method target idempotency-key content-type body-sha256]} request]
     (str/join "\n" [scheme method target timestamp caller-id (str principal-id)

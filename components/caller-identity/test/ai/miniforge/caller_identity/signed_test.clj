@@ -23,6 +23,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.conformance-scenario :as s]
    [ai.miniforge.caller-identity.interface :as ci]
+   [ai.miniforge.caller-identity.reference.request :as request]
    [ai.miniforge.caller-identity.reference.signing-config :as signing-config]
    [ai.miniforge.caller-identity.signed-fixtures :as f]
    [clojure.string :as str]
@@ -39,11 +40,12 @@
   (ci/signed-reference-adapter f/directory {:now (constantly f/t0)}))
 
 (defn- ^{:stratum 0} leaks?
-  "True when `value` printed holds part of a signing key, in either case, or `signature`."
+  "True when `value` printed holds any 16 characters in a row of a signing key, in either
+   case, or of `signature`."
   [value signature]
   (let [text (str/lower-case (pr-str value))]
-    (boolean (or (some #(str/includes? text (subs % 2 40)) (vals f/signing-keys))
-                 (and signature (str/includes? text signature))))))
+    (boolean (some (fn [secret] (some #(str/includes? text (subs secret % (+ % 16))) (range (- (count secret) 15))))
+                   (cond-> (vec (vals f/signing-keys)) signature (conj signature))))))
 
 (defn- ^{:stratum 0} tampered
   "Alice's signed submit, then `change` applied to what the server received."
@@ -73,6 +75,18 @@
                                   :signing-key/undefined-callers]
                                  [(assoc-in f/directory [:directory/signing-keys "app-b"] (get f/signing-keys "app-a"))
                                   :signing-key/shared]
+                                 [(assoc-in f/directory [:directory/signing-keys "app-b"]
+                                            (str (get f/signing-keys "app-a") "00"))
+                                  :directory/signing-keys]
+                                 [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
+                                            (get f/signing-keys "app-a"))
+                                  :signing-key/undefined-callers]
+                                 [(assoc-in f/directory [:directory/signing-keys "app-b"] request/zero-key)
+                                  :signing-key/zero]
+                                 [(assoc-in f/directory [:directory/callers (get f/signing-keys "app-a")] #{"erin"})
+                                  :directory/callers]
+                                 [(assoc f/directory (get f/signing-keys "app-a") 1) :directory/entry]
+                                 [(assoc f/directory (keyword (get f/signing-keys "app-a")) 1) :directory/entry]
                                  [(update-in f/directory [:directory/signing-keys "app-a"] str/upper-case)
                                   :directory/signing-keys]
                                  [(update-in f/directory [:directory/signing-keys "app-a"] subs 2)
@@ -134,6 +148,10 @@
           at #(ci/authenticate narrow (f/as "app-a" "alice" :timestamp (f/at-offset %)))]
       (is (not (anomaly/anomaly? (at 10))))
       (is (= :anomalies.caller-identity/stale-request (anomaly/subtype (at 11))))))
+  (testing "given a bad signature on a stale timestamp → bad-signature, so a client learns nothing of the clock"
+    (is (= :anomalies.caller-identity/bad-signature
+           (anomaly/subtype (login (assoc (f/as "app-a" "alice" :timestamp (f/at-offset 3600))
+                                          :material/signature (apply str (repeat 64 "0"))))))))
   (testing "given no clock → the system's, so a request signed at the fixtures' past time is stale"
     (is (= :anomalies.caller-identity/stale-request
            (anomaly/subtype (ci/authenticate (ci/signed-reference-adapter f/directory) (f/as "app-a" "alice")))))))
@@ -149,8 +167,27 @@
                       {:material/caller-id "app-a" :material/principal-id (s/id "alice")}
                       (assoc (f/as "app-a" "alice") :material/tenant-id "tenant-b")]]
       (is (= :invalid-input (:anomaly/type (login material))) (pr-str material))))
-  (testing "given a caller with no key → unknown-caller"
-    (is (= :anomalies.caller-identity/unknown-caller (anomaly/subtype (login (f/as "app-z" "alice")))))))
+  (testing "given the signature sent as an unexpected key, at the top or in the request → invalid, without it"
+    (let [sent (f/as "app-a" "alice")
+          signature (:material/signature sent)]
+      (doseq [material [(assoc sent signature true) (update sent :material/request assoc signature true)]]
+        (is (= {:anomaly/type :invalid-input :anomaly/data {}}
+               (select-keys (login material) [:anomaly/type :anomaly/data])))
+        (is (not (leaks? (login material) signature))))))
+  (testing "given a caller with no key → the bad-signature refusal, equal to a known caller's apart from the time"
+    (let [unknown (login (f/as "app-z" "alice"))
+          known (login (assoc (f/as "app-a" "alice") :material/signature (apply str (repeat 64 "0"))))]
+      (is (= :anomalies.caller-identity/bad-signature (anomaly/subtype unknown)))
+      (is (= (dissoc known :anomaly/at) (dissoc unknown :anomaly/at)))))
+  (testing "given a caller with no key → its signature is still computed, so the refusal costs the same"
+    (let [calls (atom 0)
+          signed? request/signed?]
+      (with-redefs [request/signed? (fn [& args] (swap! calls inc) (apply signed? args))]
+        (login (f/as "app-z" "alice")))
+      (is (= 1 @calls))))
+  (testing "given a caller with no key that signs with the all-zero stand-in key → still bad-signature"
+    (let [material (f/signed (f/unsigned "app-z" (s/id "alice")) (apply str (repeat 64 "0")))]
+      (is (= :anomalies.caller-identity/bad-signature (anomaly/subtype (login material)))))))
 
 (deftest ^{:stratum 2} test-no-refusal-holds-a-key-or-signature
   (testing "given each way a request is refused → no key and no signature in the refusal"
