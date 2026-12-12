@@ -112,12 +112,14 @@
     result
     (failed :anomalies.agent-environment-kubernetes/check-pod-refused (kubectl-error result))))
 
-(defn- ^{:stratum 1} unconfirmed
-  "A create the API did not confirm and did not refuse, marked, since its
-   pod may already exist or be made after the delete, and run until its
-   deadline: the runner's anomaly, or `check-pod-unconfirmed` with
-   kubectl's error."
-  [result]
+(defn- ^{:stratum 1} unconfirmed!
+  "Delete `pod`, whose create the API did not confirm and did not refuse,
+   whatever the delete answers, then give that create's `result` marked,
+   since the pod may already exist or be made after the delete, and run
+   until its deadline: the runner's anomaly, or `check-pod-unconfirmed`
+   with kubectl's error."
+  [run namespace pod result]
+  (removed! run namespace pod)
   (unseen (if (anomaly/anomaly? result)
             result
             (failed :anomalies.agent-environment-kubernetes/check-pod-unconfirmed (kubectl-error result)))))
@@ -174,8 +176,8 @@
    :pod/reason}`; `{:pod/timed-out? true}`; `check-pod-refused` when the
    API refused the pod, and nothing ran; `check-pod-unstarted`; or a read's
    anomaly. A create `cluster/created-outcome` reads as uncertain, its
-   answer lost, unparseable or not a refusal, is deleted too, then
-   `unconfirmed`.
+   answer lost, unparseable or not a refusal, is `unconfirmed!`: deleted
+   too, then marked.
    `placed` is the target with its namespace UID and the isolation level
    its namespace records; `clock`, as `system-clock` is, times the wait."
   [run settings placed spec timeout-ms clock]
@@ -194,8 +196,7 @@
       :outcome/failed (refusal created)
       :outcome/applied (settled (awaited run namespace pod (:kubernetes/check-poll-ms settings) until clock)
                                 (removed! run namespace pod))
-      (do (removed! run namespace pod)
-          (unconfirmed created)))))
+      (unconfirmed! run namespace pod created))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

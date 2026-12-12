@@ -49,14 +49,16 @@ Each gap gave the judge a wrong reading:
 ## Changes in Detail
 
 1. `check-pod`:
-   1. `unseen`, shared by `settled` and `unconfirmed`, marks an anomaly `:call/may-still-run?`;
-   2. `unconfirmed` gives a create the API did not confirm and did not refuse, whose pod may exist: the
-      runner's anomaly, or the new `check-pod-unconfirmed` with kubectl's error ("...; the pod may exist
-      and run until it is deleted or its deadline passes, so the check's result is unknown"), marked;
+   1. `unseen`, shared by `settled` and `unconfirmed!`, marks an anomaly `:call/may-still-run?`;
+   2. `unconfirmed!` handles a create the API did not confirm and did not refuse, whose pod may exist:
+      it deletes the pod, whatever the delete answers, then gives the runner's anomaly, or the new
+      `check-pod-unconfirmed` with kubectl's error ("...; the pod may exist and run until it is deleted
+      or its deadline passes, so the check's result is unknown"), marked;
    3. `ran` branches on `cluster/created-outcome`, the rule `provider/namespace-outcome` applies to a
-      lost namespace create: a lost answer is uncertain even when the name then reads absent. For an
-      uncertain create it deletes the pod, then returns `unconfirmed`, whatever the delete answered.
-      A refused or unsent create still runs nothing; an applied one is read and settled as before.
+      lost namespace create: a lost answer is uncertain even when the name then reads absent. Each arm
+      calls one helper, as `languages/clojure` asks of dispatch arms: `unconfirmed!` for an uncertain
+      create. A refused or unsent create still runs nothing (but see Known Limits on `AlreadyExists`);
+      an applied one is read and settled as before.
       `check-pod-refused` now means only a refusal; its message drops "or failed to create it" and
       keeps "the check did not run".
 2. `checks/http-script`:
