@@ -45,7 +45,7 @@
            (signing-config/settings (io/resource signing-config/config-resource)))))
   (testing "given no skew → the default; the largest allowed skew → taken"
     (is (= {:max-skew-seconds signing-config/default-max-skew-seconds}
-           (read-text "{:caller-identity/signed-requests {}}")))
+           (read-text "{:caller-identity/signed-requests {}} ; approved skew\n")))
     (is (= {:max-skew-seconds signing-config/max-allowed-skew-seconds}
            (read-text (str "{:caller-identity/signed-requests {:max-skew-seconds "
                            signing-config/max-allowed-skew-seconds "}}")))))
@@ -56,6 +56,8 @@
                   "{:caller-identity/signed-requests {:skew 5}}"
                   "{}"]]
       (is (= :anomalies.caller-identity/invalid-signing-config (anomaly/subtype (read-text text))) text)))
-  (testing "given text that is not EDN → unreadable"
-    (is (= :anomalies.caller-identity/unreadable-signing-config
-           (anomaly/subtype (read-text "{:caller-identity/signed-requests"))))))
+  (testing "given invalid EDN or more than one form → unreadable"
+    (doseq [text ["{:caller-identity/signed-requests"
+                  "{:caller-identity/signed-requests {}} {}"
+                  "{:caller-identity/signed-requests {}} ]"]]
+      (is (= :anomalies.caller-identity/unreadable-signing-config (anomaly/subtype (read-text text))) text))))

@@ -21,16 +21,14 @@
    their own runs and on any run in their tenant, for runs of the workflows their grants
    name. Not the production identity model."
   (:require
+   [ai.miniforge.caller-identity.reference.edn :as reference-edn]
    [ai.miniforge.caller-identity.reference.request :as request]
    [ai.miniforge.caller-identity.refusal :as refusal]
    [ai.miniforge.caller-identity.schema :as schema]
    [ai.miniforge.tenancy.interface :as tenancy]
-   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [malli.core :as m]
-   [slingshot.slingshot :refer [throw+ try+]])
-  (:import
-   [java.io PushbackReader]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -75,12 +73,9 @@
                      (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory
                                       (assoc data :path (str path))))]
     (try+
-     (with-open [reader (PushbackReader. (io/reader (io/file path)))]
-       (let [end (Object.)
-             value (edn/read reader)]
-         (if (identical? end (edn/read {:eof end} reader))
-           value
-           (unreadable {:problem :directory/more-than-one-form}))))
+     (if-let [[value] (reference-edn/read-form (io/file path))]
+       value
+       (unreadable {:problem :directory/more-than-one-form}))
      (catch Error _ (throw+))
      (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
      ;; Not the reader's message: it can quote the text it stopped at, a signing key included.

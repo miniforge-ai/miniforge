@@ -19,10 +19,9 @@
   "How far a signed request's timestamp may be from the service's clock, read from
    `config/caller-identity/signed-requests.edn`."
   (:require
+   [ai.miniforge.caller-identity.reference.edn :as reference-edn]
    [ai.miniforge.caller-identity.refusal :as refusal]
-   [clojure.edn :as edn]
    [malli.core :as m]
-   [malli.error :as me]
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,15 +50,17 @@
   "The settings under `:caller-identity/signed-requests` in the EDN `source`, the skew
    defaulting to `default-max-skew-seconds`; else the config's fault."
   [source]
-  (let [found (try+ (get (edn/read-string (slurp source)) :caller-identity/signed-requests)
+  (let [found (try+ (if-let [[config] (reference-edn/read-form source)]
+                     (:caller-identity/signed-requests config)
+                     ::unreadable)
                     (catch Error _ (throw+))
+                    (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
                     (catch Object _ ::unreadable))]
     (cond
       (= ::unreadable found)
       (refusal/refusal :fault :anomalies.caller-identity/unreadable-signing-config {:source (str source)})
       (not (m/validate Settings found))
-      (refusal/refusal :fault :anomalies.caller-identity/invalid-signing-config
-                       {:explain (me/humanize (m/explain Settings found))})
+      (refusal/refusal :fault :anomalies.caller-identity/invalid-signing-config {})
       :else (merge {:max-skew-seconds default-max-skew-seconds} found))))
 
 (comment

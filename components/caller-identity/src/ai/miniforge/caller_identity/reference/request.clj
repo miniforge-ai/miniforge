@@ -33,8 +33,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} scheme
-  "The first line of every canonical form. It changes only when the form does, so a
-   signature made for one form never verifies under another."
+  "Version tag for the canonical form."
   "miniforge-request-v1")
 
 (def ^{:stratum 0} algorithm "HmacSHA256")
@@ -48,8 +47,8 @@
   (apply str (repeat 64 "0")))
 
 (def ^{:stratum 0} Line
-  "Text without a line break, so a field cannot stand in for the fields after it."
-  [:re #"\A[^\r\n]*\z"])
+  "Text without line breaks or unpaired UTF-16 surrogates."
+  [:re #"\A[^\r\n\p{Cs}]*\z"])
 
 (defn- ^{:stratum 0} header-field
   [value]
@@ -71,11 +70,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Request
-  "CLOSED. The request as the server received it. The server fills this in from the
-   request itself; nothing here comes from what the caller says about its request."
+  "The closed request metadata as observed by the server."
   [:map {:closed true}
    [:request/method [:re #"\A[A-Z]{1,16}\z"]]
-   [:request/target [:re #"\A/[^\r\n]*\z"]]
+   [:request/target [:re #"\A/[^\r\n\p{Cs}]*\z"]]
    [:request/idempotency-key {:optional true} Line]
    [:request/content-type {:optional true} Line]
    [:request/body-sha256 [:re #"\A[0-9a-f]{64}\z"]]])
