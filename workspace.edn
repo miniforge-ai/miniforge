@@ -37,7 +37,7 @@
             ;; listed; no default project may depend on them.
             "job-service" {:alias "js"
                            :necessary ["anomaly" "caller-identity" "content-hash" "file-durability" "fsm" "job-contract"
-                                       "job-run" "job-service" "job-store" "ledger-store" "messages" "tenancy"]}
+                                       "job-run" "job-runner" "job-service" "job-store" "ledger-store" "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
