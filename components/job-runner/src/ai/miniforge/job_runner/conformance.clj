@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-runner.conformance
   "Checks the shared JobRunner contract through its port. Each group uses
-   a fresh adapter, bounds its start calls, and releases its workflow
+   a fresh adapter, bounds its start and shutdown calls, and releases its workflow
    gate on exit. See `interface/check-adapter`."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -34,9 +34,12 @@
      :observed observed :gate gate :stopping? (atom false)}))
 
 (defn- ^{:stratum 0} stopped
-  [{:keys [runner stopping?]}]
+  [{:keys [runner stopping? gate]}]
   (when (compare-and-set! stopping? false true)
-    (port/shutdown! runner)))
+    (try+ (sc/answered #(port/shutdown! runner))
+          (catch [:type ::sc/silent] _
+            (deliver gate true)
+            ::shutdown-timeout))))
 
 (defn- ^{:stratum 0} finished [log ns] (every? #(<= 2 (count (get @log %))) ns))
 
@@ -116,12 +119,6 @@
        (sc/check :shutdown/dropped-and-refused-runs-never-claimed
                  [nil nil] [(get @log queued) (get @log (inc queued))])])))
 
-(defn- ^{:stratum 1} stop-aborted!
-  [{:keys [gate] :as scenario}]
-  (deliver gate true)
-  (try+ (sc/answered #(stopped scenario))
-        (catch [:type ::sc/silent] _ nil)))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-adapter
@@ -134,7 +131,8 @@
                         (let [scenario (fresh harness)]
                           (try+ {:checks (checks harness scenario)}
                                 (catch [:type ::sc/silent] _
-                                  (stop-aborted! scenario)
+                                  (deliver (:gate scenario) true)
+                                  (stopped scenario)
                                   {:silent group-id})
                                 (finally (deliver (:gate scenario) true)))))
                       groups)]

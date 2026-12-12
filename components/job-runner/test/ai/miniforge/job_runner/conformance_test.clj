@@ -44,6 +44,7 @@
    :drops-accepted :start/a-queued-or-running-run-is-refused-and-runs-once
    :unbounded :start/past-capacity-is-refused-and-never-claimed
    :keeps-queued :shutdown/drops-queued-and-names-unfinished
+   :waits-for-shutdown :shutdown/drops-queued-and-names-unfinished
    :accepts-after-shutdown :shutdown/refuses-new-starts
    :finishes-twice :run/claims-then-finishes-once-with-the-outcome
    :runs-in-start :start/answers-at-once
