@@ -36,7 +36,8 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
       the `Content-Type` header, and the body's SHA-256 hex.
    2. A header is written `-` when absent and `=` then its value when present, so an empty header differs from
       none.
-   3. `Request` (closed) is what the server fills in from the request it received. No field may hold CR or LF.
+   3. `Request` (closed) is what the server fills in from the request it received. Request text rejects line
+      breaks and unpaired UTF-16 surrogates before signature validation.
    4. `SigningKey`: exactly 32 bytes as 64 lowercase hexadecimal characters.
    5. `signed?` compares with `MessageDigest/isEqual`, in constant time.
 2. `reference/signed` (new): the adapter.
@@ -134,7 +135,7 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
 4. `signing_config_test`: the shipped skew is 300; left out, the default; the largest allowed is taken; 0, one past
    the largest, another key or no config map is `invalid-signing-config`, not the default; text that is not EDN is
    `unreadable-signing-config`. A second EDN form, complete or truncated, also makes the file unreadable.
-5. The caller-identity suite passed 24 tests and 207 assertions through the shared lock.
+5. The caller-identity suite passed 24 tests and 209 assertions through the shared lock.
 6. Babashka: the pre-commit GraalVM check loads every component interface in babashka. It found that babashka does
    not expose `java.util.HexFormat`, so hex is converted by hand.
 7. Mutants: 40 of 41 caught; the survivor is equivalent. Mutants 39 to 41 came when an unknown caller and a

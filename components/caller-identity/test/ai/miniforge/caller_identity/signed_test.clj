@@ -160,6 +160,8 @@
   (testing "given a line break in a field, a malformed timestamp or signature, a field missing or one added → invalid"
     (doseq [material [(tampered #(assoc % :request/idempotency-key "key-1\nkey-2"))
                       (tampered #(assoc % :request/content-type "application/json\r"))
+                      (tampered #(assoc % :request/idempotency-key (str (char 0xD800))))
+                      (tampered #(assoc % :request/target (str "/" (char 0xD800))))
                       (f/as "app-a\n" "alice")
                       (f/as "app-a" "alice" :timestamp "-1")
                       (update (f/as "app-a" "alice") :material/signature str/upper-case)
