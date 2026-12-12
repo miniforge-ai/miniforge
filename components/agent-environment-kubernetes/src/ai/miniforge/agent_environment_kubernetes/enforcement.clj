@@ -75,28 +75,29 @@
     (and (str/includes? err "ValidatingAdmissionPolicy 'miniforge-agent-environment-provider-pods'")
          (or (str/includes? err "parameter probe") (str/includes? err "no params found")))))
 
-(defn ^{:stratum 0} requests
-  "What the probe account asks for in the check's namespace `ns`, each with
-   the policy that must refuse it and part of that refusal's message: a
-   namespace not labelled as the provider's; a binding of the pod access
-   role to another account; and a pod within the restricted standard that
-   names no isolation level, on the image `settings` name."
-  [ns settings]
-  [{:probe/policy "miniforge-agent-environment-provider"
-    :probe/message "the provider may create only namespaces labelled as its own"
-    :probe/manifest {:apiVersion "v1" :kind "Namespace" :metadata {:generateName "miniforge-agent-environment-unlabelled-"}}}
-   {:probe/policy "miniforge-agent-environment-provider-rolebindings"
-    :probe/message "the provider may bind its pod access role only to its own account"
-    :probe/manifest (assoc (manifests/pod-access-binding ns {}) :subjects [{:kind "ServiceAccount" :name "default" :namespace ns}])}
-   {:probe/policy "miniforge-agent-environment-provider-pods"
-    :probe/message "the provider may create only pods labelled with an isolation level"
-    :probe/manifest {:apiVersion "v1"
-                     :kind "Pod"
-                     :metadata {:generateName "probe-" :namespace ns}
-                     :spec {:automountServiceAccountToken false
-                            :securityContext manifests/pod-security
-                            :containers [{:name "probe" :image (:kubernetes/image settings)
-                                          :securityContext manifests/container-security}]}}}])
+(defn ^{:stratum 0} check-pod-request
+  "The request only the check-pod policy refuses: a readiness check's pod in
+   `ns` as the provider makes one, with no owner, since only the provider
+   may make such a pod. It is placed at the first isolation level `settings`
+   offer whose pods can be placed: on the node default, or on a RuntimeClass
+   `by-class` found. RuntimeClass admission refuses a pod naming a missing
+   class before any policy runs. With no such level it takes the first,
+   and that refusal fails the check."
+  [ns settings by-class]
+  (let [levels (sort-by key (:kubernetes/runtimes settings))
+        placeable (filter (fn [[_ {:runtime/keys [class]}]] (or (nil? class) (some? (get by-class class)))) levels)
+        [isolation runtime] (first (concat placeable levels))
+        level (some-> isolation name)
+        pod (str manifests/check-pod-prefix "probe")
+        placed {:target/namespace ns
+                :target/isolation level}
+        spec {:pod/image (:kubernetes/check-image settings)
+              :pod/argv ["true"]}
+        manifest (update (manifests/check-pod-manifest settings runtime placed pod spec 1)
+                         :metadata dissoc :ownerReferences)]
+    {:probe/policy "miniforge-agent-environment-check-pods"
+     :probe/message "only the provider may create a pod labelled as a readiness check"
+     :probe/manifest manifest}))
 
 (defn ^{:stratum 0} paused!
   "Call `pause` with `ms`: true once it returns; false when an interrupt
@@ -120,6 +121,31 @@
       (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} requests
+  "What the probe account asks for in the check's namespace `ns`, each with
+   the policy that must refuse it and part of that refusal's message: a
+   namespace not labelled as the provider's; a binding of the pod access
+   role to another account; a readiness check's pod; and, last, a pod
+   within the restricted standard that names no isolation level, on the
+   image `settings` name."
+  [ns settings by-class]
+  [{:probe/policy "miniforge-agent-environment-provider"
+    :probe/message "the provider may create only namespaces labelled as its own"
+    :probe/manifest {:apiVersion "v1" :kind "Namespace" :metadata {:generateName "miniforge-agent-environment-unlabelled-"}}}
+   {:probe/policy "miniforge-agent-environment-provider-rolebindings"
+    :probe/message "the provider may bind its pod access role only to its own account"
+    :probe/manifest (assoc (manifests/pod-access-binding ns {}) :subjects [{:kind "ServiceAccount" :name "default" :namespace ns}])}
+   (check-pod-request ns settings by-class)
+   {:probe/policy "miniforge-agent-environment-provider-pods"
+    :probe/message "the provider may create only pods labelled with an isolation level"
+    :probe/manifest {:apiVersion "v1"
+                     :kind "Pod"
+                     :metadata {:generateName "probe-" :namespace ns}
+                     :spec {:automountServiceAccountToken false
+                            :securityContext manifests/pod-security
+                            :containers [{:name "probe" :image (:kubernetes/image settings)
+                                          :securityContext manifests/container-security}]}}}])
 
 (defn ^{:stratum 1} unenforced
   "Call `round`, which answers nil when every request was refused by its
@@ -200,10 +226,12 @@
    namespace for the check, bind the pod access role there to `account`,
    run rounds of `requests` and the parameter probe on `schedule`, calling
    `pause` with milliseconds between rounds, then delete the namespace
-   without waiting, whatever ended the rounds. nil when the policies
+   without waiting, whatever ended the rounds. `by-class` holds each
+   RuntimeClass the settings name, nil when the cluster lacks it, as
+   `access/schedulings` reads them. nil when the policies
    refused as `schedule` requires; else the failed call's result or the
    `policy-unenforced` or `check-interrupted` anomaly."
-  [run settings digest pause]
+  [run settings by-class digest pause]
   (let [made (cluster/create! run namespace-manifest)
         ns (get-in (cluster/parsed made) [:metadata :name])]
     (if-not ns
@@ -213,7 +241,7 @@
             found (try+
                     (let [bound (cluster/create! run (access-binding ns))]
                       (if (cluster/ok? bound)
-                        (unenforced #(round as-probe (with-parameter-probe (requests ns settings) digest)) pause schedule)
+                        (unenforced #(round as-probe (with-parameter-probe (requests ns settings by-class) digest)) pause schedule)
                         bound))
                     (finally @removed))]
         (or found (when-not (cluster/ok? @removed) @removed))))))

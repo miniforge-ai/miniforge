@@ -10,7 +10,7 @@
   :anomalies.job-service/forbidden "The acting principal may not take this action on this run"
   :anomalies.job-service/unsupported-version "The body names an api_version this service does not accept"
   :anomalies.job-service/invalid-request "The request does not match the /v1 contract"
-  :anomalies.job-service/unknown-workflow "The request names a workflow this service does not publish"
+  :anomalies.job-service/unknown-workflow "The request names a workflow this service does not publish, or one this principal may not submit"
   :anomalies.job-service/above-ceiling "The request asks for more of a resource than this service allows one job"
   :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
   :anomalies.job-service/unreadable-ceilings "The resource ceilings config is missing or is not EDN"
