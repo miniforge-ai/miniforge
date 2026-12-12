@@ -55,9 +55,9 @@
 
 (defn- ^{:stratum 0} keyless
   [{:directory/keys [callers signing-keys]}]
-  (when-let [missing (seq (remove (partial contains? signing-keys) (sort (keys callers))))]
+  (when-let [missing (seq (remove (partial contains? signing-keys) (keys callers)))]
     (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-directory
-                     {:problems {:caller/no-signing-key (vec missing)}})))
+                     {:problems {:caller/no-signing-key (count missing)}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

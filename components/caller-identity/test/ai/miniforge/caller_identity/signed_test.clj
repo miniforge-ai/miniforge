@@ -67,13 +67,15 @@
 
 (deftest ^{:stratum 1} test-a-directory-needs-a-key-per-caller
   (testing "given a keyless caller, a key for no caller, a shared or malformed key → invalid-directory, no key"
-    (doseq [[directory problem] [[(update f/directory :directory/signing-keys dissoc "app-b") :caller/no-signing-key]
+    (let [secret-id (get f/signing-keys "app-a")
+          secret-caller (assoc-in f/directory [:directory/callers secret-id] #{})]
+      (doseq [[directory problem] [[secret-caller :caller/no-signing-key]
                                  [(assoc-in f/directory [:directory/signing-keys "app-z"] (get f/signing-keys "app-a"))
                                   :signing-key/undefined-callers]
                                  [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
                                             (apply str (repeat 64 "1")))
                                   :signing-key/undefined-callers]
-                                 [(assoc-in f/directory [:directory/signing-keys "app-b"] (get f/signing-keys "app-a"))
+                                 [(assoc-in secret-caller [:directory/signing-keys secret-id] secret-id)
                                   :signing-key/shared]
                                  [(assoc-in f/directory [:directory/signing-keys "app-b"]
                                             (str (get f/signing-keys "app-a") "00"))
@@ -81,7 +83,7 @@
                                  [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
                                             (get f/signing-keys "app-a"))
                                   :signing-key/undefined-callers]
-                                 [(assoc-in f/directory [:directory/signing-keys "app-b"] request/zero-key)
+                                 [(assoc-in secret-caller [:directory/signing-keys secret-id] request/zero-key)
                                   :signing-key/zero]
                                  [(assoc-in f/directory [:directory/callers (get f/signing-keys "app-a")] #{"erin"})
                                   :directory/callers]
@@ -94,10 +96,10 @@
                                  [(assoc f/directory :directory/signing-keys (zipmap (vals f/signing-keys)
                                                                                      (keys f/signing-keys)))
                                   :directory/signing-keys]]]
-      (let [refusal (ci/signed-reference-adapter directory)]
-        (is (= :anomalies.caller-identity/invalid-directory (anomaly/subtype refusal)))
-        (is (contains? (get-in refusal [:anomaly/data :problems]) problem) (pr-str refusal))
-        (is (not (leaks? refusal nil)))))))
+        (let [refusal (ci/signed-reference-adapter directory)]
+          (is (= :anomalies.caller-identity/invalid-directory (anomaly/subtype refusal)))
+          (is (contains? (get-in refusal [:anomaly/data :problems]) problem) (pr-str refusal))
+          (is (not (leaks? refusal nil))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -49,11 +49,11 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
       reference adapter decides on the caller id and principal alone.
    3. The skew comes from `config/caller-identity/signed-requests.edn`, `:max-skew-seconds`, 300 as shipped, Malli
       schema 1 to 3600. A config that does not load or validate is a fault when the adapter is built.
-   4. A directory that leaves any caller without a key is `invalid-directory`, naming the callers.
+   4. A directory that leaves any caller without a key is `invalid-directory`, with the missing-key count.
 3. `reference/directory`: optional `:directory/signing-keys`, a map of caller id to `SigningKey`, no two alike.
-   1. Two callers holding one key could sign as each other, so that is `:signing-key/shared`, naming the callers.
+   1. `:signing-key/shared` counts the defined callers sharing keys.
       A fixed key length rejects longer keys even if HMAC would treat the trailing-zero extension as the same
-      key. Only defined callers are named.
+      key. The diagnostic carries a count because caller IDs can contain misconfigured key material.
    2. Keys held for callers the directory does not define are `:signing-key/undefined-callers`, counted, not named:
       a mistake can put a key where a caller id goes.
    3. A directory shape refusal identifies the declared top-level fields involved. Unknown fields and root errors
@@ -78,10 +78,8 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    header text is always the text signed.
 3. Where the request fields come from. The HTTP base fills `:material/request` from the request it received; the
    caller sends only its id, the principal, the timestamp and the signature, in headers.
-4. No secret leaves the adapter. A request refusal's data is `{}`, a shape refusal's too: Malli's explanation
-   names an unexpected map key, which could be the signature. A directory refusal names a caller only when the
-   directory defines it, names shape errors by declared top-level field, and quotes nothing the reader
-   stopped at. The inner adapter is given only the caller id and principal. Tests search every refusal for any 16
+4. Request refusals carry empty data. Signing-key errors report counts, shape errors report declared top-level
+   fields, and reader failures omit error text. Tests search each refusal for any 16
    characters in a row of each key, in either case, and of the signature sent.
 5. The directory file. This PR takes the directory as a value. The next PR loads it from a file and states the
    file's required permissions.
