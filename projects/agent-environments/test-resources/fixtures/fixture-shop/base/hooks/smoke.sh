@@ -2,26 +2,30 @@
 # the frontend and the API by Service name.
 set -eu
 url='http://frontend:8080/api/orders?id=eq.1'
-fetch() {
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsS --max-time "$1" "$url"
-  else
-    wget -q -T "$1" -O - "$url"
-  fi
-}
+if command -v curl >/dev/null 2>&1; then
+  fetch() { curl -fsS --max-time "$1" "$url"; }
+elif command -v timeout >/dev/null 2>&1 && command -v wget >/dev/null 2>&1; then
+  fetch() { timeout "$1" wget -q -O - "$url"; }
+else
+  echo 'fixture-shop smoke: curl or both timeout and wget are required' >&2
+  exit 1
+fi
 
 # Pod readiness can precede the Service route becoming usable.
-deadline=$(( $(date +%s) + 10 ))
+budget=10
+deadline=$(( $(date +%s) + budget ))
+remaining_seconds() { echo "$(( deadline - $(date +%s) ))"; }
 while :; do
-  remaining=$(( deadline - $(date +%s) ))
+  remaining=$(remaining_seconds)
   if [ "$remaining" -le 0 ]; then
-    echo 'fixture-shop smoke: frontend request did not succeed within 10s' >&2
+    echo "fixture-shop smoke: frontend request did not succeed within ${budget}s" >&2
     exit 1
   fi
   if body="$(fetch "$remaining")"; then
-    break
+    [ "$(remaining_seconds)" -gt 0 ] && break
+  elif [ "$(remaining_seconds)" -gt 0 ]; then
+    sleep 1
   fi
-  sleep 1
 done
 
 case "$body" in
