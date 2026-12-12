@@ -36,11 +36,24 @@
 
 (def ^{:stratum 0} base-tree-hash
   "Tree hash of the base. Changing a base file changes it and the commit."
-  "sha256:a11059e1aa0ca8103b89a83bb96ff0b1ad655b29d82d8e057142f7896229a245")
+  "sha256:7d337d450effb78c8437ede497dce97dc288a8320750641d946b7f8f55f75a3b")
 
 (def ^{:stratum 0} base-commit
   "Commit SHA of the base under the fixture's identity and date."
-  "39d4e61013c84e44c504f39c19c02c3054e145df")
+  "84d99311196e706128b972280d97370e3785e6ad")
+
+(def ^{:stratum 0} smoke-clock
+  "A shell clock that advances on sleep and a frontend that comes up at $1."
+  "now=0
+available_at=$1
+date() { printf '%s\\n' \"$now\"; }
+sleep() { now=$((now + $1)); }
+curl() {
+  printf 'budget %s\\n' \"$3\" >&2
+  [ \"$now\" -ge \"$available_at\" ] || return 7
+  printf '%s\\n' '\"Avery Example\"'
+}
+")
 
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "fixture-shop" (make-array FileAttribute 0))))
@@ -98,7 +111,26 @@
     (is (= ["notes.txt"] (vec (.list (io/file dir)))))
     (delete-tree! dir)))
 
+(defn- ^{:stratum 1} run-smoke
+  [available-at]
+  (let [script (str smoke-clock (get (fixture/files) "hooks/smoke.sh"))]
+    (subprocess/run-bounded ["sh" "-c" script "fixture-shop-smoke" (str available-at)]
+                            {:timeout-ms fixture/git-timeout-ms})))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-smoke-retries-within-the-remaining-budget
+  (testing "given a frontend that comes up after two seconds → smoke passes"
+    (let [{:keys [exit out err]} (run-smoke 2)]
+      (is (= 0 exit))
+      (is (= "fixture-shop smoke: ok" (str/trim out)))
+      (is (= ["budget 10" "budget 9" "budget 8"] (str/split-lines err)))))
+  (testing "given a frontend unavailable until the budget expires → smoke fails"
+    (let [{:keys [exit err]} (run-smoke 10)]
+      (is (= 1 exit))
+      (is (= (conj (mapv #(str "budget " %) (range 10 0 -1))
+                   "fixture-shop smoke: frontend request did not succeed within 10s")
+             (str/split-lines err))))))
 
 (deftest ^{:stratum 2} test-every-write-gives-the-same-tree-and-commit
   (let [[result] (written nil)
