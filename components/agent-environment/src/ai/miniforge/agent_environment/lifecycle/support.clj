@@ -192,11 +192,14 @@
       (if (anomaly/anomaly? current)
         (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
         current))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch Exception _
-      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id}))))
+    (catch Exception exception
+      ;; Babashka does not expose the file-channel interruption classes.
+      (if (or (instance? InterruptedException exception)
+              (contains? #{"java.nio.channels.ClosedByInterruptException"
+                           "java.nio.channels.FileLockInterruptionException"}
+                         (.getName (class exception))))
+        (do (.interrupt (Thread/currentThread)) (throw exception))
+        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id})))))
 
 (defn ^{:stratum 0} subject-of
   [acting request environment]

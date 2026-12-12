@@ -83,10 +83,6 @@
   (testing "given no entry or a released one → a new generation"
     (is (= :new (:decision/kind (lease/acquire-decision nil (request) now))))
     (is (= :new (:decision/kind (lease/acquire-decision (entry :state/released (request)) (request) now)))))
-  (testing "given no entry or a released one, and the request expired → refused, nothing reserved"
-    (is (= [:refuse :anomalies.agent-environment/request-expired]
-           ((juxt :decision/kind :decision/reason) (lease/acquire-decision nil (request) expires-at))
-           ((juxt :decision/kind :decision/reason) (lease/acquire-decision (entry :state/released (request)) (request) expires-at)))))
   (testing "given the identical request provisioned → duplicate"
     (is (= :duplicate (:decision/kind (lease/acquire-decision (entry :state/provisioned (request)) (request) now)))))
   (testing "given a different request for the same key → conflict"

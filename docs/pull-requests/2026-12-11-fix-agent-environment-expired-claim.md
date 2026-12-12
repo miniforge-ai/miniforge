@@ -8,7 +8,8 @@
 
 ## Overview
 
-Follow-up to #2838 for #2511. The claim checks request expiry again after provider preflight.
+Follow-up to #2838 for #2511. The controller checks request expiry again after provider preflight,
+before accessing the ledger. This covers new claims, duplicate requests and reconciliation.
 An exception from the grant authority becomes a receipted refusal without leaking the exception message.
 Interrupts and fatal errors propagate.
 
@@ -18,9 +19,9 @@ Environment admission and lifecycle.
 
 ## Testing
 
-The agent-environment suite passed 223 tests and 941 assertions. An injected clock demonstrates expiry
-during provider preflight, and the test checks that the ledger and provider stay empty. The grant tests cover
-an authority exception, a fatal error and an interrupt.
+The agent-environment suite passed 224 tests and 945 assertions. An injected clock demonstrates expiry
+during provider preflight for new and duplicate claims. The grant tests cover an authority exception, a fatal
+error and the thread- and file-channel interruption variants.
 
 ## Known Limits
 

@@ -166,16 +166,19 @@
 
 (defn ^{:stratum 1} claim!
   "Apply `request`'s acquire decision to the ledger by compare-and-set and
-   return it, or the ledger's anomaly: no decision without a stored claim.
+   return it, or the ledger's anomaly. Refuse an expired request before
+   touching the ledger.
    A new reservation carries this controller's claim until its TTL ends,
    and `grant-id`, the grant that authorized the acquire."
   [controller request grant-id]
-  (let [now ((:controller/clock controller))
-        claim (claim-for controller now)]
-    (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
-                                             (lease/request-key request)
-                                             (partial claimed request claim grant-id now))]
-      (decided request now changed))))
+  (let [now ((:controller/clock controller))]
+    (if (lease/expired? request now)
+      (lease/decision :refuse :anomalies.agent-environment/request-expired)
+      (let [claim (claim-for controller now)]
+        (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
+                                                 (lease/request-key request)
+                                                 (partial claimed request claim grant-id now))]
+          (decided request now changed))))))
 
 (defn ^{:stratum 1} settle!
   "Apply `f` to the entry `lease` names, only while it is still current:

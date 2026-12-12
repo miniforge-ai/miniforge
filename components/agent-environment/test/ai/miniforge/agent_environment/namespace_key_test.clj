@@ -26,7 +26,9 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.nio.channels ClosedByInterruptException FileLockInterruptionException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -163,6 +165,20 @@
       (is (empty? (live w)))
       (is (= [] (ledger/all-entries (get-in w [:c :controller/ledger]))) "nothing claimed"))))
 
+(deftest ^{:stratum 1} test-an-expired-replay-cannot-return-an-existing-environment
+  (let [clock (atom nil)
+        advance? (atom false)
+        probe (fn [_] (when @advance? (swap! clock #(.plusSeconds ^java.time.Instant % 120))))
+        w (fx/world (env/fake-provider {:fake/probe-fn probe}) :isolation/shared-kernel)
+        c (assoc (:c w) :controller/clock #(deref clock))
+        grant (fx/provision-grant w (:a w))
+        request (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds ^java.time.Instant (:now w) 60))]
+    (reset! clock (:now w))
+    (is (map? (:environment/lease (env/acquire! c (:a w) grant request))))
+    (reset! advance? true)
+    (is (= :anomalies.agent-environment/request-expired (reason (env/acquire! c (:a w) grant request))))
+    (is (= 1 (count (live w))))))
+
 (deftest ^{:stratum 1} test-a-throwing-authority-refuses-the-acquire
   (let [w (world offering)
         grant (key-grant w)
@@ -176,10 +192,11 @@
     (is (empty? (ledger/all-entries (get-in w [:c :controller/ledger]))))
     (is (empty? (live w)))
     (is (thrown? AssertionError (acquire (AssertionError. "fatal"))))
-    (let [interrupted (try
-                        (acquire (InterruptedException.))
-                        (catch InterruptedException _ (Thread/interrupted)))]
-      (is (true? interrupted)))))
+    (doseq [exception [(InterruptedException.) (ClosedByInterruptException.) (FileLockInterruptionException.)]]
+      (let [interrupted (try
+                          (acquire exception)
+                          (catch Exception raised [(identical? exception raised) (Thread/interrupted)]))]
+        (is (= [true true] interrupted))))))
 
 (deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key
   (let [w (world offering)
