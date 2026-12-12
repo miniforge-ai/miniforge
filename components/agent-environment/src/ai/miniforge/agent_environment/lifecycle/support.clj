@@ -187,10 +187,19 @@
    `:current-grant`: nil when there is no id or the authority holds none,
    or a `grant-unavailable` anomaly when the authority cannot be read."
   [c grant-id]
-  (let [current (when grant-id ((:controller/current-grant c) grant-id))]
-    (if (anomaly/anomaly? current)
-      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
-      current)))
+  (try
+    (let [current (when grant-id ((:controller/current-grant c) grant-id))]
+      (if (anomaly/anomaly? current)
+        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
+        current))
+    (catch Exception exception
+      ;; Babashka does not expose the file-channel interruption classes.
+      (if (or (instance? InterruptedException exception)
+              (contains? #{"java.nio.channels.ClosedByInterruptException"
+                           "java.nio.channels.FileLockInterruptionException"}
+                         (.getName (class exception))))
+        (do (.interrupt (Thread/currentThread)) (throw exception))
+        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id})))))
 
 (defn ^{:stratum 0} subject-of
   [acting request environment]

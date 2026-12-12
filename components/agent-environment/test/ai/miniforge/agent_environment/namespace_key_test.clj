@@ -26,7 +26,9 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.nio.channels ClosedByInterruptException FileLockInterruptionException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -122,7 +124,9 @@
     (is (empty? (live w)))))
 
 (deftest ^{:stratum 1} test-acquire-judges-the-record-after-reading-it
-  (let [w (world offering)
+  (let [probes (atom 0)
+        w (fx/world (env/fake-provider {:fake/capabilities offering :fake/probe-fn (fn [_] (swap! probes inc))})
+                    :isolation/shared-kernel)
         later (.plusSeconds ^java.time.Instant (:now w) 120)
         clock (atom (:now w))
         record (grant/issue {:principal (str (:acting/principal-id (:a w))) :effect-class :effect/provision
@@ -144,8 +148,55 @@
         (reset! clock (:now w))
         (is (= :anomalies.agent-environment/request-expired (reason (env/acquire! slow (:a w) plain soon))))
         (is (= 120 (.getSeconds (java.time.Duration/between (:now w) @clock))) "the lookup moved the clock")
+        (is (= 0 @probes) "refused before the provider was probed")
         (is (empty? (live w)))
         (is (= [] (ledger/all-entries (get-in w [:c :controller/ledger]))) "nothing claimed")))))
+
+(deftest ^{:stratum 1} test-acquire-refuses-a-request-that-expires-during-the-probe
+  (let [clock (atom nil)
+        w (fx/world (env/fake-provider {:fake/probe-fn (fn [_] (swap! clock #(.plusSeconds ^java.time.Instant % 120)))})
+                    :isolation/shared-kernel)
+        c (assoc (:c w) :controller/clock #(deref clock))
+        soon (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds ^java.time.Instant (:now w) 60))]
+    (reset! clock (:now w))
+    (testing "given a request that expires while the provider probes → request-expired, nothing claimed or provisioned"
+      (is (= :anomalies.agent-environment/request-expired (reason (env/acquire! c (:a w) (fx/provision-grant w (:a w)) soon))))
+      (is (= 120 (.getSeconds (java.time.Duration/between (:now w) @clock))) "the probe moved the clock")
+      (is (empty? (live w)))
+      (is (= [] (ledger/all-entries (get-in w [:c :controller/ledger]))) "nothing claimed"))))
+
+(deftest ^{:stratum 1} test-an-expired-replay-cannot-return-an-existing-environment
+  (let [clock (atom nil)
+        advance? (atom false)
+        probe (fn [_] (when @advance? (swap! clock #(.plusSeconds ^java.time.Instant % 120))))
+        w (fx/world (env/fake-provider {:fake/probe-fn probe}) :isolation/shared-kernel)
+        c (assoc (:c w) :controller/clock #(deref clock))
+        grant (fx/provision-grant w (:a w))
+        request (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds ^java.time.Instant (:now w) 60))]
+    (reset! clock (:now w))
+    (is (map? (:environment/lease (env/acquire! c (:a w) grant request))))
+    (reset! advance? true)
+    (is (= :anomalies.agent-environment/request-expired (reason (env/acquire! c (:a w) grant request))))
+    (is (= 1 (count (live w))))))
+
+(deftest ^{:stratum 1} test-a-throwing-authority-refuses-the-acquire
+  (let [w (world offering)
+        grant (key-grant w)
+        request (keyed w)
+        acquire (fn [t]
+                  (let [c (assoc (:c w) :controller/current-grant (fn [_] (throw t)))]
+                    (env/acquire! c (:a w) grant request)))]
+    (is (= :anomalies.agent-environment/grant-unavailable
+           (reason (acquire (ex-info "authority unavailable" {})))))
+    (is (= [:outcome/refused] (fx/outcomes w :environment/acquire)))
+    (is (empty? (ledger/all-entries (get-in w [:c :controller/ledger]))))
+    (is (empty? (live w)))
+    (is (thrown? AssertionError (acquire (AssertionError. "fatal"))))
+    (doseq [exception [(InterruptedException.) (ClosedByInterruptException.) (FileLockInterruptionException.)]]
+      (let [interrupted (try
+                          (acquire exception)
+                          (catch Exception raised [(identical? exception raised) (Thread/interrupted)]))]
+        (is (= [true true] interrupted))))))
 
 (deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key
   (let [w (world offering)
