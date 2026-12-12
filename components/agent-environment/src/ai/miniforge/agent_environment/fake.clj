@@ -19,7 +19,8 @@
   "An in-memory provider for contract tests and fake-backed pilots. Options
    inject faults: `:fake/fail-step` stops provisioning at that step after
    the earlier ones apply, `:fake/uncertain-deletes?` leaves deletes
-   unconfirmed, `:fake/probe-failures` fails the live probe, `:fake/exec-fn`
+   unconfirmed, `:fake/probe-failures` fails the live probe, which first
+   calls `:fake/probe-fn` with the request when given, `:fake/exec-fn`
    scripts exec results, `:fake/omit-uid?` creates the namespace but never
    reports its UID, `:fake/uncertain-steps?` reports the steps it applied as
    uncertain, and `:fake/recreated-after-provision?` has an outside actor
@@ -45,7 +46,9 @@
 (defrecord ^{:stratum 0} FakeProvider [state opts]
   protocol/EnvironmentProvider
   (capabilities [_] (get opts :fake/capabilities world/default-capabilities))
-  (probe [_ _request] (get opts :fake/probe-failures []))
+  (probe [_ request]
+    (when-let [probed (:fake/probe-fn opts)] (probed request))
+    (get opts :fake/probe-failures []))
   (provision! [_ target _request]
     (let [walked (world/walk-steps (:fake/fail-step opts))
           fresh (str (random-uuid))

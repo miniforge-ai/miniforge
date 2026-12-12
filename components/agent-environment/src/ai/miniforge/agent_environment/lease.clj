@@ -222,7 +222,9 @@
       (seq artifacts) (assoc :entry/artifacts artifacts))))
 
 (defn ^{:stratum 2} acquire-decision
-  "`:new` when the key has no live entry; `:duplicate` when the same request
+  "`:new` when the key has no live entry, refused as `request-expired`
+   instead once `request` has expired at `now`, so an expired request
+   reserves nothing; `:duplicate` when the same request
    holds a provisioned environment; `:reconcile` when it holds a
    reservation or a pending cleanup whose claim expired at `now`, or a
    cleanup left uncertain; else `:refuse`. A release under a lease carries
@@ -230,7 +232,9 @@
   [entry request now]
   (let [state (:entry/state entry)]
     (cond
-      (or (nil? entry) (= :state/released state)) (decision :new)
+      (or (nil? entry) (= :state/released state)) (if (expired? request now)
+                                                     (decision :refuse :anomalies.agent-environment/request-expired)
+                                                     (decision :new))
       (not (same-request? entry request)) (decision :refuse :anomalies.agent-environment/conflicting-request)
       (= :state/provisioned state) (decision :duplicate)
       (and (#{:state/provisioning :state/releasing} state) (:entry/claim entry) (claim-expired? entry now)) (decision :reconcile)
