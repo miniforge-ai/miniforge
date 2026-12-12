@@ -2,7 +2,6 @@ name: Disposable K3s qualification 2511
 on:
   push:
     branches: [mf/qualify-2511-hosted-bda6ae4-1212]
-    paths: [.github/qualification-2511/fixture.patch]
 permissions:
   contents: read
 jobs:
