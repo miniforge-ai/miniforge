@@ -125,6 +125,13 @@
       (is (some #{"--setting-sources"} args))
       (is (= 1 (count (filter #(= "--strict-mcp-config" %) args))))))
 
+  (testing "a session call that names its tools gets only those built-ins; an empty list gets none"
+    (let [args-for (fn [tools] ((private-fn 'claude-args) {:prompt "p" :tools tools
+                                                            :supervision {:settings-path "/tmp/s.json"}}))
+          tools-flag (fn [args] (take 2 (drop-while #(not= "--tools" %) args)))]
+      (is (= ["--tools" "Read,Write"] (tools-flag (args-for ["Read" "Write"]))))
+      (is (= ["--tools" ""] (tools-flag (args-for []))))))
+
   (testing "a call with hook settings and no isolated? keeps its tools, and gets the session flags"
     (let [args ((private-fn 'claude-args) {:prompt "p"
                                            :supervision {:settings-path "/tmp/s.json"}})]

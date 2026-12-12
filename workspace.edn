@@ -30,9 +30,13 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
-                                              "anomaly" "audit-sink" "content-hash"
+                                              "anomaly" "audit-sink" "config" "content-hash"
                                               "execution-grant" "file-durability"
-                                              "kubernetes-target" "latency" "ledger-store" "messages" "subprocess" "tenancy"]}
+                                              "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
+                                              "redaction" "response" "subprocess" "tenancy"]
+                                  ;; llm's own tests need the agent brick, which this project
+                                  ;; does not include; they run in the projects that include it.
+                                  :test {:exclude ["llm"]}}
             ;; Opt-in hosted job service (#2508). No base yet, so every brick is
             ;; listed; no default project may depend on them.
             "job-service" {:alias "js"
