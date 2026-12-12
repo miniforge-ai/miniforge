@@ -79,7 +79,7 @@
 (defn- ^{:stratum 1} authenticate-in [directory material]
   (if (m/validate Material material)
     (delegated directory material)
-    (refusal/invalid Material material)))
+    (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-input {})))
 
 (defn- ^{:stratum 1} authorize-in [directory acting action resource]
   (anomaly/let-ok [revision (revision/policy-revision directory (:acting/tenant-id acting))]

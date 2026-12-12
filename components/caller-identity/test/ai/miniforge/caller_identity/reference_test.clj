@@ -21,6 +21,7 @@
    [ai.miniforge.caller-identity.conformance-scenario :as s]
    [ai.miniforge.caller-identity.interface :as ci]
    [ai.miniforge.caller-identity.reference.revision :as revision]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.io File]))
@@ -76,6 +77,15 @@
            (anomaly/subtype (ci/load-reference-adapter (File. file "missing.edn")))))
     (is (= :anomalies.caller-identity/invalid-directory
            (anomaly/subtype (ci/reference-adapter (dissoc s/scenario :directory/callers)))))))
+
+(deftest ^{:stratum 1} test-malformed-authentication-material-does-not-disclose-extra-keys
+  (testing "given an extra credential-shaped key → invalid-input with empty data"
+    (let [secret-shaped-key (apply str (repeat 8 "d0c0ffee"))
+          adapter (ci/reference-adapter s/scenario)
+          refused (ci/authenticate adapter (assoc (material "app-a" (s/id "alice")) secret-shaped-key true))]
+      (is (= :anomalies.caller-identity/invalid-input (anomaly/subtype refused)))
+      (is (= {} (:anomaly/data refused)))
+      (is (not (str/includes? (pr-str refused) secret-shaped-key))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

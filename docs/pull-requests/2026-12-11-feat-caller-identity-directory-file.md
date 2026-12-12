@@ -31,9 +31,8 @@ Adapter: `caller-identity` only. Base branch: `feat/caller-identity-signed-reque
       they cannot be read, as on a file system without POSIX permissions.
    2. `owner-only`: nil, or `exposed-directory` naming those permissions.
    3. `read-edn`: the directory once `owner-only` passes.
-2. `reference/directory`: a file that does not read is `unreadable-directory` holding only its path, not the
-   reader's message, which can quote the text it stopped at, a key included. This covers `load-reference-adapter`
-   too, whose directory may now hold keys.
+2. The signed-request adapter already keeps reader text out of `unreadable-directory` refusals. The plain
+   reference adapter also returns empty refusal data for invalid authentication material.
 3. `interface`: `load-signed-reference-adapter`, `signed-reference-adapter` over the file's directory.
 4. Messages: `exposed-directory`.
 
@@ -67,8 +66,8 @@ The check reads POSIX permission bits by path. What it does not cover, the deplo
    4. A path whose permissions cannot be read is `unreadable-directory` from `owner-only` itself.
    5. A missing file is unreadable; a file whose reader error would quote a key is refused without it, by the
       signed loader and by `load-reference-adapter`.
-2. Counts: 27 tests, 202 assertions, 0 failures across all eight caller-identity test namespaces, run as the
-   mutant runner's baseline through the shared lock.
+2. `reference_test` checks that a credential-shaped extra key in malformed material stays out of the refusal.
+   The combined caller-identity suite passed 28 tests and 235 assertions through the shared lock.
 3. Mutants: 9 of 9 caught. Numbers 22, 24 and 27 ran with #2843's set and move here with the code they test; 23
    now mutates `directory/read-edn`, where the reader's message is dropped. Numbers 34 to 38 came from fresh
    reviews, which found modes, the check's order, links and an unreadable-permission path that no test pinned.
