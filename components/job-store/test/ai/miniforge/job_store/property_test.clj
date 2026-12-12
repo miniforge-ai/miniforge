@@ -117,6 +117,18 @@
     (is (true? (:job-store/created? (job-store/create-run! store submission))))
     (is (= request (:job-store/request (job-store/read-run store (sc/id 1)))))))
 
+(deftest ^{:stratum 1} test-request-must-be-representable-as-i-json
+  (let [store (job-store/memory-store)
+        invalid-string (str (char 0xD800))
+        legacy (sc/submission ["tenant-a"] "requests" :a 1)]
+    (doseq [inputs [{invalid-string "invalid key"} {"nested" ["valid" invalid-string]}]]
+      (let [body (assoc request :inputs inputs)]
+        (is (= [:anomalies.job-store/invalid-input {}]
+               ((juxt anomaly/subtype :anomaly/data)
+                (job-store/create-run! store (assoc legacy :submission/request body
+                                                   :submission/request-digest (contract/request-hash :submit body))))))))
+    (is (empty? (job-store/list-runs store ["tenant-a"])))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} persisted-walk-equals-the-walk-in-memory-test

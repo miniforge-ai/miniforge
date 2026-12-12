@@ -33,8 +33,7 @@
    [ai.miniforge.job-store.limits :as limits]
    [ai.miniforge.job-store.memory :as memory]
    [ai.miniforge.job-store.refusal :as refusal]
-   [ai.miniforge.ledger-store.interface.protocol :as ledger-store]
-   [malli.core :as m]))
+   [ai.miniforge.ledger-store.interface.protocol :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,8 +48,8 @@
 (defn- ^{:stratum 0} request-refusal
   [{:submission/keys [request request-digest admission] :as submission}]
   (when (and (contains? submission :submission/request)
-             (not (and (m/validate contract/SubmitRequest request)
-                       (= (:run/workflow admission) (:workflow request))
+             (not (and (= (:run/workflow admission) (:workflow request))
+                       (not (anomaly/anomaly? (contract/write-value contract/SubmitRequest request)))
                        (= request-digest (contract/request-hash :submit request)))))
     (refusal/refusal :invalid-input :anomalies.job-store/invalid-input {})))
 

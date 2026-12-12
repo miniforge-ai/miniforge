@@ -19,6 +19,7 @@ The JobStore port and its memory and ledger adapters.
 
 - An optional submit request must match the admitted workflow and request digest. A malformed request, workflow
   mismatch or digest mismatch is refused before the store reserves the idempotency key.
+- Direct store callers receive the same I-JSON character validation as the wire contract before hashing.
 - The run entry retains the winning claim's request. An identical submission reads the existing run, and an
   event append preserves the request across revisions.
 - The request is available through the internal read-by-ID operation. Submit receipts, history and scope
@@ -31,7 +32,7 @@ recovery are follow-up changes.
 
 ## Testing
 
-The JobStore suite passed 19 tests and 414 assertions. The new cases cover the memory adapter and reopen
+The JobStore suite passed 20 tests and 417 assertions. The new cases cover the memory adapter and reopen
 both file-backed ledger implementations, replay the same request, append an event, and verify that an invalid
 request leaves no reservation. They also read a legacy record written without a request.
 
