@@ -87,7 +87,8 @@
         (authenticate [_ material]
           (if (m/validate Material material)
             (or (verified signing-keys clock material)
-                (protocol/authenticate inner (select-keys material [:material/caller-id :material/principal-id])))
+                (let [answer (protocol/authenticate inner (select-keys material [:material/caller-id :material/principal-id]))]
+                  (cond-> answer (anomaly/anomaly? answer) (assoc :anomaly/data {}))))
             ;; No explanation: Malli names an unexpected key, which could be the signature.
             (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-input {})))
 
