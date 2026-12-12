@@ -19,7 +19,8 @@
   "Launches, the script a harness builds its runner from, and the check
    record `conformance` uses."
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,6 +62,15 @@
    :observe! (fn [run-id inputs] (swap! observed conj [run-id inputs]))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} answered
+  "What `(start)`, a call to `start!`, answers. Guarantee 1 says `start!`
+   answers at once: one that has not answered within `patience-ms` ends
+   the check group by throwing `{:type ::silent}`, and `check-adapter`
+   fails `:start/answers-at-once`."
+  [start]
+  (let [answer (deref (future (start)) patience-ms ::silent)]
+    (if (= ::silent answer) (throw+ {:type ::silent}) answer)))
 
 (defn ^{:stratum 1} eventually
   "Whether `pred`, which reads the atom `ref`, holds within `patience-ms`."

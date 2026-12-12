@@ -16,22 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-runner.conformance
-  "Checks every job runner adapter must pass, returned as data so that an
-   adapter outside this repo, such as the environment-backed runner
-   (#2510), runs them from its own tests. Every check goes through the
-   port. See `interface/check-adapter`.
-
-   No check races launches against the capacity of a runner whose `start!`
-   counts its running and queued launches: a check starts launches one at a
-   time, or holds the runs it starts on a gate. The check that a launch
-   dropped or refused at shutdown is never claimed reads the log once,
-   after the taken runs end; an adapter that claimed such a launch later
-   still would pass it. So would one that interrupted its runs after
-   `shutdown!` returned."
+  "Checks the shared JobRunner contract through its port. Each group uses
+   a fresh adapter, bounds its start calls, and releases its workflow
+   gate on exit. See `interface/check-adapter`."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.conformance-scenario :as sc]
-   [ai.miniforge.job-runner.port :as port]))
+   [ai.miniforge.job-runner.port :as port]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,20 +38,18 @@
 
 (defn- ^{:stratum 0} in-turn
   "Start `(launch-of n)` for each n, each once the one before it has logged
-   `entries` calls, so that at most two are in the runner at once. The
-   answers, in order."
+   `entries` calls. The answers, in order."
   [runner log entries launch-of ns]
   (mapv (fn [n]
-          (let [answer (port/start! runner (launch-of n))]
+          (let [answer (sc/answered #(port/start! runner (launch-of n)))]
             (sc/eventually log #(<= entries (count (get @log n))))
             answer))
         ns))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} run-checks [harness]
-  (let [{:keys [runner log observed]} (fresh harness)
-        workflows (zipmap (range 1 6) ["completes" "fails" "cancels" "throws" "unknown"])
+(defn- ^{:stratum 1} run-checks [_ {:keys [runner log observed]}]
+  (let [workflows (zipmap (range 1 6) ["completes" "fails" "cancels" "throws" "unknown"])
         answers (in-turn runner log 2 #(sc/launch log % (workflows %) :holds) (range 1 6))]
     [(sc/check :shutdown/after-every-run-ends-names-nothing sc/nothing-left (port/shutdown! runner))
      (sc/check :start/answers-the-run-id (mapv #(hash-map :job-runner/run-id (sc/id %)) (range 1 6)) answers)
@@ -70,26 +60,26 @@
 
 (defn- ^{:stratum 1} claim-checks
   "Launches whose claims do not hold, three on a free thread and one taken
-   from the queue behind runs held on the gate."
-  [{:keys [concurrency] :as harness}]
-  (let [{:keys [runner log observed gate]} (fresh harness)
-        queued 4
+   from the queue behind runs held on the gate. The held runs start one at
+   a time, each once the one before has claimed; once all have, they hold
+   every thread, so the launches before them have left the runner."
+  [{:keys [concurrency]} {:keys [runner log observed gate]}]
+  (let [queued 4
         held (range (inc queued) (+ queued 1 concurrency))]
     (in-turn runner log 1 #(sc/launch log % "completes" ({1 :refuses 2 :throws 3 :answers-nil} %)) [1 2 3])
-    (doseq [n held] (port/start! runner (sc/launch log n "blocks" :holds)))
-    (sc/eventually log #(every? @log held))
-    (port/start! runner (sc/launch log queued "completes" :answers-false))
+    (in-turn runner log 1 #(sc/launch log % "blocks" :holds) held)
+    (sc/answered #(port/start! runner (sc/launch log queued "completes" :answers-false)))
     (deliver gate true)
     (sc/eventually log #(and (finished log held) (@log queued)))
     [(sc/check :claim/unheld-claim-runs-nothing-and-ends
                [sc/nothing-left (zipmap (range 1 5) (repeat [:claim])) (set (map #(vector (sc/id %) {"n" %}) held))]
                [(port/shutdown! runner) (select-keys @log (range 1 5)) (set @observed)])]))
 
-(defn- ^{:stratum 1} capacity-checks [{:keys [capacity] :as harness}]
-  (let [{:keys [runner log gate]} (fresh harness)
-        held (mapv #(port/start! runner (sc/launch log % "blocks" :holds)) (range 1 (inc capacity)))
-        over (port/start! runner (sc/launch log (inc capacity) "blocks" :holds))
-        again (mapv #(port/start! runner (sc/launch log % "blocks" :holds)) [1 capacity])
+(defn- ^{:stratum 1} capacity-checks [{:keys [capacity]} {:keys [runner log gate]}]
+  (let [start #(sc/answered (fn [] (port/start! runner (sc/launch log % "blocks" :holds))))
+        held (mapv start (range 1 (inc capacity)))
+        over (start (inc capacity))
+        again (mapv start [1 capacity])
         _ (deliver gate true)
         _ (sc/eventually log #(finished log (range 1 (inc capacity))))
         stopped (port/shutdown! runner)]
@@ -101,15 +91,18 @@
                 sc/nothing-left]
                [(map anomaly/subtype again) (get @log 1) (get @log capacity) stopped])]))
 
-(defn- ^{:stratum 1} shutdown-checks [{:keys [concurrency] :as harness}]
-  (let [{:keys [runner log gate]} (fresh harness)
-        taken (range 1 (inc concurrency))
+(defn- ^{:stratum 1} shutdown-checks
+  "Runs held on the gate, each started once the one before has claimed,
+   then one more queued behind them, so the check decides which launch
+   `shutdown!` drops."
+  [{:keys [concurrency]} {:keys [runner log gate]}]
+  (let [taken (range 1 (inc concurrency))
         queued (inc concurrency)]
-    (doseq [n (concat taken [queued])] (port/start! runner (sc/launch log n "blocks" :holds)))
-    (sc/eventually log #(= (set taken) (set (keys @log))))
+    (in-turn runner log 1 #(sc/launch log % "blocks" :holds) taken)
+    (sc/answered #(port/start! runner (sc/launch log queued "blocks" :holds)))
     (let [stopped (port/shutdown! runner)
           at-stop @log
-          after (port/start! runner (sc/launch log (inc queued) "completes" :holds))]
+          after (sc/answered #(port/start! runner (sc/launch log (inc queued) "completes" :holds)))]
       (deliver gate true)
       (sc/eventually log #(finished log taken))
       [(sc/check :shutdown/drops-queued-and-names-unfinished
@@ -123,8 +116,19 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} check-adapter [harness]
-  (into [] cat [(run-checks harness) (claim-checks harness) (capacity-checks harness) (shutdown-checks harness)]))
+(defn ^{:stratum 2} check-adapter
+  "Each group's checks on a fresh runner, then `:start/answers-at-once`,
+   naming the groups a `start!` left waiting. Each group's gate is
+   delivered when it ends, so no workflow is left blocked."
+  [harness]
+  (let [groups [[:run run-checks] [:claim claim-checks] [:capacity capacity-checks] [:shutdown shutdown-checks]]
+        results (mapv (fn [[group-id checks]]
+                        (let [scenario (fresh harness)]
+                          (try+ {:checks (checks harness scenario)}
+                                (catch [:type ::sc/silent] _ {:silent group-id})
+                                (finally (deliver (:gate scenario) true)))))
+                      groups)]
+    (into [(sc/check :start/answers-at-once [] (into [] (keep :silent) results))] (mapcat :checks) results)))
 
 (comment
   (check-adapter {:build (fn [_] nil) :concurrency 1 :capacity 2}))

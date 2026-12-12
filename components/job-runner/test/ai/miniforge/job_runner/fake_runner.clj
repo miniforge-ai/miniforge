@@ -18,10 +18,11 @@
 (ns ai.miniforge.job-runner.fake-runner
   "A small runner, built apart from the in-process one, that the
    conformance suite is tested against: one run at a time on its own
-   thread, and one more queued. Each keyword in `breaks` breaks one
-   guarantee on purpose: `:ignores-claims`, `:runs-on-nil`, `:starts-twice`,
-   `:unbounded`, `:keeps-queued`, `:accepts-after-shutdown` or
-   `:finishes-twice`."
+   thread, and the rest of its capacity queued. Each keyword in `breaks`
+   breaks one guarantee on purpose: `:ignores-claims`, `:runs-on-nil`,
+   `:starts-twice`, `:unbounded`, `:keeps-queued`, `:accepts-after-shutdown`,
+   `:finishes-twice`, `:runs-in-start` or `:blocks-when-full`. `:lifo`
+   breaks none: the fake takes the newest queued launch first."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.conformance-scenario :as sc]
@@ -35,6 +36,11 @@
   "How many runs the fake runs at once, and how many launches it holds
    running or queued, as a conformance harness states them."
   {:concurrency 1 :capacity 2})
+
+(def ^{:stratum 0} lifo-capacity
+  "The capacity of the LIFO fake: one running and two queued, so the order
+   it takes queued launches in differs from FIFO."
+  3)
 
 (def ^{:stratum 0} shutdown-wait-ms
   "How long `shutdown!` waits for the running launch: the second a
@@ -60,18 +66,21 @@
 
 (defn ^{:stratum 0} admitted
   "`state` with `launch` running or queued, or with why it is refused."
-  [breaks {:keys [running queued shut?] :as state} {:launch/keys [run-id] :as launch}]
+  [breaks {:keys [running queued room shut?] :as state} {:launch/keys [run-id] :as launch}]
   (cond (and shut? (not (breaks :accepts-after-shutdown))) (assoc state :refused :anomalies.job-runner/shut-down)
         (and (not (breaks :starts-twice)) (some #(= run-id (:launch/run-id %)) (cons running queued)))
         (assoc state :refused :anomalies.job-runner/already-started)
         (nil? running) (assoc state :running launch :refused nil)
-        (or (empty? queued) (breaks :unbounded)) (assoc state :queued (conj queued launch) :refused nil)
+        (or (< (count queued) room) (breaks :unbounded)) (assoc state :queued (conj queued launch) :refused nil)
         :else (assoc state :refused :anomalies.job-runner/queue-full)))
 
 (defn ^{:stratum 0} advanced
-  "`state` once its running launch ends: the queued one, if any, runs next."
-  [{:keys [queued] :as state}]
-  (assoc state :running (first queued) :queued (vec (rest queued))))
+  "`state` once its running launch ends: a queued one, if any, runs next,
+   the oldest, or the newest when `breaks` has `:lifo`."
+  [breaks {:keys [queued] :as state}]
+  (if (breaks :lifo)
+    (assoc state :running (peek queued) :queued (cond-> queued (seq queued) pop))
+    (assoc state :running (first queued) :queued (vec (rest queued)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -79,26 +88,31 @@
   "Run `launch`, then each launch queued behind it, on this thread."
   [state script breaks launch]
   (loop [{:launch/keys [claim! finish!] :as l} launch]
-    (when (holds? breaks (try+ (claim!) (catch refusal/caught? _ nil)))
+    (when (holds? breaks (try+ (claim!) (catch Object _ (refusal/on-throw &throw-context (constantly nil)))))
       (finish! (ending script l))
       (when (breaks :finishes-twice) (finish! :completed)))
-    (when-let [queued (:running (swap! state advanced))]
+    (when-let [queued (:running (swap! state (partial advanced breaks)))]
       (recur queued))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} runner
-  "A runner for the conformance `script`, with the guarantees `breaks`
-   names broken. `shutdown!` waits up to a second."
-  [script breaks]
-  (let [state (atom {:queued []})]
+  "A runner for the conformance `script` that holds `capacity` launches,
+   with the guarantees `breaks` names broken. `shutdown!` waits up to a
+   second."
+  [script breaks capacity]
+  (let [state (atom {:queued [] :room (dec capacity)})]
     (reify protocol/JobRunner
-      (start! [_ {:launch/keys [run-id] :as launch}]
-        (let [[before after] (swap-vals! state #(admitted breaks % launch))]
-          (if-let [refused (:refused after)]
-            (refusal/refusal :unavailable refused {})
-            (do (when-not (:running before) (future (work! state script breaks launch)))
-                {:job-runner/run-id run-id}))))
+      (start! [this {:launch/keys [run-id] :as launch}]
+        (let [[before after] (swap-vals! state #(admitted breaks % launch))
+              work #(work! state script breaks launch)]
+          (cond
+            (and (breaks :blocks-when-full) (= :anomalies.job-runner/queue-full (:refused after)))
+            (do (sc/within state #(< (count (:queued @state)) (:room @state)) Long/MAX_VALUE)
+                (protocol/start! this launch))
+            (:refused after) (refusal/refusal :unavailable (:refused after) {})
+            :else (do (when-not (:running before) (if (breaks :runs-in-start) (work) (future (work))))
+                      {:job-runner/run-id run-id}))))
       (shutdown! [_]
         (let [keep? (breaks :keeps-queued)
               [before _] (swap-vals! state #(cond-> (assoc % :shut? true) (not keep?) (assoc :queued [])))]
@@ -107,4 +121,4 @@
            :job-runner/unfinished (set (keep :launch/run-id [(:running @state)]))})))))
 
 (comment
-  (admitted #{} {:queued []} {:launch/run-id (random-uuid)}))
+  (admitted #{} {:queued [] :room 1} {:launch/run-id (random-uuid)}))

@@ -16,9 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-runner.conformance-test
-  "The conformance suite passes a runner that keeps every guarantee, and
-   fails each runner that breaks one."
+  "The conformance suite passes a runner that keeps every guarantee, in
+   FIFO or LIFO order, and fails each runner that breaks one. `within`
+   waits on a watch, not a poll."
   (:require
+   [ai.miniforge.job-runner.conformance-scenario :as sc]
    [ai.miniforge.job-runner.fake-runner :as fake]
    [ai.miniforge.job-runner.interface :as job-runner]
    [clojure.test :refer [deftest is testing]]))
@@ -26,7 +28,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} check-ids
-  #{:shutdown/after-every-run-ends-names-nothing :start/answers-the-run-id
+  #{:start/answers-at-once :shutdown/after-every-run-ends-names-nothing :start/answers-the-run-id
     :run/claims-then-finishes-once-with-the-outcome :run/runs-under-the-run-id-with-the-inputs
     :claim/unheld-claim-runs-nothing-and-ends :start/past-capacity-is-refused-and-never-claimed
     :start/a-queued-or-running-run-is-refused-and-runs-once :shutdown/drops-queued-and-names-unfinished
@@ -41,20 +43,40 @@
    :unbounded :start/past-capacity-is-refused-and-never-claimed
    :keeps-queued :shutdown/drops-queued-and-names-unfinished
    :accepts-after-shutdown :shutdown/refuses-new-starts
-   :finishes-twice :run/claims-then-finishes-once-with-the-outcome})
+   :finishes-twice :run/claims-then-finishes-once-with-the-outcome
+   :runs-in-start :start/answers-at-once
+   :blocks-when-full :start/answers-at-once})
 
 (defn ^{:stratum 0} ids
-  "Every check's id, and the ids of the checks that failed, for the fake
-   runner with the guarantees `breaks` names broken."
+  "Every check's id, the ids of the checks that failed, and whether every
+   gate the suite made was delivered, for the fake runner with the
+   guarantees `breaks` names broken."
   [breaks]
-  (let [checks (job-runner/check-adapter (assoc fake/shape :build #(fake/runner % breaks)))]
-    [(set (map :check/id checks)) (set (map :check/id (remove :check/passed? checks)))]))
+  (let [shape (cond-> fake/shape (breaks :lifo) (assoc :capacity fake/lifo-capacity))
+        scripts (atom [])
+        build #(do (swap! scripts conj %) (fake/runner % breaks (:capacity shape)))
+        checks (job-runner/check-adapter (assoc shape :build build))]
+    [(set (map :check/id checks)) (set (map :check/id (remove :check/passed? checks)))
+     (every? #(realized? (get-in % [:workflows "blocks" :blocks])) @scripts)]))
+
+(deftest ^{:stratum 0} test-within-wakes-on-a-change
+  (testing "given a predicate that holds now, that a later change makes hold, or that never holds → true, true, false"
+    (let [changed (atom 0) checks (atom 0)
+          ;; The first check never holds and makes the change, so only the
+          ;; watch can see it.
+          later #(let [n (swap! checks inc)]
+                   (when (= 1 n) (future (swap! changed inc)))
+                   (and (< 1 n) (pos? @changed)))]
+      (is (= [true true false {}]
+             [(sc/within (atom 0) (constantly true) 0) (sc/within changed later sc/patience-ms)
+              (sc/within (atom 0) (constantly false) 0) (.getWatches ^clojure.lang.IRef changed)])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-suite-passes-keepers-and-fails-breakers
-  (testing "given a runner that keeps every guarantee → every check passes"
-    (is (= [check-ids #{}] (ids #{}))))
-  (testing "given a runner that breaks one guarantee → the check for it fails"
+  (testing "given a runner that keeps every guarantee, taking queued launches oldest or newest first → all pass"
+    (is (= [[check-ids #{} true] [check-ids #{} true]] [(ids #{}) (ids #{:lifo})])))
+  (testing "given a runner that breaks one guarantee → the check for it fails, and no workflow is left blocked"
     (doseq [[broken check-id] breakages]
-      (is (contains? (second (ids #{broken})) check-id) (str broken)))))
+      (let [[_ failed open?] (ids #{broken})]
+        (is (= [true true] [(contains? failed check-id) open?]) (str broken))))))

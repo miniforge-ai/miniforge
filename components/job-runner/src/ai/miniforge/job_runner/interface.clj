@@ -49,7 +49,8 @@
    `shutdown!` returns within about a second, but waits long enough for a
    run that has recorded its outcome to end; `n` runs run at once, and `c`,
    more than `n`, launches running or queued fit before a start is
-   refused."
+   refused. A `start!` that has not answered within ten seconds fails
+   `:start/answers-at-once` rather than hanging the suite."
   [harness]
   (conformance/check-adapter harness))
 

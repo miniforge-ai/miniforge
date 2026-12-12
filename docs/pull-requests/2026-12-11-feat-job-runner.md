@@ -14,8 +14,9 @@ This PR adds the job runner port for the hosted job API (#2508). A new `job-runn
 2. the port, which checks every launch and every adapter answer;
 3. `check-adapter`, a conformance suite every adapter runs.
 
-No adapter ships here. The suite is tested against a small fake runner in the test directory, and against seven broken
-copies of it that the suite must fail. The next PR (A2, stacked on this one) adds the in-process runner and runs this
+No adapter ships here. The suite is tested against a small fake runner in the test directory, a copy of it that takes
+queued launches newest first, and nine broken copies that the suite must fail. The next PR (A2, stacked on this one)
+adds the in-process runner and runs this
 suite against it. PR B then wires the runner to the service's submit.
 
 ## Motivation
@@ -45,12 +46,14 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
       `finish!`.
    2. `Queued` and `Stopped`, the shapes of the runner's answers.
 3. `port`: checks a launch before the adapter sees it and the answer after. A throw is `adapter-failed`; an Error
-   propagates. An answer naming another run, or of the wrong shape, is `invalid-adapter-output`. This matches
-   caller-identity's port.
-4. `conformance` and `conformance-scenario`: twelve checks, run through the port.
-5. `interface`: `start!`, `shutdown!` and `check-adapter`.
-6. Six refusal messages in `config/job-runner/messages/system.edn`.
-7. Workspace: the component's paths in `deps.edn`, and the `job-service` project's brick list and deps.
+   propagates, and so does an InterruptedException, after the port sets the thread's interrupt flag again. An answer
+   naming another run, or of the wrong shape, is `invalid-adapter-output`. This matches caller-identity's port.
+4. `refusal/on-throw`: what a `try+` `(catch Object _ …)` clause answers. It decides on `:throwable`, the object
+   thrown, because slingshot's `:object` is an ex-info's data whenever an ex-info is anywhere in the cause chain.
+5. `conformance` and `conformance-scenario`: thirteen checks, run through the port.
+6. `interface`: `start!`, `shutdown!` and `check-adapter`.
+7. Six refusal messages in `config/job-runner/messages/system.edn`.
+8. Workspace: the component's paths in `deps.edn`, and the `job-service` project's brick list and deps.
 
 ## Design Notes
 
@@ -78,33 +81,61 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    2. The script names workflows that complete, fail, cancel, throw, do not load, or block until a gate opens, and an
       `observe!` call each started workflow makes with its run id and inputs.
    3. Every check goes through the port and answers `{:check/id :check/passed? :check/expected :check/actual}`.
-7. **No check races the runner's capacity**, for a runner whose `start!` counts its running and queued launches. A
-   check either starts launches one at a time, each once the one before has logged its calls, or holds the runs it
-   starts on a gate.
-   1. The full-queue refusal is checked the second way: fill every thread and queue slot with runs blocked on the
-      gate, start one more, then open the gate.
+   4. Nothing in the suite sleeps. A check waiting for the runner watches the call log atom: `within` checks its
+      predicate once, then on each change to the atom, and delivers a promise when it holds; the wait is a `deref` of
+      that promise bounded by `patience-ms`, ten seconds. The fake runner's `shutdown!` waits on its state atom the
+      same way. One wait does run its whole length: in the shutdown checks the taken runs are held until `shutdown!`
+      returns, so the runner's own shutdown wait, about a second for the fake, elapses.
+7. **A `start!` that does not answer fails a check.** Each `start!` runs in a future that the suite derefs with its
+   patience. One that has not answered ends its group of checks, and `:start/answers-at-once` names the groups it
+   left waiting. When each group ends, `check-adapter` delivers its gate, so no blocked workflow is left behind. A
+   runner that runs workflows inside `start!`, or waits there for queue room, fails rather than hangs the suite.
+8. **No check depends on scheduling.** A check starts launches one at a time, each once the one before has logged its
+   claim or its outcome, or holds the runs it starts on a gate. So the check decides which launches are taken and
+   which wait, whatever order the runner takes queued launches in, and no start races the capacity of a runner whose
+   `start!` counts its running and queued launches.
+   1. The full-queue refusal is checked by filling every thread and queue slot with runs blocked on the gate,
+      starting one more, then opening the gate.
    2. The claim check sends unheld claims down both paths: three launches onto a free thread, one into the queue
-      behind runs held on the gate.
-   3. The capacity checks read the log after `shutdown!`, so a refused or duplicate launch the adapter ran late shows
+      behind runs held on the gate. The held runs start one at a time, each once the one before has claimed. Once
+      all have, they hold every thread, so no earlier launch still counts against capacity when the queued one
+      starts.
+   3. The shutdown check starts the taken runs the same way and only then the queued one, so the queued one is the
+      launch `shutdown!` drops.
+   4. The capacity checks read the log after `shutdown!`, so a refused or duplicate launch the adapter ran late shows
       up either in the log or in `shutdown!`'s answer.
-8. **The suite is tested.** `fake-runner` (test directory) runs one launch at a time on its own thread with one more
-   queued, built on an atom rather than a thread pool. It passes every check. Seven broken copies each break one
-   guarantee, and each fails the check for it: ignoring the claim, running on a nil or false claim, starting a run
-   twice, an unbounded queue, keeping queued launches at shutdown, accepting starts after shutdown, and finishing a
-   run twice.
+9. **The suite is tested.** `fake-runner` (test directory) runs one launch at a time on its own thread with the rest of
+   its capacity queued, built on an atom rather than a thread pool. It passes every check, and so does a copy that
+   takes queued launches newest first. Nine broken copies each break one guarantee, and each fails the check for it:
+   ignoring the claim, running on a nil or false claim, starting a run twice, an unbounded queue, keeping queued
+   launches at shutdown, accepting starts after shutdown, finishing a run twice, running workflows inside `start!`,
+   and waiting in `start!` for queue room.
 
 ## Known Limits
 
 1. The check that a launch dropped or refused at shutdown is never claimed reads the log once, after the taken runs
    end. An adapter that claimed such a launch later still would pass it. The checks that `shutdown!` names the
-   dropped launch and refuses later starts still apply.
+   dropped launch and refuses later starts still apply. The watch reads the log as soon as the last outcome is
+   logged, so such an adapter now passes more often than it did under polling. Closing this needs a second
+   `shutdown!`, whose behavior the protocol does not define yet.
 2. An adapter that interrupts its runs after `shutdown!` returns, rather than during it, passes if the suite opens the
    gate first. The script asks that a blocking workflow fail when its wait is interrupted.
 3. The harness's runner must, on `shutdown!`, wait long enough for a run that has recorded its outcome to end. Three
-   checks shut down right after the last outcome is logged. A shutdown wait of zero would race them.
-4. Five of the twelve checks have no broken fake showing that they fail: the run id answer, the run id and inputs a
+   checks shut down right after the last outcome is logged. A shutdown wait of zero would race them. With the fake's
+   one-second wait, a pause of over a second between a run's last callback and the fake clearing it fails a check: a
+   false failure, never a false pass.
+4. Five of the thirteen checks have no broken fake showing that they fail: the run id answer, the run id and inputs a
    workflow sees, the taken runs left without an outcome or recording it later, and naming nothing at the end.
-5. The suite's waits poll for up to ten seconds. A machine slower than that fails a check rather than hanging.
+5. A check waits at most ten seconds for the runner to reach a state, and a `start!` at most ten seconds to answer. A
+   machine slower than that fails the check rather than hanging.
+6. No test fails if `claim-checks` or `shutdown-checks` goes back to starting its launches together; the two mutants
+   for this are listed below as not caught. A conforming runner may claim a launch at any moment, so the old order
+   fails only on some schedules: a held run refused while an earlier launch still counts against capacity, or a
+   queued launch taken before the one the check meant to be taken. No fake can force those schedules without
+   depending on timing. What covers the two checks instead: the code starts each held or taken run only after the
+   previous one's claim is logged, and starts the queued launch only after that; and the fake that takes the newest
+   queued launch first passes every check.
+7. `shutdown!` is not bounded the way `start!` is. A runner whose `shutdown!` never returns hangs the suite.
 
 ## Testing Plan
 
@@ -114,9 +145,16 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
       key, a keyword input key, a blank version, and a `claim!` or `finish!` that is missing or not a function.
    3. A throw is `adapter-failed`; an Error propagates. A start answer naming another run, none, or an extra key is
       `invalid-adapter-output`, and so are four shutdown answers of the wrong shape.
-2. `conformance_test`: the fake passes all twelve checks; each of the seven broken copies fails the check for the
-   guarantee it breaks.
-3. Counts: 3 tests, 15 assertions in `job-runner` (`port_test` 2 and 7, `conformance_test` 1 and 8), all passing.
+   4. An interrupted `start!` propagates its InterruptedException, and the thread's interrupt flag is set afterwards,
+      including for an interrupt with an ex-info cause. The test reads the flag before any assertion, because
+      clojure.test's report counter runs an STM transaction that clears a pending interrupt.
+2. `conformance_test`:
+   1. The fake and its LIFO copy pass all thirteen checks. Each of the nine broken copies fails the check for the
+      guarantee it breaks, the two that hang `start!` within the suite's patience.
+   2. Once `check-adapter` returns, every gate the suite made has been delivered, so no workflow is left blocked.
+   3. `within` answers true when its predicate already holds, true when only a later change makes it hold, and false
+      when it never holds, and leaves no watch on the atom.
+3. Counts: 5 tests, 19 assertions in `job-runner` (`port_test` 3 and 8, `conformance_test` 2 and 11), all passing.
 4. Mutants: `run_mutants_b1.py` (kept outside the repo) applied 18 mutants, one guard each, ran `port_test` and
    `conformance_test`, and restored each file byte-identically (checked by SHA-256). All 18 were caught. The suite's
    own checks are shown to fail by the seven broken fakes rather than by mutants.
@@ -144,8 +182,7 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
 
 ## Size
 
-`bb pr-budget`: 487 of 600 reportable lines. Four commits, each under 200: the port (194), the guarantee fixes and
-port tests (67), the suite (174), and the fake runners with their tests (114).
+`bb pr-budget`: 565 of 600 reportable lines. The conformance review fix uses 195 reportable lines.
 
 ## Deployment Plan
 
@@ -164,13 +201,15 @@ PR B.
 
 ## Rules Review Notes
 
-1. Anomalies are data at the interface (005). The port turns an adapter's throw into a fault.
-2. Every new catch is slingshot `try+` (211), and none catches an Error.
+1. Anomalies are data at the interface (005). The port turns an adapter's throw into a fault, except an Error or an
+   interrupt.
+2. Every new catch is slingshot `try+` (211). Each catches `Object` and answers through `refusal/on-throw`, which
+   rethrows an Error, and an InterruptedException after setting the interrupt flag again, as `config/resource` does.
 3. Every refusal subtype has a catalog message (050). Each new file carries the Apache header (810).
 4. Each namespace has at most three strata and ends with a REPL `(comment …)` block (210).
-5. Poll intervals, waits and the fake's shape are named constants (006).
-6. Tests are named `test-<behavior>` with "given … → …" descriptions. The only sleeps are inside condition polls,
-   never a fixed wait.
+5. The suite's patience, the fake's shutdown wait and the fake's shape are named constants (006).
+6. Tests are named `test-<behavior>` with "given … → …" descriptions. Nothing sleeps (testing standards): every wait
+   is a watch on an atom and a bounded `deref`.
 7. No dead code (008): the interface exports nothing without a caller.
 8. The interface namespace `ai.miniforge.job-runner.interface` is unique in the workspace (Polylith).
 
