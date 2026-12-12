@@ -40,18 +40,16 @@
 (def ^{:stratum 0} algorithm "HmacSHA256")
 
 (def ^{:stratum 0} SigningKey
-  "A caller's request-signing key: 32 to 64 bytes as lowercase hex."
-  [:re #"\A(?:[0-9a-f]{2}){32,64}\z"])
+  "A caller's request-signing key: exactly 32 bytes as lowercase hex."
+  [:re #"\A[0-9a-f]{64}\z"])
+
+(def ^{:stratum 0} zero-key
+  "Reserved for computing an HMAC when a caller has no signing key."
+  (apply str (repeat 64 "0")))
 
 (def ^{:stratum 0} Line
   "Text without a line break, so a field cannot stand in for the fields after it."
   [:re #"\A[^\r\n]*\z"])
-
-(defn ^{:stratum 0} effective-key
-  "`signing-key` as HMAC-SHA256 uses it: zero-padded to its 64-byte block, so trailing
-   zero bytes change nothing. Written without them, so equal keys compare equal."
-  [signing-key]
-  (str/replace signing-key #"(?:00)+\z" ""))
 
 (defn- ^{:stratum 0} header-field
   [value]

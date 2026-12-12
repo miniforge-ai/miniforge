@@ -37,7 +37,7 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    2. A header is written `-` when absent and `=` then its value when present, so an empty header differs from
       none.
    3. `Request` (closed) is what the server fills in from the request it received. No field may hold CR or LF.
-   4. `SigningKey`: 32 to 64 bytes as lowercase hex.
+   4. `SigningKey`: exactly 32 bytes as 64 lowercase hexadecimal characters.
    5. `signed?` compares with `MessageDigest/isEqual`, in constant time.
 2. `reference/signed` (new): the adapter.
    1. `Material` (closed): `:material/caller-id`, `:material/principal-id`, `:material/timestamp` (Unix seconds as
@@ -51,13 +51,12 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    4. A directory that leaves any caller without a key is `invalid-directory`, naming the callers.
 3. `reference/directory`: optional `:directory/signing-keys`, a map of caller id to `SigningKey`, no two alike.
    1. Two callers holding one key could sign as each other, so that is `:signing-key/shared`, naming the callers.
-      Keys are compared as HMAC uses them: it zero-pads a key to its 64-byte block, so a key and the same key
-      followed by zero bytes are one key. Only defined callers are named, since an undefined holder's id may be a
-      key.
+      A fixed key length rejects longer keys even if HMAC would treat the trailing-zero extension as the same
+      key. Only defined callers are named.
    2. Keys held for callers the directory does not define are `:signing-key/undefined-callers`, counted, not named:
       a mistake can put a key where a caller id goes.
-   3. Malli's explanation of a directory names entries only by schema field or UUID; any other key reads
-      `:directory/entry`. Malli names a failing or unexpected entry by its map key, which can be a signing key.
+   3. A directory shape refusal identifies the declared top-level fields involved. Unknown fields and root errors
+      use `:directory/entry`. No submitted key or value is returned.
    4. A key with no nonzero byte is `:signing-key/zero`: HMAC uses it as the empty key, and it is the stand-in key
       an unknown caller is checked against.
    5. `read-edn`'s refusal no longer carries the reader's message, which can quote the text the reader stopped at,
@@ -80,7 +79,7 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    caller sends only its id, the principal, the timestamp and the signature, in headers.
 4. No secret leaves the adapter. A request refusal's data is `{}`, a shape refusal's too: Malli's explanation
    names an unexpected map key, which could be the signature. A directory refusal names a caller only when the
-   directory defines it, names Malli's failing entries only by schema field or UUID, and quotes nothing the reader
+   directory defines it, names shape errors by declared top-level field, and quotes nothing the reader
    stopped at. The inner adapter is given only the caller id and principal. Tests search every refusal for any 16
    characters in a row of each key, in either case, and of the signature sent.
 5. The directory file. This PR takes the directory as a value. The next PR loads it from a file and states the
@@ -108,7 +107,7 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
 
 1. `request_test`: the canonical form of a submit, line by line; absent, empty and `-` headers each give a
    different line; the signature equals an HMAC computed in the test apart from the code; uppercase, truncated and
-   other-key signatures, an empty one and none are not signed; a signing key that is not 32 to 64 bytes of lowercase
+   other-key signatures, an empty one and none are not signed; a signing key that is not exactly 32 bytes of lowercase
    hex is `invalid-input`, and the refusal holds no part of it.
 2. `signed_test`:
    1. The conformance suite passes, with a key per caller.
@@ -127,7 +126,7 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    7. A directory with a keyless caller, a key for no caller, a key where a caller id goes (also holding a defined
       caller's key), two callers sharing a key or one that differs only by trailing zero bytes, a key with no
       nonzero byte, a malformed key, keys and caller ids swapped, a key as a caller id with a malformed value, or a
-      key as an unexpected top-level entry is `invalid-directory`, holding no part of any key.
+      key as an unexpected string or keyword at the top level is `invalid-directory`, holding no part of any key.
    8. With the config's skew replaced by 10 s, 10 s off is accepted and 11 s is stale, so the adapter reads the
       config rather than the default. With no clock given, a request signed at the fixtures' fixed past time is
       stale, so the default clock is the system's.
@@ -182,12 +181,12 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    | 39 | verified: an unknown caller gets its own subtype | `reference/signed.clj` | caught |
    | 40 | verified: only the signature is checked, not that the caller is known | `reference/signed.clj` | caught |
    | 41 | verified: neither is checked | `reference/signed.clj` | caught |
-   | 42 | shared-keys: keys compared as written, not as HMAC uses them | `reference/directory.clj` | caught |
+   | 42 | SigningKey: extended keys with trailing bytes are accepted | `reference/request.clj` | caught |
    | 43 | shared-keys: undefined holders included | `reference/directory.clj` | caught |
    | 44 | authenticate: the shape refusal carries Malli explanation | `reference/signed.clj` | caught |
    | 45 | read-edn: the reader message is kept | `reference/directory.clj` | caught |
    | 46 | redacted: only the signing keys entry is redacted | `reference/directory.clj` | caught |
-   | 47 | redacted: string keys are kept | `reference/directory.clj` | caught |
+   | 47 | redacted: an unknown key is returned verbatim | `reference/directory.clj` | caught |
    | 48 | reference-problems: an all-zero key is accepted | `reference/directory.clj` | caught |
    | 49 | verified: the skew is checked before the signature | `reference/signed.clj` | caught |
    | 50 | verified: no HMAC for an unknown caller | `reference/signed.clj` | caught |

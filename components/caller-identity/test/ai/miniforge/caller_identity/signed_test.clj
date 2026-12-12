@@ -77,15 +77,16 @@
                                   :signing-key/shared]
                                  [(assoc-in f/directory [:directory/signing-keys "app-b"]
                                             (str (get f/signing-keys "app-a") "00"))
-                                  :signing-key/shared]
+                                  :directory/signing-keys]
                                  [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
                                             (get f/signing-keys "app-a"))
                                   :signing-key/undefined-callers]
-                                 [(assoc-in f/directory [:directory/signing-keys "app-b"] (apply str (repeat 33 "00")))
+                                 [(assoc-in f/directory [:directory/signing-keys "app-b"] request/zero-key)
                                   :signing-key/zero]
                                  [(assoc-in f/directory [:directory/callers (get f/signing-keys "app-a")] #{"erin"})
                                   :directory/callers]
                                  [(assoc f/directory (get f/signing-keys "app-a") 1) :directory/entry]
+                                 [(assoc f/directory (keyword (get f/signing-keys "app-a")) 1) :directory/entry]
                                  [(update-in f/directory [:directory/signing-keys "app-a"] str/upper-case)
                                   :directory/signing-keys]
                                  [(update-in f/directory [:directory/signing-keys "app-a"] subs 2)

@@ -45,11 +45,6 @@
    [:material/signature [:re #"\A[0-9a-f]{64}\z"]]
    [:material/request request/Request]])
 
-(def ^{:stratum 0} stand-in-key
-  "The key a caller the directory does not hold is checked against, so an unknown caller
-   costs the same HMAC as a known one. No signature verifies under it by chance."
-  (apply str (repeat 64 "0")))
-
 (defn- ^{:stratum 0} system-now [] (Instant/now))
 
 (defn- ^{:stratum 0} refused [subtype]
@@ -72,7 +67,7 @@
    a client cannot tell whether a caller id exists."
   [signing-keys {:keys [now max-skew-seconds]} {:material/keys [caller-id timestamp] :as material}]
   (let [known? (contains? signing-keys caller-id)
-        signed? (request/signed? (get signing-keys caller-id stand-in-key) material)]
+        signed? (request/signed? (get signing-keys caller-id request/zero-key) material)]
     (cond
       (not (and known? signed?)) (refused :anomalies.caller-identity/bad-signature)
       (skewed? (now) max-skew-seconds timestamp) (refused :anomalies.caller-identity/stale-request)

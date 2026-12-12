@@ -27,9 +27,7 @@
    [ai.miniforge.tenancy.interface :as tenancy]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.walk :as walk]
    [malli.core :as m]
-   [malli.error :as me]
    [slingshot.slingshot :refer [throw+ try+]])
   (:import
    [java.io PushbackReader]))
@@ -61,22 +59,12 @@
   (get-in member [:member/principal :principal/tenant-id]))
 
 (defn- ^{:stratum 0} shared-keys
-  "The defined `callers` whose signing key, as HMAC uses it, another defined caller holds
-   too, so either could sign as the other. Undefined holders are left out: their ids may
-   be keys."
+  "Defined callers sharing a signing key. An undefined holder's id may itself be a key."
   [callers signing-keys]
-  (vec (sort (for [[_ entries] (group-by (comp request/effective-key val) (select-keys signing-keys (keys callers)))
+  (vec (sort (for [[_ entries] (group-by val (select-keys signing-keys (keys callers)))
                    :when (next entries)
                    [id _] entries]
                id))))
-
-(defn- ^{:stratum 0} redacted
-  "`explained` naming entries only by schema field or UUID: malli names a failing or
-   unexpected map entry by its key, which an operator's mistake can make a signing key.
-   Any other key reads `:directory/entry`."
-  [explained]
-  (walk/postwalk #(if (map? %) (update-keys % (fn [k] (if (or (keyword? k) (uuid? k)) k :directory/entry))) %)
-                 explained))
 
 ;; A local file only, never a URL. It holds exactly one EDN value: a second form, whole or
 ;; truncated, is refused, so an edit appended to the file is never silently ignored.
@@ -94,10 +82,19 @@
            value
            (unreadable {:problem :directory/more-than-one-form}))))
      (catch Error _ (throw+))
+     (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
      ;; Not the reader's message: it can quote the text it stopped at, a signing key included.
      (catch Object _ (unreadable {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} redacted
+  "Name only declared top-level fields. An unknown field or root error is :directory/entry."
+  [explained]
+  (let [fields (into #{} (map first) (m/entries Directory))]
+    (into {} (map (fn [{[field] :in}]
+                    [(get fields field :directory/entry) [:directory/malformed]]))
+          (:errors explained))))
 
 (defn- ^{:stratum 1} reference-problems [{:directory/keys [tenants members callers signing-keys]}]
   (let [tenant-keys (mismatched-ids [:tenant/id] tenants)
@@ -111,9 +108,8 @@
                    :member/undefined-tenant member-tenants
                    :caller/undefined-principal delegated
                    :signing-key/shared (shared-keys callers signing-keys)
-                   ;; HMAC's empty key, and the stand-in an unknown caller is checked against.
                    :signing-key/zero (vec (sort (for [[id k] (select-keys signing-keys (keys callers))
-                                                      :when (= "" (request/effective-key k))]
+                                                      :when (= request/zero-key k)]
                                                   id)))})
       ;; Counted, not named: a mistake can put a signing key where a caller id goes.
       (seq keyed) (assoc :signing-key/undefined-callers (count keyed)))))
@@ -121,7 +117,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} validate [candidate]
-  (let [problems (or (some-> (m/explain Directory candidate) me/humanize redacted)
+  (let [problems (or (some-> (m/explain Directory candidate) redacted)
                      (not-empty (reference-problems candidate)))]
     (if problems
       (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-directory
