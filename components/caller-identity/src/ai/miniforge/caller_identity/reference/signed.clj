@@ -68,13 +68,13 @@
 
 (defn- ^{:stratum 1} verified
   "Nil when `material` is signed with its caller's key at a time within the skew; else
-   the refusal. Signed before anything else is decided, so each refusal costs the same."
+   the refusal. An unknown caller gets the bad-signature refusal, after the same HMAC, so
+   a client cannot tell whether a caller id exists."
   [signing-keys {:keys [now max-skew-seconds]} {:material/keys [caller-id timestamp] :as material}]
   (let [known? (contains? signing-keys caller-id)
         signed? (request/signed? (get signing-keys caller-id stand-in-key) material)]
     (cond
-      (not known?) (refused :anomalies.caller-identity/unknown-caller)
-      (not signed?) (refused :anomalies.caller-identity/bad-signature)
+      (not (and known? signed?)) (refused :anomalies.caller-identity/bad-signature)
       (skewed? (now) max-skew-seconds timestamp) (refused :anomalies.caller-identity/stale-request)
       :else nil)))
 
@@ -93,7 +93,8 @@
           (if (m/validate Material material)
             (or (verified signing-keys clock material)
                 (protocol/authenticate inner (select-keys material [:material/caller-id :material/principal-id])))
-            (refusal/invalid Material material)))
+            ;; No explanation: Malli names an unexpected key, which could be the signature.
+            (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-input {})))
 
         protocol/Authorizer
         (authorize [_ acting action resource] (protocol/authorize inner acting action resource))))))

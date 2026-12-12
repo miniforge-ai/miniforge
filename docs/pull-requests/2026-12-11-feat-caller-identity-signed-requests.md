@@ -43,13 +43,18 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    1. `Material` (closed): `:material/caller-id`, `:material/principal-id`, `:material/timestamp` (Unix seconds as
       sent), `:material/signature` (64 lowercase hex) and `:material/request`.
    2. Order: shape, then signature, then skew. A caller with no key is checked against a stand-in key, so it costs
-      the same HMAC as a known caller. Then the inner reference adapter decides on the caller id and principal
+      the same HMAC as a known caller, and gets the same `bad-signature` refusal, so a client cannot tell whether a
+      caller id exists. `stale-request` stays distinct: it is decided only after a valid signature. Then the inner
+      reference adapter decides on the caller id and principal
       alone.
    3. The skew comes from `config/caller-identity/signed-requests.edn`, `:max-skew-seconds`, 300 as shipped, Malli
       schema 1 to 3600. A config that does not load or validate is a fault when the adapter is built.
    4. A directory that leaves any caller without a key is `invalid-directory`, naming the callers.
 3. `reference/directory`: optional `:directory/signing-keys`, a map of caller id to `SigningKey`, no two alike.
    1. Two callers holding one key could sign as each other, so that is `:signing-key/shared`, naming the callers.
+      Keys are compared as HMAC uses them: it zero-pads a key to its 64-byte block, so a key and the same key
+      followed by zero bytes are one key. Only defined callers are named, since an undefined holder's id may be a
+      key.
    2. Keys held for callers the directory does not define are `:signing-key/undefined-callers`, counted, not named:
       a mistake can put a key where a caller id goes.
    3. A malformed entry is `:directory/signing-keys [:signing-key/malformed]`. Malli's own explanation names a
@@ -65,15 +70,19 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    and the body. Signing the idempotency key, with absent distinct from empty, stops a captured POST from being
    sent again within the window under a new key to create a second run. Signing the content type keeps a body from
    being re-read under another type.
-2. Where the request fields come from. The HTTP base fills `:material/request` from the request it received; the
+2. The principal id is signed in its lowercase hyphenated UUID form, whatever form the header carried; the
+   timestamp and headers are signed as sent. The HTTP base refuses a principal header in any other form, so the
+   header text is always the text signed.
+3. Where the request fields come from. The HTTP base fills `:material/request` from the request it received; the
    caller sends only its id, the principal, the timestamp and the signature, in headers.
-3. No secret leaves the adapter. A request refusal's data is `{}`, or the Malli explanation of a shape refusal,
-   which names fields and never values. A directory refusal never quotes a signing-keys entry. The inner adapter is
+4. No secret leaves the adapter. A request refusal's data is `{}`, a shape refusal's too: Malli's explanation
+   names an unexpected map key, which could be the signature. A directory refusal never quotes a signing-keys entry. The
+   inner adapter is
    given only the caller id and principal. Tests search every refusal for any part of each key, in either case, and
    for the signature sent.
-4. The directory file. This PR takes the directory as a value. The next PR loads it from a file and states the
+5. The directory file. This PR takes the directory as a value. The next PR loads it from a file and states the
    file's required permissions.
-5. Clock. `:now` in the options replaces the system clock, for tests.
+6. Clock. `:now` in the options replaces the system clock, for tests.
 
 ## Known Limits
 
@@ -84,6 +93,8 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    for the same reason. A nonce store would close the window; it is not part of a reference adapter.
 2. Shared secrets. Both sides hold the key, so a leaked directory file lets its reader sign as any caller. Rotation
    is a file edit and a restart.
+3. No deployment in the form. The canonical form names no host or deployment, so a request signed for one
+   deployment verifies on another that holds the same key for that caller. Give each deployment its own keys.
 
 ## Testing Plan
 
@@ -100,21 +111,26 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
       signature made with another caller's key.
    4. Skew: 300 s either way is accepted, 301 s is `stale-request`.
    5. A CR or LF in a header or caller id, a malformed timestamp or signature, a missing field or an added one is
-      `invalid-input`; a caller with no key is `unknown-caller`.
+      `invalid-input`, with empty data even when the signature is sent as an unexpected key. A caller with no key gets
+      the `bad-signature` refusal, equal to a known caller's apart from
+      its time, and so does one that signs with the all-zero stand-in key.
    6. No refusal holds a key or the signature sent.
-   7. A directory with a keyless caller, a key for no caller, a key where a caller id goes, two callers sharing a
-      key, a malformed key, or keys and caller ids swapped is `invalid-directory`, holding no part of any key.
+   7. A directory with a keyless caller, a key for no caller, a key where a caller id goes (also holding a defined
+      caller's key), two callers sharing a key or one that differs only by trailing zero bytes, a malformed key, or
+      keys and caller ids swapped is `invalid-directory`, holding no part of any key.
    8. With the config's skew replaced by 10 s, 10 s off is accepted and 11 s is stale, so the adapter reads the
       config rather than the default. With no clock given, a request signed at the fixtures' fixed past time is
       stale, so the default clock is the system's.
 3. `signing_config_test`: the shipped skew is 300; left out, the default; the largest allowed is taken; 0, one past
    the largest, another key or no config map is `invalid-signing-config`, not the default; text that is not EDN is
    `unreadable-signing-config`.
-4. Counts: 24 tests, 175 assertions, 0 failures across the seven caller-identity test namespaces this PR holds,
+4. Counts: 24 tests, 187 assertions, 0 failures across the seven caller-identity test namespaces this PR holds,
    run as the mutant runner's baseline through the shared lock.
 5. Babashka: the pre-commit GraalVM check loads every component interface in babashka. It found that babashka does
    not expose `java.util.HexFormat`, so hex is converted by hand.
-6. Mutants: 28 of 29 caught; the survivor is equivalent. Numbers 22 to 24 and 27 tested the directory file loader
+6. Mutants: 34 of 35 caught; the survivor is equivalent. Mutants 39 to 41 came when an unknown caller and a bad
+   signature became one refusal, and 42 to 44 with the fixes for Copilot's first review. Numbers 22 to 24 and 27 tested
+   the directory file loader
    and move to the next PR with it. A script applies each mutant, reloads the caller-identity
    namespaces, runs its test namespaces in one JVM through the shared lock, and restores the file byte-identically
    (checked by SHA-256), after a baseline with no failures. Mutant 9 survived the first run; the test that a field
@@ -132,8 +148,8 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    | 7 | signed?: any signature is accepted | `reference/request.clj` | caught |
    | 8 | Line: a line break is accepted | `reference/request.clj` | caught |
    | 9 | Material: other keys are accepted | `reference/signed.clj` | caught |
-   | 10 | verified: an unknown caller is not refused | `reference/signed.clj` | caught |
-   | 11 | verified: a bad signature is not refused | `reference/signed.clj` | caught |
+   | 10 | verified: an unknown caller is not refused (before the two refusals became one) | `reference/signed.clj` | caught |
+   | 11 | verified: a bad signature is not refused (before the two refusals became one) | `reference/signed.clj` | caught |
    | 12 | verified: a stale request is not refused | `reference/signed.clj` | caught |
    | 13 | skewed?: the skew itself is refused | `reference/signed.clj` | caught |
    | 14 | skewed?: only a future timestamp is refused | `reference/signed.clj` | caught |
@@ -152,11 +168,18 @@ Adapter: `caller-identity` only. Base branch: `main`. No new dependencies; HMAC 
    | 31 | reference-problems: undefined callers are named | `reference/directory.clj` | caught |
    | 32 | signed-adapter: the default skew, not the config | `reference/signed.clj` | caught |
    | 33 | system-now: a fixed instant | `reference/signed.clj` | caught |
+   | 39 | verified: an unknown caller gets its own subtype | `reference/signed.clj` | caught |
+   | 40 | verified: only the signature is checked, not that the caller is known | `reference/signed.clj` | caught |
+   | 41 | verified: neither is checked | `reference/signed.clj` | caught |
+   | 42 | shared-keys: keys compared as written, not as HMAC uses them | `reference/directory.clj` | caught |
+   | 43 | shared-keys: undefined holders included | `reference/directory.clj` | caught |
+   | 44 | authenticate: the shape refusal carries Malli explanation | `reference/signed.clj` | caught |
 
 ## Size
 
-514 reportable lines of 600, by `bb pr-budget`. Four commits, each under 200: the canonical form and signature
-(199), the signing config (74), the signed adapter (188), and the review fixes with this doc (69).
+553 reportable lines of 600, by `bb pr-budget`. Five commits, each under 200: the canonical form and signature
+(199), the signing config (74), the signed adapter (188), the review fixes with this doc (69), and the fixes for
+review: one refusal for an unknown caller or a bad signature, and Copilot's findings (77).
 
 ## Deployment Plan
 

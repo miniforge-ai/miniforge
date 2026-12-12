@@ -73,6 +73,12 @@
                                   :signing-key/undefined-callers]
                                  [(assoc-in f/directory [:directory/signing-keys "app-b"] (get f/signing-keys "app-a"))
                                   :signing-key/shared]
+                                 [(assoc-in f/directory [:directory/signing-keys "app-b"]
+                                            (str (get f/signing-keys "app-a") "00"))
+                                  :signing-key/shared]
+                                 [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
+                                            (get f/signing-keys "app-a"))
+                                  :signing-key/undefined-callers]
                                  [(update-in f/directory [:directory/signing-keys "app-a"] str/upper-case)
                                   :directory/signing-keys]
                                  [(update-in f/directory [:directory/signing-keys "app-a"] subs 2)
@@ -149,8 +155,21 @@
                       {:material/caller-id "app-a" :material/principal-id (s/id "alice")}
                       (assoc (f/as "app-a" "alice") :material/tenant-id "tenant-b")]]
       (is (= :invalid-input (:anomaly/type (login material))) (pr-str material))))
-  (testing "given a caller with no key → unknown-caller"
-    (is (= :anomalies.caller-identity/unknown-caller (anomaly/subtype (login (f/as "app-z" "alice")))))))
+  (testing "given the signature sent as an unexpected key, at the top or in the request → invalid, without it"
+    (let [sent (f/as "app-a" "alice")
+          signature (:material/signature sent)]
+      (doseq [material [(assoc sent signature true) (update sent :material/request assoc signature true)]]
+        (is (= {:anomaly/type :invalid-input :anomaly/data {}}
+               (select-keys (login material) [:anomaly/type :anomaly/data])))
+        (is (not (leaks? (login material) signature))))))
+  (testing "given a caller with no key → the bad-signature refusal, equal to a known caller's apart from the time"
+    (let [unknown (login (f/as "app-z" "alice"))
+          known (login (assoc (f/as "app-a" "alice") :material/signature (apply str (repeat 64 "0"))))]
+      (is (= :anomalies.caller-identity/bad-signature (anomaly/subtype unknown)))
+      (is (= (dissoc known :anomaly/at) (dissoc unknown :anomaly/at)))))
+  (testing "given a caller with no key that signs with the all-zero stand-in key → still bad-signature"
+    (let [material (f/signed (f/unsigned "app-z" (s/id "alice")) (apply str (repeat 64 "0")))]
+      (is (= :anomalies.caller-identity/bad-signature (anomaly/subtype (login material)))))))
 
 (deftest ^{:stratum 2} test-no-refusal-holds-a-key-or-signature
   (testing "given each way a request is refused → no key and no signature in the refusal"

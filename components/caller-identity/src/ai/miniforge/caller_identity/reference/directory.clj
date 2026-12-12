@@ -60,10 +60,14 @@
   (get-in member [:member/principal :principal/tenant-id]))
 
 (defn- ^{:stratum 0} shared-keys
-  "The callers whose signing key another caller holds too, so either could sign as the
-   other."
-  [signing-keys]
-  (vec (sort (for [[_ entries] (group-by val signing-keys) :when (next entries) [id _] entries] id))))
+  "The defined `callers` whose signing key, as HMAC uses it, another defined caller holds
+   too, so either could sign as the other. Undefined holders are left out: their ids may
+   be keys."
+  [callers signing-keys]
+  (vec (sort (for [[_ entries] (group-by (comp request/effective-key val) (select-keys signing-keys (keys callers)))
+                   :when (next entries)
+                   [id _] entries]
+               id))))
 
 (defn- ^{:stratum 0} redacted
   "`explained` saying only that the signing keys are malformed: malli names a failing
@@ -103,7 +107,7 @@
                    :member/key-not-id member-keys
                    :member/undefined-tenant member-tenants
                    :caller/undefined-principal delegated
-                   :signing-key/shared (shared-keys signing-keys)})
+                   :signing-key/shared (shared-keys callers signing-keys)})
       ;; Counted, not named: a mistake can put a signing key where a caller id goes.
       (seq keyed) (assoc :signing-key/undefined-callers (count keyed)))))
 

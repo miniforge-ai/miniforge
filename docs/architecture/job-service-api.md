@@ -53,8 +53,10 @@ language and are upgraded on their own schedule.
    read the `Authorizer` denies gets the answer an unknown run id gets. The reference adapter, for local use and
    tests, reads a static directory and trusts the caller id it is given. The signed reference adapter puts a
    check in front of it: each request carries its caller's HMAC-SHA256 signature of the request as the server
-   received it, under a key the directory holds for that caller, and a timestamp within a configured skew. TLS
-   terminates at the platform ingress. A policy
+   received it, under a key the directory holds for that caller, and a timestamp within a configured skew. The
+   principal id is signed in its lowercase hyphenated form. An unknown caller and a bad signature get one refusal.
+   The signed form names no deployment, so each deployment needs its own keys. TLS terminates at the platform
+   ingress. A policy
    revision is the `Authorizer`'s own label, opaque to miniforge: `PolicyRevision` in `caller-identity`, visible
    ASCII, 1 to 256 characters, such as a content hash, a bundle version or an etag. Approvals and controls bind to
    it as given. A candidate hash, by contrast, is miniforge's own content hash.

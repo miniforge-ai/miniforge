@@ -47,6 +47,12 @@
   "Text without a line break, so a field cannot stand in for the fields after it."
   [:re #"\A[^\r\n]*\z"])
 
+(defn ^{:stratum 0} effective-key
+  "`signing-key` as HMAC-SHA256 uses it: zero-padded to its 64-byte block, so trailing
+   zero bytes change nothing. Written without them, so equal keys compare equal."
+  [signing-key]
+  (str/replace signing-key #"(?:00)+\z" ""))
+
 (defn- ^{:stratum 0} header-field
   [value]
   (if (some? value) (str "=" value) "-"))
@@ -77,6 +83,8 @@
    [:request/body-sha256 [:re #"\A[0-9a-f]{64}\z"]]])
 
 (defn ^{:stratum 1} canonical
+  "The text a caller signs for `material`. The principal id is written in its lowercase
+   hyphenated UUID form, whatever form the caller sent; the timestamp and headers as sent."
   [{:material/keys [caller-id principal-id timestamp request]}]
   (let [{:request/keys [method target idempotency-key content-type body-sha256]} request]
     (str/join "\n" [scheme method target timestamp caller-id (str principal-id)
