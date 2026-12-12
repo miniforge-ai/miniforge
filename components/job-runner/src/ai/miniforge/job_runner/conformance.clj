@@ -75,12 +75,15 @@
                [sc/nothing-left (zipmap (range 1 5) (repeat [:claim])) (set (map #(vector (sc/id %) {"n" %}) held))]
                [(stopped scenario) (select-keys @log (range 1 5)) (set @observed)])]))
 
-(defn- ^{:stratum 1} capacity-checks [{:keys [capacity]} {:keys [runner log gate] :as scenario}]
-  (let [start #(sc/answered (fn [] (port/start! runner (sc/launch log % "blocks" :holds))))
+(defn- ^{:stratum 1} capacity-checks [{:keys [capacity concurrency]} {:keys [runner log gate] :as scenario}]
+  (let [launch #(sc/launch log % "blocks" :holds)
+        start #(sc/answered (fn [] (port/start! runner (launch %))))
         ids (range 1 (inc capacity))
-        first-answer (start 1)
+        [first-answer] (in-turn runner log 1 launch [1])
         early-duplicate (start 1)
-        held (into [first-answer] (map start (rest ids)))
+        taken (in-turn runner log 1 launch (range 2 (inc concurrency)))
+        queued (mapv start (range (inc concurrency) (inc capacity)))
+        held (into [first-answer] (concat taken queued))
         over (start (inc capacity))
         duplicates [early-duplicate (start 1) (start capacity)]
         _ (deliver gate true)

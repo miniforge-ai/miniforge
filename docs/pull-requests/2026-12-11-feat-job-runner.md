@@ -94,8 +94,8 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    claim or its outcome, or holds the runs it starts on a gate. So the check decides which launches are taken and
    which wait, whatever order the runner takes queued launches in, and no start races the capacity of a runner whose
    `start!` counts its running and queued launches.
-   1. The full-queue refusal is checked by filling every thread and queue slot with runs blocked on the gate,
-      starting one more, then opening the gate.
+   1. The capacity check waits for each worker to claim its blocked run before it fills the queue. It retries a
+      running ID with space available, then a running ID and a known queued ID at capacity.
    2. The claim check sends unheld claims down both paths: three launches onto a free thread, one into the queue
       behind runs held on the gate. The held runs start one at a time, each once the one before has claimed. Once
       all have, they hold every thread, so no earlier launch still counts against capacity when the queued one
@@ -184,7 +184,7 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
 
 ## Size
 
-`bb pr-budget`: 589 of 600 reportable lines.
+`bb pr-budget`: 592 of 600 reportable lines.
 
 ## Deployment Plan
 
