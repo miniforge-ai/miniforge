@@ -1,0 +1,35 @@
+name: Disposable K3s qualification 2511
+on:
+  push:
+    branches: [mf/qualify-2511-hosted-bda6ae4-1212]
+    paths: [.github/qualification-2511/fixture.patch]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Require a GitHub-hosted Linux VM
+        run: test "${{ runner.environment }}" = github-hosted
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: harness
+          sparse-checkout: .github/qualification-2511
+      - uses: actions/checkout@v4
+        with:
+          ref: bda6ae4f23e0bebdb4fd28a5712c5dacfc0b4e38
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: DeLaGuardo/setup-clojure@12.5
+        with:
+          cli: '1.12.6.1673'
+          bb: '1.13.229'
+      - name: Verify source and run native tests on fresh K3s
+        working-directory: harness/.github/qualification-2511
+        run: bb qualify
