@@ -51,7 +51,7 @@
   [runner log entries launch-of ns]
   (mapv (fn [n]
           (let [answer (port/start! runner (launch-of n))]
-            (sc/eventually #(<= entries (count (get @log n))))
+            (sc/eventually log #(<= entries (count (get @log n))))
             answer))
         ns))
 
@@ -77,10 +77,10 @@
         held (range (inc queued) (+ queued 1 concurrency))]
     (in-turn runner log 1 #(sc/launch log % "completes" ({1 :refuses 2 :throws 3 :answers-nil} %)) [1 2 3])
     (doseq [n held] (port/start! runner (sc/launch log n "blocks" :holds)))
-    (sc/eventually #(every? @log held))
+    (sc/eventually log #(every? @log held))
     (port/start! runner (sc/launch log queued "completes" :answers-false))
     (deliver gate true)
-    (sc/eventually #(and (finished log held) (@log queued)))
+    (sc/eventually log #(and (finished log held) (@log queued)))
     [(sc/check :claim/unheld-claim-runs-nothing-and-ends
                [sc/nothing-left (zipmap (range 1 5) (repeat [:claim])) (set (map #(vector (sc/id %) {"n" %}) held))]
                [(port/shutdown! runner) (select-keys @log (range 1 5)) (set @observed)])]))
@@ -91,7 +91,7 @@
         over (port/start! runner (sc/launch log (inc capacity) "blocks" :holds))
         again (mapv #(port/start! runner (sc/launch log % "blocks" :holds)) [1 capacity])
         _ (deliver gate true)
-        _ (sc/eventually #(finished log (range 1 (inc capacity))))
+        _ (sc/eventually log #(finished log (range 1 (inc capacity))))
         stopped (port/shutdown! runner)]
     [(sc/check :start/past-capacity-is-refused-and-never-claimed
                [(repeat capacity false) :anomalies.job-runner/queue-full nil]
@@ -106,12 +106,12 @@
         taken (range 1 (inc concurrency))
         queued (inc concurrency)]
     (doseq [n (concat taken [queued])] (port/start! runner (sc/launch log n "blocks" :holds)))
-    (sc/eventually #(= (set taken) (set (keys @log))))
+    (sc/eventually log #(= (set taken) (set (keys @log))))
     (let [stopped (port/shutdown! runner)
           at-stop @log
           after (port/start! runner (sc/launch log (inc queued) "completes" :holds))]
       (deliver gate true)
-      (sc/eventually #(finished log taken))
+      (sc/eventually log #(finished log taken))
       [(sc/check :shutdown/drops-queued-and-names-unfinished
                  {:job-runner/dropped #{(sc/id queued)} :job-runner/unfinished (set (map sc/id taken))} stopped)
        (sc/check :shutdown/leaves-taken-runs-claimed-without-an-outcome (zipmap taken (repeat [:claim])) at-stop)

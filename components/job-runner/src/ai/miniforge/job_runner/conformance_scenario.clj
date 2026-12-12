@@ -32,14 +32,21 @@
 (defn ^{:stratum 0} check [check-id expected actual]
   {:check/id check-id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
 
-(def ^{:stratum 0} poll-ms
-  "How often a check looks again at a runner it is waiting on."
-  10)
-
 (def ^{:stratum 0} patience-ms
   "How long a check waits for a runner to reach a state before it reads
    what it has: ten seconds, far past what a healthy runner needs."
   10000)
+
+(defn ^{:stratum 0} within
+  "Whether `pred` holds within `ms`. It is checked once now, then again on
+   each change to `ref`, the atom it reads, so nothing polls or sleeps."
+  [ref pred ms]
+  (let [held (promise) k (gensym "within")]
+    (add-watch ref k (fn [_ _ _ _] (when (pred) (deliver held true))))
+    (try
+      (when (pred) (deliver held true))
+      (deref held ms false)
+      (finally (remove-watch ref k)))))
 
 (defn ^{:stratum 0} script
   "What a harness builds its runner's workflows from. `:workflows` maps a
@@ -56,10 +63,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} eventually
-  "Whether `pred` holds within `patience-ms`."
-  [pred]
-  (loop [left patience-ms]
-    (cond (pred) true (<= left 0) false :else (do (Thread/sleep poll-ms) (recur (- left poll-ms))))))
+  "Whether `pred`, which reads the atom `ref`, holds within `patience-ms`."
+  [ref pred]
+  (within ref pred patience-ms))
 
 (defn ^{:stratum 1} launch
   "A launch of run `n` on workflow `workflow-id`. Its calls are logged in

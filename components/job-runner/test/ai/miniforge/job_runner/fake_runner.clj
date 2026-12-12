@@ -102,8 +102,7 @@
       (shutdown! [_]
         (let [keep? (breaks :keeps-queued)
               [before _] (swap-vals! state #(cond-> (assoc % :shut? true) (not keep?) (assoc :queued [])))]
-          (loop [left shutdown-wait-ms]
-            (when (and (:running @state) (pos? left)) (Thread/sleep sc/poll-ms) (recur (- left sc/poll-ms))))
+          (sc/within state #(nil? (:running @state)) shutdown-wait-ms)
           {:job-runner/dropped (if keep? #{} (set (map :launch/run-id (:queued before))))
            :job-runner/unfinished (set (keep :launch/run-id [(:running @state)]))})))))
 
