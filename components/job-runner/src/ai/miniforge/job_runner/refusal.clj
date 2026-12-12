@@ -30,7 +30,7 @@
   (messages/create-translator "config/job-runner/messages/system.edn" :job-runner/messages))
 
 (defn ^{:stratum 0} caught?
-  "The `try+` selector for a throw the runner answers as data: anything but
+  "Whether the runner answers `thrown`, a Throwable, as data: anything but
    an Error or an InterruptedException, which are left to propagate."
   [thrown]
   (not (or (instance? Error thrown) (instance? InterruptedException thrown))))
@@ -39,6 +39,18 @@
 
 (defn ^{:stratum 1} refusal [type subtype data]
   (anomaly/sub-anomaly type subtype (t subtype) data))
+
+(defn ^{:stratum 1} on-throw
+  "What a `try+` `(catch Object _ …)` clause answers, given its
+   `&throw-context`: `(answer thrown)` when the runner answers the throw as
+   data. An Error or an InterruptedException is rethrown, the interrupt with
+   the thread's flag set again, since throwing it cleared the flag. This
+   reads the thrown Throwable: slingshot's `:object` is an ex-info's data
+   when one is anywhere in the cause chain."
+  [context answer]
+  (let [thrown (:throwable context)]
+    (when (instance? InterruptedException thrown) (.interrupt (Thread/currentThread)))
+    (if (caught? thrown) (answer thrown) (throw thrown))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

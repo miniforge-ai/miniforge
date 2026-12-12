@@ -26,21 +26,17 @@
    [ai.miniforge.job-runner.refusal :as refusal]
    [ai.miniforge.job-runner.schema :as schema]
    [malli.core :as m]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} invoke [port f adapter args]
   (try+
    (apply f adapter args)
-   ;; Throwing the interrupt cleared the thread's flag: set it again, then
-   ;; let the interrupt propagate.
-   (catch InterruptedException _
-     (.interrupt (Thread/currentThread))
-     (throw+))
-   (catch refusal/caught? _
-     (let [message (ex-message (:throwable &throw-context))]
-       (refusal/refusal :fault :anomalies.job-runner/adapter-failed {:port port :message message})))))
+   (catch Object _
+     (refusal/on-throw &throw-context
+                       #(refusal/refusal :fault :anomalies.job-runner/adapter-failed
+                                         {:port port :message (ex-message %)})))))
 
 (defn- ^{:stratum 0} queued?
   "An answer naming the run the launch asked for."

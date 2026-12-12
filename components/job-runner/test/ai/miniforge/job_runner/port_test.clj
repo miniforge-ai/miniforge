@@ -69,11 +69,16 @@
   (testing "given an adapter whose start! is interrupted → the port rethrows it, and the thread's flag stays set"
     ;; Read the flag before any `is`: clojure.test's report counter runs an
     ;; STM transaction, which clears a pending interrupt.
-    (let [interrupted (answering (atom []) (fn [_] (throw (InterruptedException. "stopped"))) (constantly nil))
-          thrown (try+ (job-runner/start! interrupted launch) (catch InterruptedException e e))
-          flagged (Thread/interrupted)]
-      (is (= [InterruptedException true false]
-             [(class thrown) flagged (refusal/caught? (InterruptedException. "stopped"))])))))
+    (let [outcome (fn [^Throwable interrupt]
+                    (let [runner (answering (atom []) (fn [_] (throw interrupt)) (constantly nil))
+                          thrown (try+ (job-runner/start! runner launch) (catch Object _ (:throwable &throw-context)))]
+                      [(identical? interrupt thrown) (Thread/interrupted)]))]
+      ;; The second interrupt has an ex-info cause, which slingshot reads as
+      ;; the thrown object.
+      (is (= [[true true] [true true] false]
+             [(outcome (InterruptedException. "stopped"))
+              (outcome (doto (InterruptedException. "stopped") (.initCause (ex-info "store gone" {}))))
+              (refusal/caught? (InterruptedException. "stopped"))])))))
 
 (deftest ^{:stratum 2} test-launch-and-start-answer-checked
   (let [seen (atom [])
