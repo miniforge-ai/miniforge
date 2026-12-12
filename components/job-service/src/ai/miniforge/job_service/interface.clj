@@ -45,6 +45,22 @@
 
 (defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
 
+(defn ^{:stratum 0} describe
+  "The `ServiceDescriptor` `GET /v1` answers, for any principal `material`
+   authenticates to; else `not-authenticated`."
+  [svc material]
+  (ops/describe svc material))
+
+(defn ^{:stratum 0} schema
+  "The JSON Schema document of the /v1 body named `schema-name`, as the JSON
+   text `GET /v1/schemas/{name}` answers, for any principal `material`
+   authenticates to. An unknown name is `not-found`; else
+   `not-authenticated`. A document leaves open what its schema checks with
+   a function, such as which payload fields a control kind takes; the
+   service checks those."
+  [svc material schema-name]
+  (ops/schema svc material schema-name))
+
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
    run: each catalog entry the Authorizer lets it submit a run of, in

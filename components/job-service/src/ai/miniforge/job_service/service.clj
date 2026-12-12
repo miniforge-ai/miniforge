@@ -40,6 +40,19 @@
 
 (defn- ^{:stratum 0} system-now [] (Instant/now))
 
+(defn ^{:stratum 0} describe
+  [svc material]
+  (anomaly/let-ok [_ (access/acting svc material)]
+    contract/service-descriptor))
+
+(defn ^{:stratum 0} schema
+  [svc material schema-name]
+  (anomaly/let-ok [_ (access/acting svc material)]
+    (let [document (contract/schema-document schema-name)]
+      (if (anomaly/anomaly? document)
+        (refusal/error :not-found :anomalies.job-service/unknown-schema :not-found {:schema schema-name})
+        document))))
+
 (defn ^{:stratum 0} requested
   "The SubmitRequest `body` holds; else `unsupported` for an api_version
    this service does not accept, or `invalid-request`."

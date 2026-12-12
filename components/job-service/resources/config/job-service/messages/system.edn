@@ -18,6 +18,8 @@
   :anomalies.job-service/invalid-cursor "The cursor is malformed; pass back a cursor the job service answered, or none"
   :anomalies.job-service/cursor-ahead "The cursor is past the end of this run's event history"
   :anomalies.job-service/cursor-diverged "The run's history at the cursor's position does not match the cursor; read again from the start"
+  :anomalies.job-service/unreadable-history "A stored event of this run does not match the event record"
+  :anomalies.job-service/unknown-schema "This service has no schema document with this name"
   :anomalies.job-service/unreadable-events-config "The event paging config is missing or is not EDN"
   :anomalies.job-service/invalid-events-config "The event paging config failed validation"
   :anomalies.job-service/unreadable-catalog "The workflow catalog config is missing or is not EDN"
