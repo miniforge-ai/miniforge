@@ -107,15 +107,15 @@
   (ops/inspect svc material run-id))
 
 (defn ^{:stratum 0} events
-  "`{:job-service/events [e] :job-service/cursor c}`: run `run-id`'s
-   events after `cursor`, oldest first, at most the page size, as
-   `job-run` Events, and the cursor to pass next. A nil `cursor` reads
-   from the start; an empty page means none are newer. Access answers as
-   `inspect` does. A cursor past the end is `cursor-ahead`. One whose
-   history hash is not the run's at its position is `cursor-diverged`,
-   and the reader reads again from nil. A malformed cursor is
-   `invalid-request`. `cursor-expired` cannot occur until the store drops
-   old events."
+  "The `EventsPage` of run `run-id` after `cursor`, the wire cursor text a
+   page answered: its events oldest first, at most the page size, and the
+   cursor to pass next. A nil `cursor` reads from the start; an empty page
+   means none are newer. Access answers as `inspect` does. A cursor past
+   the end is `cursor-ahead`. One whose history hash is not the run's at
+   its position is `cursor-diverged`, and the reader reads again from nil.
+   A malformed cursor is `invalid-request`. `cursor-expired` cannot occur
+   until the store drops old events. Each page reads and hashes the whole
+   history, so reading n events in pages of p costs O(n²/p)."
   [svc material run-id cursor]
   (ops/events svc material run-id cursor))
 

@@ -202,10 +202,10 @@
     (job-run/job (:job-store/run stored))))
 
 (defn ^{:stratum 2} events
-  [svc material run-id cursor]
+  [svc material run-id cursor-text]
   (anomaly/let-ok [acting (access/acting svc material)
                    _ (readable svc acting run-id)
-                   _ (paging/read-cursor cursor)
+                   cursor (paging/read-cursor cursor-text)
                    history (injected/called :store job-store/run-history (:store svc) run-id)]
     (paging/page (:paging svc) history cursor)))
 
