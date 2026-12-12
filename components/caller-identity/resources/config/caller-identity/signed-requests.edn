@@ -1,0 +1,11 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; How the signed-request reference adapter checks a request's timestamp.
+;; `max-skew-seconds` is how far, either way, the timestamp a caller signed may
+;; be from the service's clock; the schema allows 1 to 3600. A captured request
+;; can be sent again only within this window, so keep it as small as the
+;; callers' clocks allow. Five minutes covers clocks kept by NTP.
+{:caller-identity/signed-requests
+ {:max-skew-seconds 300}}

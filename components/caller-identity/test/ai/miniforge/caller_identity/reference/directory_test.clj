@@ -20,6 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.conformance-scenario :as s]
    [ai.miniforge.caller-identity.reference.directory :as directory]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.io File]))
@@ -73,7 +74,13 @@
     (doseq [[label [text expected]] directory-files]
       (testing (str "given " label " → " (if (keyword? expected) "refused" "read"))
         (spit file text)
-        (is (= expected (outcome (directory/read-edn file))))))))
+        (is (= expected (outcome (directory/read-edn file)))))))
+  (testing "given a file the reader stops in at a signing key → unreadable, without the key"
+    (let [file (doto (File/createTempFile "directory" ".edn") (.deleteOnExit))
+          signing-key (apply str (repeat 8 "5ec7e75e"))]
+      (spit file (str "{:directory/signing-keys {\"app-a\" " signing-key "}}"))
+      (is (= unreadable (outcome (directory/read-edn file))))
+      (is (not (str/includes? (pr-str (directory/read-edn file)) (subs signing-key 0 16)))))))
 
 (deftest ^{:stratum 2} test-a-directory-the-adapter-cannot-honour-is-refused
   (doseq [[problem edit] broken-references]
