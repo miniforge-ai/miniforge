@@ -74,7 +74,15 @@ language and are upgraded on their own schedule.
     same hash returns the same run; with another hash it gets 409 and nothing starts.
 11. Errors share one body, `{"error": <code>, "message": <text>}`, whose codes are a closed list in
     `job-contract`.
-12. A job record's state values, confirmed by the run model in the `job-run` component: execution (`admitted`,
+12. `GET /v1/schemas/{name}` serves each body's JSON Schema document (draft-07), and `GET /v1` lists the SHA-256 of
+    each document's text. A document states a body's shape only. What the contract checks with a function, such
+    as which payload fields a control kind takes, that an event's state belongs to its dimension, that a number is
+    finite or that text is not blank, is checked on the server alone.
+13. Events are read in pages after a cursor `<position>.<history_hash>`: how many events the reader has read, and
+    the run's history hash after them. Clients pass it back as given. A cursor whose hash is not the run's at its
+    position is `cursor_diverged`, and the reader starts again. Each page reads and hashes the run's whole
+    history, so reading n events in pages of p costs O(n²/p).
+14. A job record's state values, confirmed by the run model in the `job-run` component: execution (`admitted`,
     `running`, `completed`, `failed`, `cancelled`), environment (`none`, `acquiring`, `ready`, `releasing`,
     `released`, `uncertain`), domain (`none`, `candidate`, `validated`, `accepted`, `published`, `rejected`),
     delivery (`none`, `pending`, `delivered`, `failed`) and control (`queued`, `applied`, `verified`, `refused`).
