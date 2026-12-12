@@ -17,6 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service-http.routing-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service-http.response :as response]
    [ai.miniforge.job-service-http.routes :as routes]
    [clojure.test :refer [deftest is testing]]))
@@ -41,6 +43,20 @@
     (is (= "no-store" (get-in reply [:headers "Cache-Control"])))
     (is (= (str response/retry-after-seconds) (get-in reply [:headers "Retry-After"]))))
   (is (= :internal (response/code {:anomaly/data {:job-service/error :unknown}}))))
+
+(deftest ^{:stratum 0} test-response-record
+  (testing "given a valid JobRef → the response carries the contract JSON and cache headers"
+    (let [ref {:run-id (random-uuid)}
+          {:keys [status headers body]} (response/record response/created contract/JobRef ref)]
+      (is (= 201 status))
+      (is (= {"Content-Type" "application/json" "Cache-Control" "no-store"} headers))
+      (is (= ref (contract/read-value contract/JobRef body)))))
+  (testing "given a record that violates the contract → a fault anomaly"
+    (let [answer (response/record response/created contract/JobRef {})]
+      (is (anomaly/anomaly? answer))
+      (is (= [:fault :anomalies.job-contract/invalid-record]
+             [(:anomaly/type answer) (anomaly/subtype answer)]))
+      (is (nil? (:status answer))))))
 
 (comment
   (test-routing-and-parameters))
