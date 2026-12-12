@@ -18,20 +18,26 @@
 (ns ai.miniforge.job-runner.port
   "Calls into a runner adapter: the launch is checked before the call and the
    answer after it. An adapter is foreign code, so a throw becomes an
-   anomaly here and none passes the port."
+   anomaly here. An Error and an interrupt propagate; an interrupt leaves
+   the thread's interrupt flag set."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface.protocol :as protocol]
    [ai.miniforge.job-runner.refusal :as refusal]
    [ai.miniforge.job-runner.schema :as schema]
    [malli.core :as m]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} invoke [port f adapter args]
   (try+
    (apply f adapter args)
+   ;; Throwing the interrupt cleared the thread's flag: set it again, then
+   ;; let the interrupt propagate.
+   (catch InterruptedException _
+     (.interrupt (Thread/currentThread))
+     (throw+))
    (catch refusal/caught? _
      (let [message (ex-message (:throwable &throw-context))]
        (refusal/refusal :fault :anomalies.job-runner/adapter-failed {:port port :message message})))))

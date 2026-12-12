@@ -17,12 +17,15 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-runner.port-test
   "The port checks a launch before the adapter sees it and the adapter's
-   answer after, and turns an adapter's throw into a fault."
+   answer after, and turns an adapter's throw into a fault. An interrupt
+   propagates with the thread's flag set."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as job-runner]
    [ai.miniforge.job-runner.interface.protocol :as protocol]
-   [clojure.test :refer [deftest is testing]]))
+   [ai.miniforge.job-runner.refusal :as refusal]
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,6 +64,16 @@
                  {:job-runner/dropped #{} :job-runner/unfinished #{} :job-runner/extra 1}])))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-interrupt-propagates-with-its-flag
+  (testing "given an adapter whose start! is interrupted → the port rethrows it, and the thread's flag stays set"
+    ;; Read the flag before any `is`: clojure.test's report counter runs an
+    ;; STM transaction, which clears a pending interrupt.
+    (let [interrupted (answering (atom []) (fn [_] (throw (InterruptedException. "stopped"))) (constantly nil))
+          thrown (try+ (job-runner/start! interrupted launch) (catch InterruptedException e e))
+          flagged (Thread/interrupted)]
+      (is (= [InterruptedException true false]
+             [(class thrown) flagged (refusal/caught? (InterruptedException. "stopped"))])))))
 
 (deftest ^{:stratum 2} test-launch-and-start-answer-checked
   (let [seen (atom [])

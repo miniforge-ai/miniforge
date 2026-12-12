@@ -31,9 +31,9 @@
 
 (defn ^{:stratum 0} caught?
   "The `try+` selector for a throw the runner answers as data: anything but
-   an Error, which is left to propagate."
+   an Error or an InterruptedException, which are left to propagate."
   [thrown]
-  (not (instance? Error thrown)))
+  (not (or (instance? Error thrown) (instance? InterruptedException thrown))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
