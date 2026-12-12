@@ -168,12 +168,14 @@
   [settings target run placed]
   (let [namespace (:target/namespace placed)
         listed (run ["get" observation/listed-kinds "-n" namespace "-o" "json"] nil)
-        nodes (when (cluster/ok? listed) (run observation/node-query nil))]
+        nodes (when (cluster/ok? listed) (run observation/node-query nil))
+        objects (cluster/parsed listed)]
     (cond
       (not (cluster/ok? listed)) (cluster/unreadable listed)
+      (anomaly/anomaly? objects) objects
       (not (cluster/ok? nodes)) (cluster/unreadable nodes)
       :else (observation/observed-state (:target/uid target) namespace (:kubernetes/cluster-domain settings)
-                                        (observation/node-architectures (:kubectl/out nodes)) (cluster/parsed listed)))))
+                                        (observation/node-architectures (:kubectl/out nodes)) objects))))
 
 (defn- ^{:stratum 0} observe-answer
   "A namespace read's `state` as the port promises: `observe-interrupted`

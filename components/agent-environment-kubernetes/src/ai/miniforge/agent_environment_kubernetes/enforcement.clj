@@ -233,9 +233,10 @@
    `policy-unenforced` or `check-interrupted` anomaly."
   [run settings by-class digest pause]
   (let [made (cluster/create! run namespace-manifest)
-        ns (get-in (cluster/parsed made) [:metadata :name])]
+        object (cluster/parsed made)
+        ns (get-in object [:metadata :name])]
     (if-not ns
-      made
+      (if (anomaly/anomaly? object) object made)
       (let [as-probe (fn [args stdin] (run (conj args (str "--as=" username)) stdin))
             removed (delay (removed! run ns))
             found (try+

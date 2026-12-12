@@ -197,4 +197,10 @@
   (testing "given the check's namespace not made → that failure, and no dry run"
     (let [calls (atom [])]
       (is (= fx/unreachable (checked calls (atom []) [[["create" "-f" "-" "-o" "json"] fx/unreachable]])))
+      (is (not-any? dry-run? @calls))))
+  (testing "given the namespace create answered with no JSON → output-unparseable, and no dry run"
+    (let [calls (atom [])
+          unparseable (fx/result 0 "namespace/miniforge-agent-environment-probe-x1 created")]
+      (is (= :anomalies.agent-environment-kubernetes/output-unparseable
+             (anomaly/subtype (checked calls (atom []) [[["create" "-f" "-" "-o" "json"] unparseable]]))))
       (is (not-any? dry-run? @calls)))))

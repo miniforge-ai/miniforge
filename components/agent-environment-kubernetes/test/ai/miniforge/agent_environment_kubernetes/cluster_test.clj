@@ -73,6 +73,13 @@
     (testing "given a failed read → cluster-read-failed, never absence"
       (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (scheduling-of fx/unreachable)))))))
 
+(deftest ^{:stratum 0} test-only-json-is-parsed
+  (testing "given a JSON object → it; a failed call → nil; any other output, or none → output-unparseable"
+    (is (= {:kind "Pod"} (cluster/parsed (fx/result 0 "{\"kind\":\"Pod\"}"))))
+    (is (nil? (cluster/parsed fx/unreachable)))
+    (is (= (repeat 6 :anomalies.agent-environment-kubernetes/output-unparseable)
+           (mapv #(anomaly/subtype (cluster/parsed (fx/result 0 %))) ["pod/x created" "" "null" "5" "\"x\"" "[{}]"])))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-namespace-identity-is-absent-only-when-the-api-says-so

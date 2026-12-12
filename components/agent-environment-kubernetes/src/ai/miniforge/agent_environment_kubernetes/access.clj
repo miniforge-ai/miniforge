@@ -136,14 +136,17 @@
 (defn ^{:stratum 0} managed-namespaces
   "The names of the namespaces labelled as the provider's that are not
    being deleted, other than the one made for the enforcement check, or
-   the read's anomaly."
+   the read's anomaly, never an empty list for a read that confirms
+   nothing."
   [run]
   (let [selector (str "app.kubernetes.io/managed-by=" manifests/managed-by ",!" enforcement/label)
-        result (run ["get" "namespaces" "-l" selector "-o" "json"] nil)]
-    (if (cluster/ok? result)
-      (into [] (comp (remove #(= "Terminating" (get-in % [:status :phase]))) (map #(get-in % [:metadata :name])))
-            (:items (cluster/parsed result)))
-      (cluster/unreadable result))))
+        result (run ["get" "namespaces" "-l" selector "-o" "json"] nil)
+        listed (cluster/parsed result)]
+    (cond
+      (not (cluster/ok? result)) (cluster/unreadable result)
+      (anomaly/anomaly? listed) listed
+      :else (into [] (comp (remove #(= "Terminating" (get-in % [:status :phase]))) (map #(get-in % [:metadata :name])))
+                  (:items listed)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

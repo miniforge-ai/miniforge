@@ -40,9 +40,11 @@
 
 (defn- ^{:stratum 0} sequenced
   "A runner answering each call by the first `answers` entry whose argument prefix it starts with, taking that
-   entry's answers in turn and repeating the last; unmatched calls succeed with no output. Records every call."
+   entry's answers in turn and repeating the last; an unmatched create prints a pod, as `-o json` does, and other
+   unmatched calls succeed with no output. Records every call."
   [calls answers]
-  (let [queues (atom (mapv (fn [[prefix replies]] [prefix (vec replies)]) answers))]
+  (let [created [["create"] [(fx/result 0 (json/generate-string {:kind "Pod"}))]]
+        queues (atom (mapv (fn [[prefix replies]] [prefix (vec replies)]) (conj (vec answers) created)))]
     (fn [args stdin]
       (swap! calls conj {:args args :stdin stdin})
       (if-let [i (first (keep-indexed (fn [i [prefix]] (when (= prefix (take (count prefix) args)) i)) @queues))]
@@ -79,7 +81,7 @@
   (pod-read {:phase "Succeeded" :containerStatuses (in-state {:terminated {:exitCode exit :message message :reason "Completed"}})}))
 
 (def ^{:stratum 1} expired
-  (pod-read {:phase "Failed" :reason check-pod/deadline-reason
+  (pod-read {:phase "Failed" :reason "DeadlineExceeded"
              :containerStatuses (in-state {:terminated {:exitCode 137 :reason "Error"}})}))
 
 (defn- ^{:stratum 1} ran
@@ -107,7 +109,9 @@
     (testing "the spec's image and argv, for the timeout and the start allowance, rounded up to whole seconds"
       (is (= [(:pod/image spec) (:pod/argv spec) 16]
              [(get-in manifest [:spec :containers 0 :image]) (get-in manifest [:spec :containers 0 :command])
-              (get-in manifest [:spec :activeDeadlineSeconds])])))
+              (get-in manifest [:spec :activeDeadlineSeconds])]))
+      (is (= 17 (get-in (json/parse-string (:stdin (first (second (ran (fx/settings) 1001 [[["get" "pod"] [(ended 0 "")]]])))) true)
+                        [:spec :activeDeadlineSeconds]))))
     (testing "placed as its namespace's isolation level is: the kata RuntimeClass on its nodes"
       (is (= [fx/kata (update-keys fx/kata-nodes keyword)]
              [(get-in manifest [:spec :runtimeClassName]) (get-in manifest [:spec :nodeSelector])]))))
@@ -136,11 +140,16 @@
 
 (deftest ^{:stratum 2} test-a-check-pod-that-cannot-start-or-be-read-ends-the-check
   (testing "a container waiting on an image error → check-pod-unstarted with the reason, deleted, unmarked"
-    (let [image-error (pod-read {:phase "Pending" :containerStatuses (in-state {:waiting {:reason "ErrImageNeverPull"}})})
-          [answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [pending image-error]]])]
-      (is (= [:anomalies.agent-environment-kubernetes/check-pod-unstarted "ErrImageNeverPull" false]
-             [(anomaly/subtype answer) (get-in answer [:anomaly/data :pod/waiting-reason]) (marked? answer)]))
-      (is (= ["delete" "pod"] (peek (verbs calls))))))
+    (doseq [reason ["ErrImagePull" "ImagePullBackOff" "ErrImageNeverPull" "InvalidImageName" "CreateContainerConfigError"]]
+      (let [image-error (pod-read {:phase "Pending" :containerStatuses (in-state {:waiting {:reason reason}})})
+            [answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [pending image-error]]])]
+        (is (= [:anomalies.agent-environment-kubernetes/check-pod-unstarted reason false]
+               [(anomaly/subtype answer) (get-in answer [:anomaly/data :pod/waiting-reason]) (marked? answer)]))
+        (is (= ["delete" "pod"] (peek (verbs calls)))))))
+  (testing "a read that succeeded but printed no JSON → output-unparseable, after the delete"
+    (let [[answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [(fx/result 0 "pod/check-x")]]])]
+      (is (= [:anomalies.agent-environment-kubernetes/output-unparseable ["delete" "pod"]]
+             [(anomaly/subtype answer) (peek (verbs calls))]))))
   (testing "a read that failed → its anomaly, after the delete; marked when the delete failed too"
     (let [[answer calls] (ran (fx/settings) budget-ms [[["get" "pod"] [fx/unreachable]]])
           [unseen] (ran (fx/settings) budget-ms [[["get" "pod"] [lost]] [["delete"] [lost]]])]
@@ -158,11 +167,18 @@
   (testing "kubectl never started → the runner's anomaly; no read, no delete"
     (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [fx/unsent]]])]
       (is (= [:anomalies.agent-environment-kubernetes/operation-deadline-passed 1] [(anomaly/subtype answer) (count calls)]))))
-  (testing "a create whose answer was lost, or that failed otherwise → deleted, then its anomaly, unmarked once deleted"
+  (testing "a create whose answer was lost, or that failed without a refusal, then a delete that found no pod or
+            failed → the create's anomaly or check-pod-unconfirmed, marked, since the create may still commit"
     (doseq [[created subtype] [[lost :anomalies.agent-environment-kubernetes/kubectl-timeout]
-                               [fx/unreachable :anomalies.agent-environment-kubernetes/check-pod-refused]]]
-      (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [created]]])]
-        (is (= [subtype false [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)]))))))
+                               [fx/unreachable :anomalies.agent-environment-kubernetes/check-pod-unconfirmed]]
+            deleted [(fx/result 0 "") lost]]
+      (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [created]] [["delete"] [deleted]]])]
+        (is (= [subtype true [["create" "-f"] ["delete" "pod"]]] [(anomaly/subtype answer) (marked? answer) (verbs calls)])))))
+  (testing "a create that succeeded but printed no JSON object, or nothing → output-unparseable, marked, after a delete"
+    (doseq [out ["pod/check-x created" ""]]
+      (let [[answer calls] (ran (fx/settings) budget-ms [[["create"] [(fx/result 0 out)]]])]
+        (is (= [:anomalies.agent-environment-kubernetes/output-unparseable true [["create" "-f"] ["delete" "pod"]]]
+               [(anomaly/subtype answer) (marked? answer) (verbs calls)]))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-stops-the-wait-and-deletes-without-waiting
   (let [calls (atom [])
@@ -172,4 +188,14 @@
     (is (= [:anomalies.agent-environment-kubernetes/check-pod-interrupted true true]
            [(anomaly/subtype answer) (marked? answer) flag]))
     (is (= [["create" "-f"] ["get" "pod"] ["delete" "pod"]] (verbs @calls)) "one read: the interrupt ends the wait at once")
-    (is (= "--wait=false" (last (:args (peek @calls)))))))
+    (is (= "--wait=false" (last (:args (peek @calls))))))
+  (testing "the window passed with the interrupt set, so the delete did not wait → check-pod-interrupted, marked"
+    (let [ticks (atom -1)
+          late {:clock/now-ns #(* (swap! ticks inc) 1000000000000)
+                :clock/pause! (constantly true)}
+          calls (atom [])
+          run (sequenced calls [[["get" "pod"] [pending]]])
+          [answer flag] (fx/with-interrupt #(do (.interrupt (Thread/currentThread))
+                                                (check-pod/ran run (quick) placed spec budget-ms late)))]
+      (is (= [:anomalies.agent-environment-kubernetes/check-pod-interrupted true true "--wait=false"]
+             [(anomaly/subtype answer) (marked? answer) flag (last (:args (peek @calls)))])))))
