@@ -135,7 +135,8 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    depending on timing. What covers the two checks instead: the code starts each held or taken run only after the
    previous one's claim is logged, and starts the queued launch only after that; and the fake that takes the newest
    queued launch first passes every check.
-7. `shutdown!` is not bounded the way `start!` is. A runner whose `shutdown!` never returns hangs the suite.
+7. Ordinary `shutdown!` checks call the adapter directly to measure its documented behavior. A shutdown
+   during timeout cleanup has a deadline, and the harness cancels timed-out calls.
 
 ## Testing Plan
 
@@ -154,7 +155,8 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    2. Once `check-adapter` returns, every gate the suite made has been delivered, so no workflow is left blocked.
    3. `within` answers true when its predicate already holds, true when only a later change makes it hold, and false
       when it never holds, and leaves no watch on the atom.
-3. Counts: 5 tests, 19 assertions in `job-runner` (`port_test` 3 and 8, `conformance_test` 2 and 11), all passing.
+3. The suite passed 6 tests and 23 assertions. The new checks catch an adapter that loses a middle launch or
+   accepts duplicates while room remains, and verify that aborted scenarios interrupt starts and close each runner.
 4. Mutants: `run_mutants_b1.py` (kept outside the repo) applied 18 mutants, one guard each, ran `port_test` and
    `conformance_test`, and restored each file byte-identically (checked by SHA-256). All 18 were caught. The suite's
    own checks are shown to fail by the seven broken fakes rather than by mutants.
@@ -182,7 +184,7 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
 
 ## Size
 
-`bb pr-budget`: 565 of 600 reportable lines. The conformance review fix uses 195 reportable lines.
+`bb pr-budget`: 589 of 600 reportable lines.
 
 ## Deployment Plan
 

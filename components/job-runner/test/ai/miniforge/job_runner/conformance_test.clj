@@ -23,6 +23,7 @@
    [ai.miniforge.job-runner.conformance-scenario :as sc]
    [ai.miniforge.job-runner.fake-runner :as fake]
    [ai.miniforge.job-runner.interface :as job-runner]
+   [ai.miniforge.job-runner.interface.protocol :as protocol]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,6 +41,7 @@
   {:ignores-claims :claim/unheld-claim-runs-nothing-and-ends
    :runs-on-nil :claim/unheld-claim-runs-nothing-and-ends
    :starts-twice :start/a-queued-or-running-run-is-refused-and-runs-once
+   :drops-accepted :start/a-queued-or-running-run-is-refused-and-runs-once
    :unbounded :start/past-capacity-is-refused-and-never-claimed
    :keeps-queued :shutdown/drops-queued-and-names-unfinished
    :accepts-after-shutdown :shutdown/refuses-new-starts
@@ -52,7 +54,7 @@
    gate the suite made was delivered, for the fake runner with the
    guarantees `breaks` names broken."
   [breaks]
-  (let [shape (cond-> fake/shape (breaks :lifo) (assoc :capacity fake/lifo-capacity))
+  (let [shape (cond-> fake/shape (some breaks [:lifo :drops-accepted]) (assoc :capacity fake/lifo-capacity))
         scripts (atom [])
         build #(do (swap! scripts conj %) (fake/runner % breaks (:capacity shape)))
         checks (job-runner/check-adapter (assoc shape :build build))]
@@ -70,6 +72,24 @@
       (is (= [true true false {}]
              [(sc/within (atom 0) (constantly true) 0) (sc/within changed later sc/patience-ms)
               (sc/within (atom 0) (constantly false) 0) (.getWatches ^clojure.lang.IRef changed)])))))
+
+(deftest ^{:stratum 0} test-aborted-groups-cancel-start-and-close-the-runner
+  (testing "given starts that block on the adapter's own promise → calls end and each adapter closes"
+    (let [interrupted (atom 0)
+          closed (atom 0)
+          build (fn [_]
+                  (reify protocol/JobRunner
+                    (start! [_ _]
+                      (try @(promise)
+                           (finally (swap! interrupted inc))))
+                    (shutdown! [_]
+                      (swap! closed inc)
+                      sc/nothing-left)))
+          checks (with-redefs [sc/patience-ms 1000]
+                   (job-runner/check-adapter (assoc fake/shape :build build)))]
+      (is (= [[:start/answers-at-once false]] (mapv (juxt :check/id :check/passed?) checks)))
+      (is (= 4 @closed))
+      (is (sc/within interrupted #(= 4 @interrupted) sc/patience-ms)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

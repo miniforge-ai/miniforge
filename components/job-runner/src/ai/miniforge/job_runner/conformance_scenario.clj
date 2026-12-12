@@ -34,8 +34,7 @@
   {:check/id check-id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
 
 (def ^{:stratum 0} patience-ms
-  "How long a check waits for a runner to reach a state before it reads
-   what it has: ten seconds, far past what a healthy runner needs."
+  "Time allowed for a runner operation or state change."
   10000)
 
 (defn ^{:stratum 0} within
@@ -69,8 +68,11 @@
    the check group by throwing `{:type ::silent}`, and `check-adapter`
    fails `:start/answers-at-once`."
   [start]
-  (let [answer (deref (future (start)) patience-ms ::silent)]
-    (if (= ::silent answer) (throw+ {:type ::silent}) answer)))
+  (let [task (future (start))]
+    (try
+      (let [answer (deref task patience-ms ::silent)]
+        (if (= ::silent answer) (throw+ {:type ::silent}) answer))
+      (finally (future-cancel task)))))
 
 (defn ^{:stratum 1} eventually
   "Whether `pred`, which reads the atom `ref`, holds within `patience-ms`."

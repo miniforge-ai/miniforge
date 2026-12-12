@@ -16,13 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-runner.fake-runner
-  "A small runner, built apart from the in-process one, that the
-   conformance suite is tested against: one run at a time on its own
-   thread, and the rest of its capacity queued. Each keyword in `breaks`
-   breaks one guarantee on purpose: `:ignores-claims`, `:runs-on-nil`,
-   `:starts-twice`, `:unbounded`, `:keeps-queued`, `:accepts-after-shutdown`,
-   `:finishes-twice`, `:runs-in-start` or `:blocks-when-full`. `:lifo`
-   breaks none: the fake takes the newest queued launch first."
+  "A one-worker runner for testing conformance. Options in `breaks`
+   simulate adapter defects. `:lifo` selects a valid scheduling order."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.conformance-scenario :as sc]
@@ -68,7 +63,8 @@
   "`state` with `launch` running or queued, or with why it is refused."
   [breaks {:keys [running queued room shut?] :as state} {:launch/keys [run-id] :as launch}]
   (cond (and shut? (not (breaks :accepts-after-shutdown))) (assoc state :refused :anomalies.job-runner/shut-down)
-        (and (not (breaks :starts-twice)) (some #(= run-id (:launch/run-id %)) (cons running queued)))
+        (and (or (not (breaks :starts-twice)) (>= (count queued) room))
+             (some #(= run-id (:launch/run-id %)) (cons running queued)))
         (assoc state :refused :anomalies.job-runner/already-started)
         (nil? running) (assoc state :running launch :refused nil)
         (or (< (count queued) room) (breaks :unbounded)) (assoc state :queued (conj queued launch) :refused nil)
@@ -88,9 +84,11 @@
   "Run `launch`, then each launch queued behind it, on this thread."
   [state script breaks launch]
   (loop [{:launch/keys [claim! finish!] :as l} launch]
-    (when (holds? breaks (try+ (claim!) (catch Object _ (refusal/on-throw &throw-context (constantly nil)))))
-      (finish! (ending script l))
-      (when (breaks :finishes-twice) (finish! :completed)))
+    (when-not (and (breaks :drops-accepted) (= (sc/id 2) (:launch/run-id l))
+                   (= "blocks" (get-in l [:launch/workflow :id])))
+      (when (holds? breaks (try+ (claim!) (catch Object _ (refusal/on-throw &throw-context (constantly nil)))))
+        (finish! (ending script l))
+        (when (breaks :finishes-twice) (finish! :completed))))
     (when-let [queued (:running (swap! state (partial advanced breaks)))]
       (recur queued))))
 
