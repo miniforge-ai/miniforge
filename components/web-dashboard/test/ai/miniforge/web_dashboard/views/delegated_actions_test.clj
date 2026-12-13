@@ -152,6 +152,19 @@
     (testing "given the blocked column → it adds the global entity-status filter"
       (is (str/includes? tag "data-filter-id=\"entity-status\"")))))
 
+(deftest ^{:stratum 2} train-detail-refreshes-after-an-action
+  (testing "given a train action succeeds → app.js fires refresh, and the detail reloads from its page"
+    (let [html (:train-detail (rendered-surfaces))]
+      (are [attr] (str/includes? html attr)
+        "<div class=\"train-detail\""
+        "hx-get=\"/train/train-1\""
+        "hx-trigger=\"refresh from:body\""
+        "hx-select=\".train-detail\""
+        "hx-swap=\"outerHTML\"")))
+  (testing "given the train page answers with an error → the reload swaps in the error, not nothing"
+    (is (str/includes? (sut/train-detail-view {:error "Train not found"})
+                       "<div class=\"train-detail\"><div class=\"error\">Train not found</div></div>"))))
+
 (deftest ^{:stratum 2} data-attribute-values-are-escaped
   (testing "given a repository name with quotes and tags → the attribute stays one value"
     (is (control-tag (:dag (rendered-surfaces))

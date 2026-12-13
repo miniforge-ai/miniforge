@@ -96,7 +96,15 @@ could not focus or activate it.
   `app.js` binds, or nil for an unknown action.
 - Pause and Merge Next on the train page carry `data-train-id` and
   `data-train-action`. `app.js` posts with `URLSearchParams`, then shows a
-  catalog toast and refreshes.
+  catalog toast and fires `refresh` on the body.
+- The train detail listens for that event. It reloads from
+  `/train/<id>` and swaps in the `.train-detail` it finds there. The error
+  view keeps that wrapper. Under htmx 2, a select that matches nothing
+  swaps in nothing, so a reload that finds an error still shows it.
+- A failure toast shows the response's `message` when it has one, then
+  its `error` code. Only the operator-auth 401 sends both. Its message
+  names the settings to configure; the code alone told the operator
+  nothing.
 - `en-US.edn` adds `:toast/train-action-applied` and
   `:fleet/error-train-action`.
 - `server/handlers.clj`: `handle-api-train-action` answered
@@ -159,21 +167,23 @@ The new test namespace passes with no findings.
 
 - Web-dashboard suite: 26 namespaces through the shared runner, plus
   `views.delegated-actions-test`. Main at #2918: 351 tests, 1152
-  assertions. This branch: 357 tests, 1195 assertions, 0 failures.
+  assertions. This branch: 358 tests, 1201 assertions, 0 failures.
 - `bb pre-commit` passed before each commit. Commit budgets were 116, 129
   and 191 lines. Smoke: 395 tests, 1551 assertions. GraalVM: 17 tests,
   876 assertions.
-- `bb pr-budget`: 450 of 600 lines.
+- `bb pr-budget`: 476 of 600 lines.
 - `node --check` passes for `app.js`, `filters/ui.js`, `filters/init.js`
   and `filters/persistence.js`.
 
 `views/delegated_actions_test.clj` renders every migrated surface. It
 checks that the HTML has no `on*=` attribute. It checks that each control
-carries its `data-action` and arguments. It checks that navigation
+carries its `data-action` and arguments. It checks that the train detail
+reloads on `refresh`, and that its error view keeps the wrapper. It
+checks that navigation
 renders as links. It checks that the column filter is a button with a
 catalog name. It checks that a hostile repository name stays one escaped
-attribute value. With `dag.clj` and `fleet.clj` from main, all five tests
-fail: 22 failures and 4 errors.
+attribute value. With `dag.clj` and `fleet.clj` from main, all six tests
+fail: 28 failures and 4 errors.
 
 ### Browser
 
@@ -200,6 +210,11 @@ checks:
 
 The focus ring was also checked in the light, dark and high-contrast
 themes.
+
+A second script served two renders of the train page and fired `refresh`
+on the body. The detail reloaded once and showed the newer render. When
+the reload answered with the error view, the error replaced the detail.
+Both runs left exactly one `.train-detail` and no page errors.
 
 The server had no operator session, so mutations returned 401. The nine
 console errors for those 401 responses were expected. One race is not

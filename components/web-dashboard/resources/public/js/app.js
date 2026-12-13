@@ -283,8 +283,10 @@ function postJson(url) {
   return fetch(url, { method: 'POST' }).then((r) => r.json());
 }
 
+// A response may carry a readable `message` beside a machine `error` code,
+// as the operator-auth 401 does; the message says what to do.
 function apiErrorMessage(res, fallback) {
-  return (res && (res.error || res.message)) || fallback;
+  return (res && (res.message || res.error)) || fallback;
 }
 
 function toastError(detail) {

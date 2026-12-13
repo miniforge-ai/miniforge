@@ -218,12 +218,18 @@
 
 ;; Train detail view
 (defn ^{:stratum 1} train-detail-view
-  "Detailed view of a single PR train."
+  "Detailed view of a single PR train. On a body `refresh` event, which
+   app.js fires after a train action, the detail reloads itself from its
+   own page. The error view keeps the `.train-detail` wrapper, so a reload
+   that finds an error shows it rather than swapping in nothing."
   [layout train]
   (if (:error train)
-    (layout (messages/t :status/error) [:div.error (:error train)])
+    (layout (messages/t :status/error) [:div.train-detail [:div.error (:error train)]])
     (layout (messages/t :fleet/train-detail-title {:name (:train/name train)})
-     [:div.train-detail
+     [:div.train-detail {:hx-get     (str "/train/" (:train/id train))
+                         :hx-trigger "refresh from:body"
+                         :hx-select  ".train-detail"
+                         :hx-swap    "outerHTML"}
       [:div.train-detail-header
        [:div.train-info
         [:h2 (:train/name train)]
