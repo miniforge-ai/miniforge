@@ -148,6 +148,45 @@
           (is (false? @called))
           (finally (when stop! (stop!))))))))
 
+(deftest ^{:stratum 1} test-recovery-pauses-between-candidates-without-advancing
+  (let [captured (promise)
+        stopped-listener (promise)
+        readiness-lost (promise)
+        advanced (promise)
+        ready? (atom true)
+        calls (atom [])
+        cursors (atom [])
+        scope ["tenant-a" "owner-a"]
+        run-id (random-uuid)
+        control-ids [(random-uuid) (random-uuid)]
+        candidates (mapv #(hash-map :scope scope :run-id run-id :control-id %) control-ids)
+        ownership? (fn []
+                     (let [answer @ready?]
+                       (when-not answer (deliver readiness-lost true))
+                       answer))
+        recovery {:interval-ms 10 :page-size 2 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [cursor _]
+                                (swap! cursors conj cursor)
+                                (when cursor (deliver advanced [cursor @calls]))
+                                {:candidates (if cursor [] candidates) :next-cursor "next"})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [_ _ _ id]
+                                        (when (= 1 (count (swap! calls conj id)))
+                                          (reset! ready? false))
+                                        :reconciled)}
+        opts (ports ownership? (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)
+            [first-id second-id] control-ids]
+        (try
+          (is (true? (deref readiness-lost wait-ms false)))
+          (is (= [first-id] @calls))
+          (is (= [nil] @cursors))
+          (reset! ready? true)
+          (is (= ["next" [first-id first-id second-id]] (deref advanced wait-ms nil)))
+          (is (= [nil nil "next"] (take 3 @cursors)))
+          (finally (when stop! (stop!))))))))
+
 (deftest ^{:stratum 1} test-interrupted-readiness-does-not-start-control-recovery
   (let [captured (promise)
         stopped-listener (promise)
