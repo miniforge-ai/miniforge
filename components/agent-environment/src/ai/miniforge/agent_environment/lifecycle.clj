@@ -156,7 +156,8 @@
    the lease and the entry's state, the principal that acquired it, and
    for exec, copy, export and judge the grant that authorized it, as it stands
    now, and the call's admission, cleared once the provider answers. A
-   refusal reaches no provider. A call that throws is `answered`'s anomaly,
+   refused call never runs. A denied grant on a keyed entry triggers only
+   key withdrawal. A call that throws is `answered`'s anomaly,
    settled and receipted as any failure. The call settles and is receipted
    `uninterruptible`: a durable ledger's file channel closes on an
    interrupt, even one this thread already consumed, and the call's end
@@ -170,7 +171,7 @@
         {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
     (cond
       forged (controller/refuse! c subject operation forged [])
-      (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
+      (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
       :else (let [result (support/answered call (controller/target entry))]
               (support/uninterruptible
@@ -186,11 +187,12 @@
         at (support/now c)
         refused (or (admission/identity-refusal acting request)
                     (admission/expiry-refusal request at)
-                    (admission/grant-refusal admission/provision-effect grant acting request at))
+                    (support/grant-record-refusal c grant acting request))
         failures (when-not refused (support/preflight-failures c request))
         grant-id (:grant/id grant)
         decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
+      (anomaly/anomaly? refused) (controller/refuse-anomaly! c subject :environment/acquire refused)
       refused (controller/refuse! c subject :environment/acquire refused [])
       (seq failures) (controller/refuse! c subject :environment/acquire
                                          :anomalies.agent-environment/preflight-failed

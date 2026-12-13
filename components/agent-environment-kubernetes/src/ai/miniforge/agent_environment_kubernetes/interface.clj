@@ -33,7 +33,10 @@
 
 (def ^{:stratum 0} Settings
   "Provider settings: `:kubernetes/runtimes` maps each offered isolation
-   level to its RuntimeClass (nil for the node default) and node selector."
+   level to its RuntimeClass (nil for the node default) and node selector.
+   To offer keys for shared-kernel workloads with default placement and no
+   sidecars, set `:kubernetes/room-api` to a vector of API Service and backend
+   endpoints, each an IPv4 `:ip` and TCP `:port`. Omitted by default."
   settings/Settings)
 
 (defn ^{:stratum 0} default-settings
@@ -59,7 +62,10 @@
   "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
    anomaly. One namespace and one pod per environment; every call on an
    existing environment checks the cluster and namespace its UID names,
-   and a release deletes only under that UID. `runner` (default: kubectl)
+   and a release deletes only under that UID. A granted key mounts a
+   namespace-scoped kubeconfig and rotating token in the workload. The
+   provider implements NamespaceKeyProvider to revoke its binding.
+   `runner` (default: kubectl)
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
@@ -72,8 +78,8 @@
    step of `provider-rbac.yaml` and the placement parameter derived from
    `settings` and the scheduling of each RuntimeClass they name, look up
    every policy, binding and the parameter, check that the API server
-   enforces each policy by asking, as a probe account the policies match,
-   for what each must refuse, bind the provider's pod access in each
+   enforces each policy by dry run as the installer for room rules and
+   as a probe account for provider rules, bind the provider's pod access in each
    namespace already labelled as its own, then apply the grant step,
    stopping at the first that fails. Run it as an account that may
    create cluster roles and admission policies, with the settings the
