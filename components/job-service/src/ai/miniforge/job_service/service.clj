@@ -26,6 +26,7 @@
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.write :as write]
@@ -173,11 +174,13 @@
   (anomaly/let-ok [acting (access/acting svc material)
                    request (requested body)
                    decision (submittable svc acting (:workflow request))
+                   _ (inputs/validate-request svc request)
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    _ (write/require-ready svc)
                    pending (submission svc acting decision idempotency-key request)
-                   admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
-    (execution/start-created! svc admitted request)
+                   admitted (created (write/commit! svc #(injected/called :store job-store/create-run! (:store svc) pending)))]
+    (when (:job-store/created? admitted)
+      (execution/enqueue! svc (:job-store/run admitted) request))
     (receipt svc acting admitted)))
 
 (defn ^{:stratum 1} readable

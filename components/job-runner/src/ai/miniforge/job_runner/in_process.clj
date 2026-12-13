@@ -91,8 +91,12 @@
         executor (worker-pool concurrency capacity)]
     (reify protocol/JobRunner
       (start! [_ {:launch/keys [run-id] :as launch}]
-        (admit! state executor capacity run-id #(run-launch! state driver launch)))
-      (shutdown! [_] (stop! state executor shutdown-wait-ms)))))
+        (if (and (seq (:launch/resources launch)) (nil? (:run-limited-workflow! driver)))
+          (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
+          (admit! state executor capacity run-id #(run-launch! state driver launch))))
+      (shutdown! [_] (stop! state executor shutdown-wait-ms))
+      protocol/ResourceLimits
+      (resource-limits? [_] (some? (:run-limited-workflow! driver))))))
 
 (comment
   (protocol/shutdown! (runner {} {:concurrency 1 :capacity 2 :shutdown-wait-ms 1000})))
