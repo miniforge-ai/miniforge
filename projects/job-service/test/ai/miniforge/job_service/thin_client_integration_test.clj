@@ -79,7 +79,7 @@
             (let [{:keys [out exit]} (run-client port principal key request)
                   job (contract/read-value contract/Job out)]
               (is (zero? exit))
-              (is (= @started (:run-id job)))
+              (is (= (deref started 0 ::not-started) (:run-id job)))
               (is (= {:state :completed :attempt 1} (:execution job)))
               (is (= [[(:run-id job) {"task" "thin-client"}]] @calls)))
             (spit request (http/submit-body "different"))
