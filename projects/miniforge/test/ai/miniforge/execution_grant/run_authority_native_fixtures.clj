@@ -12,6 +12,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+;; Full stop can perform two native round trips, including their cleanup.
+(def ^{:stratum 0} parallel-call-wait-ms 15000)
+
 (defn ^{:stratum 0} directory [root]
   (.toFile ^Path (durability/resolve-qualified-root root)))
 
