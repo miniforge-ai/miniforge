@@ -100,5 +100,32 @@
       (is (= :verified (:state (reconcile!))))
       (is (= 1 (count @application-calls))))))
 
+(deftest ^{:stratum 2} test-provider-receipt-survives-a-refused-ledger-append
+  (let [ledger (store/memory-store)
+        receipt (atom nil)
+        applications (atom 0)
+        apply! (fn [binding]
+                 (swap! applications inc)
+                 (reset! receipt (proof-for binding)))
+        ports (f/ports {:store ledger :authorizer (authorizer (atom "r1"))
+                        :confirm-control-target! (constantly true)
+                        :read-acceptance-proof! (fn [_] @receipt) :apply-acceptance! apply!})
+        svc (service/service ports)
+        owner (f/as "dave")
+        run-id (get-in (service/submit! svc owner "append-outage" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (f/walked ledger run-id 0 4)
+    (let [request (contract/write-value contract/ControlRequest (approve (service/inspect svc owner run-id)))]
+      (is (= :queued (:state (service/queue-control! svc owner run-id request)))))
+    (with-redefs [store/append-event! (constantly f/down)]
+      (is (= :not-write-ready (code (service/reconcile-acceptance! svc scope run-id control-id)))))
+    (is (some? @receipt))
+    (is (= :validated (get-in (service/inspect svc owner run-id) [:domain :state])))
+    (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
+    (let [reopened (service/service ports)]
+      (is (= :applied (:state (service/reconcile-acceptance! reopened scope run-id control-id))))
+      (is (= :verified (:state (service/reconcile-acceptance! reopened scope run-id control-id)))))
+    (is (= 1 @applications))))
+
 (comment
   (test-acceptance-resumes-from-the-applications-exact-receipt))
