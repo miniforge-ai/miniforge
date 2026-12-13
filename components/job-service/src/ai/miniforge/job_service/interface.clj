@@ -31,6 +31,7 @@
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.evidence :as evidence]
+   [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
@@ -49,7 +50,7 @@
 
 (defn- ^{:stratum 0} job-runner? [value] (satisfies? runner/JobRunner value))
 
-(defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
+(defn- ^{:stratum 0} empty-input-document? [descriptor] (empty? (:input-schema descriptor)))
 
 (defn ^{:stratum 0} describe
   "The `ServiceDescriptor` `GET /v1` answers, for any principal `material`
@@ -164,9 +165,12 @@
 
 (defn ^{:stratum 1} ports-schema
   "What `service` takes, for a catalog of at most `max-workflows`
-   workflows. `:workflows` is the catalog of published workflows, each
-   with an empty `:input-schema`: workflows cannot declare inputs yet, so
-   `inputs` is checked only as a JSON object. `:ceilings` caps each
+   workflows. `:workflows` is the catalog of published workflows. Supply
+   an empty `:input-schema` on each entry and declare supported inputs
+   with `:input-shapes`, a map from workflow references to Malli object
+   schemas with string property keys. Discovery uses the generated JSON
+   Schema. A workflow without a declared shape accepts a JSON object.
+   `:ceilings` caps each
    resource limit a submit asks for, and `:paging` sizes a page of
    events. `:now` returns the current `Instant` and `:run-id` a new run
    id. `:refusal-log` is called with the record of each request the
@@ -181,6 +185,9 @@
    probes. Each returns literal true only with current evidence of durable
    write availability or resolved worker ownership, respectively. They
    gate submissions and execution claims. A probe must be bounded.
+   The optional :write-fence! receives an admission or claim thunk and a
+   typed refusal. It synchronously returns one result, committing the thunk
+   only while the deployment admits new work.
    The optional `:execution-log` receives enqueue, claim and outcome failures
    as run ID, stage and failure subtype. The optional `:evidence-reader`
    receives the authorized run ID, stored scope, operation and an artifact
@@ -196,10 +203,12 @@
    [:store [:fn job-store?]]
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
+   [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:evidence-reader {:optional true} fn?]
    [:artifact-content-limit {:optional true} [:int {:min 1 :max Integer/MAX_VALUE}]]
-   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
+   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
+   [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
@@ -223,7 +232,8 @@
   (anomaly/let-ok [settings catalog/shipped]
     (let [schema (ports-schema (:max-workflows settings))]
       (if (m/validate schema ports)
-        (ops/configured ports)
+        (anomaly/let-ok [configured (inputs/configure ports)]
+          (ops/configured configured))
         (let [explain (me/humanize (m/explain schema ports))]
           (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))))
 
