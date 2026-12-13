@@ -73,7 +73,7 @@
         (is (= 0 (:exec/exit (command ["chmod" "700" path]))))))
     (doseq [[namespace answer] [[space expected] ["default" "no"]]]
       (let [result (command [path "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps" "-n" namespace])]
-        (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "reply" (str/trim (str (:exec/stdout result))))
+        (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "error" (re-find #"(?i)context deadline exceeded|i/o timeout|timed out|connection refused|no such host|certificate|unauthorized|forbidden|not found|permission denied" (str (:exec/stderr result))) "reply" (str/trim (str (:exec/stdout result))))
         (is (= answer (str/trim (str (:exec/stdout result)))))))))
 (defn- ^{:stratum 1} verify-key [provider run leased]
   (let [space (:target/namespace leased)

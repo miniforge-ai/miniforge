@@ -24,11 +24,14 @@ that tool able to deploy with the existing key.
 
 The controller checks the live provision grant before a leased operation and between
 readiness attempts. It uses the recorded target for revocation.
+A refused call records a separate withdrawal step, applied or uncertain, including
+when the judge rechecks the grant between attempts.
 An unavailable lookup refuses work without destroying the binding. Release remains available.
 
 ## Testing Plan
 
 Exercise keyed and ordinary leases with the fake provider, including failed revocation.
+A keyed outage test checks that work stops, the binding remains and release succeeds.
 
 ## Deployment Plan
 

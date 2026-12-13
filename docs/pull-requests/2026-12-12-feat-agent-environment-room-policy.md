@@ -63,3 +63,5 @@ separately. Two concurrent Tilt runs remain a separate acceptance check.
 - [x] Verify admission and authorization on disposable K3s. All 23 assertions passed
   in the [cluster step](https://github.com/miniforge-ai/miniforge/actions/runs/49055611200/job/150894818634).
   The later lint step lacked access to its private dependency. The pinned linter passed locally.
+- [x] Recheck with real controllers, tenant finalizers and confirmed deletion in the
+  [expanded cluster step](https://github.com/miniforge-ai/miniforge/actions/runs/49059630572/job/150907883660).
