@@ -1,0 +1,104 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service.acceptance-test
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.interface.protocol :as identity]
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.fixtures :as f]
+   [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.job-store.interface :as store]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} control-id #uuid "00000000-0000-0000-0000-000000000332")
+
+(defn- ^{:stratum 0} proof-for [{:acceptance/keys [run-id intent]}]
+  (let [request (:intent/request intent)]
+    {:proof/receipt-id #uuid "00000000-0000-0000-0000-000000000333"
+     :proof/run-id run-id :proof/control-id (:control-id request)
+     :proof/policy-revision (get-in request [:expected :policy-revision])
+     :proof/candidate-hash (get-in request [:expected :candidate-hash])
+     :proof/decision (get-in request [:payload :decision])
+     :proof/sha256 (apply str (repeat 64 "e"))}))
+
+(defn- ^{:stratum 0} authorizer [policy]
+  (reify identity/Authorizer
+    (authorize [_ acting action resource]
+      (assoc (identity/authorize f/adapter acting action resource) :decision/policy-revision @policy))))
+
+(defn- ^{:stratum 0} code [answer]
+  (get-in answer [:anomaly/data :job-service/error]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} approve [{:keys [revision policy-revision domain]}]
+  {:api-version "1.0" :control-id control-id :kind :acceptance-decision :payload {:decision :approve}
+   :expected {:job-revision revision :policy-revision policy-revision :candidate-hash (:candidate-hash domain)}})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-acceptance-resumes-from-the-applications-exact-receipt
+  (let [ledger (store/memory-store)
+        policy (atom "r1")
+        stored-proof (atom nil)
+        application-calls (atom [])
+        current? (atom true)
+        apply-effect (fn [binding]
+                       (swap! application-calls conj binding)
+                       (reset! stored-proof (proof-for binding))
+                       (throw (ex-info "Fixture lost provider response" {})))
+        svc (service/service (f/ports {:store ledger :authorizer (authorizer policy)
+                                       :confirm-control-target! (fn [_ _ _] @current?)
+                                       :read-acceptance-proof! (fn [_] @stored-proof)
+                                       :apply-acceptance! apply-effect}))
+        owner (f/as "dave")
+        run-id (get-in (service/submit! svc owner "acceptance" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))
+        read-job #(service/inspect svc owner run-id)
+        reconcile! #(service/reconcile-acceptance! svc scope run-id control-id)]
+    (f/walked ledger run-id 0 4)
+    (let [request (contract/write-value contract/ControlRequest (approve (read-job)))]
+      (is (= :not-found (code (service/queue-control! svc (f/as "alice") run-id request))))
+      (is (= :not-found (code (service/queue-control! svc (f/as "erin") run-id request))))
+      (is (= :queued (:state (service/queue-control! svc owner run-id request)))))
+    (testing "the scope, policy and target are checked before the application is called"
+      (is (= :not-found (code (service/reconcile-acceptance! svc [(str (random-uuid))] run-id control-id))))
+      (reset! policy "r2")
+      (is (= :stale (code (reconcile!))))
+      (reset! policy "r1")
+      (reset! current? false)
+      (is (= :stale (code (reconcile!))))
+      (is (empty? @application-calls)))
+    (testing "a lost provider reply can be reconciled after a write outage and policy change"
+      (reset! current? true)
+      (is (anomaly/anomaly? (reconcile!)))
+      (is (= :validated (get-in (read-job) [:domain :state])))
+      (let [stopped (assoc svc :store-write-ready? (constantly false))]
+        (is (= :not-write-ready (code (service/reconcile-acceptance! stopped scope run-id control-id))))
+        (is (= :queued (:state (service/inspect-control stopped owner run-id control-id)))))
+      (reset! policy "r2")
+      (is (= :applied (:state (reconcile!))))
+      (is (= :accepted (get-in (read-job) [:domain :state])))
+      (is (= :verified (:state (reconcile!))))
+      (is (= :verified (:state (reconcile!))))
+      (is (= 1 (count @application-calls))))))
+
+(comment
+  (test-acceptance-resumes-from-the-applications-exact-receipt))

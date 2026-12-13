@@ -27,6 +27,7 @@
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-runner.interface.protocol :as runner]
+   [ai.miniforge.job-service.acceptance-reconciliation :as acceptance]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
@@ -138,6 +139,13 @@
   [svc material run-id body]
   (control/queue! svc material run-id body))
 
+(defn ^{:stratum 0} reconcile-acceptance!
+  "Reconcile one recorded acceptance control within a trusted supervisor's
+   stored scope. The application adapter rechecks live authority and records
+   its decision idempotently against the same control and candidate."
+  [svc scope run-id control-id]
+  (acceptance/advance! svc scope run-id control-id))
+
 (defn ^{:stratum 0} inspect-control
   "Read the status of a control when the caller can read its run."
   [svc material run-id control-id]
@@ -165,7 +173,13 @@
    write availability or resolved worker ownership, respectively. They
    gate submissions and execution claims. A probe must be bounded.
    The optional `:execution-log` receives enqueue, claim and outcome failures
-   as run ID, stage and failure subtype."
+   as run ID, stage and failure subtype.
+   :read-acceptance-proof! and :apply-acceptance! are a trusted pair.
+   Both receive the stored scope, run id, and immutable control intent.
+   Reading returns a correlated receipt, nil for confirmed absence, or an
+   anomaly for unknown. Applying must recheck current authority, deduplicate
+   by scope/run/control, and apply only to the bound target and policy
+   revision. It returns the recorded receipt or an anomaly."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -174,6 +188,8 @@
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
    [:confirm-control-target! {:optional true} fn?]
+   [:read-acceptance-proof! {:optional true} fn?]
+   [:apply-acceptance! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
