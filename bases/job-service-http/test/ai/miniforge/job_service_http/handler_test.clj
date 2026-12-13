@@ -1,0 +1,145 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service-http.handler-test
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service-http.interface :as http]
+   [ai.miniforge.job-service.interface :as service]
+   [clojure.test :refer [deftest is testing]])
+  (:import [java.io ByteArrayInputStream]
+           [java.nio.charset StandardCharsets]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} run-id #uuid "00000000-0000-0000-0000-000000000001")
+
+(defn- ^{:stratum 0} stream [text]
+  (ByteArrayInputStream. (.getBytes ^String text StandardCharsets/UTF_8)))
+
+(defn- ^{:stratum 0} request [method path & [options]]
+  (merge {:request-method method :uri path :headers {}} options))
+
+(defn- ^{:stratum 0} error-code [response]
+  (:error (contract/read-value contract/ErrorBody (:body response))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-submit-preserves-the-signed-request
+  (testing "given a submit → the service sees the same body bytes and idempotency key"
+    (let [captured (atom [])
+          handler (http/handler {} {:max-body-bytes 256})
+          payload "{\"inputs\":{\"city\":\"Zürich\"}}"
+          headers {"idempotency-key" "same-key" "content-type" "application/json"}]
+      (with-redefs [service/submit! (fn [_ material key body]
+                                     (reset! captured [material key body])
+                                     {:job-service/run-id run-id :job-service/created? false})]
+        (let [response (handler (request :post "/v1/jobs" {:headers headers :body (stream payload)}))
+              [material key body] @captured]
+          (is (= 200 (:status response)))
+          (is (= {:run-id run-id} (contract/read-value contract/JobRef (:body response))))
+          (is (= ["same-key" payload] [key body]))
+          (is (= {:request/method "POST" :request/target "/v1/jobs"
+                  :request/idempotency-key "same-key" :request/content-type "application/json"}
+                 (dissoc (:material/request material) :request/body-sha256)))
+          (is (= "80c0039de0b42bdb1895338b7ff11ed08907cf852d93d074923ba9060e0a3334"
+                 (get-in material [:material/request :request/body-sha256]))))))))
+
+(deftest ^{:stratum 1} test-submit-conflict-is-a-contract-refusal
+  (testing "given a conflicting idempotency key → submit returns the sanitized conflict"
+    (let [handler (http/handler {} {:max-body-bytes 256})]
+      (with-redefs [service/submit! (constantly
+                                    (anomaly/anomaly :conflict "private diagnostic"
+                                                     {:job-service/error :key-conflict}))]
+        (let [response (handler (request :post "/v1/jobs" {:body (stream "{}")}))]
+          (is (= 409 (:status response)))
+          (is (= :key-conflict (error-code response)))
+          (is (not (.contains ^String (:body response) "private diagnostic"))))))))
+
+(deftest ^{:stratum 1} test-http-refusals-do-not-reach-operations
+  (testing "given wrong method, duplicate query or an oversized body → a contract reply before service dispatch"
+    (let [handler (http/handler {} {:max-body-bytes 4})
+          path (str "/v1/jobs/" run-id "/events")
+          wrong-method (handler (request :get "/v1/jobs"))
+          duplicate-query (handler (request :get path {:query-string "cursor=1.a&cursor=2.b"}))
+          too-large (handler (request :post "/v1/jobs" {:body (stream "12345")}))]
+      (is (= [405 400 413] (mapv :status [wrong-method duplicate-query too-large])))
+      (is (= "POST" (get-in wrong-method [:headers "Allow"])))
+      (is (= (repeat 3 :invalid-request) (map error-code [wrong-method duplicate-query too-large]))))))
+
+(deftest ^{:stratum 1} test-event-cursor-and-service-refusals
+  (testing "given an events request → the raw query is signed and the request cursor reaches the service"
+    (let [handler (http/handler {} {:max-body-bytes 256})
+          uri (str "/v1/jobs/" run-id "/events")
+          query "cursor=2.ab"
+          captured (atom [])]
+      (with-redefs [service/events (fn [_ material id cursor]
+                                    (reset! captured [(get-in material [:material/request :request/target]) id cursor])
+                                    (anomaly/anomaly :unauthorized "private diagnostic" {:job-service/error :not-found}))]
+        (let [response (handler (request :get uri {:query-string query}))]
+          (is (= [(str uri "?" query) run-id "2.ab"] @captured))
+          (is (= 404 (:status response)))
+          (is (= :not-found (error-code response)))
+          (is (not (.contains ^String (:body response) "private diagnostic"))))))))
+
+(deftest ^{:stratum 1} test-submit-body-decoding-and-read-boundaries
+  (let [handler (http/handler {} {:max-body-bytes 4})
+        oversized (stream "1234567890")
+        submitted (atom [])]
+    (with-redefs [service/submit! (fn [_ _ _ body]
+                                   (swap! submitted conj body)
+                                   {:job-service/run-id run-id})]
+      (doseq [bytes [[195 40] [226 130]]]
+        (let [response (handler (request :post "/v1/jobs"
+                                         {:body (ByteArrayInputStream. (byte-array (map unchecked-byte bytes)))}))]
+          (is (= 400 (:status response)))
+          (is (= :invalid-request (error-code response)))))
+      (is (= 413 (:status (handler (request :post "/v1/jobs" {:body oversized})))))
+      (is (= 5 (.available ^ByteArrayInputStream oversized)))
+      (is (= [] @submitted))
+      (is (= 200 (:status (handler (request :post "/v1/jobs" {:body (stream "1234")})))))
+      (is (= ["1234"] @submitted)))))
+
+(deftest ^{:stratum 1} test-discovery-dispatch
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        calls (atom [])
+        target #(get-in % [:material/request :request/target])
+        workflows [{:id "sample" :version "1.0.0" :input-schema {}}]
+        schema-text (contract/schema-document "submit-request")]
+    (with-redefs [service/describe (fn [_ material] (swap! calls conj (target material)) contract/service-descriptor)
+                  service/schema (fn [_ material name] (swap! calls conj [(target material) name]) schema-text)
+                  service/workflows (fn [_ material] (swap! calls conj (target material)) workflows)]
+      (let [[description schema catalog :as responses]
+            (mapv #(handler (request :get %)) ["/v1" "/v1/schemas/submit-request" "/v1/workflows"])]
+        (is (= [200 200 200] (mapv :status responses)))
+        (is (= ["/v1" ["/v1/schemas/submit-request" "submit-request"] "/v1/workflows"] @calls))
+        (is (= contract/service-descriptor (contract/read-value contract/ServiceDescriptor (:body description))))
+        (is (= schema-text (:body schema)))
+        (is (= {:workflows workflows} (contract/read-value contract/Workflows (:body catalog))))))))
+
+(deftest ^{:stratum 1} test-health-routes
+  (testing "given a stopped or degraded store → liveness stays up and write readiness is unavailable"
+    (let [handler (http/handler {} {:max-body-bytes 256})]
+      (with-redefs [service/readiness (constantly {:readiness/write? false})]
+        (is (= 204 (:status (handler (request :get "/v1/health/live")))))
+        (let [ready (handler (request :get "/v1/health/ready"))]
+          (is (= 503 (:status ready)))
+          (is (= :not-write-ready (error-code ready))))))))
+
+(comment
+  (test-health-routes))

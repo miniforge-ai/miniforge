@@ -18,7 +18,8 @@ credentials, storage paths or internal receipt payloads.
 
 ## Changes in Detail
 
-- Describe an artifact using its ID, content digest, byte count and media type.
+- Describe an artifact using its ID, content digest, byte count and lowercase
+  MIME essence. The contract provides a helper to normalize provider metadata.
 - Describe a receipt using its ID, kind, time and immutable record digest.
 - Publish the closed JSON Schemas and their service descriptor digests.
 
