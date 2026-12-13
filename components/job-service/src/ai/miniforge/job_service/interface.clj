@@ -27,7 +27,9 @@
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-runner.interface.protocol :as runner]
+   [ai.miniforge.job-service.acceptance-reconciliation :as acceptance]
    [ai.miniforge.job-service.artifact-content :as artifact-content]
+   [ai.miniforge.job-service.cancel-reconciliation :as cancel]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
@@ -142,6 +144,13 @@
   [svc material run-id body]
   (control/queue! svc material run-id body))
 
+(defn ^{:stratum 0} reconcile-acceptance!
+  "Reconcile one recorded acceptance control within a trusted supervisor's
+   stored scope. The application adapter rechecks live authority and records
+   its decision idempotently against the same control and candidate."
+  [svc scope run-id control-id]
+  (acceptance/advance! svc scope run-id control-id))
+
 (defn ^{:stratum 0} inspect-control
   "Read the status of a control when the caller can read its run."
   [svc material run-id control-id]
@@ -164,6 +173,12 @@
   "Receipt references for a readable run, from the trusted evidence reader."
   [svc material run-id]
   (evidence/read-record svc material run-id {:evidence/operation :receipts} contract/Receipts))
+
+(defn ^{:stratum 0} reconcile-prestart-cancel!
+  "Advance one pre-start cancellation from a trusted supervisor. Apply or
+   verify one durable transition at a time within the given stored scope."
+  [svc scope run-id control-id]
+  (cancel/advance! svc scope run-id control-id))
 
 (defn ^{:stratum 0} recover-admitted!
   "Retry durable admissions in the trusted supervisor's `scope`, oldest
@@ -225,7 +240,13 @@
    `:evidence/body` containing the projected record, or an anomaly.
    A deployment enabling `:artifact-content-limit` also handles the
    `:artifact-content` operation. It receives the authorized artifact size
-   and returns `{:artifact-id id :bytes byte-array}` in `:evidence/body`."
+   and returns `{:artifact-id id :bytes byte-array}` in `:evidence/body`.
+   :read-acceptance-proof! and :apply-acceptance! are a trusted pair.
+   Both receive the stored scope, run id, and immutable control intent.
+   Reading returns a correlated receipt, nil for confirmed absence, or an
+   anomaly for unknown. Applying must recheck current authority, deduplicate
+   by scope/run/control, and apply only to the bound target and policy
+   revision. It returns the recorded receipt or an anomaly."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -234,6 +255,8 @@
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
    [:confirm-control-target! {:optional true} fn?]
+   [:read-acceptance-proof! {:optional true} fn?]
+   [:apply-acceptance! {:optional true} fn?]
    [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:evidence-reader {:optional true} fn?]
