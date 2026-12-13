@@ -21,11 +21,11 @@
    and never replaces one, so a read returns the last record's entry and
    every earlier revision stays on disk. A record changed, missing or out
    of place makes the key's ledger unavailable rather than reading as
-   another history. `history` verifies a whole chain again. Reads hold the
-   key's lock, and a write that fails once its record is linked removes it
-   before letting go, so no read returns a write that was not
-   acknowledged. If that removal fails, the store refuses the key until it
-   is reopened."
+   another history. `history` verifies a whole chain again. Reads of a
+   stored key hold its lock, and a write that fails once its record is
+   linked removes it before letting go, so no read returns a write that
+   was not acknowledged. If that removal fails, the store refuses the key
+   until it is reopened."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.chain :as chain]
@@ -47,6 +47,14 @@
       (when extended (swap! seen update k chain/later extended))
       extended)))
 
+(defn- ^{:stratum 0} unwritten?
+  "Whether `k` can be read as absent without its lock: it has no chain
+   under `dir`, and this store never saw one that is now gone. An undone
+   first append leaves the chain's directory, so an unsettled key is read
+   under the lock."
+  [seen dir k]
+  (and (nil? (get @seen k)) (chain-files/unwritten? dir k)))
+
 (defn- ^{:stratum 0} row
   "`k`'s entry and revision at chain head `current`, as the store lists them."
   [k current]
@@ -66,10 +74,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} history
-  "`verified-history` of `k` under `dir`, read holding the key's lock."
+  "`verified-history` of `k` under `dir`, read holding the key's lock; no
+   records, without the lock, for a key never written."
   [dir k]
   (let [dir (io/file dir)]
-    (or (disk/key-refusal k) (disk/with-lock dir k (partial verified-history dir k)))))
+    (or (disk/key-refusal k)
+        (if (chain-files/unwritten? dir k)
+          []
+          (disk/with-lock dir k (partial verified-history dir k))))))
 
 (defn- ^{:stratum 1} written
   "Append `entry` as `k`'s next record while `revision` is still the
@@ -106,7 +118,10 @@
         unsettled-keys (atom #{})]
     (reify ledger/LedgerStore
       (read-entry [_ k]
-        (or (disk/key-refusal k) (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial stored seen dir k)))))
+        (or (disk/key-refusal k)
+            (if (unwritten? seen dir k)
+              ledger/absent
+              (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial stored seen dir k))))))
       (write-entry! [_ k revision entry]
         (or (disk/key-refusal k)
             (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written seen dir k revision entry)))))

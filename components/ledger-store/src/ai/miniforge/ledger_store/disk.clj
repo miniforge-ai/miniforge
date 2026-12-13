@@ -35,7 +35,7 @@
    [java.nio.channels FileChannel]
    [java.nio ByteBuffer]
    [java.nio.charset CodingErrorAction StandardCharsets]
-   [java.nio.file Files NoSuchFileException Path StandardCopyOption StandardOpenOption]
+   [java.nio.file Files LinkOption NoSuchFileException Path StandardCopyOption StandardOpenOption]
    [java.nio.file.attribute FileAttribute]
    [java.security MessageDigest]))
 
@@ -93,6 +93,15 @@
                       (.onUnmappableCharacter CodingErrorAction/REPORT))]
       (str (.decode decoder (ByteBuffer/wrap (Files/readAllBytes (.toPath file))))))
     (catch NoSuchFileException _ nil)))
+
+(defn ^{:stratum 0} missing?
+  "Whether `file` is known not to exist. False when the lookup fails, so a
+   store that cannot be reached is never taken for an empty one. The stores
+   remove a record only to undo a key's first write, and replace one in a
+   single move. A missing record therefore means that no acknowledged write
+   exists, and a read can say so without the key's lock."
+  [^File file]
+  (Files/notExists (.toPath file) (into-array LinkOption [])))
 
 (defn- ^{:stratum 0} directory-files
   "The files in `dir`, or none only when it does not exist; a directory
@@ -416,8 +425,10 @@
 (defn ^{:stratum 2} with-lock
   "Run `thunk` holding key `k`'s lock in `dir` against every other reader
    and writer, in this process or another; returns its result or the
-   lock's anomaly. Reads hold it too, so a write that fails after its file
-   is in place is undone before anyone reads it."
+   lock's anomaly. Reads of a key that has a file hold it too, so a write
+   that fails after its file is in place is undone before anyone reads it.
+   Taking the lock leaves the key's lock file behind, so a read of a key
+   with no file does not (`missing?`)."
   [dir k thunk]
   (let [file (lock-file dir k)
         monitor (monitor-for file)]

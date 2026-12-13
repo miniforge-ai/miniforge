@@ -393,7 +393,13 @@
       (store/read-entry s k)
       (io/delete-file (chain-files/chain-file dir k revisions))
       (is (= {:ledger/detail :history/missing-record :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
-      (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 9))))))))
+      (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 9)))))))
+  (testing "given the whole chain gone after a store read it → the chain is refused, not read as never written"
+    (let [dir (written-chain)
+          s (env/journal-ledger dir)]
+      (store/read-entry s k)
+      (run! io/delete-file (reverse (file-seq (chain-dir dir k))))
+      (is (= :history/missing-record (:ledger/detail (refusal-detail (store/read-entry s k))))))))
 
 (deftest ^{:stratum 2} test-a-file-that-is-not-a-record-is-refused
   (let [dir (written-chain)]

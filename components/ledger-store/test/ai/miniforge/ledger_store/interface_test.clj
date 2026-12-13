@@ -61,12 +61,32 @@
   [[:file (partial sut/file-ledger (temp-dir))]
    [:journal (partial sut/journal-ledger (temp-dir))]])
 
+(defn- ^{:stratum 1} first-write-left-unsettled!
+  "Fail `s`'s first write of `k` once its record is placed, and the forcing of
+   its removal: the record is gone, but not durably, so `k` is unsettled."
+  [s]
+  (with-redefs [durability/publish-bytes! (failing-placements 1)
+                durability/sync-ancestry! (constantly forcing-failed)]
+    (store/write-entry! s k nil {:n 1})))
+
 (defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "export.edn")))
 
 (defn- ^{:stratum 1} holding
   "A memory store holding `entry` under `k`."
   [entry]
   (doto (sut/memory-ledger) (store/write-entry! k nil entry)))
+
+(deftest ^{:stratum 1} test-reading-an-unwritten-key-adds-no-file
+  (doseq [open [sut/file-ledger sut/journal-ledger]
+          :let [dir (io/file (temp-dir) "store")]]
+    (testing "given no store directory → the key, its history and the listing are empty, and nothing is created"
+      (is (= [store/absent [] []] [(store/read-entry (open dir) k) (sut/ledger-history dir k) (store/entries (open dir))]))
+      (is (not (.exists dir))))
+    (testing "given another key is stored → reading this one adds no lock file"
+      (store/write-entry! (open dir) [:tenant :run :other] nil {:n 1})
+      (let [before (set (.list dir))]
+        (is (= [store/absent []] [(store/read-entry (open dir) k) (sut/ledger-history dir k)]))
+        (is (= before (set (.list dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -81,6 +101,14 @@
         (is (= :anomalies.agent-environment/ledger-conflict (reason (store/write-entry! s k 1 {:n 3}))))
         (is (= {:ledger/entry {:n 2} :ledger/revision 2} (store/read-entry s k)))
         (is (= [{:ledger/key k :ledger/entry {:n 2} :ledger/revision 2}] (store/entries s)))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-refuses-a-first-write-it-could-not-undo
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a first write whose removal was not forced → the key is refused, not read as absent")
+      (let [s (open)
+            failed (first-write-left-unsettled! s)]
+        (is (some? (get-in failed [:anomaly/data :ledger/undo])))
+        (is (= :ledger/undo-failed (ledger-detail (store/read-entry s k))))))))
 
 (deftest ^{:stratum 2} test-a-durable-store-reopened-reads-what-was-acknowledged
   (doseq [[kind open] (durable-stores)]

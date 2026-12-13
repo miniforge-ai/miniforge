@@ -21,9 +21,9 @@
    once the new record is on stable storage, so a controller started later,
    in this process or another, reads every acknowledged write. A write that
    fails once its record is in place puts the previous record back before
-   it lets go of the lock, and reads hold the lock, so no read returns a
-   write that was not acknowledged. If that undo fails, the store refuses
-   the key until it is reopened."
+   it lets go of the lock, and reads of a stored key hold the lock, so no
+   read returns a write that was not acknowledged. If that undo fails, the
+   store refuses the key until it is reopened."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.disk :as disk]
@@ -39,6 +39,15 @@
   (anomaly/let-ok [files (disk/record-files dir)]
     (let [records (mapv #(disk/with-record-lock % (partial disk/read-record %)) files)]
       (or (first (filter anomaly/anomaly? records)) (filterv :ledger/revision records)))))
+
+(defn- ^{:stratum 0} stored-record
+  "`k`'s record read holding its lock; or the absent record, without the
+   lock, when `k` has no record file, so reading unwritten keys adds no files."
+  [unsettled-keys dir k]
+  (let [file (disk/record-file dir k)]
+    (if (disk/missing? file)
+      (disk/settled unsettled-keys k (constantly ledger/absent))
+      (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial disk/read-record file))))))
 
 (defn- ^{:stratum 0} written
   "Publish `entry` as `k`'s next record while `revision` is still the
@@ -64,8 +73,7 @@
   ledger/LedgerStore
   (read-entry [_ k]
     (anomaly/let-ok [_ (disk/key-refusal k)
-                     stored (disk/with-lock dir k (partial disk/settled unsettled-keys k
-                                                           (partial disk/read-record (disk/record-file dir k))))]
+                     stored (stored-record unsettled-keys dir k)]
       (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
   (write-entry! [_ k revision entry]
     (or (disk/key-refusal k)
