@@ -183,7 +183,7 @@ function applyFilters() {
 // A non-2xx response means the request never reached the operator directory,
 // so it must surface as a failure toast — not as "command sent".
 function postWorkflowCommand(workflowId, command) {
-  fetch('/api/workflow/' + workflowId + '/command', {
+  fetch('/api/workflow/' + encodeURIComponent(workflowId) + '/command', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command: command })
@@ -374,12 +374,10 @@ function fleetDiscoverAndSync() {
 // Export functions for global use. Merge into the object i18n.js created,
 // so window.miniforge.t survives.
 window.miniforge = Object.assign(window.miniforge || {}, {
-  switchTheme,
   cycleTheme,
   getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme')),
   getAvailableThemes: () => [...THEMES],
   sendWorkflowCommand,
-  postWorkflowCommand,
   addFilterChip,
   removeFilterChip,
   getActiveFilters: () => Array.from(activeFilters.entries()),
@@ -433,6 +431,54 @@ window.miniforge = Object.assign(window.miniforge || {}, {
     }
   }
 });
+
+// Delegated actions. Markup names its handler with data-action, plus
+// data-* arguments; no handler or script is written into the markup.
+// Listeners sit on document, so content htmx swaps in later is covered.
+
+function workflowCommand(el) {
+  const { workflowId, command } = el.dataset;
+  // JS-007: cancelling a run needs confirmation; pause and resume do not.
+  if (command === 'cancel' && !window.confirm(window.miniforge.t('workflow/cancel-confirm'))) {
+    return;
+  }
+  postWorkflowCommand(workflowId, command);
+}
+
+// filters/init.js installs the filter API after this script has run.
+function filterApi() {
+  return window.miniforge.filters;
+}
+
+function saveView() {
+  const name = window.prompt(window.miniforge.t('prompt/save-view-name'));
+  if (name) {
+    filterApi().saveView(name);
+  }
+}
+
+const clickActions = {
+  'clear-filters': () => filterApi().clearFilters('global'),
+  'reload-page': () => window.location.reload(),
+  'save-view': saveView,
+  'share-view': () => filterApi().shareCurrentView(),
+  'workflow-command': workflowCommand
+};
+
+const changeActions = {
+  'switch-theme': (el) => switchTheme(el.value)
+};
+
+function dispatchAction(actions, event) {
+  const el = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  const action = el && el.dataset.action;
+  if (action && Object.hasOwn(actions, action)) {
+    actions[action](el, event);
+  }
+}
+
+document.addEventListener('click', (event) => dispatchAction(clickActions, event));
+document.addEventListener('change', (event) => dispatchAction(changeActions, event));
 
 // WebSocket connection management
 let ws = null;
