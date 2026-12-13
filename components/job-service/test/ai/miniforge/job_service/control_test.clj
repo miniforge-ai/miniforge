@@ -18,6 +18,7 @@
 (ns ai.miniforge.job-service.control-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
@@ -110,6 +111,47 @@
       (is (= :queued (:state answer)))
       (is (= answer (deref winner 1000 nil)))
       (is (= 1 (count (:job-store/events (store/run-history ledger run-id))))))))
+
+(deftest ^{:stratum 2} test-claim-rechecks-ownership-after-a-stale-control-write
+  (let [ledger (store/memory-store)
+        launch (atom nil)
+        owned? (atom true)
+        runner (f/recording-runner (fn [request]
+                                    (reset! launch request)
+                                    {:job-runner/run-id (:launch/run-id request)}))
+        svc (service/service (f/ports {:store ledger :runner runner :ownership-ready? #(deref owned?)
+                                       :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "claim-fence" (f/body "fixture")) [:job-service/job :run-id])
+        history store/run-history]
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (with-redefs [store/run-history (fn [& args]
+                                    (reset! owned? false)
+                                    (apply history args))]
+      (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @launch))))))
+    (is (= [:queued] (mapv :event/to (:job-store/events (history ledger run-id)))))))
+
+(deftest ^{:stratum 2} test-decision-controls-require-their-own-action
+  (doseq [[kind action binding] [[:approval-decision :run/approve {:approval-id (random-uuid)}]
+                                [:acceptance-decision :run/accept {:candidate-hash (apply str (repeat 64 "a"))}]]]
+    (let [ledger (store/memory-store)
+          targets (atom [])
+          denied (reify identity/Authorizer
+                   (authorize [_ acting asked resource]
+                     (cond-> (identity/authorize f/allowing acting asked resource)
+                       (= action asked) (assoc :decision/allowed? false :decision/reason :denied/not-granted))))
+          svc (service/service (f/ports {:store ledger :authorizer f/allowing
+                                         :confirm-control-target! (fn [_ _ request] (swap! targets conj request) true)}))
+          run-id (get-in (service/submit! svc (f/as "alice") "decision" (f/body "fixture")) [:job-service/job :run-id])
+          request (assoc cancellation :kind kind :payload {:decision :approve}
+                         :expected (assoc binding :job-revision 4 :policy-revision "r1"))]
+      (f/walked ledger run-id 0 4)
+      (let [before (store/run-history ledger run-id)]
+        (is (= :not-found (code (queue! (assoc svc :authorizer denied) "alice" run-id request))))
+        (is (= before (store/run-history ledger run-id)))
+        (is (empty? @targets)))
+      (is (= :queued (:state (queue! svc "alice" run-id request))))
+      (is (= [request] @targets)))))
 
 (comment
   (test-controls-need-current-authority-before-queuing))
