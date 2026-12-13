@@ -40,7 +40,14 @@ flagged by the pattern; the rule's `excludeGlobs` skip it in a real scan.
 | `policy-pack/.../interface/checking.clj`, `policy-pack/.../interface.clj` | Expose `any-pattern-matches-multiline?` as an interface pass-through |
 | `compliance-scanner/.../scan_pack_config.clj` | `pack-rule->detection-config` carries `:multiline? true` into the rule config |
 | `compliance-scanner/.../scan_content.clj` | New `whole-content-matches`; `violations-for-positive-rule` uses it when the rule sets `:multiline?` |
-| `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern |
+| `compliance-scanner/.../classify.clj` | A violation whose match spans lines is never auto-fixable |
+| `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern, and a scan-to-classify test |
+
+A whole-file match can cross a line break, but the patcher replaces text
+within one line. `execute` counts every auto-fixable violation as fixed. So
+`classify` now leaves a match that spans lines for review, whatever the
+rule's `autoFixable` says. No current rule is affected: 740 declares no
+replacement.
 
 Negative-mode rules were already whole-file, so the Kubernetes pack's
 `:multiline?` negative rule is unchanged. The diff scan (`scan-diff-rule`)
@@ -52,7 +59,9 @@ still matches line by line; a diff has no whole file to match against.
   - The config keeps `:multiline?`, or omits it when the rule has none.
   - A bb shim yields no violation; a plain script yields one at line 1.
   - Without `:multiline?` the shim is flagged, the old behaviour.
-- All 57 `policy-pack` and `compliance-scanner` test namespaces: 442 tests, 0 failures.
+  - An auto-fixable rule whose match crosses a line break is classified for
+    review. This test fails without the `classify` change.
+- All 57 `policy-pack` and `compliance-scanner` test namespaces: 443 tests, 0 failures.
 - `bb pre-commit` passes, including `poly check` and stratum-lint.
 
 ## Deployment Plan

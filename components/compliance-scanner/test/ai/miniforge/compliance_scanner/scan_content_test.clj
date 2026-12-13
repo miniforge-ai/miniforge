@@ -18,6 +18,7 @@
 (ns ai.miniforge.compliance-scanner.scan-content-test
   "A `:multiline?` content-scan rule matched against the whole file."
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.compliance-scanner.classify         :as classify]
             [ai.miniforge.compliance-scanner.scan-content     :as sut]
             [ai.miniforge.compliance-scanner.scan-pack-config :as pack-config]))
 
@@ -35,6 +36,14 @@
 (def ^{:stratum 0} shebang-line
   "The line a whole-file match reports for a shebang hit."
   1)
+
+(def ^{:stratum 0} spanning-remediation
+  "A mechanical, auto-fixable replacement, as a compiled pack rule carries it."
+  {:strategy :mechanical :replacement "joined" :auto-fixable-default true})
+
+(def ^{:stratum 0} spanning-content
+  "A file whose match for the spanning rule crosses a line break."
+  "start\nfirst\nsecond\nend\n")
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,6 +69,21 @@
                        multiline? (assoc :multiline? true))
     :rule/applies-to {:file-globs ["**/*.sh"]}}))
 
+(defn ^{:stratum 1} spanning-rule-cfg
+  "A `:multiline?` rule with a mechanical replacement whose match crosses a
+   line break."
+  []
+  (pack-config/pack-rule->detection-config
+   {:rule/id          :std/spanning-example
+    :rule/category    "999"
+    :rule/title       "Spanning example"
+    :rule/detection   {:type       :content-scan
+                       :pattern    "first\\nsecond"
+                       :mode       :positive
+                       :multiline? true}
+    :rule/remediation spanning-remediation
+    :rule/applies-to  {:file-globs ["**/*.txt"]}}))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} pack-config-carries-multiline-test
@@ -83,3 +107,13 @@
     (is (= 1 (count (sut/scan-file (shell-rule-cfg false)
                                    "scripts/release.sh"
                                    thin-shim))))))
+
+(deftest ^{:stratum 2} spanning-match-is-never-auto-fixable-test
+  (testing "given an auto-fixable rule whose match crosses a line break → classify leaves it for review"
+    (let [cfg        (spanning-rule-cfg)
+          scanned    (sut/scan-file cfg "notes.txt" spanning-content)
+          enriched   (mapv #(pack-config/enrich-violation % spanning-remediation) scanned)
+          [v & more] (classify/classify-violations enriched)]
+      (is (nil? more))
+      (is (= "first\nsecond" (:current v)))
+      (is (false? (:auto-fixable? v))))))

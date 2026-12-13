@@ -30,6 +30,7 @@
   :classify/header-incorrect "Copyright header content incorrect; manual correction required"
   :classify/semantic-review  "Requires LLM semantic review"
   :classify/manual-strategy "Rule declares a manual remediation strategy; not machine-applicable"
+  :classify/spans-lines     "Match spans lines; the line-based patcher cannot apply it"
   :classify/unknown-rule    "Unknown rule; manual review required"
 
   ;; Scan phase — violation current-value labels

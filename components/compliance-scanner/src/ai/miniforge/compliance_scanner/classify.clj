@@ -27,7 +27,8 @@
    Layer 1: Single-violation classification
    Layer 2: Top-level classify-violations entry point"
   (:require [ai.miniforge.compliance-scanner.classify-exclusion :as exclusion]
-            [ai.miniforge.compliance-scanner.messages :as msg]))
+            [ai.miniforge.compliance-scanner.messages :as msg]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,6 +47,13 @@
   (get-in violation [:remediation :strategy]
           (get violation :remediation-strategy)))
 
+(defn- ^{:stratum 0} spans-lines?
+  "True when the violation's matched text crosses a line break, as a
+   `:multiline?` rule's match can. The patcher replaces text within one line,
+   so it cannot apply such a match."
+  [violation]
+  (str/includes? (str (get violation :current)) "\n"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} classify-one
@@ -53,19 +61,22 @@
    Uses :auto-fixable-default and :exclude-contexts from the pack rule.
    Violations declaring a non-mechanical remediation strategy (:semantic or
    :manual) are never auto-fixable — the declared strategy overrides the
-   rule's :auto-fixable-default rather than being weighed against it."
+   rule's :auto-fixable-default rather than being weighed against it. Nor is
+   a violation whose match spans lines, which the line patcher cannot apply."
   [violation]
   (let [auto-default (get violation :auto-fixable-default true)
         excludes     (get violation :exclude-contexts [])
         excluded?    (boolean (some #(exclusion/matches-exclude-context? violation %) excludes))
         strategy     (remediation-strategy violation)
-        non-mech?    (contains? non-mechanical-strategies strategy)]
+        non-mech?    (contains? non-mechanical-strategies strategy)
+        spans?       (spans-lines? violation)]
     (assoc violation
-           :auto-fixable? (and auto-default (not excluded?) (not non-mech?))
+           :auto-fixable? (and auto-default (not excluded?) (not non-mech?) (not spans?))
            ;; `non-mech?` catches a strategy added to the set without its own branch.
            :rationale     (cond
                             (= :semantic strategy) (msg/t :classify/semantic-review)
                             non-mech?              (msg/t :classify/manual-strategy)
+                            spans?                 (msg/t :classify/spans-lines)
                             excluded?              (msg/t :classify/json-context)
                             auto-default           (msg/t :classify/literal-default)
                             :else                  (str (get violation :rule/title "Manual review")
