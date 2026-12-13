@@ -97,6 +97,41 @@
           (is (= :not-found (error-code response)))
           (is (not (.contains ^String (:body response) "private diagnostic"))))))))
 
+(deftest ^{:stratum 1} test-submit-body-decoding-and-read-boundaries
+  (let [handler (http/handler {} {:max-body-bytes 4})
+        oversized (stream "1234567890")
+        submitted (atom [])]
+    (with-redefs [service/submit! (fn [_ _ _ body]
+                                   (swap! submitted conj body)
+                                   {:job-service/run-id run-id})]
+      (doseq [bytes [[195 40] [226 130]]]
+        (let [response (handler (request :post "/v1/jobs"
+                                         {:body (ByteArrayInputStream. (byte-array (map unchecked-byte bytes)))}))]
+          (is (= 400 (:status response)))
+          (is (= :invalid-request (error-code response)))))
+      (is (= 413 (:status (handler (request :post "/v1/jobs" {:body oversized})))))
+      (is (= 5 (.available ^ByteArrayInputStream oversized)))
+      (is (= [] @submitted))
+      (is (= 200 (:status (handler (request :post "/v1/jobs" {:body (stream "1234")})))))
+      (is (= ["1234"] @submitted)))))
+
+(deftest ^{:stratum 1} test-discovery-dispatch
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        calls (atom [])
+        target #(get-in % [:material/request :request/target])
+        workflows [{:id "sample" :version "1.0.0" :input-schema {}}]
+        schema-text (contract/schema-document "submit-request")]
+    (with-redefs [service/describe (fn [_ material] (swap! calls conj (target material)) contract/service-descriptor)
+                  service/schema (fn [_ material name] (swap! calls conj [(target material) name]) schema-text)
+                  service/workflows (fn [_ material] (swap! calls conj (target material)) workflows)]
+      (let [[description schema catalog :as responses]
+            (mapv #(handler (request :get %)) ["/v1" "/v1/schemas/submit-request" "/v1/workflows"])]
+        (is (= [200 200 200] (mapv :status responses)))
+        (is (= ["/v1" ["/v1/schemas/submit-request" "submit-request"] "/v1/workflows"] @calls))
+        (is (= contract/service-descriptor (contract/read-value contract/ServiceDescriptor (:body description))))
+        (is (= schema-text (:body schema)))
+        (is (= {:workflows workflows} (contract/read-value contract/Workflows (:body catalog))))))))
+
 (deftest ^{:stratum 1} test-health-routes
   (testing "given a stopped or degraded store → liveness stays up and write readiness is unavailable"
     (let [handler (http/handler {} {:max-body-bytes 256})]
