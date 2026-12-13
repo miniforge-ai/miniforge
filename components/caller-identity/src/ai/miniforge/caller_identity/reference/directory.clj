@@ -57,12 +57,9 @@
   (get-in member [:member/principal :principal/tenant-id]))
 
 (defn- ^{:stratum 0} shared-keys
-  "Defined callers sharing a signing key. An undefined holder's id may itself be a key."
-  [callers signing-keys]
-  (vec (sort (for [[_ entries] (group-by val (select-keys signing-keys (keys callers)))
-                   :when (next entries)
-                   [id _] entries]
-               id))))
+  "Count callers sharing a signing key."
+  [keys-held]
+  (reduce + (filter #(< 1 %) (vals (frequencies keys-held)))))
 
 ;; A local file only, never a URL. It holds exactly one EDN value: a second form, whole or
 ;; truncated, is refused, so an edit appended to the file is never silently ignored.
@@ -96,17 +93,18 @@
         member-keys (mismatched-ids [:member/principal :principal/id] members)
         member-tenants (undefined tenants (map tenant-id-of (vals members)))
         delegated (undefined members (mapcat seq (vals callers)))
+        keys-held (vals (select-keys signing-keys (keys callers)))
+        shared (shared-keys keys-held)
+        zero (count (filter #{request/zero-key} keys-held))
         keyed (undefined callers (keys signing-keys))]
     (cond-> (into {} (filter (comp seq val))
                   {:tenant/key-not-id tenant-keys
                    :member/key-not-id member-keys
                    :member/undefined-tenant member-tenants
-                   :caller/undefined-principal delegated
-                   :signing-key/shared (shared-keys callers signing-keys)
-                   :signing-key/zero (vec (sort (for [[id k] (select-keys signing-keys (keys callers))
-                                                      :when (= request/zero-key k)]
-                                                  id)))})
+                   :caller/undefined-principal delegated})
       ;; Counted, not named: a mistake can put a signing key where a caller id goes.
+      (pos? shared) (assoc :signing-key/shared shared)
+      (pos? zero) (assoc :signing-key/zero zero)
       (seq keyed) (assoc :signing-key/undefined-callers (count keyed)))))
 
 ;------------------------------------------------------------------------------ Layer 2

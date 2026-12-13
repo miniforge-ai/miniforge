@@ -55,9 +55,9 @@
 
 (defn- ^{:stratum 0} keyless
   [{:directory/keys [callers signing-keys]}]
-  (when-let [missing (seq (remove (partial contains? signing-keys) (sort (keys callers))))]
+  (when-let [missing (seq (remove (partial contains? signing-keys) (keys callers)))]
     (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-directory
-                     {:problems {:caller/no-signing-key (vec missing)}})))
+                     {:problems {:caller/no-signing-key (count missing)}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -87,7 +87,8 @@
         (authenticate [_ material]
           (if (m/validate Material material)
             (or (verified signing-keys clock material)
-                (protocol/authenticate inner (select-keys material [:material/caller-id :material/principal-id])))
+                (let [answer (protocol/authenticate inner (select-keys material [:material/caller-id :material/principal-id]))]
+                  (cond-> answer (anomaly/anomaly? answer) (assoc :anomaly/data {}))))
             ;; No explanation: Malli names an unexpected key, which could be the signature.
             (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-input {})))
 

@@ -31,11 +31,12 @@
                    :anomalies.agent-environment/grant-absent :anomalies.agent-environment/grant-inactive
                    :anomalies.agent-environment/grant-scope-mismatch :anomalies.agent-environment/grant-exceeded
                    :anomalies.agent-environment/grant-wrong-effect :anomalies.agent-environment/grant-wrong-principal
-                   :anomalies.agent-environment/grant-denied}
+                   :anomalies.agent-environment/grant-denied :anomalies.agent-environment/namespace-key-ungranted}
    :invalid-input #{:anomalies.agent-environment/request-expired :anomalies.agent-environment/invalid-input
                    :anomalies.agent-environment/ledger-export-invalid}
    :unsupported #{:anomalies.agent-environment/preflight-failed :anomalies.agent-environment/isolation-unavailable
-                 :anomalies.agent-environment/limits-exceeded :anomalies.agent-environment/readiness-unsupported}
+                 :anomalies.agent-environment/limits-exceeded :anomalies.agent-environment/readiness-unsupported
+                 :anomalies.agent-environment/namespace-key-unavailable}
    :conflict #{:anomalies.agent-environment/conflicting-request :anomalies.agent-environment/acquire-in-flight
                :anomalies.agent-environment/environment-cancelled :anomalies.agent-environment/environment-released
                :anomalies.agent-environment/environment-releasing
