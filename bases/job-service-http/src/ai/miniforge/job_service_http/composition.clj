@@ -73,7 +73,9 @@
    The required :recovery settings supply a bounded candidate page source,
    reauthorization, polling interval and shutdown deadline. A trusted
    :reconcile-control! callback may also receive the service, exact stored
-   scope, run ID and control ID for candidates with a :control-id.
+   scope, run ID and control ID for candidates with a :control-id. It must
+   finish synchronously within the composed write fence. The service
+   argument inherits that fence for the duration of the callback.
    A successful handle includes the bound address and a repeatable stop."
   [{:keys [ledger service-ports runner-ports runner-settings listener-settings recovery]}]
   (anomaly/let-ok [_ (recovery/invalid recovery)

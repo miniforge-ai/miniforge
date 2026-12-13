@@ -96,7 +96,7 @@
         control-id (random-uuid)
         candidate {:scope ["tenant-a" "owner-a"] :run-id run-id :control-id control-id}
         callback (fn [svc scope run-id control-id]
-                   [(identical? svc @captured) scope run-id control-id])
+                   [(= svc (dissoc @captured :write-fence!)) scope run-id control-id])
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 5000
                   :read-page! (fn [_ _]
                                 {:candidates (if (= 1 (swap! pages inc))
@@ -117,6 +117,58 @@
                    :recovery/result [true (:scope candidate) run-id control-id]}
                   2] (deref report wait-ms nil)))
           (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-control-recovery-respects-the-composed-write-fence
+  (let [captured (promise)
+        stopped-listener (promise)
+        report (promise)
+        called (atom false)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [& _] (reset! called true))
+                  :report! #(deliver report %)}
+        opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
+                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused)))]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (= :not-write-ready (get-in (deref report wait-ms nil)
+                                         [:recovery/result :anomaly/data :job-service/error])))
+          (is (false? @called))
+          (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-interrupted-readiness-does-not-start-control-recovery
+  (let [captured (promise)
+        stopped-listener (promise)
+        probing (promise)
+        release (promise)
+        probes (atom 0)
+        calls (atom 0)
+        ownership? (fn []
+                     (when (= 2 (swap! probes inc))
+                       (deliver probing true)
+                       (try (deref release wait-ms nil)
+                            (catch InterruptedException _ (.interrupt (Thread/currentThread)))))
+                     true)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [& _] (swap! calls inc))}
+        opts (ports ownership? (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (true? (deref probing wait-ms false)))
+          (is (true? (:recovery/stopped? (stop!))))
+          (is (zero? @calls))
+          (finally
+            (deliver release true)
+            (when stop! (stop!))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -57,8 +57,12 @@
 (defn- ^{:stratum 0} reconcile-candidate! [svc {:keys [authorize! reconcile-control!]}
                                           {:keys [scope run-id control-id]}]
   (if control-id
-    {:recovery/run-id run-id :recovery/control-id control-id
-     :recovery/result (reconcile-control! svc scope run-id control-id)}
+    (let [refused (anomaly/sub-anomaly :unavailable :anomalies.job-service-http/recovery-fence-refused
+                                       (response/t :error/not-write-ready) {:job-service/error :not-write-ready})]
+      {:recovery/run-id run-id :recovery/control-id control-id
+       :recovery/result (if-let [fence (:write-fence! svc)]
+                          (fence #(reconcile-control! (dissoc svc :write-fence!) scope run-id control-id) refused)
+                          refused)})
     (service/recover-admitted-run! svc scope run-id authorize!)))
 
 (defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]
@@ -81,7 +85,8 @@
             (if (nil? pending)
               (reset! cursor next-cursor)
               (when (and (not (.isInterrupted (Thread/currentThread)))
-                         (:readiness/write? (service/readiness svc)))
+                         (:readiness/write? (service/readiness svc))
+                         (not (.isInterrupted (Thread/currentThread))))
                 (let [answer (reconcile-candidate! svc settings (first pending))]
                   (when report! (report! answer))
                   (recur (next pending)))))))))
