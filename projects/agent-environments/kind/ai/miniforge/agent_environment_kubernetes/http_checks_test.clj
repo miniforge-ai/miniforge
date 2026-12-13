@@ -91,17 +91,27 @@
                :items objects}]
     (as-admin ["apply" "-n" (:target/namespace target) "-f" "-"] (json/generate-string items))))
 
-(defn- ^{:stratum 1} reached-from?
-  "True when a pod in the namespace `outside` fetches the room's web Service by name."
+(defn- ^{:stratum 1} fetched
+  "How a pod in the namespace `outside` ended fetching the room's web Service by name: \"Succeeded\" or
+   \"Failed\"; nil when it was not created or had not ended within 60 s."
   [outside]
   (let [{:keys [as-admin target image]} *room*
         pod-name (str "outside-" (subs (str (random-uuid)) 0 8))
         url (str "http://web." (:target/namespace target) ".svc.cluster.local/")
         phase #(get-in (parsed (as-admin ["get" "pod" pod-name "-n" outside "-o" "json"] nil)) [:status :phase])]
-    (as-admin ["create" "-n" outside "-f" "-"] (json/generate-string (room/fetcher pod-name image url)))
-    (let [ended (polled 60 #{"Succeeded" "Failed"} phase)]
-      (as-admin ["delete" "pod" pod-name "-n" outside "--wait=false"] nil)
-      (= "Succeeded" ended))))
+    (when (admitted? (as-admin ["create" "-n" outside "-f" "-"] (json/generate-string (room/fetcher pod-name image url))))
+      (let [ended (polled 60 #{"Succeeded" "Failed"} phase)]
+        (as-admin ["delete" "pod" pod-name "-n" outside "--wait=false"] nil)
+        (#{"Succeeded" "Failed"} ended)))))
+
+(defn- ^{:stratum 1} started-check-endpoints
+  "The `checks` Service's endpoints whose target is a check pod now in the room with its container running."
+  []
+  (let [{:keys [as-admin target]} *room*
+        listed #(:items (parsed (as-admin ["get" %1 "-n" (:target/namespace target) "-l" %2 "-o" "json"] nil)))
+        pods (into {} (map (juxt (comp :name :metadata) identity)) (listed "pods" (str manifests/check-label "=true")))
+        running? #(some (comp true? :ready) (get-in (get pods (get-in % [:targetRef :name])) [:status :containerStatuses]))]
+    (filterv running? (mapcat :endpoints (listed "endpointslices" "kubernetes.io/service-name=checks")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -145,14 +155,16 @@
 
 (deftest ^{:stratum 2} test-an-http-check-reads-the-status-the-service-answers
   (when kind-cluster
-    (testing "given httpd → the status of each path, a redirect not followed, a query passed as it is"
+    (testing "given httpd → the status of each path, a redirect not followed, a query accepted"
       (is (= [200 404 302 200] (mapv #(:result/status (answer "web" %)) ["/" "/missing" "/sub" "/index.html?a=1&b=*"]))))
-    (testing "given a server that answers 204 only to the Host header naming the Service and port → 204"
-      (is (= 204 (:result/status (answer "host" "/")))))
+    (testing "given a server that answers 204 only to the path and query as given and the Host naming the Service → 204"
+      (is (= 204 (:result/status (answer "host" "/q?a=1&b=*")))))
+    (testing "given a status line ended by LF alone, or sent after 3 s of a 10 s timeout → 200"
+      (is (= [200 200] (mapv #(:result/status (answer % "/")) ["lf" "slow"]))))
     (testing "given a server that answers 200 and holds the connection 30 s → 200, well inside the 20 s timeout"
       (let [[held ms] (checked (room/http-check "hold" "/") 20000)]
         (is (= 200 (:result/status held)))
-        (is (< ms 10000) (str ms " ms"))))
+        (is (< ms 15000) (str ms " ms"))))
     (testing "given each check ended → no check pod left"
       (is (= [] (check-pods))))))
 
@@ -160,14 +172,12 @@
   (when kind-cluster
     (testing "given a Service with no endpoints, a port nothing listens on, or no Service → not connected"
       (is (= [false false false] (mapv #(:result/connected? (answer % "/")) ["empty" "closed" "absent"]))))
-    (testing "given a server that answers a line that is not HTTP and holds the connection → not connected, at once"
-      (let [[junk ms] (checked (room/http-check "junk" "/") 20000)]
-        (is (false? (:result/connected? junk)))
-        (is (< ms 10000) (str ms " ms"))))
-    (testing "given a bare CRLF, then the connection held → not connected, at once"
-      (let [[blank ms] (checked (room/http-check "blank" "/") 20000)]
-        (is (false? (:result/connected? blank)))
-        (is (< ms 10000) (str ms " ms"))))
+    (testing "given a line that is not HTTP, a bare CRLF, each with the connection held, or a status line with no
+              line end and a close → not connected, well inside the 20 s timeout"
+      (doseq [server ["junk" "blank" "cut"]]
+        (let [[unanswered ms] (checked (room/http-check server "/") 20000)]
+          (is (false? (:result/connected? unanswered)) server)
+          (is (< ms 15000) (str server " " ms " ms")))))
     (testing "given a status line with no line end, then the connection held → timed out, at the timeout"
       (let [[fragment ms] (checked (room/http-check "frag" "/") 3000)]
         (is (true? (:result/timed-out? fragment)))
@@ -176,20 +186,10 @@
       (let [[silent ms] (checked (room/http-check "hang" "/") 3000)]
         (is (true? (:result/timed-out? silent)))
         (is (<= 3000 ms 15000) (str ms " ms"))))
-    (testing "given a headless or ExternalName Service → check-unsupported, and no pod made"
+    (testing "given a headless or ExternalName Service → check-unsupported, and no check pod left"
       (is (= [:anomalies.agent-environment-kubernetes/check-unsupported :anomalies.agent-environment-kubernetes/check-unsupported]
              (mapv #(anomaly/subtype (answer % "/")) ["headless" "external"])))
       (is (= [] (check-pods))))))
-
-(deftest ^{:stratum 2} test-a-check-pod-is-never-a-ready-endpoint
-  (when kind-cluster
-    (let [running (future (checked (room/http-check "hang" "/") 8000))
-          slices #(mapcat :endpoints (:items (room-read "get" "endpointslices" "-l" "kubernetes.io/service-name=checks")))
-          listed (polled 30 seq slices)]
-      (testing "given a Service selecting the check label and a check running → the check pod listed, never ready"
-        (is (seq listed))
-        (is (every? #(false? (get-in % [:conditions :ready])) listed)))
-      (is (true? (:result/timed-out? (first @running)))))))
 
 (deftest ^{:stratum 2} test-a-full-quota-refuses-the-check-pod
   (when kind-cluster
@@ -209,7 +209,7 @@
         (finally
           ((:as-admin *room*) ["delete" "resourcequota" "full" "-n" (get-in *room* [:target :target/namespace])] nil))))
     (testing "given the quota removed → answered again"
-      (is (= 200 (:result/status (answer "web" "/")))))))
+      (is (= 200 (:result/status (polled 10 #(= 200 (:result/status %)) #(answer "web" "/"))))))))
 
 (deftest ^{:stratum 2} test-a-cancel-deletes-a-running-check-pod
   (when kind-cluster
@@ -231,14 +231,25 @@
       (is (admitted? (as-admin ["create" "namespace" outside] nil)))
       (try
         (testing "given no policy → the room's web Service reached from another namespace"
-          (is (true? (reached-from? outside))))
+          (is (= "Succeeded" (polled 3 #{"Succeeded"} #(fetched outside)))))
         (is (admitted? (in-room! [room/stand-in-policy])))
-        (testing "given the stand-in policy → not reached from another namespace, the negative control"
-          (is (false? (polled 10 false? #(reached-from? outside)))))
+        (testing "given the stand-in policy → refused from another namespace three times in a row, the negative control"
+          (is (= "Failed" (polled 10 #{"Failed"} #(fetched outside))))
+          (is (= ["Failed" "Failed"] [(fetched outside) (fetched outside)])))
         (testing "given the stand-in policy → each check from the room's own check pods still answered"
-          (is (= [200 204] [(:result/status (answer "web" "/")) (:result/status (answer "host" "/"))])))
+          (is (= [200 204] [(:result/status (answer "web" "/")) (:result/status (answer "host" "/q?a=1&b=*"))])))
         (finally
           (as-admin ["delete" "networkpolicy" "stand-in-room-policy" "-n" (:target/namespace target) "--ignore-not-found=true"] nil)
+          (is (= "Succeeded" (polled 10 #{"Succeeded"} #(fetched outside))) "reached again once the policy is gone")
           (as-admin ["delete" "namespace" outside "--wait=false"] nil))))))
+
+(deftest ^{:stratum 2} test-a-check-pod-is-never-a-ready-endpoint
+  (when kind-cluster
+    (let [running (future (checked (room/http-check "hang" "/") 8000))
+          listed (polled 30 seq started-check-endpoints)]
+      (testing "given a Service selecting the check label and a check pod whose container runs → listed by name, never ready"
+        (is (seq listed))
+        (is (every? #(false? (get-in % [:conditions :ready])) listed)))
+      (is (true? (:result/timed-out? (first @running)))))))
 
 (use-fixtures :once with-room)

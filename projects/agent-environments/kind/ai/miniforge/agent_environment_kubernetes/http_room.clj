@@ -27,19 +27,27 @@
 
 (def ^{:stratum 0} server-scripts
   "Servers busybox nc runs per connection: `hold` answers 200 and keeps the
-   connection open; `hang` accepts and never answers; `junk`, `frag` and
-   `blank` send a line that is not HTTP, a status line with no line end, or
-   a bare CRLF, then keep the connection open; `host` answers 204, with no
-   reason phrase, only to the Host header `host:80`."
+   connection open; `lf` answers 200 with LF line ends; `slow` answers 200
+   after 3 s; `hang` accepts and never answers; `junk`, `frag` and `blank`
+   send a line that is not HTTP, a status line with no line end, or a bare
+   CRLF, then keep the connection open; `cut` sends a status line with no
+   line end and closes; `host` answers 204, with no reason phrase, only to
+   the request line for `/q?a=1&b=*` with the Host header `host:80`."
   {"hold.sh" "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\npartial'; exec sleep 30"
+   "lf.sh" "printf 'HTTP/1.0 200 OK\\n\\n'; exec sleep 30"
+   "slow.sh" "sleep 3; printf 'HTTP/1.1 200 OK\\r\\n\\r\\n'; exec sleep 30"
    "hang.sh" "exec sleep 30"
    "junk.sh" "printf 'SSH-2.0-junk\\r\\n'; exec sleep 30"
    "frag.sh" "printf 'HTTP/1.1 200 OK'; exec sleep 30"
    "blank.sh" "printf '\\r\\n'; exec sleep 30"
-   "host.sh" (str "read -r l; read -r h; r=$(printf '\\r'); h=${h%\"$r\"}; if [ \"$h\" = 'Host: host:80' ]; "
+   "cut.sh" "printf 'HTTP/1.1 200 OK'"
+   "host.sh" (str "read -r l; read -r h; r=$(printf '\\r'); l=${l%\"$r\"}; h=${h%\"$r\"}; "
+                  "if [ \"$l\" = 'GET /q?a=1&b=* HTTP/1.0' ] && [ \"$h\" = 'Host: host:80' ]; "
                   "then printf 'HTTP/1.0 204\\r\\n\\r\\n'; else printf 'HTTP/1.0 421 Misdirected\\r\\n\\r\\n'; fi")})
 
-(def ^{:stratum 0} nc-servers "The names of the servers busybox nc runs." ["hold" "hang" "junk" "frag" "blank" "host"])
+(def ^{:stratum 0} nc-servers
+  "The names of the servers busybox nc runs."
+  ["hold" "lf" "slow" "hang" "junk" "frag" "blank" "cut" "host"])
 
 (def ^{:stratum 0} restricted
   "A container security context the namespace's restricted pod security admits."
