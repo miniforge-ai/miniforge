@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,7 +52,7 @@
    still requires the store's exact revision and a valid execution transition."
   [svc run-id admitted-revision]
   (loop [revision admitted-revision remaining outcome-write-attempts]
-    (let [answer (append! svc run-id revision :running)]
+    (let [answer (or (write/require-ready svc) (write/commit! svc #(append! svc run-id revision :running)))]
       (if (and (> remaining 1) (= :anomalies.job-store/stale-revision (anomaly/subtype answer)))
         (let [fresh (control-history-revision svc run-id revision answer)]
           (if (integer? fresh) (recur fresh (dec remaining)) fresh))

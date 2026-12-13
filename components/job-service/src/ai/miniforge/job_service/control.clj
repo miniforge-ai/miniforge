@@ -67,11 +67,11 @@
         (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))
 
-(defn- ^{:stratum 0} authorize-request [svc acting run-id request]
-  (service/authorized svc (injected/called :store store/read-run (:store svc) run-id)
-                      acting run-id (contract/control-action (:kind request))))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} authorize-request [svc acting run-id request]
+  (service/authorized svc (write-refusal (injected/called :store store/read-run (:store svc) run-id))
+                      acting run-id (contract/control-action (:kind request))))
 
 (defn- ^{:stratum 1} replay [run control-id saved intent]
   (if (and saved
@@ -88,8 +88,10 @@
                      queued (queued-event intent at)
                      _ (write-refusal (job-run/transition run queued))
                      _ (confirm-target svc acting run request)
-                     saved (write-refusal (injected/called :store store/append-event! (:store svc)
-                                                          (:run/id run) (:job-revision expected) queued))]
+                     _ (write/require-ready svc)
+                     saved (write-refusal
+                            (write/commit! svc #(injected/called :store store/append-event! (:store svc)
+                                                               (:run/id run) (:job-revision expected) queued)))]
       (status (:job-store/run saved) control-id))))
 
 (defn ^{:stratum 1} inspect [svc material run-id control-id]
