@@ -49,6 +49,13 @@
                           "/" path-component "(?:/" path-component ")*"
                           "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\\z"))]))
 
+(def ^{:stratum 0} ApiEndpoint
+  "One literal IPv4 host and port. No hostnames, ranges or ambiguous leading zeros."
+  (let [octet "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"]
+    [:map {:closed true}
+     [:ip [:re (re-pattern (str "\\A(?:" octet "[.]){3}" octet "\\z"))]]
+     [:port [:int {:min 1 :max 65535}]]]))
+
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
 (def ^{:stratum 0} Limits
@@ -108,12 +115,14 @@
    cluster serves, and a readiness check's call may take
    `:kubernetes/check-grace-ms` past the check's own timeout. A check run in
    a pod of its own runs `:kubernetes/check-image` with
-   `:kubernetes/check-limits`."
+   `:kubernetes/check-limits`. Set `:kubernetes/room-api` to the exact IPv4
+   addresses and ports of the API Service and its backends to offer keys."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
+    [:kubernetes/room-api {:optional true} [:vector {:min 1} ApiEndpoint]]
     [:kubernetes/image PinnedImage]
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
     [:kubernetes/runtimes

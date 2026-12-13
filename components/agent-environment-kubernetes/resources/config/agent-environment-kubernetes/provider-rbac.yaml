@@ -17,7 +17,8 @@
 # the provider then waits on the namespace, not the pod, so it needs no pod
 # access to see the pod gone. RBAC cannot scope by namespace label, so the
 # admission policies confine every write and exec to namespaces labelled as
-# the provider's, let it bind only that role and only to itself, and
+# the provider's. Bind only pod access to itself or the room role to the
+# local account in a keyed namespace. The policies also
 # require each namespace it creates, and each one it makes a pod in, to
 # enforce the current restricted pod security standard, version `latest`
 # named outright: an absent version takes the cluster's default, which may
@@ -155,6 +156,18 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE"]
+        resources: ["serviceaccounts", "resourcequotas", "limitranges"]
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["networkpolicies"]
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["rolebindings"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
         resources: ["pods"]
       - apiGroups: [""]
         apiVersions: ["v1"]
@@ -166,6 +179,18 @@ spec:
         request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
                                       'system:serviceaccount:miniforge-agent-environment:provider-probe']
   validations:
+    - expression: >-
+        !(request.resource.resource in ['serviceaccounts', 'resourcequotas', 'limitranges', 'networkpolicies', 'rolebindings']) ||
+        (has(namespaceObject.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
+         'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
+         (request.operation == 'DELETE' ?
+          request.name == 'room-key-' + dyn(namespaceObject.metadata)['uid'] :
+          (object.metadata.name == 'miniforge-room' ||
+           (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api'))))
+      message: "the provider may bootstrap and revoke only its keyed room"
     - expression: >-
         request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||
         (has(object.metadata.labels) &&
@@ -211,7 +236,8 @@ spec:
 # Pod Security can exempt a RuntimeClass, a user or a namespace, and the
 # install cannot read that configuration, so this policy checks each pod the
 # provider creates against the shape the provider builds: no host namespace,
-# only emptyDir volumes, no init containers, a non-root pod under the
+# emptyDir volumes plus a bounded projection only on a keyed workload,
+# no init containers, a non-root pod under the
 # runtime's default seccomp profile at priority 0 or below, and
 # containers that drop every capability, add none, cannot escalate, bind no
 # host port and set no security option of their own. The kubelet sends
@@ -236,8 +262,8 @@ spec:
 # lines, absent fields empty, and node selectors as `key=value` lines;
 # neither a label key nor a value can hold `|`, `=` or a newline. The API
 # server defaults schedulerName, so only the default scheduler is allowed.
-# A pod mounts no service account token and runs as the namespace's
-# default account, the only one in a namespace the provider made.
+# Ordinary pods and all checks keep the default account without a token.
+# Only a single-container workload in a keyed room can project a key.
 #
 # The first validation refuses any pod labelled miniforge.ai/parameter-probe,
 # which no provider pod carries, and names the parameter's digest key in its
@@ -268,6 +294,20 @@ spec:
         request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
                                       'system:serviceaccount:miniforge-agent-environment:provider-probe']
   variables:
+    # The namespace type declares UID while its JSON key is uid.
+    # Read that key dynamically and fail closed if absent.
+    - name: keyed
+      expression: >-
+        has(namespaceObject.metadata.labels) &&
+        'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
+        object.metadata.name == 'workload-' + dyn(namespaceObject.metadata)['uid'] &&
+        has(object.metadata.labels) && !('miniforge.ai/readiness-check' in object.metadata.labels) &&
+        'miniforge.ai/namespace-key' in object.metadata.labels &&
+        object.metadata.labels['miniforge.ai/namespace-key'] == 'true' && 'miniforge.ai/isolation' in object.metadata.labels &&
+        object.metadata.labels['miniforge.ai/isolation'] == 'shared-kernel' &&
+        size(object.spec.containers) == 1 && object.spec.containers[0].name == 'workload' &&
+        has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'miniforge-room'
     - name: level
       expression: >-
         has(object.metadata.labels) && 'miniforge.ai/isolation' in object.metadata.labels ?
@@ -331,16 +371,33 @@ spec:
       message: "the provider may create only pods that name no node, affinity, spread constraint or scheduler"
     - expression: >-
         has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
-        (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default')
-      message: "the provider may create only pods that mount no service account token and run as the default account"
+        (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default' || variables.keyed)
+      message: "the provider may create only pods that mount no service account token automatically and use the default account unless keyed"
     - expression: >-
         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
         (!has(object.spec.hostPID) || !object.spec.hostPID) &&
         (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
-        (!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir))) &&
+        (!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir) ||
+          (variables.keyed && v.name == 'room-key' && has(v.projected) &&
+           size(v.projected.sources) == 3 &&
+           has(v.projected.sources[0].serviceAccountToken) &&
+           v.projected.sources[0].serviceAccountToken.expirationSeconds <= 3600 &&
+           !has(v.projected.sources[0].serviceAccountToken.audience) &&
+           v.projected.sources[0].serviceAccountToken.path == 'token' &&
+           has(v.projected.sources[1].configMap) &&
+           v.projected.sources[1].configMap.name == 'kube-root-ca.crt' &&
+           size(v.projected.sources[1].configMap.items) == 1 &&
+           v.projected.sources[1].configMap.items[0].key == 'ca.crt' &&
+           v.projected.sources[1].configMap.items[0].path == 'ca.crt' &&
+           has(v.projected.sources[2].downwardAPI) &&
+           size(v.projected.sources[2].downwardAPI.items) == 2 &&
+           v.projected.sources[2].downwardAPI.items[0].path == 'namespace' &&
+           v.projected.sources[2].downwardAPI.items[0].fieldRef.fieldPath == 'metadata.namespace' &&
+           v.projected.sources[2].downwardAPI.items[1].path == 'config' &&
+           v.projected.sources[2].downwardAPI.items[1].fieldRef.fieldPath == "metadata.annotations['miniforge.ai/room-config']"))) &&
         (!has(object.metadata.annotations) ||
          !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
-      message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes"
+      message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes or the authorized key projection"
     - expression: >-
         has(object.spec.securityContext) &&
         has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&
@@ -455,8 +512,8 @@ spec:
 ---
 # RBAC's bind check limits which role the provider can bind; it cannot say
 # where or to whom. The provider may create a RoleBinding only in a
-# namespace labelled as its own, only to its pod access role, and only for
-# its own account, so a token cannot hand pod access to another subject or
+# namespace labelled as its own. The room role goes only to the local
+# account. The provider cannot hand pod access to another subject or
 # reach pods in a namespace the provider did not make. It matches
 # RoleBinding creation only, so its expressions type-check against that
 # schema alone. A subject's `namespace` is read by that name: the admission
@@ -490,14 +547,21 @@ spec:
       message: "the provider may create role bindings only in namespaces labelled as its own"
     - expression: >-
         object.roleRef.apiGroup == 'rbac.authorization.k8s.io' && object.roleRef.kind == 'ClusterRole' &&
-        object.roleRef.name == 'miniforge-agent-environment-provider-pods'
-      message: "the provider may bind only its pod access role"
+        (object.roleRef.name == 'miniforge-agent-environment-provider-pods' ||
+         (object.roleRef.name == 'miniforge-agent-environment-room' &&
+          !has(object.metadata.finalizers) &&
+          'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
+          namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
+          object.metadata.name == 'room-key-' + dyn(namespaceObject.metadata)['uid']))
+      message: "the provider may bind only its pod access role or a named room role"
     - expression: >-
         has(object.subjects) && size(object.subjects) == 1 &&
         object.subjects[0].kind == 'ServiceAccount' &&
         (!has(object.subjects[0].apiGroup) || object.subjects[0].apiGroup == '') &&
-        object.subjects[0].name == 'provider' &&
-        has(object.subjects[0].namespace) && object.subjects[0].namespace == 'miniforge-agent-environment'
+        has(object.subjects[0].namespace) &&
+        (object.roleRef.name == 'miniforge-agent-environment-room' ?
+         object.subjects[0].name == 'miniforge-room' && object.subjects[0].namespace == request.namespace :
+         object.subjects[0].name == 'provider' && object.subjects[0].namespace == 'miniforge-agent-environment')
       message: "the provider may bind its pod access role only to its own account"
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -521,13 +585,13 @@ rules:
     resources: ["namespaces"]
     verbs: ["get", "list", "watch", "create", "delete"]
   # The provider binds its pod access role in each namespace it creates.
-  # bind is limited to that one role by name; escalate is never granted.
+  # It may also issue a room binding. Neither role grants escalation.
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["create"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
-    resourceNames: ["miniforge-agent-environment-provider-pods"]
+    resourceNames: ["miniforge-agent-environment-provider-pods", "miniforge-agent-environment-room"]
     verbs: ["bind"]
   - apiGroups: ["node.k8s.io"]
     resources: ["runtimeclasses"]
@@ -564,6 +628,16 @@ metadata:
     miniforge.ai/install-step: policy
   name: miniforge-agent-environment-provider-pods
 rules:
+  # Bootstrap and revoke only through the binding in an owned namespace.
+  - apiGroups: [""]
+    resources: ["serviceaccounts", "resourcequotas", "limitranges"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "delete"]
   # Delete removes a readiness check's own pod once the check ends.
   - apiGroups: [""]
     resources: ["pods"]
@@ -650,6 +724,8 @@ spec:
         has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
         object.spec.serviceAccountName == 'default' && !has(object.spec.imagePullSecrets)
       message: "room pods must use the default account without credentials"
+    - expression: "!has(object.metadata.labels) || !('miniforge.ai/namespace-key' in object.metadata.labels)"
+      message: "only the provider workload may select API egress"
     - expression: >-
         !has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir) || has(v.configMap))
       message: "room pods may mount only emptyDir and ConfigMap volumes"
