@@ -36,5 +36,6 @@ the client.
 
 Use JSON objects, arrays, tuples, strings, string enums, booleans,
 integers and numbers. String patterns use an anchored ASCII regular-expression
-subset. Startup rejects local registries, references, UUID values
+subset with at most one quantifier on a literal or positive character class. Startup rejects local registries,
+references, UUID values
 and discovery overrides. A UUID input can be declared as a string.

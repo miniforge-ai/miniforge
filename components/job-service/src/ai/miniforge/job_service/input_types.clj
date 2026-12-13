@@ -43,8 +43,8 @@
   (let [^Pattern compiled (re-pattern pattern)
         text (.pattern compiled)]
     (and (zero? (.flags compiled))
-         (re-matches #"\^(?:[A-Za-z0-9 _-]|\[[A-Za-z0-9 _-]+\]|[+*?{}(),])+\$" text)
-         (not (re-find #"(?:[+*?]|\})\+" text)))))
+         (re-matches #"\^(?:[A-Za-z0-9 _-]|\[[A-Za-z0-9 _-]+\]|[+*?]|\{[0-9]+(?:,[0-9]*)?\})+\$" text)
+         (<= (count (re-seq #"[*+?{]" text)) 1))))
 
 (defn- ^{:stratum 0} regex-validator [_ children _]
   (let [pattern (re-pattern (first children))]
