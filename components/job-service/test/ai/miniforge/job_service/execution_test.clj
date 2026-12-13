@@ -33,9 +33,16 @@
   {:job-runner/run-id (:launch/run-id launch)})
 
 (defn- ^{:stratum 0} execution-states [store run-id]
-  (mapv :event/to (:job-store/events (store/run-history store run-id))))
+  (into [] (comp (filter #(= :execution (:event/dimension %))) (map :event/to))
+        (:job-store/events (store/run-history store run-id))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} capture-launch [store failures queued]
+  (service/service
+   (fixtures/ports {:store store :execution-log #(swap! failures conj %)
+                    :runner (fixtures/recording-runner
+                             #(do (reset! queued %) (queued-answer %)))})))
 
 (defn- ^{:stratum 1} submit [service input]
   (service/submit! service material key-for-test (fixtures/body input)))
@@ -92,6 +99,45 @@
       (is (= run-id (:run-id (service/inspect service material run-id))))
       (is (= [] (execution-states store run-id)))
       (is (= [{:execution/run-id run-id :execution/stage :enqueue :execution/failure :anomalies.job-runner/queue-full}]
+             @failures)))))
+
+(deftest ^{:stratum 2} test-finish-retries-past-a-concurrent-domain-event
+  (testing "given a domain write racing the outcome → the still-current attempt finishes"
+    (let [raced? (atom false)
+          failures (atom [])
+          queued (atom nil)
+          store (fixtures/append-adapter
+                 (store/memory-store)
+                 (fn [inner run-id revision event]
+                   (when (and (= :completed (:event/to event)) (compare-and-set! raced? false true))
+                     (store/append-event! inner run-id revision (second fixtures/walk)))
+                   (store/append-event! inner run-id revision event)))
+          svc (capture-launch store failures queued)
+          run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
+      (is (true? ((:launch/claim! @queued))))
+      ((:launch/finish! @queued) :completed)
+      (is @raced?)
+      (is (= [:running :completed] (execution-states store run-id)))
+      (is (= :candidate (get-in (store/read-run store run-id) [:job-store/run :run/dimensions :domain :state])))
+      (is (empty? @failures)))))
+
+(deftest ^{:stratum 2} test-finish-write-failure-is-reported
+  (testing "given a store that accepts the claim and refuses the finish → the durable state and failure remain visible"
+    (let [failures (atom [])
+          queued (atom nil)
+          store (fixtures/append-adapter
+                 (store/memory-store)
+                 (fn [inner run-id revision event]
+                   (if (= :running (:event/to event))
+                     (store/append-event! inner run-id revision event)
+                     fixtures/down)))
+          svc (capture-launch store failures queued)
+          run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
+      (is (true? ((:launch/claim! @queued))))
+      ((:launch/finish! @queued) :failed)
+      (is (= [:running] (execution-states store run-id)))
+      (is (= [{:execution/run-id run-id :execution/stage :finish
+               :execution/failure :anomalies.job-store/store-unavailable}]
              @failures)))))
 
 (comment

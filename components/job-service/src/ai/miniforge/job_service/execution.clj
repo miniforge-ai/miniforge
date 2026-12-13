@@ -21,14 +21,9 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.injected :as injected]
-   [ai.miniforge.job-store.interface :as store]))
+   [ai.miniforge.job-service.outcome :as outcome]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} append-execution! [svc run-id revision target]
-  (anomaly/let-ok [at (injected/now svc)]
-    (injected/called :store store/append-event! (:store svc) run-id revision
-                     {:event/dimension :execution :event/to target :event/at at})))
 
 (defn- ^{:stratum 0} report-failure! [svc run-id stage answer]
   (when (anomaly/anomaly? answer)
@@ -41,20 +36,20 @@
 
 (defn- ^{:stratum 1} launch
   [svc {:run/keys [id revision workflow]} {:keys [inputs]}]
-  (let [claimed-revision (atom nil)]
+  (let [claimed-attempt (atom nil)]
     {:launch/run-id id
      :launch/workflow workflow
      :launch/inputs inputs
      :launch/claim! (fn []
-                      (let [answer (append-execution! svc id revision :running)]
+                      (let [answer (outcome/append! svc id revision :running)]
                         (if (anomaly/anomaly? answer)
                           (report-failure! svc id :claim answer)
-                          (when-some [saved (get-in answer [:job-store/run :run/revision])]
-                            (reset! claimed-revision saved)
+                          (when-some [saved (get-in answer [:job-store/run :run/attempt])]
+                            (reset! claimed-attempt saved)
                             true))))
-     :launch/finish! (fn [outcome]
-                       (when-some [expected @claimed-revision]
-                         (report-failure! svc id :finish (append-execution! svc id expected outcome))))}))
+     :launch/finish! (fn [target]
+                       (when-some [attempt @claimed-attempt]
+                         (report-failure! svc id :finish (outcome/record! svc id attempt target))))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

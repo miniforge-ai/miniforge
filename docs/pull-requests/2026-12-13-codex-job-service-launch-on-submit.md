@@ -18,7 +18,8 @@ A successful submission should start a job through the runner while preserving t
 ## Changes in Detail
 
 - Store the validated original request before asking the runner to queue the winning admission.
-- Bind the claim to the admission revision and write the execution outcome at the resulting revision.
+- Bind the claim to the admission revision. Fence the outcome to the claimed attempt and retry bounded
+  revision conflicts from other state changes.
 - Keep a run admitted when its initial enqueue fails. Report the failure to the injected execution log with
   the run ID, stage and subtype. Recovery will pick up admitted jobs that never ran.
 - Replays and conflicting requests do not queue launches.

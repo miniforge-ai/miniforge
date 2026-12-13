@@ -108,6 +108,17 @@
   (let [code (get-in refusal [:anomaly/data :job-service/error])]
     {:error code :message (:anomaly/message refusal)}))
 
+(defn ^{:stratum 0} append-adapter
+  "Delegate to `inner`, replacing only how appends are performed."
+  [inner append!]
+  (reify store/JobStore
+    (create-run! [_ submission] (store/create-run! inner submission))
+    (read-run [_ run-id] (store/read-run inner run-id))
+    (list-runs [_ scope] (store/list-runs inner scope))
+    (append-event! [_ run-id revision event] (append! inner run-id revision event))
+    (run-history [_ run-id] (store/run-history inner run-id))
+    (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} faulty
