@@ -3,6 +3,7 @@
  */
 
 import { filters } from './filters/index.js';
+import { t } from './i18n.js';
 
 // Theme management. 'auto' follows the OS (prefers-color-scheme) and is the
 // state when nothing is stored; any other stored value, such as a retired
@@ -100,11 +101,11 @@ function postWorkflowCommand(workflowId, command) {
     return data;
   }))
   .then(data => {
-    showToast(window.miniforge.t('toast/intervention-requested', { command }), 'info', 3000);
+    showToast(t('toast/intervention-requested', { command }), 'info', 3000);
     console.log('Intervention requested:', data);
   })
   .catch(err => {
-    showToast(window.miniforge.t('toast/intervention-failed', { error: err.message }), 'error');
+    showToast(t('toast/intervention-failed', { error: err.message }), 'error');
     console.error('Error requesting intervention:', err);
   });
 }
@@ -195,35 +196,35 @@ function apiErrorMessage(res, fallback) {
 }
 
 function toastError(detail) {
-  showToast(window.miniforge.t('toast/error-with-detail', { detail }), 'error');
+  showToast(t('toast/error-with-detail', { detail }), 'error');
 }
 
 function fleetAddRepo() {
-  const repo = prompt(window.miniforge.t('prompt/repo-input'));
+  const repo = prompt(t('prompt/repo-input'));
   if (!repo) return;
 
   postJson('/api/fleet/repos/add?repo=' + encodeURIComponent(repo))
     .then((res) => {
       if (res.success) {
         const messageKey = res['added?'] ? 'toast/repo-added' : 'toast/repo-existing';
-        showToast(window.miniforge.t(messageKey, { repo: res.repo || repo }), 'success');
+        showToast(t(messageKey, { repo: res.repo || repo }), 'success');
         dispatchRefresh();
         return;
       }
-      toastError(apiErrorMessage(res, window.miniforge.t('fleet/error-add-repo')));
+      toastError(apiErrorMessage(res, t('fleet/error-add-repo')));
     })
     .catch((err) => toastError(err.message));
 }
 
 function fleetDiscoverRepos() {
-  const owner = prompt(window.miniforge.t('prompt/discover-owner'), '') || '';
+  const owner = prompt(t('prompt/discover-owner'), '') || '';
   const suffix = owner.trim() ? ('?owner=' + encodeURIComponent(owner.trim())) : '';
 
   postJson('/api/fleet/repos/discover' + suffix)
     .then((res) => {
       if (res.success) {
         showToast(
-          window.miniforge.t('toast/discover-done', {
+          t('toast/discover-done', {
             discovered: res.discovered || 0,
             added: res.added || 0
           }),
@@ -232,7 +233,7 @@ function fleetDiscoverRepos() {
         dispatchRefresh();
         return;
       }
-      toastError(apiErrorMessage(res, window.miniforge.t('fleet/error-discover')));
+      toastError(apiErrorMessage(res, t('fleet/error-discover')));
     })
     .catch((err) => toastError(err.message));
 }
@@ -243,14 +244,14 @@ function fleetSyncPrs() {
       if (res.success) {
         const summary = res.summary || {};
         showToast(
-          window.miniforge.t('toast/sync-done', {
+          t('toast/sync-done', {
             synced: res.synced || 0,
             tracked: summary['tracked-prs'] || 0
           }),
           'success'
         );
       } else {
-        const fallback = window.miniforge.t('fleet/error-sync', { count: res.failed || 0 });
+        const fallback = t('fleet/error-sync', { count: res.failed || 0 });
         toastError(apiErrorMessage(res, fallback));
       }
       dispatchRefresh();
@@ -262,16 +263,16 @@ function fleetDiscoverAndSync() {
   postJson('/api/fleet/repos/discover')
     .then((res) => {
       if (!res.success) {
-        throw new Error(apiErrorMessage(res, window.miniforge.t('fleet/error-discover')));
+        throw new Error(apiErrorMessage(res, t('fleet/error-discover')));
       }
       return postJson('/api/fleet/prs/sync');
     })
     .then((syncRes) => {
       if (syncRes.success) {
-        showToast(window.miniforge.t('toast/discover-and-sync-done'), 'success');
+        showToast(t('toast/discover-and-sync-done'), 'success');
       } else {
-        const detail = apiErrorMessage(syncRes, window.miniforge.t('fleet/error-sync-fallback'));
-        showToast(window.miniforge.t('toast/sync-error', { detail }), 'error');
+        const detail = apiErrorMessage(syncRes, t('fleet/error-sync-fallback'));
+        showToast(t('toast/sync-error', { detail }), 'error');
       }
       dispatchRefresh();
     })
@@ -285,7 +286,7 @@ function fleetDiscoverAndSync() {
 function workflowCommand(el) {
   const { workflowId, command } = el.dataset;
   // JS-007: cancelling a run needs confirmation; pause and resume do not.
-  if (command === 'cancel' && !window.confirm(window.miniforge.t('workflow/cancel-confirm'))) {
+  if (command === 'cancel' && !window.confirm(t('workflow/cancel-confirm'))) {
     return;
   }
   postWorkflowCommand(workflowId, command);
@@ -299,9 +300,9 @@ function trainAction(el) {
   postJson('/api/train/action?' + query)
     .then((res) => {
       if (!res.success) {
-        throw new Error(apiErrorMessage(res, window.miniforge.t('fleet/error-train-action')));
+        throw new Error(apiErrorMessage(res, t('fleet/error-train-action')));
       }
-      showToast(window.miniforge.t('toast/train-action-applied', { action: el.textContent.trim() }), 'success');
+      showToast(t('toast/train-action-applied', { action: el.textContent.trim() }), 'success');
       dispatchRefresh();
     })
     .catch((err) => toastError(err.message));
@@ -317,7 +318,7 @@ function followRowLink(el, event) {
 }
 
 function saveView() {
-  const name = window.prompt(window.miniforge.t('prompt/save-view-name'));
+  const name = window.prompt(t('prompt/save-view-name'));
   if (name) {
     filters.saveView(name);
   }
@@ -443,7 +444,7 @@ function updateConnectionStatus(status) {
       disconnected: 'ws/status-disconnected'
     };
     statusText.textContent = statusKeys[status]
-      ? window.miniforge.t(statusKeys[status])
+      ? t(statusKeys[status])
       : status;
   }
 }
@@ -564,32 +565,32 @@ function handleWorkflowEvent(event) {
 
   switch (eventType) {
     case 'workflow/started': {
-      var startedName = event['workflow/spec']?.name || window.miniforge.t('value/unknown');
-      showToast(window.miniforge.t('toast/workflow-started', { name: startedName }), 'info');
+      var startedName = event['workflow/spec']?.name || t('value/unknown');
+      showToast(t('toast/workflow-started', { name: startedName }), 'info');
       break;
     }
 
     case 'workflow/phase-started': {
-      var startedPhase = event['workflow/phase'] || window.miniforge.t('value/unknown');
-      showToast(window.miniforge.t('toast/phase-started', { phase: startedPhase }), 'info');
+      var startedPhase = event['workflow/phase'] || t('value/unknown');
+      showToast(t('toast/phase-started', { phase: startedPhase }), 'info');
       break;
     }
 
     case 'workflow/phase-completed': {
       var outcome = event['phase/outcome'] || 'completed';
       var toastType = outcome === 'success' ? 'success' : 'warning';
-      var completedPhase = event['workflow/phase'] || window.miniforge.t('value/unknown');
-      showToast(window.miniforge.t('toast/phase-completed', { phase: completedPhase }), toastType);
+      var completedPhase = event['workflow/phase'] || t('value/unknown');
+      showToast(t('toast/phase-completed', { phase: completedPhase }), toastType);
       break;
     }
 
     case 'workflow/completed':
-      showToast(window.miniforge.t('toast/workflow-completed'), 'success');
+      showToast(t('toast/workflow-completed'), 'success');
       break;
 
     case 'workflow/failed': {
-      var failureReason = event['workflow/failure-reason'] || window.miniforge.t('value/unknown-error');
-      showToast(window.miniforge.t('toast/workflow-failed', { reason: failureReason }), 'error', 8000);
+      var failureReason = event['workflow/failure-reason'] || t('value/unknown-error');
+      showToast(t('toast/workflow-failed', { reason: failureReason }), 'error', 8000);
       break;
     }
 

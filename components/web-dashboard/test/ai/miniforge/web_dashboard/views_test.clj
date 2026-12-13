@@ -168,7 +168,7 @@
 
 (deftest ^{:stratum 2} layout-loads-app-js-as-the-module-entry
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
-    (testing "app.js is the one module script; it imports the filter modules"
+    (testing "app.js is the one module script; it imports i18n.js and the filter modules"
       (is (= ["/js/app.js"] (module-script-srcs result))))
-    (testing "no filter module loads as a classic script"
-      (is (not-any? #(str/starts-with? % "/js/filters/") (classic-script-srcs result))))))
+    (testing "only the vendored htmx scripts load as classic scripts"
+      (is (= #{"/js/htmx.min.js" "/js/htmx-ws.js"} (set (classic-script-srcs result)))))))

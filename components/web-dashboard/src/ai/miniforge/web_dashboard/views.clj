@@ -42,9 +42,6 @@
 (def ^{:stratum 0} ^:private htmx-ws-script-path
   "/js/htmx-ws.js")
 
-(def ^{:stratum 0} ^:private i18n-script-path
-  "/js/i18n.js")
-
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
 
@@ -196,7 +193,6 @@
    [:title (messages/t :layout/page-title {:title title})]
    [:link {:rel "stylesheet" :href stylesheet-path}]
    (messages-data-block)
-   [:script {:src i18n-script-path}]
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
 
@@ -227,7 +223,7 @@
          (mapv #(nav-item current-pane %) sidebar-nav-items))])
 
 (defn- ^{:stratum 1} footer-scripts
-  "app.js is the one ES module entry; it imports the filter modules."
+  "app.js is the one ES module entry; it imports i18n.js and the filter modules."
   []
   [[:script {:type "module" :src app-script-path}]])
 

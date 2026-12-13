@@ -1,5 +1,7 @@
 /* Miniforge Web Dashboard - Filters Persistence */
 
+import { t } from '../i18n.js';
+
 export function registerFilterPersistence(runtime) {
   const filterState = runtime.filterState;
 
@@ -100,21 +102,21 @@ export function registerFilterPersistence(runtime) {
       || window.location.hostname === '';
 
     if (isLocalhost) {
-      alert(window.miniforge.t('share/saved-to-url'));
+      alert(t('share/saved-to-url'));
       return;
     }
 
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).then(() => {
-        alert(window.miniforge.t('share/link-copied'));
+        alert(t('share/link-copied'));
       }).catch((error) => {
         console.error('Failed to copy link:', error);
-        prompt(window.miniforge.t('share/copy-link-prompt'), url);
+        prompt(t('share/copy-link-prompt'), url);
       });
       return;
     }
 
-    prompt(window.miniforge.t('share/copy-link-prompt'), url);
+    prompt(t('share/copy-link-prompt'), url);
   }
 
   Object.assign(runtime.api, {
