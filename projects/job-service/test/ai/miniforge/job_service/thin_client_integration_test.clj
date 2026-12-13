@@ -24,20 +24,14 @@
    [clojure.string :as string]
    [clojure.test :refer [deftest is]])
   (:import
+   [java.net.http HttpClient]
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute PosixFilePermissions]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} run-client [port principal key request]
-  (shell/sh "python3" "../job-client-example/job_client.py"
-            "--origin" (str "http://127.0.0.1:" port)
-            "--caller" "app-a"
-            "--principal" (str principal)
-            "--key-file" key
-            "--request" request
-            "--idempotency-key" "generated-client-retry"))
+(def ^{:stratum 0} retry-key "generated-client-retry")
 
 (defn- ^{:stratum 0} alice-id []
   (some (fn [{:member/keys [principal]}]
@@ -47,29 +41,45 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-thin-client-submits-and-inspects-one-durable-run
+(defn- ^{:stratum 1} run-client [port principal key request]
+  (shell/sh "python3" "../job-client-example/job_client.py"
+            "--origin" (str "http://127.0.0.1:" port)
+            "--caller" "app-a"
+            "--principal" (str principal)
+            "--key-file" key
+            "--request" request
+            "--idempotency-key" retry-key))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-thin-client-submits-and-inspects-one-durable-run
   (let [root (Files/createTempDirectory "thin-job-client" (make-array FileAttribute 0))
         ledger (str (.resolve root "ledger"))
         principal (alice-id)
         private-permissions (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
         key (str (Files/createFile (.resolve root "fixture.key") (into-array FileAttribute [private-permissions])))
         request (str (.resolve root "submit.json"))
+        body (http/submit-body "thin-client")
         calls (atom [])
         started (promise)]
     (add-watch calls ::worker-started (fn [_ _ _ entries] (deliver started (ffirst entries))))
     (try
       (spit key (http/fixture-keys "app-a"))
-      (spit request (http/submit-body "thin-client"))
+      (spit request body)
       (with-redefs [http/fixture-time (Instant/now)]
         (http/with-service ledger calls
           (fn [port _]
-            (is (= 0 (:exit (run-client port principal key request))))
+            (with-open [client (-> (HttpClient/newBuilder) (.connectTimeout http/timeout) (.build))]
+              (is (= {:status 201 :body nil}
+                     (http/send! client port "alice" "/v1/jobs" body
+                                 {:idempotency-key retry-key :discard-body? true}))))
             (is (uuid? (deref started (.toMillis http/timeout) nil)))))
         (http/with-service ledger calls
           (fn [port _]
             (let [{:keys [out exit]} (run-client port principal key request)
                   job (contract/read-value contract/Job out)]
               (is (zero? exit))
+              (is (= @started (:run-id job)))
               (is (= {:state :completed :attempt 1} (:execution job)))
               (is (= [[(:run-id job) {"task" "thin-client"}]] @calls)))
             (spit request (http/submit-body "different"))

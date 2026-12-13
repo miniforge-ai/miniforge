@@ -19,9 +19,10 @@ between calls.
 
 ## Changes in Detail
 
-Submit and inspect in the first service, then retry the same body and key
-after reopening the ledger. Confirm one worker invocation, one stable ID
-and a 409 for a changed body.
+Drop the first signed submit response body. After reopening the ledger,
+use the Python client to submit the same body and key and inspect the
+returned job. Confirm one worker invocation, the same run ID the worker
+received, and a 409 for a changed body.
 
 ## Testing Plan
 
