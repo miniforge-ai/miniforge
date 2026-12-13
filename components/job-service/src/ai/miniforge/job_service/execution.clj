@@ -55,12 +55,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} start-created!
-  "Attempt the initial launch only for the winning admission. A refusal leaves
-   the stored job available to inspect and reconcile."
-  [svc {:job-store/keys [created? run]} request]
-  (when created?
-    (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request)))))
+(defn ^{:stratum 2} enqueue!
+  "Request execution at the given admission revision and report any failure."
+  [svc run request]
+  (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request))))
 
 (comment
-  (start-created! {} {:job-store/created? false} {}))
+  (launch {} {:run/id (random-uuid) :run/revision 0} {:inputs {}}))
