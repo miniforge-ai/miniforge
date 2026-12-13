@@ -34,7 +34,6 @@
    [ai.miniforge.agent-environment-kubernetes.observation :as observation]
    [ai.miniforge.agent-environment-kubernetes.readiness :as readiness]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
-   [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -117,22 +116,6 @@
     (or (nil? created) (cluster/refused? created) (cluster/unsent? created)) :outcome/failed
     :else :outcome/uncertain))
 
-(defn- ^{:stratum 0} revoke!
-  "Delete by the verified namespace UID. Repeating an acknowledged delete succeeds."
-  [run target]
-  (let [args ["rolebinding" (room/binding-name target) "-n" (:target/namespace target) "--ignore-not-found"]
-        deleted (run (into ["delete"] (conj args "--wait=false")) nil)
-        after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
-    (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
-
-(defn- ^{:stratum 0} bootstrap!
-  "Stop at the first failed or uncertain create, retaining each step for cleanup."
-  [settings run target]
-  (loop [[[tag manifest] & more] (room/resources settings target) steps []]
-    (let [result (cluster/create! run manifest)
-          attempted (conj steps (step/named tag (cluster/created-outcome result)))]
-      (if (and more (cluster/ok? result)) (recur more attempted) attempted))))
-
 (defn- ^{:stratum 0} pod-steps
   "Bind the provider's pod access in the namespace `placed` names, then,
    once bound, create the pod there. Once it is created, wait up to the
@@ -143,15 +126,11 @@
         namespace (:target/namespace placed)
         pod-name (manifests/pod-name (:target/uid placed))
         access (cluster/create! run (manifests/pod-access-manifest placed request))
-        setup (when (and (cluster/ok? access) (room/requested? request)) (bootstrap! settings run placed))
-        complete? (or (nil? setup) (= :outcome/applied (:step/outcome (peek setup))))
-        pod (when (and (cluster/ok? access) complete?)
-              (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
+        pod (when (cluster/ok? access) (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
         seen (when (and pod (cluster/ok? pod))
                (cluster/await-ready! run namespace pod-name (:kubernetes/ready-timeout-seconds settings))
                (cluster/pod-state run namespace pod-name))]
     (cond-> [(step/named :step/pod-access (cluster/created-outcome access))]
-      setup (into setup)
       pod (conj (step/named :step/workload (cluster/created-outcome pod)))
       seen (into (readiness/steps settings runtime (name isolation) seen)))))
 
@@ -159,10 +138,9 @@
   "What the settings offer: each isolation level they map, and the ceilings."
   [settings]
   (let [offered (set (keys (:kubernetes/runtimes settings)))]
-    (cond-> {:capabilities/provider :provider/kubernetes
-             :capabilities/isolation offered
-             :capabilities/max-limits (:kubernetes/max-limits settings)}
-      (room/supported? settings) (assoc :capabilities/namespace-key? true))))
+    {:capabilities/provider :provider/kubernetes
+     :capabilities/isolation offered
+     :capabilities/max-limits (:kubernetes/max-limits settings)}))
 
 (defn- ^{:stratum 0} observed-state
   "What `observe` reports for a namespace read as `known`. Ready only when
@@ -282,7 +260,6 @@
   (let [run (runner-for provider nil)
         {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
-      (room/unavailable? settings request) [:anomalies.agent-environment/namespace-key-unavailable]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
@@ -339,10 +316,7 @@
   protocol/EnvironmentProvider
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
-  (provision! [this target request]
-    (if (room/unavailable? settings request)
-      {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
-      (provision this target request)))
+  (provision! [this target request] (provision this target request))
   (observe [this target] (observe this target))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile
@@ -356,10 +330,6 @@
                            #(dispatched (workload-exec %1 %2 ["sh" "-c" cancel-script "sh" proc-root] nil)))]
       {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome stopped))]}))
   (deprovision! [this target] (deprovision this target))
-
-  protocol/NamespaceKeyProvider
-  (revoke-key! [this target]
-    (guarded this target (runner-for this nil) :checks/identity revoke!))
 
   ;; A read of the namespace ends within its budget, all its calls on one
   ;; deadline. A check is stopped in the pod at its timeout; its call, the
