@@ -24,6 +24,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.interface :as job-service]
    [ai.miniforge.job-store.interface :as job-store]
    [ai.miniforge.job-store.interface.protocol :as store]
@@ -52,6 +53,11 @@
   {:cpu-millicores 1000 :memory-mib 512})
 
 (def ^{:stratum 0} down (anomaly/sub-anomaly :unavailable :anomalies.job-store/store-unavailable "down" {}))
+
+(defn ^{:stratum 0} recording-runner [queued!]
+  (reify runner/JobRunner
+    (start! [_ launch] (queued! launch))
+    (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})))
 
 (def ^{:stratum 0} broken
   "An Authenticator whose identity provider fails."
@@ -101,6 +107,17 @@
   [refusal]
   (let [code (get-in refusal [:anomaly/data :job-service/error])]
     {:error code :message (:anomaly/message refusal)}))
+
+(defn ^{:stratum 0} append-adapter
+  "Delegate to `inner`, replacing only how appends are performed."
+  [inner append!]
+  (reify store/JobStore
+    (create-run! [_ submission] (store/create-run! inner submission))
+    (read-run [_ run-id] (store/read-run inner run-id))
+    (list-runs [_ scope] (store/list-runs inner scope))
+    (append-event! [_ run-id revision event] (append! inner run-id revision event))
+    (run-history [_ run-id] (store/run-history inner run-id))
+    (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -179,7 +196,8 @@
    `overrides` merged in."
   [overrides]
   (merge {:authenticator adapter :authorizer adapter :store (job-store/memory-store) :workflows catalog
-          :ceilings ceilings}
+          :ceilings ceilings
+          :runner (recording-runner #(hash-map :job-runner/run-id (:launch/run-id %)))}
          overrides))
 
 ;------------------------------------------------------------------------------ Layer 2
