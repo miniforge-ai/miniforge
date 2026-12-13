@@ -559,8 +559,9 @@
    When the config root itself was moved or swapped for a link since the
    session was created (`config-root-moved?`), no config file is touched,
    and a session directory that is that root is removed only when it is
-   a link or empty: the message is printed on stderr and returned as a
-   `:conflict` anomaly. Returns nil otherwise.
+   a link or empty, whether or not the session wrote any file: the
+   message is printed on stderr and returned as a `:conflict` anomaly.
+   Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"
@@ -580,7 +581,7 @@
     ;; A moved root that is the session directory is no longer ours: a
     ;; link or an empty directory there is removed, any other is left.
     (try+
-     (if (and moved? (= (:dir session) (:config-root session)))
+     (if (and (= (:dir session) (:config-root session)) (config-root-moved? session))
        (fs/delete-if-exists (:dir session))
        (fs/delete-tree (:dir session)))
      (catch Object _ nil))
