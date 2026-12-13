@@ -502,6 +502,7 @@
                        "components/policy-calibration/test"
                        "components/decision-envelope/test"
                        "components/execution-grant/test"
+                       "components/execution-grant/test-resources"
                        "components/file-durability/test"
                        "components/resource-cleanup/test"
                        "components/tenancy/test"

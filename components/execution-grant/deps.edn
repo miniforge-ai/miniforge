@@ -6,5 +6,5 @@
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         metosin/malli {:mvn/version "0.16.4"}}
- :aliases {:test {:extra-paths ["test"]
+ :aliases {:test {:extra-paths ["test" "test-resources"]
                   :extra-deps {ai.miniforge/content-hash {:local/root "../content-hash"}}}}}
