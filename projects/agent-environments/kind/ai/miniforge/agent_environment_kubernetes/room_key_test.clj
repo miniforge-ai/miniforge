@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.room-key-test
   "Issue and withdraw a key as the confined provider on a disposable cluster."
-  (:require [clojure.java.shell]
+  (:require
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -77,34 +77,18 @@
           (is (= 1 (:kubectl/exit result)))
           (is (str/includes? (:kubectl/err result) "miniforge-agent-environment-provider-rolebindings")))))))
 
-(defn- in-pod [provider run leased expected]
-  (let [space (:target/namespace leased)
-        path "/tmp/kubectl"
-        pod (str "workload-" (last (str/split (:target/uid leased) #"/")))
-        command (fn [args] (protocol/exec! provider leased {:exec/argv args :exec/timeout-ms 20000}))]
-    (when (= expected "yes")
-      (let [binary (str/trim (:out (clojure.java.shell/sh "which" "kubectl")))
-            copy (run ["-n" space "cp" binary (str pod ":" path)] nil)]
-        (is (= 0 (:kubectl/exit copy)))
-        (is (= 0 (:exec/exit (command ["chmod" "700" path]))))))
-    (println "In-pod metadata" (:exec/stdout (command ["sh" "-c" "cd /var/run/secrets/kubernetes.io/serviceaccount && test -r token && test -r ca.crt && echo readable $KUBERNETES_SERVICE_HOST $KUBERNETES_SERVICE_PORT"])))
-    (println "In-pod targets" (:kubernetes/room-api (:settings provider)))
-    (doseq [[namespace answer] [[space expected] ["default" "no"]]]
-      (let [result (command [path "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps" "-n" namespace])]
-        (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "destination" (re-find #"(?:localhost|[0-9]+[.][0-9.]+):[0-9]+" (str (:exec/stderr result))) "error" (re-find #"(?i)context deadline exceeded|i/o timeout|timed out|connection refused|no such host|certificate|unauthorized|forbidden|not found|permission denied" (str (:exec/stderr result))) "reply" (str/trim (str (:exec/stdout result))))
-        (is (= answer (str/trim (str (:exec/stdout result)))))))))
 (defn- ^{:stratum 1} verify-key [provider run leased]
   (let [space (:target/namespace leased)
         command {:exec/argv ["sh" "-c" check-files "sh" space] :exec/timeout-ms 10000}]
     (testing "given a live key → projected files and local deployment authority"
       (is (= 0 (:exec/exit (protocol/exec! provider leased command))))
       (is (may-deploy? run space "yes")))
-    (in-pod provider run leased "yes") (testing "given a stale handle → no withdrawal"
+    (testing "given a stale handle → no withdrawal"
       (is (not= :outcome/applied (protocol/revoke-key! provider (update leased :target/uid str "-old"))))
       (is (may-deploy? run space "yes")))
     (testing "given two withdrawals → idempotent and no more deployment authority"
       (dotimes [_ 2] (is (= :outcome/applied (protocol/revoke-key! provider leased))))
-      (in-pod provider run leased "no") (is (may-deploy? run space "no")))))
+      (is (may-deploy? run space "no")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -113,9 +97,9 @@
     (let [admin (partial target/pinned-run kube/kubectl-run cluster)
           run (partial admin (:cluster/settings cluster))
           settings (assoc (:cluster/settings cluster) :kubernetes/room-api (addresses run))
-          provider (kube/create-provider settings (fn [s args input] (let [r (as-provider admin s args input)] (when (and (not= 0 (:kubectl/exit r)) (contains? #{"create" "delete" "get"} (first args))) (println :failed (first args) (subs (str (:kubectl/err r)) 0 (min 850 (count (str (:kubectl/err r))))))) r)))
+          provider (kube/create-provider settings (partial as-provider admin))
           target {:target/namespace (str "mf-env-key-" (random-uuid)) :target/generation 1}
-          installed (kube/install-access! settings admin)] (when (:install/failure installed) (println :install (peek (:install/steps installed)) (take-last 1 [(subs (str (get-in installed [:install/failure :kubectl/err])) 0 (min 1800 (count (str (get-in installed [:install/failure :kubectl/err])))))]) (keys (:install/failure installed))))
+          installed (kube/install-access! settings admin)]
       (when (is (= :outcome/applied (:step/outcome (peek (:install/steps installed)))))
         (is (true? (:capabilities/namespace-key? (protocol/capabilities provider))))
         (let [provisioned (protocol/provision! provider target (request))

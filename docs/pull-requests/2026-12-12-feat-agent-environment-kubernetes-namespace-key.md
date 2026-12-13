@@ -27,7 +27,8 @@ account, an external kubeconfig or credentials in the environment request.
   Bind the local account only after quota, local traffic, DNS and API egress policies
   have been created. Stop on any failed step. Ordinary requests retain the old pod.
 - Name the binding after the namespace UID. Use a one-hour projection with the
-  service account's default audience, CA and namespace. Never request token data
+  service account's default audience, CA and namespace. Project a kubeconfig with
+  the local context, namespace and token file path. Never request token data
   from the controller. Readiness check pods have no projection.
 - Verify cluster and namespace identity on withdrawal. Confirm the binding is gone
   before reporting success. The controller checks the grant at work boundaries.
@@ -57,7 +58,7 @@ deployment rights, reject a stale handle, withdraw twice and verify teardown.
    on its Deployments and Jobs. The room's aggregate limits include the workload and
    checks and use the provider's configured CPU request and memory ceilings.
 3. Request `:environment/namespace-key? true` on both the request and authoritative
-   grant scope. Use in-cluster authentication and the projected namespace. Verify
+   grant scope. The provider sets `KUBECONFIG` to the mounted config file. Verify
    access and isolation on the target CNI before accepting a tenant stack.
 4. To roll back, stop new keyed acquires, release existing rooms, remove the API
    settings and reinstall the previous provider policies and roles.

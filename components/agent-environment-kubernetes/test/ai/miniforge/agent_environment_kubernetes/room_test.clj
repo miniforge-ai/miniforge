@@ -65,12 +65,22 @@
       (is (not-any? :projected (get-in (peek objects) [:spec :volumes])))))
   (testing "given a keyed request → quota and network precede binding and projection"
     (let [objects (:objects (attempt offered keyed nil))
-          spec (:spec (peek objects))]
+          pod (peek objects)
+          spec (:spec pod)
+          config (json/parse-string (get-in pod [:metadata :annotations (keyword room/config-annotation)]) true)]
       (is (= ["Namespace" "RoleBinding" "ResourceQuota" "NetworkPolicy" "NetworkPolicy"
               "ServiceAccount" "RoleBinding" "Pod"] (mapv :kind objects)))
       (is (= "192.0.2.1/32" (get-in objects [4 :spec :egress 0 :to 0 :ipBlock :cidr])))
       (is (= "room-key-ns-uid-1" (get-in objects [6 :metadata :name])))
       (is (= "miniforge-room" (:serviceAccountName spec)))
+      (is (= "room" (:current-context config)))
+      (is (= fx/namespace-name (get-in config [:contexts 0 :context :namespace])))
+      (is (= {:tokenFile (str room/mount-path "/token")} (get-in config [:users 0 :user])))
+      (is (= [{:name "KUBECONFIG" :value (str room/mount-path "/config")}] (get-in spec [:containers 0 :env])))
+      (is (= "4000m" (get-in objects [2 :spec :hard :requests.cpu])))
+      (is (nil? (get-in objects [2 :spec :hard :limits.cpu])))
+      (is (= [{:from [{:podSelector {}}]}] (get-in objects [3 :spec :ingress])))
+      (is (= {(keyword room/label) "true"} (get-in objects [4 :spec :podSelector :matchLabels])))
       (is (false? (:automountServiceAccountToken spec)))
       (is (= 3600 (get-in (peek (:volumes spec)) [:projected :sources 0 :serviceAccountToken :expirationSeconds])))))
   (testing "given any failed setup step → no workload or later creation"
