@@ -37,6 +37,7 @@
   (and (= scope expected-scope)
        (= run-id (:run/id run))
        (= :acceptance-decision (:kind entry))
+       (= :receipt-v1 (:acceptance-protocol entry))
        (= (first scope) (str (get-in entry [:intent :intent/tenant-id])))))
 
 (defn- ^{:stratum 0} persist-proof! [svc {:run/keys [id revision] :as run} control-id at state proof]
