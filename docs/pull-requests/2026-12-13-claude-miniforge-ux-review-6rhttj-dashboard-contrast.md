@@ -3,9 +3,11 @@
 ## Overview
 
 The dashboard stylesheet now meets 4.5:1 in the light, dark and
-high-contrast themes. That holds for every text token on every surface, and
-for every status badge on its chip. A new test checks that contract, that every `var(--…)`
-is defined, and that status tints mix with a surface.
+high-contrast themes. That holds for every text token on every surface. It
+also holds for the text of every rule that sets its own fill, such as the
+badge chips.
+A new test checks that contract, that every `var(--…)` is defined, and that
+status tints mix with a surface.
 Seventeen rules and three tokens that nothing referenced are removed.
 
 ## Motivation
@@ -66,15 +68,20 @@ There was no test of any of this; earlier checks were by hand.
 - Removed unused tokens: `--color-train-active`, `--color-pr-blocked`,
   `--shadow-sm`.
 
-### `theme_contrast_test.clj` and `contrast_math.clj` (commit 2)
+### `theme_contrast_test.clj` and `contrast_math.clj` (commits 2 and 5)
 
 The test resolves each theme's tokens from the stylesheet on the classpath,
 following `var()` and `light-dark()`. It mixes colors as `color-mix(in
-srgb, …)` does. It checks:
+srgb, …)` does, rounded to 8-bit channels. Chromium paints the rounded
+color: the dark info chip computes to `color(srgb 0.163 0.230 0.309)` and
+paints as (42, 59, 79). It checks:
 
 - each text token on each of the four surfaces;
-- each status color on its chip, `--text-on-brand` on the forge orange, and
-  `.btn-danger` on its hover;
+- for every rule that declares both `color` and a `background`, the text on
+  that fill, read from the rule's own declarations. There are 38 such rules,
+  among them the badges, `.btn-primary` and the control-plane badges. Commit
+  5 replaced a fixed 20% tint with these declarations, so a changed tint is
+  now caught. `.btn-danger` text is also checked on its hover fill;
 - every `var(--…)` the stylesheet uses is declared;
 - no status or risk tint mixes with `transparent`.
 
@@ -84,8 +91,10 @@ each file keeps to three layers.
 
 ## Testing Plan
 
-- Against `main`'s stylesheet the new test fails 5 assertions. Against this
-  branch, all 8 pass.
+- Against `main`'s stylesheet the new test fails 6 of 8 assertions. Against
+  this branch, all 8 pass.
+- Changing `.badge-info`'s tint from 20% to 50% fails `.badge-info` in all
+  three themes.
 - All web-dashboard tests: 351 tests, 0 failures.
 - `bb pre-commit` passes for each commit.
 - Headless Chromium, one sample page per theme:

@@ -54,6 +54,22 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} resolve-color
+  "A declared CSS color as #rrggbb, or nil for a value this harness does not
+   model. It takes a #rrggbb literal, `var(--x)` resolved by `token-color`,
+   or `color-mix(in srgb, A N%, B)` of two such values. The mix is rounded to
+   8-bit channels, as the browser paints it."
+  [token-color value]
+  (let [value       (str/trim (str value))
+        [_ a pct b] (re-matches #"color-mix\(in srgb,\s*(.+?)\s+(\d+(?:\.\d+)?)%,\s*(.+)\)" value)
+        token       (second (re-matches #"var\((--[\w-]+)\)" value))
+        [ca cb]     (when a (map #(resolve-color token-color %) [a b]))]
+    (cond
+      (and ca cb) (srgb-mix ca (/ (parse-double pct) 100) cb)
+      a           nil
+      token       (token-color token)
+      :else       (re-matches #"#\p{XDigit}{6}" value))))
+
 (defn ^{:stratum 2} contrast-ratio
   "WCAG contrast ratio between two #rrggbb colors."
   [a b]

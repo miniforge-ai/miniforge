@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.web-dashboard.theme-contrast-test
   "Contrast contract for the dashboard stylesheet: text tokens against every
-   surface, status colors against their badge chips, in the light, dark and
-   high-contrast themes. Also checks every `var(--…)` the stylesheet uses is
-   defined, and that status tints mix with a surface, not `transparent`."
+   surface, and every rule that sets both a text color and a fill, read from
+   its own declarations, in the light, dark and high-contrast themes. Also
+   checks every `var(--…)` the stylesheet uses is defined, and that status
+   tints mix with a surface, not `transparent`."
   (:require [ai.miniforge.web-dashboard.contrast-math :as cm]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -35,13 +36,11 @@
   "WCAG 2.1 AA minimum for normal-size text."
   4.5)
 
-(def ^{:stratum 0} chip-tint
-  "Share of the status color in a badge chip's background."
-  0.2)
-
-(def ^{:stratum 0} danger-button-tint
-  "Share of the error color in `.btn-danger`'s hover background."
-  0.15)
+(def ^{:stratum 0} modeled-fill
+  "A declared color or background the harness resolves: a token, a #rrggbb
+   literal or a color-mix of them. transparent, none and inherit are not
+   fills, so a rule using them has no text-on-fill pair."
+  #"(?:var\(|#|color-mix\().*")
 
 (def ^{:stratum 0} surface-tokens
   "Backgrounds that text sits on."
@@ -79,6 +78,18 @@
   (into {} (map (fn [[_ k v]] [k (str/trim v)]))
         (re-seq #"(--[\w-]+):\s*([^;]+);" text)))
 
+(defn ^{:stratum 0} rule-blocks
+  "[selector body] for each innermost `selector { body }` in css, with
+   comments removed and the selector's whitespace collapsed."
+  [css]
+  (for [[_ selector body] (re-seq #"([^{}]+)\{([^{}]*)\}" (str/replace css #"(?s)/\*.*?\*/" ""))]
+    [(str/join " " (str/split (str/trim selector) #"\s+")) body]))
+
+(defn ^{:stratum 0} declaration
+  "The value of property prop in a rule body, or nil, also for a nil body."
+  [body prop]
+  (some->> body (re-find (re-pattern (str "(?<![-\\w])" prop ":\\s*([^;]+);"))) second str/trim))
+
 (defn ^{:stratum 0} resolve-token
   "A token's #rrggbb value in palette, following var() and light-dark(), or
    nil for a value this harness does not model."
@@ -114,24 +125,23 @@
      (resolve-token palette text)
      (resolve-token palette surface)]))
 
-(defn ^{:stratum 1} chip-pairs
-  "[label foreground background] for each status color on its badge chip,
-   the brand label on the primary action, and `.btn-danger` on its hover."
-  [palette]
-  (let [color     (partial resolve-token palette)
-        secondary (color "--bg-secondary")
-        error     (color "--color-status-error")]
+(defn ^{:stratum 1} declared-fill-pairs
+  "[selector foreground background] for each rule that sets both a text
+   color and a background fill, resolved from the rule's own declarations,
+   plus `.btn-danger` text on the `.btn-danger:hover` fill."
+  [css palette]
+  (let [color  (partial cm/resolve-color (partial resolve-token palette))
+        blocks (rule-blocks css)
+        rules  (into {} blocks)]
     (concat
-     (for [status status-tokens]
-       [(str status " on its chip")
-        (color status)
-        (cm/srgb-mix (color status) chip-tint secondary)])
-     [["--text-on-brand on --color-brand-primary"
-       (color "--text-on-brand")
-       (color "--color-brand-primary")]
-      [".btn-danger on its hover"
-       error
-       (cm/srgb-mix error danger-button-tint (color "--bg-tertiary"))]])))
+     (for [[selector body] blocks
+           :let  [fg (declaration body "color")
+                  bg (or (declaration body "background") (declaration body "background-color"))]
+           :when (and fg bg (re-matches modeled-fill fg) (re-matches modeled-fill bg))]
+       [selector (color fg) (color bg)])
+     [[".btn-danger on .btn-danger:hover"
+       (color (declaration (get rules ".btn-danger") "color"))
+       (color (declaration (get rules ".btn-danger:hover") "background"))]])))
 
 (defn ^{:stratum 1} failing-pairs
   "Pairs below the text minimum, or with a color the harness cannot resolve."
@@ -151,8 +161,8 @@
 (deftest ^{:stratum 2} chip-contrast-test
   (let [css (stylesheet)]
     (doseq [theme (keys theme-blocks)]
-      (testing (str "given the " (name theme) " theme → badge chips and buttons read")
-        (is (empty? (failing-pairs (chip-pairs (theme-palette css theme)))))))))
+      (testing (str "given the " (name theme) " theme → every rule's text reads on its own fill")
+        (is (empty? (failing-pairs (declared-fill-pairs css (theme-palette css theme)))))))))
 
 (deftest ^{:stratum 2} every-used-token-is-defined-test
   (testing "given the stylesheet → every var() it uses is declared"
