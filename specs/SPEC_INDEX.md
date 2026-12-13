@@ -6,8 +6,8 @@
 
 # miniforge Specification Index
 
-**Version:** 0.30.0-draft
-**Date:** 2026-12-09
+**Version:** 0.31.0-draft
+**Date:** 2026-12-12
 **Status:** Living specification during OSS development
 
 ---
@@ -74,6 +74,9 @@ They use RFC 2119 terminology (MUST, SHALL, SHOULD, MAY).
 **File:** [normative/N1-architecture.md](normative/N1-architecture.md)
 **Status:** Complete
 **Purpose:** Stable conceptual model and layering boundaries
+
+N1 §2.34 defines the admitted run, its immutable claims and authenticated record bindings.
+The [identity and resume event example](examples/workflow-run-identity-v1.edn) fixes the v1 encoding.
 
 Defines:
 
@@ -570,6 +573,12 @@ Documents superseded by normative specs. Retained for reference during migration
 
 ### Approved contract decisions
 
+On 2026-12-12 the product owner directed that execution mode be an immutable signed claim of workflow
+identity, with specification updates preceding implementation fan-out. N1 §2.34 owns the common contract;
+N2, N3, N4, N5, N6 and applicable N8/N10/N11 contracts specialize it. The concrete v1 schema and rollout
+are the proposed implementation of that direction, not evidence of existing conformance. See
+[decision and implementation handoff](../docs/pull-requests/2026-12-12-docs-attested-workflow-identity.md).
+
 On 2026-11-04 the product owner approved separate temporary staging experiment
 authority in N7/N10. Execution defaults off; recommend-only alone remains read-only.
 Trial/load effects require exact attempt/target/payload grants, dedicated load-test
@@ -682,6 +691,10 @@ Normative specs are enforced by:
 ---
 
 ## Version History
+
+- **0.31.0-draft** (2026-12-12) - Define attested workflow run identity in N1 §2.34 and apply it to
+  recovery, event/evidence provenance, authorization, controls, effect dispatch and capsule isolation.
+  Retain legacy history for audit, not implicit authorization. Implementation and qualification are separate.
 
 - **0.30.0-draft** (2026-12-09) - Added the N13 rule-graph delivery delta as a draft proposal, not approved.
   Under it, agents get rules from a deterministic query keyed by phase, task type and changeset, and
