@@ -74,7 +74,7 @@ There was no test of any of this; earlier checks were by hand.
 - Removed unused tokens: `--color-train-active`, `--color-pr-blocked`,
   `--shadow-sm`.
 
-### `theme_contrast_test.clj` and `contrast_math.clj` (commits 2 and 5)
+### The contrast test and its helpers (commits 2, 5, 6 and 8)
 
 The test resolves each theme's tokens from the stylesheet on the classpath,
 following `var()` and `light-dark()`. It mixes colors as `color-mix(in
@@ -87,15 +87,19 @@ paints as (42, 59, 79). It checks:
   that fill, read from the rule's own declarations. There are 38 such rules,
   among them the badges, `.btn-primary` and the control-plane badges. Commit
   5 replaced a fixed 20% tint with these declarations, so a changed tint is
-  now caught. `.btn-danger` text is also checked on its hover fill;
+  now caught. `.btn-danger` text is also checked on its hover fill.
+  Declarations merge per selector in source order, the last one winning, as
+  in the cascade. Each state an override produces is checked. A later rule
+  or media query that changes one half of a pair is checked with the other;
 - every `var(--…)` the stylesheet uses is declared;
 - no status or risk tint mixes with `transparent`.
 
 A color the harness cannot resolve, such as `white`, fails the test rather
 than passing. Only `transparent`, `none` and `inherit` are skipped, since
 they give a rule no fill or text color of its own.
-The WCAG arithmetic sits in a test-helper namespace, `contrast-math`, so
-each file keeps to three layers.
+The WCAG arithmetic sits in `contrast-math` and the stylesheet reading in
+`css-rules`. Both are test-helper namespaces, so each file keeps to three
+layers.
 
 ## Testing Plan
 
@@ -103,6 +107,11 @@ each file keeps to three layers.
   this branch, all 8 pass.
 - Changing `.badge-info`'s tint from 20% to 50% fails `.badge-info` in all
   three themes. So does changing its text color to `white`.
+- Commit 8 catches four overrides that the test missed before:
+  - a later `.badge-info` rule with white text;
+  - the same rule inside `@media`;
+  - a second `color` in the same rule;
+  - a later rule that changes only the background.
 - All web-dashboard tests: 351 tests, 0 failures.
 - `bb pre-commit` passes for each commit.
 - Headless Chromium, one sample page per theme:

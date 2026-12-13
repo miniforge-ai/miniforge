@@ -22,6 +22,7 @@
    checks every `var(--…)` the stylesheet uses is defined, and that status
    tints mix with a surface, not `transparent`."
   (:require [ai.miniforge.web-dashboard.contrast-math :as cm]
+            [ai.miniforge.web-dashboard.css-rules :as css-rules]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
@@ -78,18 +79,6 @@
   (into {} (map (fn [[_ k v]] [k (str/trim v)]))
         (re-seq #"(--[\w-]+):\s*([^;]+);" text)))
 
-(defn ^{:stratum 0} rule-blocks
-  "[selector body] for each innermost `selector { body }` in css, with
-   comments removed and the selector's whitespace collapsed."
-  [css]
-  (for [[_ selector body] (re-seq #"([^{}]+)\{([^{}]*)\}" (str/replace css #"(?s)/\*.*?\*/" ""))]
-    [(str/join " " (str/split (str/trim selector) #"\s+")) body]))
-
-(defn ^{:stratum 0} declaration
-  "The value of property prop in a rule body, or nil, also for a nil body."
-  [body prop]
-  (some->> body (re-find (re-pattern (str "(?<![-\\w])" prop ":\\s*([^;]+);"))) second str/trim))
-
 (defn ^{:stratum 0} resolve-token
   "A token's #rrggbb value in palette, following var() and light-dark(), or
    nil for a value this harness does not model."
@@ -126,23 +115,21 @@
      (resolve-token palette surface)]))
 
 (defn ^{:stratum 1} declared-fill-pairs
-  "[selector foreground background] for each rule that sets both a text
-   color and a background, resolved from the rule's own declarations, plus
-   `.btn-danger` text on the `.btn-danger:hover` fill. Only a rule using one
-   of `non-fill-values` is left out."
+  "[selector foreground background] for each state of a selector that has
+   both a text color and a background, as `css-rules/fill-states` merges
+   them, plus `.btn-danger` text on the `.btn-danger:hover` fill. Only a
+   state using one of `non-fill-values` is left out."
   [css palette]
   (let [color  (partial cm/resolve-color (partial resolve-token palette))
-        blocks (rule-blocks css)
-        rules  (into {} blocks)]
+        states (css-rules/fill-states css)
+        final  (into {} states)]
     (concat
-     (for [[selector body] blocks
-           :let  [fg (declaration body "color")
-                  bg (or (declaration body "background") (declaration body "background-color"))]
+     (for [[selector {fg :color bg :background}] states
            :when (and fg bg (not-any? (comp non-fill-values str/lower-case) [fg bg]))]
        [selector (color fg) (color bg)])
      [[".btn-danger on .btn-danger:hover"
-       (color (declaration (get rules ".btn-danger") "color"))
-       (color (declaration (get rules ".btn-danger:hover") "background"))]])))
+       (color (get-in final [".btn-danger" :color]))
+       (color (get-in final [".btn-danger:hover" :background]))]])))
 
 (defn ^{:stratum 1} failing-pairs
   "Pairs below the text minimum, or with a color the harness cannot resolve."
