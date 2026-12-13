@@ -80,105 +80,6 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Control plane - send commands to workflows
-function sendWorkflowCommand(command, params = {}) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    console.error('WebSocket not connected');
-    return;
-  }
-
-  const message = {
-    command: command,
-    params: params,
-    timestamp: new Date().toISOString()
-  };
-
-  ws.send(JSON.stringify(message));
-  console.log('Sent workflow command:', command);
-}
-
-// Filter management
-const activeFilters = new Map();
-
-function addFilterChip(label, type, value) {
-  const filterKey = `${type}:${value}`;
-
-  // Avoid duplicates
-  if (activeFilters.has(filterKey)) {
-    return;
-  }
-
-  activeFilters.set(filterKey, { label, type, value });
-
-  // Create filter chip element
-  const filterChipsContainer = document.getElementById('filter-chips');
-  if (!filterChipsContainer) return;
-
-  const chip = document.createElement('div');
-  chip.className = 'filter-chip';
-  chip.setAttribute('data-filter-key', filterKey);
-
-  const labelEl = document.createElement('span');
-  labelEl.className = 'filter-label';
-  labelEl.textContent = label;
-  chip.appendChild(labelEl);
-
-  const removeBtn = document.createElement('button');
-  removeBtn.className = 'filter-remove';
-  const removeLabel = window.miniforge.t('filter/remove-title');
-  removeBtn.title = removeLabel;
-  removeBtn.setAttribute('aria-label', removeLabel);
-  removeBtn.textContent = '×';
-  removeBtn.addEventListener('click', () => removeFilterChip(filterKey));
-
-  filterChipsContainer.appendChild(chip);
-
-  // Close the filter modal after adding
-  const modal = document.querySelector('.filter-modal');
-  if (modal) {
-    modal.remove();
-  }
-
-  // Trigger filter update
-  applyFilters();
-}
-
-function removeFilterChip(filterKey) {
-  activeFilters.delete(filterKey);
-
-  const chip = document.querySelector(`[data-filter-key="${filterKey}"]`);
-  if (chip) {
-    chip.remove();
-  }
-
-  applyFilters();
-}
-
-function applyFilters() {
-  const clauses = Array.from(activeFilters.values()).map(({ type, value }) => ({
-    'filter/id': type,
-    op: '=',
-    value: value
-  }));
-
-  const filtersJson = clauses.length > 0
-    ? JSON.stringify({ op: 'and', clauses: clauses })
-    : null;
-
-  document.querySelectorAll('[data-filter-refresh="true"]').forEach(function (el) {
-    if (filtersJson) {
-      el.setAttribute('hx-vals', JSON.stringify({ filters: filtersJson }));
-    } else {
-      el.removeAttribute('hx-vals');
-    }
-    if (window.htmx) {
-      window.htmx.process(el);
-    }
-  });
-
-  dispatchRefresh();
-}
-
 // Request a workflow intervention via HTTP (GraalVM-safe, no WebSocket needed).
 // A non-2xx response means the request never reached the operator directory,
 // so it must surface as a failure toast — not as "command sent".
@@ -372,61 +273,6 @@ function fleetDiscoverAndSync() {
     })
     .catch((err) => toastError(err.message));
 }
-
-// Export functions for global use. Merge into the object i18n.js created,
-// so window.miniforge.t survives.
-window.miniforge = Object.assign(window.miniforge || {}, {
-  cycleTheme,
-  getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme')),
-  getAvailableThemes: () => [...THEMES],
-  sendWorkflowCommand,
-  addFilterChip,
-  removeFilterChip,
-  getActiveFilters: () => Array.from(activeFilters.entries()),
-  queryEvents,
-  filters: {
-    addFilter(field, op, value, _scope) {
-      addFilterChip(window.miniforge.t('filter/chip-label-op', { field, op, value }), field, value);
-    },
-    toggleFilter(field, value, _scope) {
-      const filterKey = `${field}:${value}`;
-      if (activeFilters.has(filterKey)) {
-        removeFilterChip(filterKey);
-      } else {
-        addFilterChip(window.miniforge.t('filter/chip-label-value', { field, value }), field, value);
-      }
-    },
-    setTextFilter(field, value) {
-      // key is always text:<field> so only one text filter per field exists at a time
-      const existingKey = `text:${field}`;
-      if (activeFilters.has(existingKey)) {
-        removeFilterChip(existingKey);
-      }
-      if (value && value.trim()) {
-        const trimmed = value.trim();
-        addFilterChip(window.miniforge.t('filter/chip-label-text', { field, value: trimmed }), 'text', field);
-      }
-    },
-    clearFilters(_scope) {
-      Array.from(activeFilters.keys()).forEach(key => removeFilterChip(key));
-    },
-    shareCurrentView() {
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(window.location.href)
-          .then(() => showToast(window.miniforge.t('toast/link-copied'), 'info', 2000))
-          .catch(() => {});
-      }
-    },
-    toggleCloudFilter(el) {
-      const filterKey = 'cloud:enabled';
-      if (el && el.checked) {
-        addFilterChip(window.miniforge.t('filter/cloud-only-label'), 'cloud', 'enabled');
-      } else {
-        removeFilterChip(filterKey);
-      }
-    }
-  }
-});
 
 // Delegated actions. Markup names its handler with data-action, plus
 // data-* arguments; no handler or script is written into the markup.
@@ -708,15 +554,6 @@ function updateStreamingPreview(workflowId, chunk) {
   if (el) {
     el.textContent = streamBuffers[key];
   }
-}
-
-// Query historical events from the /api/events endpoint
-function queryEvents(params) {
-  var qs = Object.keys(params || {}).map(function(k) {
-    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
-  }).join('&');
-  return fetch('/api/events' + (qs ? '?' + qs : ''))
-    .then(function(r) { return r.json(); });
 }
 
 // Handle individual workflow events
