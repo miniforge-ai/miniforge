@@ -27,6 +27,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:private true :stratum 0} max-pending-approvals
+  "Maximum gate records accepted in a single trusted approval snapshot."
+  256)
+
 (defn- ^{:stratum 0} binding-for [acting stored policy]
   (let [{scope :job-store/scope {:run/keys [id revision]} :job-store/run} stored]
     {:approval/run-id id :approval/scope scope :approval/job-revision revision
@@ -48,7 +52,7 @@
     (if (and (= #{:approval/binding :approval/pending} (set (keys snapshot)))
              (= binding (:approval/binding snapshot))
              (vector? pending)
-             (<= (count pending) 256)
+             (<= (count pending) max-pending-approvals)
              (m/validate contract/Job view)
              (= (count pending) (count (into #{} (map :approval-id) pending)))
              (every? (partial current? at (:approval/policy-revision binding) candidate) pending))
