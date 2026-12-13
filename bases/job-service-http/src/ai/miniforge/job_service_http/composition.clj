@@ -1,0 +1,73 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service-http.composition
+  "Trusted in-process composition for the opt-in hosted job service."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-service-http.listener :as listener]
+   [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.job-store.interface :as job-store]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} fenced-ports [ports accepting?]
+  (let [ownership-ready? (:ownership-ready? ports)]
+    (cond-> ports
+      (fn? ownership-ready?) (assoc :ownership-ready? #(and @accepting? (ownership-ready?))))))
+
+(defn- ^{:stratum 0} stop! [listener job-runner accepting?]
+  (reset! accepting? false)
+  (let [runner-answer (volatile! nil)
+        listener-stopped? (try
+                            ((:stop! listener))
+                            (finally (vreset! runner-answer (runner/shutdown! job-runner))))]
+    {:listener/stopped? listener-stopped? :runner/shutdown @runner-answer}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} open-listener! [store job-runner listener-settings service-ports]
+  (let [accepting? (atom true)]
+    (anomaly/let-ok [svc (service/service
+                         (fenced-ports (assoc service-ports :store store :runner job-runner) accepting?))
+                     running (listener/start! svc listener-settings)]
+      (let [halted (delay (stop! running job-runner accepting?))]
+        (assoc running :stop! #(deref halted))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} start!
+  "Start the hosted service with the given ledger and trusted runtime ports.
+   `:runner-settings` and `:listener-settings` are optional EDN sources.
+   The service ports supply identity, policy, readiness, and the published
+   catalog. The runner ports supply the trusted workflow implementation.
+   A successful handle includes the bound address and a repeatable stop."
+  [{:keys [ledger service-ports runner-ports runner-settings listener-settings]}]
+  (anomaly/let-ok [store (job-store/ledger-backed-store ledger)
+                   job-runner (runner/in-process-runner runner-ports runner-settings)]
+    (let [started? (volatile! false)]
+      (try
+        (anomaly/let-ok [running (open-listener! store job-runner listener-settings service-ports)]
+          (vreset! started? true)
+          running)
+        (finally
+          (when-not @started?
+            (runner/shutdown! job-runner)))))))
+
+(comment
+  (start! {}))
