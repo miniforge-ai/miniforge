@@ -66,6 +66,7 @@
     (cond-> {:event/dimension :control :event/to :queued :event/at at
              :event/control-id control-id :event/kind kind :event/control-intent intent}
       (:decision payload) (assoc :event/decision (:decision payload))
+      (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1)
       (and (:read-control-proof! svc) (:apply-provider-control! svc)
            (or (= :approval-decision kind)
                (and (#{:input :cancel} kind)
