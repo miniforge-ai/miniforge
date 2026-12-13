@@ -118,12 +118,18 @@
       (is (= "joined" (:suggested v)))
       (is (false? (:auto-fixable? v))))))
 
-(deftest ^{:stratum 2} context-dependent-suggestion-is-never-auto-fixable-test
-  (testing "given a match that needs its lookahead → the suggestion comes back unchanged, so classify leaves it for review"
+(deftest ^{:stratum 2} suggestion-uses-the-match-context-test
+  (testing "given a match that needs its lookahead → the suggestion is computed in the file, so it replaces the match"
     (let [cfg        (joining-rule-cfg "first(?=\\nsecond)")
           scanned    (sut/scan-file cfg "notes.txt" two-line-content)
           enriched   (mapv #(pack-config/enrich-violation % joining-remediation) scanned)
           [v & more] (classify/classify-violations enriched)]
       (is (nil? more))
-      (is (= "first" (:current v) (:suggested v)))
-      (is (false? (:auto-fixable? v))))))
+      (is (= "first" (:current v)))
+      (is (= "joined" (:suggested v)))
+      (is (true? (:auto-fixable? v)))))
+  (testing "given an alternation whose other branch matches inside the isolated text → the suggestion still replaces the match"
+    (let [cfg (joining-rule-cfg "first(?=\\nsecond)|i")
+          [v] (sut/scan-file cfg "notes.txt" two-line-content)]
+      (is (= "first" (:current v)))
+      (is (= "joined" (:suggested v))))))

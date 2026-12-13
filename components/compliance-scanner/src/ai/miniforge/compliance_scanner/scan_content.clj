@@ -64,9 +64,11 @@
 (defn ^{:stratum 0} whole-content-matches
   "Match pattern against the whole content, for a rule whose pattern spans
    lines (`:multiline?`). Returns the first match as a one-element seq of
-   maps carrying :line and :match, or an empty seq."
+   maps carrying :line, :match and :text (the content it was matched in),
+   or an empty seq."
   [pattern content]
-  (or (policy-pack/any-pattern-matches-multiline? [pattern] content) []))
+  (map #(assoc % :text content)
+       (policy-pack/any-pattern-matches-multiline? [pattern] content)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -83,7 +85,7 @@
         matches  (if (get rule-cfg :multiline?)
                    (whole-content-matches pattern content)
                    (positive-matches pattern content))]
-    (mapv (fn [{:keys [line match]}]
+    (mapv (fn [{:keys [line match text]}]
             (factory/->violation
              rule-id
              rule-cat
@@ -91,7 +93,7 @@
              file-path
              line
              match
-             (suggest match)
+             (suggest text)
              false          ; classify phase fills this in
              ""))           ; classify phase fills this in
           matches)))

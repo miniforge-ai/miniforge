@@ -41,16 +41,26 @@
 ;; Pack-driven detection config
 (defn- ^{:stratum 0} build-suggest-fn
   "Build a suggest function from pack detection and remediation config.
-   Uses str/replace-first with $1/$2/$3 group references for mechanical fixes."
+   The function takes the text the rule was matched against: the line, or the
+   whole file for a `:multiline?` rule. It returns the replacement for the
+   first match in that text, with $1/$2/$3 group references expanded. Run on
+   the matched text alone, a lookaround or an alternation can match
+   differently and yield a wrong replacement."
   [detection remediation]
   (let [replacement (get remediation :replacement)
         pattern-str (get detection :pattern)]
     (cond
       replacement
       (let [pat (re-pattern pattern-str)]
-        (fn [matched-text]
-          (when (and matched-text pat replacement)
-            (str/replace-first matched-text pat replacement))))
+        (fn [text]
+          (when text
+            (let [m (re-matcher pat text)]
+              (when (.find m)
+                ;; replace-first rewrites that same first match; cut its
+                ;; replacement out from between the unchanged head and tail.
+                (let [replaced (str/replace-first text pat replacement)
+                      tail     (- (count text) (.end m))]
+                  (subs replaced (.start m) (- (count replaced) tail))))))))
 
       (= :prepend (get remediation :type))
       (constantly nil)

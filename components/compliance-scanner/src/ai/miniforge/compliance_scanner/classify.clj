@@ -64,9 +64,8 @@
 
 (defn- ^{:stratum 0} unchanged-suggestion?
   "True when the violation's suggestion equals its matched text, so applying
-   it changes nothing. The suggestion is computed from the matched text
-   alone; a pattern whose match depends on lookaround context finds no match
-   there and returns the text unchanged. A nil suggestion is not checked."
+   it changes nothing, as a replacement that rebuilds the match from its own
+   groups does. A nil suggestion is not checked."
   [violation]
   (let [suggested (get violation :suggested)]
     (and (some? suggested) (= suggested (get violation :current)))))
