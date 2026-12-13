@@ -31,6 +31,7 @@
    [ai.miniforge.caller-identity.reference.adapter :as adapter]
    [ai.miniforge.caller-identity.reference.directory :as directory]
    [ai.miniforge.caller-identity.reference.request :as request]
+   [ai.miniforge.caller-identity.reference.secret-file :as secret-file]
    [ai.miniforge.caller-identity.reference.signed :as signed]
    [ai.miniforge.caller-identity.schema :as schema]))
 
@@ -106,6 +107,15 @@
   [path]
   (anomaly/let-ok [directory (directory/read-edn path)]
     (reference-adapter directory)))
+
+(defn ^{:stratum 1} load-signed-reference-adapter
+  "`signed-reference-adapter` over the directory in the EDN file at `path`. The file
+   holds signing keys, so one that any user but its owner may read, write or run is
+   refused before it is read."
+  ([path] (load-signed-reference-adapter path {}))
+  ([path options]
+   (anomaly/let-ok [directory (secret-file/read-edn path)]
+     (signed-reference-adapter directory options))))
 
 (comment
   (let [adapter (reference-adapter conformance-scenario)
