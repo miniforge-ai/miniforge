@@ -4,11 +4,15 @@
 (ns ai.miniforge.file-durability.record-call-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.boundary.anchored-probe :as anchored]
             [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
+            [ai.miniforge.file-durability.boundary.record-exchange :as exchange]
+            [ai.miniforge.file-durability.boundary.record-frames :as frames]
             [ai.miniforge.file-durability.boundary.record-process :as process]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.publication-support :as support]
             [ai.miniforge.file-durability.qualification-fixtures :as qualification]
+            [ai.miniforge.file-durability.record-call-fault-fixtures :as faults]
             [ai.miniforge.file-durability.record-call-fixtures :as fixture]
             [ai.miniforge.file-durability.record-fixtures :as record]
             [ai.miniforge.file-durability.record-layout :as layout]
@@ -18,7 +22,8 @@
             [babashka.fs :as fs]
             [babashka.process :as proc]
             [clojure.test :refer [deftest is use-fixtures]]
-            [slingshot.slingshot :refer [throw+]]))
+            [slingshot.slingshot :refer [throw+ try+]])
+  (:import [java.io IOException]))
 
 (use-fixtures :each qualification/with-lifetimes!)
 
@@ -33,18 +38,20 @@
   (release! path timeout-ms child)
   (throw+ refusal))
 
-(deftest ^{:stratum 0 :integration true} test-real-qualified-root-can-reserve-and-read-opaque-bytes
-  (support/with-root
-   (fn [root]
-     (let [prepared (durability/prepare-protected-directory! root)
-           handle (durability/qualify-local-root! (fs/file prepared) qualification/profile
-                                                (runtime/require-peer!) qualification/limits)
-           created (durability/operate-record! handle (record/request :reserve) fixture/budget)
-           observed (durability/operate-record! handle (record/request :read) fixture/budget)]
-       (is (not (anomaly/anomaly? handle)) (pr-str handle))
-       (is (= :created (:record/status created)))
-       (is (= :observed (:record/status observed)))
-       (is (= (:record/content created) (:record/content observed)))))))
+(defn- ^{:stratum 0} throw-exchange! [failure & _] (throw failure))
+
+(defn- ^{:stratum 0} capture-fatal [operation]
+  (try+ (operation) (catch Error fatal fatal)))
+
+(defn- ^{:stratum 0} probe-filesystem! [_profile path identity peer lock-limits probe-limits]
+  (anchored/check! path identity peer lock-limits probe-limits))
+
+(defn- ^{:stratum 0} verify-round-trip! [handle]
+  (let [created (durability/operate-record! handle (record/request :reserve) fixture/budget)
+        observed (durability/operate-record! handle (record/request :read) fixture/budget)]
+    (is (= :created (:record/status created)))
+    (is (= :observed (:record/status observed)))
+    (is (= (record/content record/original) (:record/content created) (:record/content observed)))))
 
 (deftest ^{:stratum 0 :integration true} test-released-root-refuses-before-worker-start
   (support/with-root
@@ -67,7 +74,40 @@
               (durability/operate-record! handle (record/request :reserve) fixture/budget)))
        (is (not (fs/exists? (storage/record-file root))))))))
 
+(defn- ^{:stratum 0} verify-completion-refusal! [fault root]
+  (let [handle (qualification/qualify! root)
+        child (volatile! nil)
+        frame (volatile! nil)
+        released (volatile! nil)
+        budget (assoc fixture/budget :record/timeout-ms faults/timeout-ms)]
+    (with-redefs [process/start! (partial faults/start! child fault)
+                  frames/response! (partial faults/observe-frame! frame frames/response!)
+                  descriptor/release! (partial faults/observe-release! released descriptor/release!)]
+      (is (anomaly/anomaly? (durability/operate-record! handle (record/request :reserve) budget))))
+    (is (= faults/frame @frame))
+    (is (identical? @child @released))
+    (is (false? (some-> ^Process @child .isAlive)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} qualify-for-round-trip! [root]
+  (anomaly/let-ok [prepared (durability/prepare-protected-directory! root)]
+    (qualification/with-probes!
+      qualification/candidate probe-filesystem!
+      #(durability/qualify-local-root! (fs/file prepared) qualification/profile
+                                      (runtime/require-peer!) qualification/limits))))
+
+(defn- ^{:stratum 1} exchange-with-unconfirmed-release! [root failure]
+  (let [handle (qualification/qualify! root)
+        child (volatile! nil)
+        refusal (boundary/unreaped-peer root)]
+    (try+
+      (with-redefs [process/start! (partial capture! child process/start!)
+                    exchange/await! (partial throw-exchange! failure)
+                    descriptor/release! (partial release-with-refusal! descriptor/release! refusal)]
+        (let [result (capture-fatal #(durability/operate-record! handle (record/request :read) fixture/budget))]
+          {:exchange/result result :exchange/interrupted? (Thread/interrupted)}))
+      (finally (is (false? (some-> ^Process @child .isAlive)))))))
 
 (deftest ^{:stratum 1 :integration true} test-cleanup-refusal-is-not-hidden-by-a-complete-reply
   (support/with-root
@@ -91,5 +131,39 @@
        (is (some? @child))
        (is (false? (.isAlive ^Process @child)))
        (is (empty? (fs/list-dir root)))))))
+
+(deftest ^{:stratum 1 :integration true} test-valid-frames-cannot-confirm-faulty-worker-completion
+  (doseq [fault [:wrong-exit :trailing :never-exits]]
+    (support/with-root (partial verify-completion-refusal! fault))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-pinned-root-with-native-probes-can-reserve-and-read-opaque-bytes
+  (support/with-root
+   (fn [root]
+     (let [handle (qualify-for-round-trip! root)]
+       (when (is (not (anomaly/anomaly? handle)) (pr-str handle))
+         (verify-round-trip! handle))))))
+
+(deftest ^{:stratum 2 :integration true} test-exchange-failure-does-not-hide-unconfirmed-cleanup
+  (support/with-root
+   (fn [root]
+     (let [result (:exchange/result (exchange-with-unconfirmed-release! root (IOException.)))]
+       (is (= :anomalies.file-durability/unreaped-peer (:anomaly/subtype result)))
+       (is (= :unresolved (get-in result [:anomaly/data :durability/cleanup])))
+       (is (= :fault (get-in result [:anomaly/data :durability/exchange-failure :anomaly/type])))))))
+
+(deftest ^{:stratum 2 :integration true} test-unconfirmed-cleanup-does-not-mask-fatal-or-interrupted-exchange
+  (support/with-root
+   (fn [root]
+     (let [fatal (Error.)
+           result (:exchange/result (exchange-with-unconfirmed-release! root fatal))]
+       (is (identical? fatal result)))))
+  (support/with-root
+   (fn [root]
+     (let [{:exchange/keys [result interrupted?]}
+           (exchange-with-unconfirmed-release! root (InterruptedException.))]
+       (is (= :fault (:anomaly/type result)))
+       (is interrupted?)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.record-call-integration-test))

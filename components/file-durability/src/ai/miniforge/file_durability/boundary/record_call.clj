@@ -9,9 +9,9 @@
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
             [ai.miniforge.file-durability.boundary.qualified-root :as qualified]
+            [ai.miniforge.file-durability.boundary.record-cleanup :as cleanup]
             [ai.miniforge.file-durability.boundary.record-exchange :as exchange]
-            [ai.miniforge.file-durability.boundary.record-process :as process]
-            [ai.miniforge.resource-cleanup.interface :as cleanup]))
+            [ai.miniforge.file-durability.boundary.record-process :as process]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -19,11 +19,11 @@
   (let [result (volatile! nil)
         until (deadline/after-ms (:record/timeout-ms budget))
         child (process/start! observation budget)
-        path (:storage/root observation)]
-    (cleanup/finish! (comp (partial vreset! result)
-                           (partial exchange/await! until observation request budget child))
-                     (partial descriptor/release! path (:record/exit-timeout-ms budget) child))
-    @result))
+        path (:storage/root observation)
+        operation (comp (partial vreset! result)
+                        (partial exchange/await! until observation request budget child))
+        release (partial descriptor/release! path (:record/exit-timeout-ms budget) child)]
+    (anomaly/let-ok [_ (cleanup/finish! path operation release)] @result)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
