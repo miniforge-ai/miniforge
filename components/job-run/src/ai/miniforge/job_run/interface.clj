@@ -59,7 +59,8 @@
   "`run` after `event`, which enters `:event/to` in `:event/dimension` at
    `:event/at`. A control event names `:event/control-id`; the one that
    queues it carries `:event/kind` and, for a decision kind,
-   `:event/decision`. Entering `:candidate` carries `:event/candidate-hash`.
+   `:event/decision`. It may carry a private `:event/control-intent` from
+   the service. Entering `:candidate` carries `:event/candidate-hash`.
    A recorded event raises `:run/revision` by one and chains
    `:run/history-hash`.
 
