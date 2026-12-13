@@ -154,8 +154,9 @@ One JVM run of three groups: 122 tests, 700 assertions, 0 failures, 0 errors.
    `history-transfer-controller`, `ledger-transfer`, `ledger-seam` and `judge`.
 3. `job-store`'s `ledger`, `conformance` and `interface` namespaces.
 
- Timed one by one after a warm-up
-run, each test this PR adds or changes takes 33 to 74 ms, under the 100 ms limit for component tests.
+Timed one by one after a warm-up run, twice, while other builds shared the machine. Each test this PR adds or
+changes ran under rule 310's 100 ms limit in at least one run. Three also went over it once, at 107 to 141 ms.
+On a quiet machine at f6f019032 they took 33 to 74 ms.
 
 ### Mutants
 
