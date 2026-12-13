@@ -35,21 +35,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch
-  [svc {:run/keys [id revision workflow]} {:keys [inputs]}]
+  [svc {:run/keys [id revision workflow]} {:keys [inputs resources]}]
   (let [claimed-attempt (atom nil)]
-    {:launch/run-id id
-     :launch/workflow workflow
-     :launch/inputs inputs
-     :launch/claim! (fn []
-                      (let [answer (outcome/append! svc id revision :running)]
-                        (if (anomaly/anomaly? answer)
-                          (report-failure! svc id :claim answer)
-                          (when-some [saved (get-in answer [:job-store/run :run/attempt])]
-                            (reset! claimed-attempt saved)
-                            true))))
-     :launch/finish! (fn [target]
-                       (when-some [attempt @claimed-attempt]
-                         (report-failure! svc id :finish (outcome/record! svc id attempt target))))}))
+    (cond-> {:launch/run-id id
+            :launch/workflow workflow
+            :launch/inputs inputs
+            :launch/claim! (fn []
+                             (let [answer (outcome/append! svc id revision :running)]
+                               (if (anomaly/anomaly? answer)
+                                 (report-failure! svc id :claim answer)
+                                 (when-some [saved (get-in answer [:job-store/run :run/attempt])]
+                                   (reset! claimed-attempt saved)
+                                   true))))
+            :launch/finish! (fn [target]
+                              (when-some [attempt @claimed-attempt]
+                                (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
+      (seq resources) (assoc :launch/resources resources))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

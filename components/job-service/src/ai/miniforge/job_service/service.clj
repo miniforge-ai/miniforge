@@ -23,6 +23,7 @@
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-service.access :as access]
+   [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
@@ -175,6 +176,9 @@
                    request (requested body)
                    decision (submittable svc acting (:workflow request))
                    _ (ceiling/above (:ceilings svc) (:resources request))
+                   _ (when (and (seq (:resources request)) (not (runner/resource-limits? (:runner svc))))
+                       (refusal/error :unsupported :anomalies.job-service/unsupported-resource-limits
+                                      :unsupported {}))
                    pending (submission svc acting decision idempotency-key request)
                    admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
     (execution/start-created! svc admitted request)

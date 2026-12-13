@@ -329,9 +329,21 @@
       (is (empty? (tenant-runs store))))))
 
 (deftest ^{:stratum 1} ceiling-test
-  (let [svc (f/service-on (job-store/memory-store))]
-    (testing "a request at each ceiling is admitted"
-      (is (:job-service/created? (job-service/submit! svc (f/as "alice") "key-1" (f/body "a" (f/asking f/ceilings))))))
+  (let [ledger (job-store/memory-store)
+        launch (atom nil)
+        limits-runner (f/recording-runner (fn [request]
+                                           (reset! launch request)
+                                           {:job-runner/run-id (:launch/run-id request)}) true)
+        svc (job-service/service (f/ports {:store ledger :runner limits-runner}))
+        ordinary (f/service-on ledger)
+        body (f/body "a" (f/asking f/ceilings))]
+    (testing "a runner without limit support refuses before writing admission"
+      (is (= :anomalies.job-service/unsupported-resource-limits
+             (anomaly/subtype (job-service/submit! ordinary (f/as "alice") "key-1" body))))
+      (is (empty? (tenant-runs ledger))))
+    (testing "a request at each ceiling is admitted and those limits reach a resource-aware runner"
+      (is (:job-service/created? (job-service/submit! svc (f/as "alice") "key-1" body)))
+      (is (= f/ceilings (:launch/resources @launch))))
     (testing "a limit above its ceiling is refused, naming only that limit and its ceiling"
       (let [asked (f/above :memory-mib)]
         (is (= {:resources (select-keys asked [:memory-mib])
