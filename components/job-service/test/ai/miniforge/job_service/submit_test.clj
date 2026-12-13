@@ -245,6 +245,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-published-input-shape-is-enforced-before-admission
+  (let [store (job-store/memory-store)
+        workflow {:id "implement" :version "1.0.0"}
+        launches (atom [])
+        options {:store store :input-shapes {workflow [:map {:closed true} ["task" [:string {:min 2}]]]}
+                 :runner (f/recording-runner (fn [request] (swap! launches conj request)
+                                             {:job-runner/run-id (:launch/run-id request)}))}
+        svc (job-service/service (f/ports options))
+        owner (f/as "alice")
+        doc (:input-schema (first (job-service/workflows svc owner)))]
+    (is (= {:type "object" :required ["task"] :additional false :min-length 2}
+           {:type (get doc "type") :required (get doc "required")
+            :additional (get doc "additionalProperties")
+            :min-length (get-in doc ["properties" "task" "minLength"])}))
+    (is (= :anomalies.job-service/invalid-workflow-inputs
+           (anomaly/subtype (job-service/submit! svc owner "ready" (f/body "x")))))
+    (is (empty? (tenant-runs store)))
+    (is (empty? @launches))
+    (is (uuid? (get-in (job-service/submit! svc owner "ready" (f/body "valid")) [:job-service/job :run-id])))
+    (is (= [{"task" "valid"}] (mapv :launch/inputs @launches)))
+    (doseq [input-shapes [{workflow [:map [:task :string]]}
+                          {workflow :string}
+                          {(assoc workflow :version "2.0.0") [:map ["task" :string]]}]]
+      (is (= :anomalies.job-service/invalid-input-schema
+             (anomaly/subtype (job-service/service (f/ports (assoc options :input-shapes input-shapes)))))))))
+
 (deftest ^{:stratum 1} store-fault-test
   (let [store (job-store/memory-store)
         job (job-service/submit! (job-service/service (f/ports {:store store})) (f/as "alice") "key-1" (f/body "a"))
