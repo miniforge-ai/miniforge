@@ -179,6 +179,17 @@
   [svc scope authorize!]
   (recovery/admitted! svc scope authorize!))
 
+(defn ^{:stratum 0} recover-admitted-run!
+  "Try a supervisor's candidate using its full scope and run ID. Re-read
+   the stored admission and obtain current authority before enqueue."
+  [svc scope run-id authorize!]
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recovery/admitted-run! svc scope run-id authorize!)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema

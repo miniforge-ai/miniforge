@@ -62,6 +62,16 @@
    [:proof/policy-revision caller-identity/PolicyRevision]
    [:proof/decision contract/Decision]])
 
+(def ^{:stratum 0} ControlProof
+  "Private reference tying a provider effect to one run, attempt and intent."
+  [:map {:closed true}
+   [:proof/receipt-id :uuid]
+   [:proof/run-id :uuid]
+   [:proof/control-id :uuid]
+   [:proof/attempt [:int {:min 0}]]
+   [:proof/intent-hash contract/Sha256Hex]
+   [:proof/sha256 contract/Sha256Hex]])
+
 (defn- ^{:stratum 0} instance
   "A machine instance in one of `states`, with the first time it entered each."
   [states]
@@ -112,6 +122,11 @@
          (or (not (contains? event :event/control-intent)) (and queued? (intent-fits-the-event? event)))
          (or (not (contains? event :event/acceptance-protocol))
              (and queued? (= :acceptance-decision kind) (contains? event :event/control-intent)))
+         (or (not (:event/provider-control? event))
+             (and queued? (#{:input :cancel :approval-decision} kind) (:event/control-intent event)))
+         (or (not (:event/control-proof event))
+             (and control? (#{:applied :verified} to)
+                  (not (:event/acceptance-proof event)) (not (:event/cancel-before-start? event))))
          (or (not (contains? event :event/acceptance-proof)) (and control? (#{:applied :verified} to)))
          (or (not (contains? event :event/cancel-before-start?)) (= [:control :applied] [dimension to]))
          (= candidate? (contains? event :event/candidate-hash)))))
@@ -134,6 +149,8 @@
                                               [:intent {:optional true} ControlIntent]
                                               [:acceptance-protocol {:optional true} [:= :receipt-v1]]
                                               [:acceptance-proof {:optional true} AcceptanceProof]
+                                              [:provider-attempt {:optional true} [:int {:min 0}]]
+                                              [:control-proof {:optional true} ControlProof]
                                               [:decision {:optional true} contract/Decision])
                                         [:map [:entered-at [:map [:queued contract/Timestamp]]]]
                                         StateEntered
@@ -157,6 +174,7 @@
         [:control {:optional true} [:map {:closed true}
                                     [:kind contract/ControlKind]
                                     [:decision {:optional true} contract/Decision]
+                                    [:provider-backed? {:optional true} :boolean]
                                     [:states [:set {:min 1} (into [:enum] (:control contract/run-states))]]]]))
 
 (defn- ^{:stratum 1} contract-states?
@@ -178,6 +196,8 @@
     [:event/control-intent {:optional true} ControlIntent]
     [:event/acceptance-protocol {:optional true} [:= :receipt-v1]]
     [:event/acceptance-proof {:optional true} AcceptanceProof]
+    [:event/provider-control? {:optional true} [:= true]]
+    [:event/control-proof {:optional true} ControlProof]
     [:event/cancel-before-start? {:optional true} [:= true]]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])
