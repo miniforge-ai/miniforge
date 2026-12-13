@@ -135,8 +135,8 @@
 
 (deftest ^{:stratum 1} layout-carries-the-catalog-as-a-json-data-block
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
-    (testing "i18n.js reads the catalog from a data block the browser does not run"
-      (is (= "Connected" (get (messages-block-catalog result) "ws/status-connected"))))
+    (testing "i18n.js reads the whole catalog from a data block the browser does not run"
+      (is (= (messages/all-as-json-map) (messages-block-catalog result))))
     (testing "no inline script assigns the catalog to a global"
       (is (not (str/includes? result "MINIFORGE_MESSAGES"))))))
 
