@@ -134,7 +134,11 @@
                           ((:observe! script) run-id inputs))
                         (refusal/refusal :unavailable refused {}))
             :else (do (when-not (:running before) (if (breaks :runs-in-start) (work) (future (work))))
-                      {:job-runner/run-id run-id}))))
+                      (if (and (breaks :refuses-unheld-after-admission)
+                               (#{(sc/id 3) (sc/id 4)} run-id)
+                               (= "completes" (get-in launch [:launch/workflow :id])))
+                        (refusal/refusal :unavailable :anomalies.job-runner/already-started {})
+                        {:job-runner/run-id run-id})))))
       (shutdown! [_]
         (let [keep? (breaks :keeps-queued)
               [before _] (swap-vals! state #(cond-> (assoc % :shut? true) (not keep?) (assoc :queued [])))]

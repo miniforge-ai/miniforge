@@ -96,15 +96,19 @@
 (defn- ^{:stratum 1} claim-checks
   [{:keys [concurrency]} {:keys [runner log observed gate] :as scenario}]
   (let [queued 4
-        held (range (inc queued) (+ queued 1 concurrency))]
-    (in-turn runner log 1 #(sc/launch log % "completes" ({1 :refuses 2 :throws 3 :answers-nil} %)) [1 2 3])
-    (in-turn runner log 1 #(sc/launch log % "blocks" :holds) held)
-    (sc/answered #(port/start! runner (sc/launch log queued "completes" :answers-false)))
+        unheld [1 2 3]
+        held (range (inc queued) (+ queued 1 concurrency))
+        unheld-answers (in-turn runner log 1 #(sc/launch log % "completes" ({1 :refuses 2 :throws 3 :answers-nil} %)) unheld)
+        held-answers (in-turn runner log 1 #(sc/launch log % "blocks" :holds) held)
+        queued-answer (sc/answered #(port/start! runner (sc/launch log queued "completes" :answers-false)))]
     (deliver gate true)
     (sc/eventually log #(and (finished log held) (@log queued)))
     [(sc/check :claim/unheld-claim-runs-nothing-and-ends
-               [sc/nothing-left (zipmap (range 1 5) (repeat [:claim])) (set (map #(vector (sc/id %) {"n" %}) held))]
-               [(stopped scenario) (select-keys @log (range 1 5)) (set @observed)])]))
+               [sc/nothing-left (zipmap (range 1 5) (repeat [:claim]))
+                (set (map #(vector (sc/id %) {"n" %}) held))
+                (mapv sc/id (concat unheld held [queued]))]
+               [(stopped scenario) (select-keys @log (range 1 5)) (set @observed)
+                (mapv start-result (concat unheld-answers held-answers [queued-answer]))])]))
 
 (defn- ^{:stratum 1} capacity-checks [{:keys [capacity concurrency]} {:keys [runner log gate observed] :as scenario}]
   (let [launch #(sc/launch log % "blocks" :holds)

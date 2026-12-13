@@ -41,6 +41,7 @@
   "Each guarantee the fake can break, and the check that must fail for it."
   {:ignores-claims :claim/unheld-claim-runs-nothing-and-ends
    :runs-on-nil :claim/unheld-claim-runs-nothing-and-ends
+   :refuses-unheld-after-admission :claim/unheld-claim-runs-nothing-and-ends
    :starts-twice :start/a-queued-or-running-run-is-refused-and-runs-once
    :starts-queued-twice :start/a-queued-or-running-run-is-refused-and-runs-once
    :races-duplicate :start/concurrent-duplicate-is-refused
