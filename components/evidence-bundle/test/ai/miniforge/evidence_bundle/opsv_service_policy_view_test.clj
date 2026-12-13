@@ -60,6 +60,15 @@
     (doseq [target [service other-service]]
       (is (nil? (view target replay))))))
 
+(deftest ^{:stratum 2} test-external-lookup-refuses-malformed-arguments-and-linked-plan-shapes
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)
+        view #(evidence/opsv-service-policy-state %1 bundle %2)]
+    (is (some? (view service (list event))))
+    (is (nil? (view service event)))
+    (is (nil? (view :catalog [event])))
+    (is (nil? (view service [(assoc-in event [:opsv/targets :services] service)])))))
+
 (deftest ^{:stratum 2} test-multi-service-run-verdict-does-not-become-a-per-service-verdict
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)
         targets [service other-service]
