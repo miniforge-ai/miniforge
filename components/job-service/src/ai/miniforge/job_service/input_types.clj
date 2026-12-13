@@ -40,9 +40,15 @@
    :vector #{:min :max}})
 
 (defn ^{:stratum 0} portable-pattern? [pattern]
-  (let [^Pattern compiled (re-pattern pattern)]
+  (let [^Pattern compiled (re-pattern pattern)
+        text (.pattern compiled)]
     (and (zero? (.flags compiled))
-         (not (re-find #"\\[AGHQRUVXZhkvz]|\(\?|\+\+|\*\+|\?\+|\}\+" (.pattern compiled))))))
+         (re-matches #"\^(?:[A-Za-z0-9 _-]|\[[A-Za-z0-9 _-]+\]|[+*?{}(),|])+\$" text)
+         (not (re-find #"(?:[+*?]|\})\+" text)))))
+
+(defn- ^{:stratum 0} regex-validator [_ children _]
+  (let [pattern (re-pattern (first children))]
+    {:pred (fn [value] (and (string? value) (boolean (re-matches pattern value))))}))
 
 (defn ^{:stratum 0} valid-bounds? [type {:keys [min max] :as props}]
   (let [bound? (case type
@@ -55,8 +61,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} registry
-  (merge (select-keys (m/default-schemas) [:map :vector :tuple :boolean :enum :re])
-         {:int (m/-simple-schema {:type :int :pred json-integer? :property-pred (m/-min-max-pred bigdec)})
+  (merge (select-keys (m/default-schemas) [:map :vector :tuple :boolean :enum])
+         {:re (m/-simple-schema {:type :re :min 1 :max 1 :compile regex-validator})
+          :int (m/-simple-schema {:type :int :pred json-integer? :property-pred (m/-min-max-pred bigdec)})
           :double (m/-simple-schema {:type :double :pred number? :property-pred (m/-min-max-pred bigdec)})
           :string (m/-simple-schema {:type :string :pred string? :property-pred (m/-min-max-pred text-length)})}))
 

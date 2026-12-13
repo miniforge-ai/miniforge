@@ -47,7 +47,7 @@
                                                     (or (nil? (:optional entry)) (boolean? (:optional entry)))))
                              children))
            :tuple (boolean (seq children))
-           :enum (every? string? children)
+           :enum (and (every? string? children) (apply distinct? children))
            :re (types/portable-pattern? (first children))
            true))))
 
@@ -67,10 +67,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} compile-declaration [shape]
-  (let [schema (m/schema shape {:registry types/registry})]
-    (when (object-schema? schema)
-      {:validate (m/validator schema)
-       :document (descriptor-document schema)})))
+  (let [compiled? (volatile! false)]
+    (walk/prewalk (fn [node] (when (m/schema? node) (vreset! compiled? true)) node) shape)
+    (when-not @compiled?
+      (let [schema (m/schema shape {:registry types/registry})]
+        (when (object-schema? schema)
+          {:validate (m/validator schema)
+           :document (descriptor-document schema)})))))
 
 (comment
   (compile-declaration [:map ["task" :string]]))

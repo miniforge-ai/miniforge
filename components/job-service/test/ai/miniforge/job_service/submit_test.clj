@@ -259,12 +259,18 @@
     (is (= 2 (get-in pattern ["pair" "minItems"])))
     (is (= false (get-in pattern ["pair" "additionalItems"])))
     (is (:job-service/created? initial))
-    (is (= (:job-service/run-id initial) (:job-service/run-id replay)))
+    (is (uuid? (get-in initial [:job-service/job :run-id])))
+    (is (= (get-in initial [:job-service/job :run-id]) (get-in replay [:job-service/job :run-id])))
     (is (false? (:job-service/created? replay)))
-    (doseq [[task pair] [["invalid1" [2 0.125M]] ["valid" []] ["valid" [2]] ["valid" [2.1M 0.125M]]]]
+    (doseq [[task pair] [["invalid1" [2 0.125M]] ["valid\n" [2 0.125M]] ["valid" []] ["valid" [2]] ["valid" [2.1M 0.125M]]]]
       (is (= :anomalies.job-service/invalid-workflow-inputs
              (anomaly/subtype (job-service/submit! svc owner "invalid" (body task pair))))))
-    (doseq [bad [[:map ["value" :uuid]]
+    (doseq [bad [(m/schema [:map ["value" :double]])
+                 [:map ["value" (m/schema :double)]]
+                 [:map ["value" [:enum "ready" "ready"]]]
+                 [:map ["value" [:re #"^[a-z&&[^aeiou]]$"]]]
+                 [:map ["value" [:re #"^\s$"]]]
+                 [:map ["value" :uuid]]
                  [:map {:registry {"inner" [:map [:task {:optional true} :string]]}}
                   ["value" [:ref "inner"]]]
                  [:map ["value" [:string {:json-schema {:type "boolean"}}]]]]]
