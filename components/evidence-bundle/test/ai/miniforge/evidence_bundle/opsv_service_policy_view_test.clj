@@ -86,6 +86,7 @@
                        (assoc :scope/type :workflow :event/version "1.5.0" :opsv/new-optional-field true)
                        (assoc-in [:opsv/targets :optional-metadata] {:enabled? true}))]
     (is (some? (view compatible)))
+    (is (some? (view (assoc compatible :org/id nil :auth/context nil))))
     (is (some? (evidence/opsv-service-policy-state
                 service bundle [event (assoc compatible :event/id (second fixture/event-ids) :event/sequence-number 1)])))
     (is (some? (view (dissoc event :scope/type))))
