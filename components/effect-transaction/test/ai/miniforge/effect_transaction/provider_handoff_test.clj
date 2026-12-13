@@ -46,6 +46,19 @@
         (is (= (:dispatch/unconfirmed-message messages) (:effect/failure result)))
         (is (= [handle] @seen))))))
 
+(deftest ^{:stratum 0} test-invalid-handoff-input-refuses-before-any-callback
+  (let [calls (atom 0)
+        unexpected! (fn [& _] (swap! calls inc))
+        diagnostics (fixture/provider-messages)
+        arguments [unexpected! unexpected! unexpected! diagnostics]]
+    (doseq [[position invalid] [[0 nil] [1 {}] [2 false] [3 nil] [3 {}]
+                                [3 (dissoc diagnostics :dispatch/invalid-message)]
+                                [3 (assoc diagnostics :dispatch/unconfirmed-message 42)]
+                                [3 (assoc diagnostics :unexpected true)]]]
+      (let [result (apply effect/call-with-provider-handoff! (assoc arguments position invalid))]
+        (is (= :invalid-input (:anomaly/type result)))))
+    (is (zero? @calls))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-owned-launch-runs-once-and-observation-follows-admission-release
