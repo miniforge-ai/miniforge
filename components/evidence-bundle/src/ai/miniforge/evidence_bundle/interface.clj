@@ -227,8 +227,9 @@
 (defn ^{:stratum 0} opsv-service-policy-state
   "Scope the sealed run view to a service using its linked N3 planned event.
    Supply finite positioned replay events from the authorized run. Missing or
-   conflicting targets return nil. Verified does not mean deployed; current
-   remains unknown. This query makes no authenticity or authority claim."
+   conflicting targets return nil. Multi-service runs have no per-service
+   verdict. Verified does not mean deployed; current remains unknown.
+   This query makes no authenticity or authority claim."
   [service bundle replay]
   (opsv-policy-view/for-service service bundle replay))
 

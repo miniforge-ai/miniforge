@@ -50,4 +50,13 @@
       (is (nil? (evidence/opsv-service-policy-state service bundle replay)) (pr-str replay)))
     (is (nil? (evidence/opsv-service-policy-state service (dissoc bundle :evidence/content-hash) [event])))))
 
+(deftest ^{:stratum 2} test-multi-service-run-verdict-does-not-become-a-per-service-verdict
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        targets [service other-service]
+        event (assoc-in (planned (first fixture/event-ids) service) [:opsv/targets :services] targets)]
+    (doseq [target targets]
+      (let [view (evidence/opsv-service-policy-state target bundle [event])]
+        (is (= target (:policy-state/service view)))
+        (is (= [:proposed] (mapv :policy-candidate/status (:policy-state/candidates view))))))))
+
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.opsv-service-policy-view-test))

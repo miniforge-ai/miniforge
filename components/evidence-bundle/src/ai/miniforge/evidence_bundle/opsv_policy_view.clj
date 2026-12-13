@@ -27,6 +27,9 @@
 (defn- ^{:stratum 0} valid-opsv-bundle? [bundle evidence]
   (and evidence (:valid? (publication/validate bundle)) (references/linked-artifacts? evidence)))
 
+(defn- ^{:stratum 0} label-candidates [proposals status]
+  (mapv #(assoc % :policy-candidate/status status) proposals))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} project [bundle]
@@ -34,7 +37,7 @@
     (when (valid-opsv-bundle? bundle evidence)
       (let [proposals (:opsv/policy-proposals evidence)
             status (candidate-status proposals (:opsv/verification evidence))
-            candidates (mapv #(assoc % :policy-candidate/status status) proposals)]
+            candidates (label-candidates proposals status)]
         {:evidence-bundle/id (:evidence-bundle/id bundle)
          :evidence-bundle/workflow-id (:evidence-bundle/workflow-id bundle)
          :policy-state/current :unknown
@@ -51,8 +54,10 @@
   (when (and (string? service) (not (str/blank? service)) (sequential? replay))
     (when-let [view (project bundle)]
       (let [targets (plan-targets bundle replay)
-            {:keys [services environments]} (first targets)]
-        (when (and (= 1 (count targets)) (some #{service} services))
-          (assoc view :policy-state/service service :policy-state/environments environments))))))
+            {:keys [services environments]} (first targets)
+            service-set (set services)]
+        (when (and (= 1 (count targets)) (contains? service-set service))
+          (cond-> (assoc view :policy-state/service service :policy-state/environments environments)
+            (> (count service-set) 1) (update :policy-state/candidates label-candidates :proposed)))))))
 
 (comment (candidate-status [] nil))
