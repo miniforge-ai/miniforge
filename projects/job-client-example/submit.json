@@ -1,0 +1,5 @@
+{
+  "api_version": "1.0",
+  "workflow": {"id": "fictional-greeting", "version": "1.0.0"},
+  "inputs": {"name": "example"}
+}
