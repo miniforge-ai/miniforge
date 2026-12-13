@@ -157,15 +157,13 @@ The new test namespace passes with no findings.
 
 ### Automated
 
-- Web-dashboard suite: 25 namespaces through the shared runner, plus
-  `views.delegated-actions-test`. Main: 347 tests, 1144 assertions.
-  This branch: 352 tests, 1183 assertions, 0 failures.
-- The suite also passed after each commit: 349/1153, 351/1167 and
-  352/1183 (tests/assertions).
+- Web-dashboard suite: 26 namespaces through the shared runner, plus
+  `views.delegated-actions-test`. Main at #2918: 351 tests, 1152
+  assertions. This branch: 357 tests, 1195 assertions, 0 failures.
 - `bb pre-commit` passed before each commit. Commit budgets were 116, 129
   and 191 lines. Smoke: 395 tests, 1551 assertions. GraalVM: 17 tests,
   876 assertions.
-- `bb pr-budget`: 424 of 600 lines.
+- `bb pr-budget`: 450 of 600 lines.
 - `node --check` passes for `app.js`, `filters/ui.js`, `filters/init.js`
   and `filters/persistence.js`.
 
