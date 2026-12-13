@@ -41,18 +41,12 @@
   {:intent/tenant-id tenant-id :intent/principal-id principal-id
    :intent/policy-revision policy-revision :intent/request request})
 
-(defn- ^{:stratum 0} queued-event [intent at]
-  (let [{:keys [control-id kind payload]} (:intent/request intent)]
-    (cond-> {:event/dimension :control :event/to :queued :event/at at
-             :event/control-id control-id :event/kind kind :event/control-intent intent}
-      (:decision payload) (assoc :event/decision (:decision payload)))))
-
-(defn- ^{:stratum 0} status [run control-id]
+(defn ^{:stratum 0} status [run control-id]
   (anomaly/let-ok [job (job-run/job run)]
     (or (some #(when (= control-id (:control-id %)) %) (:controls job))
         (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {}))))
 
-(defn- ^{:stratum 0} write-refusal [result]
+(defn ^{:stratum 0} write-refusal [result]
   (case (anomaly/subtype result)
     (:anomalies.job-store/stale-revision :anomalies.job-run/stale-control-intent)
     (refusal/error :conflict :anomalies.job-service/stale-control :stale {})
@@ -60,14 +54,31 @@
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})
     result))
 
-(defn- ^{:stratum 0} confirm-target [svc acting run request]
+(defn ^{:stratum 0} confirm-target [svc acting run request]
   (if-let [confirm! (:confirm-control-target! svc)]
     (anomaly/let-ok [confirmed (injected/called :control-target confirm! acting (job-run/job run) request)]
       (when-not (true? confirmed)
         (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))
 
+(defn- ^{:stratum 0} queued-event [svc run intent at]
+  (let [{:keys [control-id kind payload]} (:intent/request intent)]
+    (cond-> {:event/dimension :control :event/to :queued :event/at at
+             :event/control-id control-id :event/kind kind :event/control-intent intent}
+      (:decision payload) (assoc :event/decision (:decision payload))
+      (and (:read-control-proof! svc) (:apply-provider-control! svc)
+           (or (= :approval-decision kind)
+               (and (#{:input :cancel} kind)
+                    (= :running (get-in run [:run/dimensions :execution :state])))))
+      (assoc :event/provider-control? true))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} supervisor-run [svc run-id]
+  (let [answer (injected/called :store store/read-run (:store svc) run-id)]
+    (if (= :anomalies.job-store/run-not-found (anomaly/subtype answer))
+      (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {})
+      (write-refusal answer))))
 
 (defn- ^{:stratum 1} authorize-request [svc acting run-id request]
   (service/authorized svc (write-refusal (injected/called :store store/read-run (:store svc) run-id))
@@ -81,11 +92,16 @@
     (status run control-id)
     (refusal/error :conflict :anomalies.job-service/control-id-conflict :key-conflict {})))
 
+(defn ^{:stratum 1} inspect [svc material run-id control-id]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   stored (service/readable svc acting run-id)]
+    (status (:job-store/run stored) control-id)))
+
 (defn- ^{:stratum 1} record! [svc acting run intent]
   (let [{:keys [control-id expected] :as request} (:intent/request intent)]
     (anomaly/let-ok [_ (write/require-ready svc)
                      at (injected/now svc)
-                     queued (queued-event intent at)
+                     queued (queued-event svc run intent at)
                      _ (write-refusal (job-run/transition run queued))
                      _ (confirm-target svc acting run request)
                      _ (write/require-ready svc)
@@ -93,11 +109,6 @@
                             (write/commit! svc #(injected/called :store store/append-event! (:store svc)
                                                                (:run/id run) (:job-revision expected) queued)))]
       (status (:job-store/run saved) control-id))))
-
-(defn ^{:stratum 1} inspect [svc material run-id control-id]
-  (anomaly/let-ok [acting (access/acting svc material)
-                   stored (service/readable svc acting run-id)]
-    (status (:job-store/run stored) control-id)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

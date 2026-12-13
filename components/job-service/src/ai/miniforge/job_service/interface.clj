@@ -31,6 +31,7 @@
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.provider-control :as provider-control]
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
@@ -144,6 +145,12 @@
   [svc material run-id control-id]
   (control/inspect svc material run-id control-id))
 
+(defn ^{:stratum 0} reconcile-provider-control!
+  "Reconcile a queued input, active cancellation or approval through a
+   trusted supervisor. The supplied scope must equal the full stored scope."
+  [svc scope run-id control-id]
+  (provider-control/advance! svc scope run-id control-id))
+
 (defn ^{:stratum 0} recover-admitted!
   "Retry durable admissions in the trusted supervisor's `scope`, oldest
    first. `authorize!` must affirm the stored scope, workflow, run ID and
@@ -180,6 +187,14 @@
    binding against trusted application state. Return literal true to confirm,
    false for a stale or denied binding, or an anomaly for an unknown outcome.
    Without this callback new controls fail with not-write-ready.
+   Optional :read-control-proof! and :apply-provider-control! are a
+   trusted pair. Both receive the full stored scope, run ID, attempt and
+   immutable control intent and its digest. Return a matching ControlProof,
+   nil for confirmed absence, or an anomaly for an unknown outcome.
+   Apply must verify the current authority, policy, run and target
+   (including lease, approval and target revisions when applicable) at
+   effect time, and deduplicate by scope, run and control ID. Both calls
+   must be bounded.
    The optional :write-fence! receives an admission or claim thunk and a
    typed refusal. It synchronously returns one result, committing the thunk
    only while the deployment admits new work.
@@ -193,6 +208,8 @@
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
    [:confirm-control-target! {:optional true} fn?]
+   [:read-control-proof! {:optional true} fn?]
+   [:apply-provider-control! {:optional true} fn?]
    [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]

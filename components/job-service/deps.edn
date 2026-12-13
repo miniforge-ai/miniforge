@@ -1,6 +1,7 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/caller-identity {:local/root "../caller-identity"}
+        ai.miniforge/content-hash {:local/root "../content-hash"}
         ai.miniforge/job-contract {:local/root "../job-contract"}
         ai.miniforge/job-run {:local/root "../job-run"}
         ai.miniforge/job-runner {:local/root "../job-runner"}
