@@ -46,6 +46,12 @@ def test_signature_matches_reference_vector() -> None:
     assert headers["X-Miniforge-Signature"] == "92243dd3faf4b51afc0bda5483a7da6bf69ac8c2eff07584fd06fc098cffb51c"
 
 
+@pytest.mark.parametrize(("scheme", "port", "secure"), [("http", 80, False), ("https", 443, True)])
+def test_ipv6_origin_has_explicit_default_port(scheme: str, port: int, secure: bool) -> None:
+    origin = parse_origin(f"{scheme}://[::1]")
+    assert (origin.host, origin.port, origin.secure) == ("::1", port, secure)
+
+
 @pytest.mark.parametrize(
     "url",
     ["http://example.test", "https://user@example.test", "https://example.test/path", "file:///tmp/p"],

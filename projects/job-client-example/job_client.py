@@ -36,7 +36,7 @@ class SigningIdentity:
 @dataclass(frozen=True)
 class Origin:
     host: str
-    port: int | None
+    port: int
     secure: bool
 
 
@@ -98,9 +98,9 @@ def parse_origin(value: str) -> Origin:
     ):
         raise ValueError("Supply the service origin without credentials, path, query, or fragment.")
     if found.scheme == "https":
-        return Origin(found.hostname, found.port, True)
+        return Origin(found.hostname, 443 if found.port is None else found.port, True)
     if found.scheme == "http" and found.hostname in LOOPBACK_HOSTS:
-        return Origin(found.hostname, found.port, False)
+        return Origin(found.hostname, 80 if found.port is None else found.port, False)
     raise ValueError("Use HTTPS for a service outside loopback.")
 
 
