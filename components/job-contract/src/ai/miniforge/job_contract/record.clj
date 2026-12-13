@@ -23,7 +23,9 @@
   (:require
    [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.job-contract.schema :as schema]
-   [ai.miniforge.job-contract.spelling :as spelling]))
+   [ai.miniforge.job-contract.spelling :as spelling]
+   [clojure.string :as str])
+  (:import [java.util Locale]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +51,9 @@
   [:queued :applied :verified :refused])
 
 (def ^{:stratum 0} effect-outcomes [:applied :failed :uncertain])
+
+(def ^{:stratum 0} ^:private media-type-pattern
+  #"\A[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*\z")
 
 (def ^{:stratum 0} error-codes
   "What a client branches on in an error body. Closed, like every enum here.
@@ -84,6 +89,34 @@
    [:input-schema schema/JsonObject]])
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} media-type-essence
+  "Project a MIME value to its type and subtype, or nil for an invalid essence."
+  [value]
+  (when (and (string? value) (not (re-find #"[\r\n]" value)))
+    (let [^String raw (str/trim (first (str/split value #";" 2)))
+          essence (.toLowerCase raw Locale/ROOT)]
+      (when (and (<= (count essence) 128) (re-matches media-type-pattern essence))
+        essence))))
+
+(def ^{:stratum 1} ArtifactRef
+  "An artifact attached to the requested run. The artifact ID addresses
+   its content under the run's artifacts path. The media type is its
+   lowercase MIME essence without parameters."
+  [:map {:closed true}
+   [:artifact-id :uuid]
+   [:sha256 schema/Sha256Hex]
+   [:size-bytes schema/Revision]
+   [:media-type [:and [:string {:max 128}] [:re media-type-pattern]]]])
+
+(def ^{:stratum 1} ReceiptRef
+  "A reference to a recorded receipt for the requested run. Its digest
+   identifies the authority's immutable receipt representation."
+  [:map {:closed true}
+   [:receipt-id :uuid]
+   [:kind schema/Name]
+   [:recorded-at Timestamp]
+   [:sha256 schema/Sha256Hex]])
 
 (def ^{:stratum 1} Workflows
   "Body of `GET /v1/workflows`. An object rather than a bare array, so a
@@ -135,6 +168,14 @@
    [:message schema/Text]])
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Artifacts
+  [:map {:closed true}
+   [:artifacts [:vector ArtifactRef]]])
+
+(def ^{:stratum 2} Receipts
+  [:map {:closed true}
+   [:receipts [:vector ReceiptRef]]])
 
 (def ^{:stratum 2} Job
   "Body of `GET /v1/jobs/{run_id}`."
