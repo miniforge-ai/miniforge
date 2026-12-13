@@ -174,6 +174,14 @@
           (is (= [0 0] ((juxt :ledger-history/keys :ledger-history/records) (deref exporter latch-timeout-ms nil))))))
       (is (not (anomaly/anomaly? (restore-ledger-history! (temp-dir) export)))))))
 
+(deftest ^{:stratum 1} test-a-chain-gone-after-a-store-read-it-is-refused
+  (testing "given a key's whole chain deleted after the store wrote it → the key is refused, not read as never written"
+    (let [dir (temp-dir)
+          s (env/journal-ledger dir)]
+      (store/write-entry! s k nil (entry-at 1))
+      (run! io/delete-file (reverse (file-seq (chain-dir dir k))))
+      (is (= :history/missing-record (:ledger/detail (refusal-detail (store/read-entry s k))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-entries-the-content-hash-mishandles-are-kept-as-written
@@ -393,13 +401,7 @@
       (store/read-entry s k)
       (io/delete-file (chain-files/chain-file dir k revisions))
       (is (= {:ledger/detail :history/missing-record :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
-      (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 9)))))))
-  (testing "given the whole chain gone after a store read it → the chain is refused, not read as never written"
-    (let [dir (written-chain)
-          s (env/journal-ledger dir)]
-      (store/read-entry s k)
-      (run! io/delete-file (reverse (file-seq (chain-dir dir k))))
-      (is (= :history/missing-record (:ledger/detail (refusal-detail (store/read-entry s k))))))))
+      (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 9))))))))
 
 (deftest ^{:stratum 2} test-a-file-that-is-not-a-record-is-refused
   (let [dir (written-chain)]

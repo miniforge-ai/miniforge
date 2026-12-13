@@ -135,8 +135,8 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       waits for the paused reader. Before, the write ran while the reader was paused.
    5. `test-an-export-never-holds-a-first-append-that-failed`: an export waits behind a key's first append,
       which fails. The export holds no chain, and it restores.
-   6. `test-a-missing-record-makes-the-key-unavailable` now also removes a whole chain the store had read.
-      The key is refused, not read as never written.
+   6. `test-a-chain-gone-after-a-store-read-it-is-refused`: a key's whole chain is deleted after the store
+      wrote it. The key is refused, not read as never written.
 3. `interface_test`, across the file and journal stores:
    1. `test-a-durable-store-never-reads-a-write-that-failed`: after a write fails once placed, the same
       store and a reopened one read the earlier entry.
@@ -161,16 +161,16 @@ that a journal write refused before anything is written carries no `:ledger/undo
 
 ### Results
 
-One JVM run of three groups: 124 tests, 713 assertions, 0 failures, 0 errors.
+One JVM run of three groups: 125 tests, 713 assertions, 0 failures, 0 errors.
 
 1. `ledger-store`'s six test namespaces.
 2. `agent-environment`'s six ledger namespaces: `file-ledger-controller`, `journal-ledger-controller`,
    `history-transfer-controller`, `ledger-transfer`, `ledger-seam` and `judge`.
 3. `job-store`'s `ledger`, `conformance` and `interface` namespaces.
 
-Timed one by one after a warm-up run, twice, while other builds shared the machine. Each test this PR adds or
-changes ran under rule 310's 100 ms limit in at least one run. Three also went over it once, at 107 to 141 ms.
-On a quiet machine at f6f019032 they took 33 to 74 ms.
+Rule 310 asks for under 100 ms a test. On a quiet machine at f6f019032 each test this PR had added or changed
+took 33 to 74 ms. The tests added since were timed only while other builds loaded the machine, so those
+figures are not comparable. Tests this PR does not touch took up to 314 ms in the same run.
 
 ### Mutants
 
