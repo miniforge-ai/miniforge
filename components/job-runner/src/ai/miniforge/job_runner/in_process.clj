@@ -24,17 +24,18 @@
    [ai.miniforge.job-runner.refusal :as refusal]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.util.concurrent ExecutorService Executors ThreadFactory TimeUnit]))
+   [java.util.concurrent ExecutorService Executors LinkedBlockingQueue ThreadFactory ThreadPoolExecutor TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} worker-pool [concurrency]
+(defn- ^{:stratum 0} worker-pool [concurrency capacity]
   (let [default-factory (Executors/defaultThreadFactory)
         factory (reify ThreadFactory
                   (newThread [_ task]
                     (doto (.newThread default-factory task)
                       (.setDaemon true))))]
-    (Executors/newFixedThreadPool (int concurrency) factory)))
+    (ThreadPoolExecutor. (int concurrency) (int concurrency) 0 TimeUnit/MILLISECONDS
+                         (LinkedBlockingQueue. (int capacity)) factory)))
 
 (defn- ^{:stratum 0} take! [state run-id]
   (locking state
@@ -42,10 +43,11 @@
       (swap! state #(-> % (update :queued disj run-id) (update :running conj run-id)))
       true)))
 
-(defn- ^{:stratum 0} close! [state ^ExecutorService executor]
+(defn- ^{:stratum 0} close! [state ^ThreadPoolExecutor executor]
   (locking state
     (when-not (:dropped @state)
       (swap! state #(assoc % :queued #{} :dropped (:queued %)))
+      (.clear (.getQueue executor))
       (.shutdown executor))))
 
 (defn- ^{:stratum 0} admit!
@@ -74,7 +76,7 @@
        (locking state
          (swap! state update :running disj run-id))))))
 
-(defn- ^{:stratum 1} stop! [state ^ExecutorService executor wait-ms]
+(defn- ^{:stratum 1} stop! [state ^ThreadPoolExecutor executor wait-ms]
   (close! state executor)
   (.awaitTermination executor (long wait-ms) TimeUnit/MILLISECONDS)
   (let [{:keys [dropped running]} @state]
@@ -86,7 +88,7 @@
   "Create a runner with validated EDN settings and injected workflow functions."
   [driver {:keys [concurrency capacity shutdown-wait-ms]}]
   (let [state (atom {:queued #{} :running #{}})
-        executor (worker-pool concurrency)]
+        executor (worker-pool concurrency capacity)]
     (reify protocol/JobRunner
       (start! [_ {:launch/keys [run-id] :as launch}]
         (admit! state executor capacity run-id #(run-launch! state driver launch)))
