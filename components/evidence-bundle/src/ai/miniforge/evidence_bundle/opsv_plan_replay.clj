@@ -5,13 +5,21 @@
   (:require [ai.miniforge.evidence-bundle.schema.phase-linkage :as linkage]
             [ai.miniforge.evidence-bundle.schema.semver :as semver]
             [ai.miniforge.event-stream.interface.opsv :as event]
-            [malli.core :as m]))
+            [malli.core :as m]
+            [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} supported-plan-major 1)
 
+(def ^{:private true :stratum 0} plan-reader
+  "Compatible N3 minor versions may add optional fields, including nested ones."
+  (mu/open-schema event/ExperimentPlanned))
+
 (defn- ^{:stratum 0} planned? [record] (= :opsv.experiment/planned (:event/type record)))
+
+(defn- ^{:stratum 0} projected-targets [plan]
+  (select-keys (:opsv/targets plan) [:services :environments]))
 
 (defn- ^{:stratum 0} one-record [copies]
   (let [[record conflicting] (take 2 (distinct copies))]
@@ -30,7 +38,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} valid-plan? [bundle link plan]
-  (and (m/validate event/ExperimentPlanned plan)
+  (and (m/validate plan-reader plan)
        (= supported-plan-major (-> plan :event/version semver/parse :core first))
        (= (:evidence-bundle/workflow-id bundle) (:workflow/id plan))
        (= (:evidence-bundle/id bundle) (:opsv/evidence-bundle-id plan))
@@ -52,6 +60,6 @@
         pack (get-in bundle [:evidence/opsv :opsv/experiment-pack-hash])]
     (when (every? (partial valid-plan? bundle link) plans)
       (into #{} (comp (filter #(= pack (:opsv/experiment-pack-hash %)))
-                      (map :opsv/targets) (distinct) (take 2)) plans))))
+                      (map projected-targets) (distinct) (take 2)) plans))))
 
 (comment (targets {} []))
