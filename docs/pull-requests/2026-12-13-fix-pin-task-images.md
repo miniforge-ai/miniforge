@@ -1,0 +1,135 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(dag-executor): pin every download in the task images
+
+## Overview
+
+The two bundled task-image Dockerfiles (`executor/docker/Dockerfile.task-runner` and
+`Dockerfile.task-runner-clojure`) now pin everything they download. Each base image is pinned by tag and
+multi-arch index digest. Each tool is pinned by version, and the file is checked against the sha256 its
+project publishes before it is used. Nothing is piped into a shell. A new test checks both Dockerfiles for
+this.
+
+## Motivation
+
+The operator has decided governed execution will be the default mode. A governed run gets its executor
+through `create-executor-for-kind`, which by default builds the task image from the bundled Dockerfile on
+first use (`ensure-image!`). So these Dockerfiles become what every default run installs.
+
+The clojure Dockerfile fetched unpinned code and ran it:
+
+1. Node.js through `curl -fsSL https://deb.nodesource.com/setup_22.x | bash -`.
+2. The Clojure CLI's install script from `releases/latest`.
+3. The Babashka and clj-kondo install scripts from their `master` branches.
+4. The GitHub CLI's apt keyring with no checksum, and `gh` at whatever version the repository held.
+
+Both base images were tags (`alpine:3.19`, `eclipse-temurin:21-jdk`), and short names, which N11-delta §5
+forbids in defaults.
+
+## Changes in Detail
+
+### `Dockerfile.task-runner`
+
+1. `FROM docker.io/library/alpine:3.19@sha256:6baf4358...`: fully qualified, pinned to the multi-arch
+   index. The packages still come from Alpine's signed APK repositories, as before.
+
+### `Dockerfile.task-runner-clojure`
+
+1. `FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf...`, the multi-arch index.
+2. Each tool's version and sums are `ARG`s at the top, one sum per architecture (arm64 and amd64, mapped
+   from `dpkg --print-architecture`). Each sum is the one the project publishes for that release file:
+   1. Node.js 22.24.0, the `linux-arm64`/`linux-x64` tarball from nodejs.org, checked against
+      `SHASUMS256.txt`.
+   2. Clojure CLI 1.12.8.1686: that release's `linux-install.sh`, checked against its sha256, then run
+      from the file. The script checks the sha256 of the tarball it fetches; that sum matches the release's
+      published `clojure-tools-1.12.8.1686.tar.gz.sha256`.
+   3. Babashka 1.13.231, the static Linux tarball, checked against the release's `.sha256` file.
+   4. clj-kondo 2026.12.07, the Linux zip, checked against the release's `.sha256` file.
+   5. GitHub CLI 2.107.0, the release tarball, checked against `gh_2.107.0_checksums.txt`.
+3. `xz-utils` added to the apt packages, for the Node tarball.
+4. The `RUN` steps are POSIX sh. Podman's default OCI image format ignores `SHELL`, so no step relies on
+   bash.
+
+The GitHub CLI comes from its release tarball, not from apt. The request was to pin the keyring by sha256
+and `gh` at a pinned apt version. The repository's package index lists only the newest `gh` (2.107.0 for
+both arm64 and amd64 today), so a pinned apt version stops resolving at the next `gh` release and the
+build breaks. The tarball has no keyring to pin and stays fetchable.
+
+### Test
+
+New `dockerfile-pins-test` in dag-executor. Its `violations` function reads a Dockerfile and lists each
+unpinned download:
+
+1. An image reference without a registry, tag and sha256 digest: a `FROM` (after any `--platform` flag), a
+   `COPY --from=` or a `RUN --mount=...,from=`. A name an earlier `FROM ... AS` gave is a stage, not an image.
+2. An `ADD` of a URL or a git remote.
+3. A pipe into a shell or an interpreter (`sh`, `bash`, `python`, `node` and others, directly or through
+   `sudo`, `env` or a path).
+4. A `curl` or `wget` in command position with no `sha256sum -c` after it in the same `RUN` to match it.
+   Each fetch needs its own check later in the step, so a check placed before the fetch does not count.
+5. A `RUN` that downloads and holds `||` or `--ignore-missing`, either of which lets a failed check pass.
+
+Instructions are read the way Docker reads them: keywords in any case, continuation lines joined across
+blank and comment lines and trailing whitespace after the `\`. The test asserts both bundled Dockerfiles
+are read and have no violations, that a checked fetch from a pinned image has none, and that each of 19
+unpinned examples has at least one.
+
+## Known Limits
+
+1. The images still run as root by default and set `CLJ_CONFIG` under `/root`. A governed capsule runs as
+   uid 1000 with a read-only root. The image contract PR handles the user and the paths.
+2. The images install no agent CLI. The next PR adds pinned claude and codex layers.
+3. `HEALTHCHECK` is ignored in podman's OCI format, as before.
+4. The apt and APK packages are not version-pinned. They come from signed repositories.
+5. A failed image build still falls through to a registry pull. `acquire-environment!` drops the result of
+   `ensure-image!`, then `resolve-image-digest!` pulls the tag (`docker.io/miniforge/task-runner:latest`)
+   when it is missing locally. So a checksum mismatch in these Dockerfiles leads to an unverified pull
+   rather than an error. This predates the PR; the governed preflight PR, which reports a missing image,
+   stops the acquire on a failed build.
+6. An image already built under the same tag, for example from the old `curl | bash` Dockerfile, is kept:
+   `ensure-image!` builds only a missing image. Rebuild with `podman build` (header of each Dockerfile) to
+   pick up the pins.
+7. Only the arm64 builds ran. The amd64 sums come from the same published files; a wrong one fails the
+   build rather than installing the file.
+
+## Testing Plan
+
+1. Both images built locally with podman 5.8.2 on arm64, with no image pushed anywhere. Every checksum step
+   printed `OK`, and each tool printed its pinned version (Node v22.24.0, babashka v1.13.231, clj-kondo
+   v2026.12.07, gh 2.107.0; `clojure` on the path).
+2. A run of the clojure image with `--read-only --network=none` printed Clojure CLI 1.12.8.1686, Node
+   v22.24.0, babashka v1.13.231, clj-kondo v2026.12.07 and gh 2.107.0.
+3. Built images, none pushed:
+   1. `docker.io/miniforge/task-runner:latest`: id `b868933616bf...`, digest `sha256:74cf08c3...`. Its
+      layers match the earlier build from the tag, since the pinned index resolves to the same arm64 image
+      (`sha256:5cd72f30...`) and the steps did not change.
+   2. `docker.io/miniforge/task-runner-clojure:latest`: id `444200127ab9...`, digest `sha256:b101f012...`.
+   3. Base `eclipse-temurin:21-jdk` arm64 image id `0e686157e87b...`, index digest `sha256:a23dfdaf...`.
+4. `dockerfile-pins-test`, `images-test` and `oci-cli-image-test` on the JVM: 16 tests, 63 assertions, 0
+   failures, 0 errors.
+5. 12 mutants of the pins test, each killed: main's Dockerfiles in place of these; only one Dockerfile read;
+   `>=` in place of `>` in the order check; a count-only check that ignores order; the order check off;
+   `||` and `--ignore-missing` allowed; any image reference accepted; only `FROM` references read; keywords
+   not upper-cased; only `curl -` counted as a download; only `| sh` and `| bash` counted as piped;
+   `violations` always empty.
+
+## Deployment Plan
+
+The next governed run that builds a task image builds it from these Dockerfiles. An image already built
+under the same tag is not rebuilt (`ensure-image!` builds only a missing image).
+
+## Related Issues/PRs
+
+1. #2847: governed runs refuse a host agent CLI.
+2. Next: pinned claude and codex layers in the task images.
+
+## Checklist
+
+1. [x] No `curl | sh`; every file fetched with `curl` is sha256-checked against the project's published
+   sum (OS packages come from signed repositories, unpinned).
+2. [x] Base images fully qualified and pinned by digest (N11-delta §5).
+3. [x] Built locally, not pushed.
