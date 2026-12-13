@@ -69,6 +69,8 @@
       (reset! change #(assoc-in % [:evidence/body :artifact-id] (random-uuid)))
       (is (= :anomalies.job-service/invalid-evidence (anomaly/subtype (service/artifact svc owner run-id artifact-id))))
       (reset! change #(assoc-in % [:evidence/body :receipts 0 :accepted] true))
+      (is (= :anomalies.job-service/invalid-evidence (anomaly/subtype (service/receipts svc owner run-id))))
+      (reset! change (constantly "not a record"))
       (is (= :anomalies.job-service/invalid-evidence (anomaly/subtype (service/receipts svc owner run-id)))))))
 
 (comment
