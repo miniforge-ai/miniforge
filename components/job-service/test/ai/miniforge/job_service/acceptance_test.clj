@@ -61,6 +61,26 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-receipt-lookup-uncertainty-prevents-another-effect
+  (let [ledger (store/memory-store)
+        applications (atom 0)
+        svc (service/service (f/ports {:store ledger :authorizer f/allowing
+                                       :confirm-control-target! (constantly true)
+                                       :read-acceptance-proof! (constantly nil)
+                                       :apply-acceptance! (fn [_] (swap! applications inc))}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "lookup-outage" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (f/walked ledger run-id 0 4)
+    (let [request (contract/write-value contract/ControlRequest (approve (service/inspect svc owner run-id)))]
+      (is (= :queued (:state (service/queue-control! svc owner run-id request)))))
+    (doseq [read-proof! [(constantly f/down) (fn [_] (f/throwing))]]
+      (let [outage (assoc svc :read-acceptance-proof! read-proof!)]
+        (is (anomaly/anomaly? (service/reconcile-acceptance! outage scope run-id control-id)))
+        (is (= :queued (:state (service/inspect-control outage owner run-id control-id))))
+        (is (= :validated (get-in (service/inspect outage owner run-id) [:domain :state])))))
+    (is (zero? @applications))))
+
 (deftest ^{:stratum 2} test-acceptance-resumes-from-the-applications-exact-receipt
   (let [ledger (store/memory-store)
         policy (atom "r1")
