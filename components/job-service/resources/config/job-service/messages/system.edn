@@ -10,6 +10,8 @@
   :anomalies.job-service/forbidden "The acting principal may not take this action on this run"
   :anomalies.job-service/unsupported-version "The body names an api_version this service does not accept"
   :anomalies.job-service/invalid-request "The request does not match the /v1 contract"
+  :anomalies.job-service/invalid-input-schema "The published workflow input schema is invalid or unsupported"
+  :anomalies.job-service/invalid-workflow-inputs "The submitted inputs do not match the published workflow schema"
   :anomalies.job-service/unknown-workflow "The request names a workflow this service does not publish, or one this principal may not submit"
   :anomalies.job-service/above-ceiling "The request asks for more of a resource than this service allows one job"
   :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
@@ -30,6 +32,8 @@
   :anomalies.job-service/unknown-control "No control with this id is visible to the caller"
   :anomalies.job-service/control-id-conflict "The control id is already bound to another request or authority"
   :anomalies.job-service/stale-control "The control's target or authorization changed"
+  :anomalies.job-service/no-evidence "No evidence is visible for this request"
+  :anomalies.job-service/invalid-evidence "The evidence reader returned an invalid reference"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"
   :anomalies.job-service/recovery-scope-mismatch "The stored run does not match the scope being recovered"
   :anomalies.job-service/recovery-authorizer-required "Admitted job recovery requires a trusted authorizer"}}
