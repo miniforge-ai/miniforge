@@ -164,6 +164,21 @@
     (is (fake/key-revoked? (:controller/provider (:c w)) (first (live w))))
     (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease))))))
 
+(deftest ^{:stratum 1} test-an-authority-outage-preserves-the-key-but-refuses-work
+  (let [w (world offering)
+        {:keys [c a]} w
+        provider (:controller/provider c)
+        granted (key-grant w)
+        acquired (env/acquire! c a granted (keyed w))
+        lease (:environment/lease acquired)
+        room (:environment/namespace acquired)]
+    (testing "given a keyed lease and an unavailable authority → no exec or withdrawal, release still works"
+      (swap! (:grants w) assoc (:grant/id granted) (anomaly/anomaly :unavailable "authority down" {}))
+      (is (= :anomalies.agent-environment/grant-unavailable (reason (env/exec! c a lease fx/probe-command))))
+      (is (false? (fake/key-revoked? provider room)))
+      (is (empty? (fake/commands provider room)))
+      (is (= :outcome/applied (:call/outcome (env/release! c a lease)))))))
+
 (defn- ^{:stratum 1} revoked-world [key?]
   (let [w (world offering)
         grant (if key? (key-grant w) (fx/provision-grant w (:a w)))

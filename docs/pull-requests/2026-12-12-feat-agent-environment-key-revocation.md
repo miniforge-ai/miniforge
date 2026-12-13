@@ -29,6 +29,7 @@ An unavailable lookup refuses work without destroying the binding. Release remai
 ## Testing Plan
 
 Exercise keyed and ordinary leases with the fake provider, including failed revocation.
+A keyed outage test checks that work stops, the binding remains and release succeeds.
 
 ## Deployment Plan
 
