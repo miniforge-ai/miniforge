@@ -243,6 +243,34 @@
               [:run/submit deploy] [:run/read deploy] [:run/read deploy]]
              @asked)))))
 
+(deftest ^{:stratum 0} test-workflow-discovery-uses-json-input-semantics
+  (let [workflow {:id "implement" :version "1.0.0"}
+        shape [:map ["task" [:re #"^[a-z]+$"]] ["pair" [:tuple :int :double]]]
+        options {:input-shapes {workflow shape}}
+        svc (job-service/service (f/ports options))
+        owner (f/as "alice")
+        pattern (get-in (first (job-service/workflows svc owner)) [:input-schema "properties"])
+        body (fn [task pair]
+               (contract/write-value contract/SubmitRequest
+                                     {:api-version "1.0" :workflow workflow :inputs {"task" task "pair" pair}}))
+        initial (job-service/submit! svc owner "typed" (body "valid" [2 0.125M]))
+        replay (job-service/submit! svc owner "typed" (body "valid" [2.0M 0.125M]))]
+    (is (= "^[a-z]+$" (get-in pattern ["task" "pattern"])))
+    (is (= 2 (get-in pattern ["pair" "minItems"])))
+    (is (= false (get-in pattern ["pair" "additionalItems"])))
+    (is (:job-service/created? initial))
+    (is (= (:job-service/run-id initial) (:job-service/run-id replay)))
+    (is (false? (:job-service/created? replay)))
+    (doseq [[task pair] [["invalid1" [2 0.125M]] ["valid" []] ["valid" [2]] ["valid" [2.1M 0.125M]]]]
+      (is (= :anomalies.job-service/invalid-workflow-inputs
+             (anomaly/subtype (job-service/submit! svc owner "invalid" (body task pair))))))
+    (doseq [bad [[:map ["value" :uuid]]
+                 [:map {:registry {"inner" [:map [:task {:optional true} :string]]}}
+                  ["value" [:ref "inner"]]]
+                 [:map ["value" [:string {:json-schema {:type "boolean"}}]]]]]
+      (is (= :anomalies.job-service/invalid-input-schema
+             (anomaly/subtype (job-service/service (f/ports {:input-shapes {workflow bad}}))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-published-input-shape-is-enforced-before-admission

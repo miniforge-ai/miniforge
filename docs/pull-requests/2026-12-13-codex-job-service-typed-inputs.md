@@ -33,3 +33,8 @@ malformed declarations and rejected inputs with no admission or worker launch.
 Provide `input-shapes` keyed by published workflow references. Declare JSON
 object properties with string keys so validation uses the same spelling as
 the client.
+
+Use JSON objects, arrays, tuples, strings, string enums, booleans,
+integers and numbers. String patterns must be portable regular expressions
+without flags. Startup rejects local registries, references, UUID values
+and discovery overrides. A UUID input can be declared as a string.

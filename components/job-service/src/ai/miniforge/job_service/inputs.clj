@@ -21,26 +21,10 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.injected :as injected]
-   [ai.miniforge.job-service.refusal :as refusal]
-   [clojure.walk :as walk]
-   [malli.core :as m]
-   [malli.json-schema :as json-schema]))
+   [ai.miniforge.job-service.input-shape :as input-shape]
+   [ai.miniforge.job-service.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} object-schema? [schema]
-  (let [text-keys? (volatile! true)]
-    (m/walk schema (fn [node _ _ _]
-                     (when (and (= :map (m/type node))
-                                (not-every? (comp string? first) (m/children node)))
-                       (vreset! text-keys? false))
-                     node))
-    (and (= :map (m/type schema)) @text-keys?)))
-
-(defn- ^{:stratum 0} descriptor-document [schema]
-  (walk/postwalk
-   (fn [node] (if (map? node) (update-keys node #(if (keyword? %) (name %) %)) node))
-   (assoc (json-schema/transform schema) :$schema "http://json-schema.org/draft-07/schema#")))
 
 (defn- ^{:stratum 0} invalid-config [workflow]
   (refusal/refusal :invalid-input :anomalies.job-service/invalid-input-schema {:workflow workflow}))
@@ -55,12 +39,7 @@
 
 (defn- ^{:stratum 1} compile-one [workflow shape descriptor]
   (let [compiled (when descriptor
-                   (injected/called :input-schema
-                                    (fn []
-                                      (let [schema (m/schema shape)]
-                                        (when (object-schema? schema)
-                                          {:validate (m/validator schema)
-                                           :document (descriptor-document schema)})))))]
+                   (injected/called :input-schema input-shape/compile-declaration shape))]
     (if (and (:validate compiled)
              (string? (contract/write-value contract/WorkflowDescriptor
                                             (assoc descriptor :input-schema (:document compiled)))))
