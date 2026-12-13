@@ -33,6 +33,8 @@ does not mark the application result accepted.
 
 ## Deployment Plan
 
-The composition takes the application's trusted workflow and identity ports.
-The test uses loopback and synthetic authority and provides no cloud
-qualification evidence.
+Run `clojure -M:serve <trusted-factory> <settings-path>` from the opt-in project.
+The trusted deployment factory loads the identity, policy, workflow and
+ownership providers from operator configuration. Pin the factory and its
+dependencies as part of the deployment. The test uses loopback and synthetic
+authority and provides no cloud qualification evidence.
