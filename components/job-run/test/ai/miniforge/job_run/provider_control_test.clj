@@ -86,5 +86,17 @@
     (is (= :applied (get-in (run/transition queued (dissoc apply :event/control-proof))
                             [:run/controls (:event/control-id event) :state])))))
 
+(deftest ^{:stratum 2} a-valid-cancel-receipt-cannot-change-a-terminal-execution
+  (let [running (f/run-through [(f/event :execution :running)])
+        event (queue running :cancel)
+        queued (run/transition running event)
+        apply (f/event :control :applied :event/control-id (:event/control-id event)
+                       :event/control-proof (proof queued event))]
+    (doseq [state [:completed :failed]]
+      (let [finished (run/transition queued (f/event :execution state))
+            answer (run/transition finished apply)]
+        (is (= :anomalies.job-run/cannot-record-active-cancel (anomaly/subtype answer)))
+        (is (= state (get-in answer [:anomaly/data :execution/state])))))))
+
 (comment
   (provider-proof-applies-and-verifies-one-control))
