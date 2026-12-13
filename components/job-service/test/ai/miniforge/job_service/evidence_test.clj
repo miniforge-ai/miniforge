@@ -49,6 +49,9 @@
         reference (atom released)
         revoked? (atom false)
         revoke-on-metadata? (atom false)
+        read-reference! (fn []
+                          (when @revoke-on-metadata? (reset! revoked? true))
+                          @reference)
         authorizer (reify identity/Authorizer
                      (authorize [_ acting action resource]
                        (if @revoked?
@@ -58,9 +61,7 @@
                 (swap! called conj (:evidence/operation query))
                 (assoc query :evidence/body
                        (case (:evidence/operation query)
-                         :artifact (do
-                                     (when @revoke-on-metadata? (reset! revoked? true))
-                                     @reference)
+                         :artifact (read-reference!)
                          :artifact-content {:artifact-id artifact-id :bytes body})))
         svc (service/service (f/ports {:authorizer authorizer :evidence-reader read! :artifact-content-limit 4}))
         owner (f/as "alice")

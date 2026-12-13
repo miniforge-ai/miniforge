@@ -41,10 +41,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} verified [{:keys [sha256 size-bytes]} ^bytes content]
-  (if (= size-bytes (alength content))
-    (let [snapshot (aclone content)]
-      (if (= sha256 (digest-of snapshot)) snapshot (invalid)))
-    (invalid)))
+  (let [snapshot (when (= size-bytes (alength content)) (aclone content))]
+    (if (and snapshot (= sha256 (digest-of snapshot)))
+      snapshot
+      (invalid))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
