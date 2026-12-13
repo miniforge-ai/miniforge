@@ -18,17 +18,17 @@
   ;; A runner-acquired capsule records the host worktree as :worktree-path;
   ;; the capsule's own checkout is :capsule-workdir (/workspace by default).
   (let [seen (atom nil)]
-    (with-redefs [dag-exec/execute! (fn [_executor _env-id _cmd opts]
-                                      (reset! seen opts)
-                                      {:data {:stdout "" :stderr "" :exit-code 0}})]
+    (with-redefs [dag-exec/execute! (fn [_executor _env-id cmd _opts]
+                                      (reset! seen cmd)
+                                      {:ok? true :data {:stdout "" :stderr "" :exit-code 0}})]
       (let [ctx (preparation/build-initial-context
                  {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
                  {:task "x"}
                  {:execution-mode :governed :executor ::capsule :environment-id "env-1"
                   :worktree-path "/host/worktrees/task-1" :capsule-workdir "/workspace"}
                  (constantly nil))]
-        ((:execution/exec-fn ctx) "true")
-        (is (= "/workspace" (:workdir @seen)))))))
+        ((:execution/exec-fn ctx) ["true"])
+        (is (= ["/workspace" "true"] (take-last 2 @seen)))))))
 
 (deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
   (doseq [[acquired actual accepted?] [[nil nil false]

@@ -132,14 +132,15 @@
         governed? (governed-capsule? opts)
         capsule-exec-fn (when governed?
                           (llm-impl/capsule-exec-fn
-                           dag-exec/execute!
-                           (get opts :executor)
-                           (get opts :environment-id)
-                           ;; The capsule's own checkout: the host worktree path
-                           ;; a runner-acquired capsule records does not exist in it.
-                           (or (get opts :capsule-workdir)
-                               (get opts :worktree-path)
-                               (defaults/default-workdir))))
+                           {:execute! dag-exec/execute!
+                            :copy-to! dag-exec/copy-to!
+                            :executor (get opts :executor)
+                            :env-id   (get opts :environment-id)
+                            ;; The capsule's own checkout: the host worktree path
+                            ;; a runner-acquired capsule records does not exist in it.
+                            :workdir  (or (get opts :capsule-workdir)
+                                          (get opts :worktree-path)
+                                          (defaults/default-workdir))}))
         base-context (if (and resume-machine-snapshot resume-phase-results)
                        (ctx/restore-context workflow input
                                             resume-machine-snapshot

@@ -37,6 +37,7 @@
    [ai.miniforge.llm.model-registry :as model-registry]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-args :as cli-args]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -71,8 +72,12 @@
   prompts/build-messages-prompt)
 
 (def ^{:stratum 0} capsule-exec-fn
-  "Alias of `completion/capsule-exec-fn`."
-  completion/capsule-exec-fn)
+  "Alias of `capsule-exec/capsule-exec-fn`."
+  capsule-exec/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "Alias of `capsule-exec/capsule-stream-exec-fn`."
+  capsule-exec/capsule-stream-exec-fn)
 
 (def ^{:stratum 0} claude-args
   "Alias of `cli-args/claude-args`."
