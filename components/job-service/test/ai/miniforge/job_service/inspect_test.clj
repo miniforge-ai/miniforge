@@ -83,7 +83,13 @@
       (reset! change edit)
       (is (= refused (anomaly/subtype (read-job svc "alice")))))
     (reset! change #(assoc % :approval/pending []))
-    (is (empty? (:pending-approvals (read-job svc "alice"))))))
+    (is (empty? (:pending-approvals (read-job svc "alice"))))
+    (f/walked store id 0 2)
+    (let [candidate-hash (:event/candidate-hash (second f/walk))]
+      (reset! change #(assoc-in % [:approval/pending 0 :candidate-hash] candidate-hash))
+      (is (= candidate-hash (get-in (read-job svc "alice") [:pending-approvals 0 :candidate-hash])))
+      (reset! change #(assoc-in % [:approval/pending 0 :candidate-hash] (apply str (repeat 64 "b"))))
+      (is (= refused (anomaly/subtype (read-job svc "alice")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
