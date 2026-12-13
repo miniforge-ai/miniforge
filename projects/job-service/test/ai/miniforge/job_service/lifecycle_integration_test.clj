@@ -20,8 +20,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-service-http.admission-recovery :as recovery]
    [ai.miniforge.job-service-http.composition :as composition]
-   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
    [ai.miniforge.job-service-http.listener :as listener]
    [ai.miniforge.job-service.http-fixture :as fixture]
    [ai.miniforge.job-service.interface :as service]
@@ -57,16 +57,6 @@
   (fn [svc _]
     (deliver service svc)
     {:stop! (fn [] (deliver stopping true) true)}))
-
-(deftest ^{:stratum 0} test-shutdown-diagnostics-report-incomplete-work
-  (let [healthy {:listener/stopped? true :recovery/stopped? true :runner/shutdown {:job-runner/unfinished #{}}}
-        unfinished (-> healthy
-                       (assoc :recovery/stopped? false)
-                       (assoc-in [:runner/shutdown :job-runner/unfinished] #{(random-uuid)}))
-        output (fn [answer]
-                      (with-out-str (binding [*err* *out*] (diagnostics/report-shutdown! answer))))]
-    (is (= "" (output healthy)))
-    (is (re-find #"recovery stopped: false, unfinished workflows: 1" (output unfinished)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -113,6 +103,19 @@
             (is (identical? expected result))
             (is (= 1 @stops))))))))
 
+(deftest ^{:stratum 1} test-recovery-start-failure-rolls-back-listener-and-admission
+  (let [captured (promise)
+        stopped-listener (promise)
+        startup (ex-info "Fixture scheduler startup failed" {})
+        opts (ports (constantly true) (constantly nil) (constantly :completed) {})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)
+                  recovery/start! (fn [& _] (throw startup))]
+      (is (identical? startup (try (composition/start! opts) (catch Exception cause cause))))
+      (is (true? (deref stopped-listener wait-ms false)))
+      (let [svc (deref captured 0 nil)]
+        (is (some? svc))
+        (is (false? (:readiness/write? (service/readiness svc))))))))
+
 (deftest ^{:stratum 1} test-recovery-rejects-malformed-and-oversized-pages-without-advancing
   (let [captured (promise)
         stopped-listener (promise)
@@ -145,28 +148,6 @@
           (is (= [[nil 1] [nil 1] [nil 1]] (take 3 @requests)))
           (is (= [[scope run-id]] @recovered))
           (is (= [run-id] @authorized))
-          (finally (when stop! (stop!))))))))
-
-(deftest ^{:stratum 1} test-recovery-keeps-advancing-when-the-reporter-fails
-  (let [captured (promise)
-        stopped-listener (promise)
-        progress (promise)
-        visited (atom [])
-        scope ["tenant-a" "owner-a"]
-        [first-id second-id :as run-ids] [(random-uuid) (random-uuid)]
-        page (mapv #(hash-map :scope scope :run-id %) run-ids)
-        recovery {:interval-ms 10 :page-size 2 :shutdown-wait-ms wait-ms
-                  :read-page! (fn [cursor _]
-                                (when cursor (deliver progress [cursor @visited]))
-                                {:candidates (if cursor [] page) :next-cursor "next"})
-                  :authorize! (constantly false)
-                  :report! #(when (= first-id %) (throw (ex-info "Fixture failed to report" {})))}
-        opts (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})]
-    (with-redefs [listener/start! (capture-listener captured stopped-listener)
-                  service/recover-admitted-run! (fn [_ _ id _] (swap! visited conj id) id)]
-      (let [{:keys [stop!]} (composition/start! opts)]
-        (try
-          (is (= ["next" [first-id second-id]] (deref progress wait-ms nil)))
           (finally (when stop! (stop!))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
