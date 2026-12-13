@@ -28,7 +28,10 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.nio.file Files OpenOption]
+   [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -215,6 +218,30 @@
           (is (= key? (fake/key-revoked? provider room))))
         (is (empty? (fake/commands provider room)))
         (is (= :outcome/applied (:call/outcome (env/release! c a lease))))))))
+
+(deftest ^{:stratum 2} test-an-interrupted-withdrawal-still-records-the-refusal
+  (let [{:keys [c a lease provider]} (revoked-world true)
+        caller (Thread/currentThread)
+        interrupting (reify protocol/NamespaceKeyProvider
+                       (revoke-key! [_ target]
+                         (.interrupt caller)
+                         (protocol/revoke-key! provider target)))
+        path (Files/createTempFile "key-receipt-" ".edn" (make-array FileAttribute 0))
+        emit (fn [receipt]
+               (let [fields ((juxt :receipt/outcome :receipt/steps) receipt)]
+                 (Files/writeString path (pr-str fields) (make-array OpenOption 0))))
+        controller (assoc c :controller/provider interrupting :controller/emit! emit)]
+    (try
+      (testing "given interruption during withdrawal → durable refusal and restored interrupt"
+        (let [result (env/exec! controller a lease fx/probe-command)
+              interrupted? (Thread/interrupted)]
+          (is interrupted?)
+          (is (= :anomalies.agent-environment/grant-inactive (reason result)))
+          (is (= (pr-str confirmed) (Files/readString path)))))
+      (finally
+        (Thread/interrupted)
+        (Files/deleteIfExists path)
+        (env/release! c a lease)))))
 
 (deftest ^{:stratum 2} test-revocation-does-not-touch-a-recreated-namespace
   (let [{:keys [c a lease provider room] :as w} (revoked-world true)]
