@@ -26,4 +26,7 @@
   :anomalies.job-service/invalid-catalog "The workflow catalog config failed validation"
   :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
   :anomalies.job-service/not-found "No run with this id is visible to the caller"
+  :anomalies.job-service/unknown-control "No control with this id is visible to the caller"
+  :anomalies.job-service/control-id-conflict "The control id is already bound to another request or authority"
+  :anomalies.job-service/stale-control "The control's target or authorization changed"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"}}

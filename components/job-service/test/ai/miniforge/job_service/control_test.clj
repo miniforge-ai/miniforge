@@ -1,0 +1,78 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service.control-test
+  (:require
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.fixtures :as f]
+   [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.job-store.interface :as store]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} control-id #uuid "00000000-0000-0000-0000-000000000111")
+
+(defn- ^{:stratum 0} queue! [svc actor run-id request]
+  (service/queue-control! svc (f/as actor) run-id (contract/write-value contract/ControlRequest request)))
+
+(defn- ^{:stratum 0} code [answer]
+  (get-in answer [:anomaly/data :job-service/error]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} cancellation
+  {:api-version "1.0" :control-id control-id :kind :cancel :expected {:job-revision 0}
+   :payload {:reason "fixture"}})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-controls-need-current-authority-before-queuing
+  (let [ledger (store/memory-store)
+        targets (atom [])
+        current? (atom false)
+        svc (service/service (f/ports {:store ledger :confirm-control-target!
+                                       (fn [_ job request]
+                                         (swap! targets conj [(:revision job) (:kind request)])
+                                         @current?)}))
+        run-id (get-in (service/submit! svc (f/as "alice") "key" (f/body "fixture")) [:job-service/job :run-id])]
+    (testing "inaccessible and unknown runs are indistinguishable"
+      (is (= (repeat 3 :not-found)
+             (map code [(queue! svc "bob" run-id cancellation)
+                        (queue! svc "erin" run-id cancellation)
+                        (queue! svc "alice" (random-uuid) cancellation)])))
+      (is (empty? @targets)))
+    (testing "stale job and target bindings leave no event"
+      (is (= :stale (code (queue! svc "alice" run-id (assoc cancellation :expected {:job-revision 5})))))
+      (is (empty? @targets))
+      (is (= :stale (code (queue! svc "alice" run-id cancellation))))
+      (is (= [] (:job-store/events (store/run-history ledger run-id)))))
+    (testing "accepted intent is queued once without asserting an effect"
+      (reset! current? true)
+      (let [queued (queue! svc "alice" run-id cancellation)
+            saved (store/read-run ledger run-id)]
+        (is (= :queued (:state queued)))
+        (is (= queued (service/inspect-control svc (f/as "alice") run-id control-id)))
+        (is (= :not-found (code (service/inspect-control svc (f/as "bob") run-id control-id))))
+        (is (= queued (queue! svc "alice" run-id cancellation)))
+        (is (= :key-conflict (code (queue! svc "alice" run-id (assoc cancellation :payload {})))))
+        (is (= cancellation (get-in saved [:job-store/run :run/controls control-id :intent :intent/request])))
+        (is (= :admitted (get-in saved [:job-store/run :run/dimensions :execution :state])))
+        (is (= [[0 :cancel] [0 :cancel]] @targets))))))
+
+(comment
+  (test-controls-need-current-authority-before-queuing))
