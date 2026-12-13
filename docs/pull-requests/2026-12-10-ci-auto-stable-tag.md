@@ -74,6 +74,10 @@ Infrastructure: a CI job and the bb task it runs.
    2. Moves dogfooding and the P0/P1 check from stable tags to release tags.
       `docs/RELEASE.md` lists them as steps before `bb release`.
    3. The approval is recorded in `SPEC_INDEX.md`.
+10. `standards/miniforge` moves from ab861d1 to 3227f7a, two commits. One is
+    rule 210's matching amendment. The other is PLATFORM-4273's Python strata
+    rule (miniforge-ai/miniforge-standards#155). `bb standards:pack` regenerated
+    the pack. It still holds 63 rules, and only those two rules' text changed.
 
 ## How CI meets the guide
 
@@ -166,5 +170,5 @@ and a `stable-ci-*` tag should point at that commit. Until then,
 - [x] CI job gated on every other job
 - [x] A failed tag cannot turn main red
 - [x] N1 §4.2.2 amended, with the approval recorded
-- [ ] Standard 210 amended (miniforge-ai/miniforge-standards#156) and pinned
+- [x] Standard 210 amended (miniforge-ai/miniforge-standards#156) and pinned
 - [ ] First run on main (after merge)
