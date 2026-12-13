@@ -21,20 +21,23 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
-   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} cluster (or (target/kind-target) (target/native-target)))
 
 (def ^{:stratum 0} room-labels
-  (merge manifests/pod-security-labels
-         {"app.kubernetes.io/managed-by" manifests/managed-by "miniforge.ai/namespace-key" "true"}))
+  "The namespace selector plus the restricted standard enforced on real rooms."
+  {"pod-security.kubernetes.io/enforce" "restricted"
+   "pod-security.kubernetes.io/enforce-version" "latest"
+   "app.kubernetes.io/managed-by" "miniforge-agent-environment"
+   "miniforge.ai/namespace-key" "true"})
 
-(defn- ^{:stratum 0} admitted? [reply] (zero? (:kubectl/exit reply)))
+(defn- ^{:stratum 0} admitted? [reply] (= 0 (:kubectl/exit reply)))
 
 (defn- ^{:stratum 0} refused? [reply reason]
   (and (= 1 (:kubectl/exit reply)) (str/includes? (:kubectl/err reply) reason)))
@@ -42,11 +45,19 @@
 (defn- ^{:stratum 0} submit [run object]
   (run ["create" "-f" "-" "--dry-run=server"] (json/generate-string object)))
 
+(defn- ^{:stratum 0} space [room]
+  {:apiVersion "v1" :kind "Namespace" :metadata {:name room :labels room-labels}})
+
+(defn- ^{:stratum 0} web-service []
+  {:apiVersion "v1" :kind "Service" :metadata {:name "web"}
+   :spec {:selector {"app" "web"} :ports [{:port 80}]}})
+
 (defn- ^{:stratum 0} controller-pod [image]
   {:apiVersion "v1" :kind "Pod" :metadata {:name "app"}
    :spec {:automountServiceAccountToken false
-          :securityContext manifests/pod-security
-          :containers [{:name "app" :image image :securityContext manifests/container-security}]}})
+          :securityContext {:runAsNonRoot true :seccompProfile {:type "RuntimeDefault"}}
+          :containers [{:name "app" :image image
+                        :securityContext {:allowPrivilegeEscalation false :capabilities {:drop ["ALL"]}}}]}})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -65,8 +76,7 @@
         (is (refused? (submit run (assoc-in pod [:spec :containers 0 :env] [secret])) policy))))))
 
 (defn- ^{:stratum 1} check-key [key-run]
-  (let [service {:apiVersion "v1" :kind "Service" :metadata {:name "web"}
-                 :spec {:selector {"app" "web"} :ports [{:port 80}]}}]
+  (let [service (web-service)]
     (testing "given a room key → a local Service only, no change to the trust bundle"
       (is (admitted? (submit key-run service)))
       (is (refused? (submit key-run (assoc-in service [:spec :type] "NodePort")) "room services must select"))
@@ -81,21 +91,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-role-is-confined-to-its-room
-  (is (some? cluster))
-  (when cluster
+  (when (is (some? cluster))
     (let [settings (:cluster/settings cluster)
           admin (partial target/pinned-run kube/kubectl-run cluster)
           run (partial admin settings)
-          room (str "mf-env-room-" (subs (str (random-uuid)) 0 8))
+          room (str "mf-env-room-" (random-uuid))
           account (str room ":miniforge-room")
           as-key (str "--as=system:serviceaccount:" account)
           local (fn [args input] (run (into ["-n" room] args) input))
           key-run (fn [args input] (local (into [as-key] args) input))
-          space {:apiVersion "v1" :kind "Namespace" :metadata {:name room :labels room-labels}}
           installed (kube/install-access! settings admin)]
       (is (= :outcome/applied (:step/outcome (peek (:install/steps installed)))))
-      (when (is (admitted? (run ["create" "-f" "-"] (json/generate-string space))))
-        (try
+      (when (is (admitted? (run ["create" "-f" "-"] (json/generate-string (space room)))))
+        (try+
           (is (admitted? (local ["create" "serviceaccount" "miniforge-room"] nil)))
           (is (admitted? (local ["create" "rolebinding" "room" "--clusterrole=miniforge-agent-environment-room"
                                  (str "--serviceaccount=" account)] nil)))
@@ -104,3 +112,7 @@
           (check-key key-run)
           (finally
             (is (admitted? (run ["delete" "namespace" room "--wait=false"] nil)))))))))
+
+(comment
+  (web-service)
+  :rcf)
