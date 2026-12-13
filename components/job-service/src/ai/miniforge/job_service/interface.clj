@@ -29,6 +29,7 @@
    [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.control :as control]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
@@ -130,6 +131,13 @@
   [svc]
   (ops/readiness svc))
 
+(defn ^{:stratum 0} queue-control!
+  "Store a control acknowledged as queued. A trusted target check must
+   confirm the current ownership, approval and target before recording it.
+   Reconciliation advances effects separately."
+  [svc material run-id body]
+  (control/queue! svc material run-id body))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema
@@ -160,6 +168,7 @@
    [:store [:fn job-store?]]
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
+   [:confirm-control-target! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
