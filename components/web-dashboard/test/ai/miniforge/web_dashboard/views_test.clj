@@ -164,11 +164,19 @@
     (is (not (str/includes? result "empty-icon")))
     (is (not (str/includes? result ">§<")))))
 
+(deftest ^{:stratum 1} layout-applies-the-stored-theme-before-the-body
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))
+        boot   (str/index-of result "src=\"/js/theme-boot.js\"")]
+    (testing "theme-boot.js is an async, render-blocking module in <head>, ahead of the stylesheet and the body"
+      (is (re-find #"<script[^>]*async[^>]*blocking=\"render\"[^>]*src=\"/js/theme-boot.js\"" result))
+      (is (some? boot))
+      (is (< boot (str/index-of result "/css/app.css") (str/index-of result "<body"))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} layout-loads-app-js-as-the-module-entry
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
-    (testing "app.js is the one module script; it imports i18n.js and the filter modules"
-      (is (= ["/js/app.js"] (module-script-srcs result))))
+    (testing "the module scripts are app.js, which imports i18n.js and the filter modules, and theme-boot.js"
+      (is (= #{"/js/theme-boot.js" "/js/app.js"} (set (module-script-srcs result)))))
     (testing "only the vendored htmx scripts load as classic scripts"
       (is (= #{"/js/htmx.min.js" "/js/htmx-ws.js"} (set (classic-script-srcs result)))))))

@@ -36,6 +36,9 @@
 (def ^{:stratum 0} ^:private stylesheet-path
   "/css/app.css")
 
+(def ^{:stratum 0} ^:private theme-boot-script-path
+  "/js/theme-boot.js")
+
 (def ^{:stratum 0} ^:private htmx-script-path
   "/js/htmx.min.js")
 
@@ -191,6 +194,7 @@
    [:meta {:charset "utf-8"}]
    [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
    [:title (messages/t :layout/page-title {:title title})]
+   [:script {:type "module" :async true :blocking "render" :src theme-boot-script-path}]
    [:link {:rel "stylesheet" :href stylesheet-path}]
    (messages-data-block)
    [:script {:src htmx-script-path}]
