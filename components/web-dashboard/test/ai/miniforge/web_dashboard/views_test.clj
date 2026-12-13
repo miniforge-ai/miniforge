@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.web-dashboard.views-test
   (:require
+   [ai.miniforge.web-dashboard.messages :as messages]
    [ai.miniforge.web-dashboard.views :as sut]
+   [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -39,6 +41,17 @@
 (defn- ^{:stratum 0} script-src
   [tag]
   (second (re-find #"src=\"([^\"]+)\"" tag)))
+
+(def ^{:stratum 0} ^:private hostile-catalog
+  "A message whose text would end a script element early if not escaped."
+  {"test/hostile" "</script><script>alert(1)</script>"})
+
+(defn- ^{:stratum 0} messages-block-catalog
+  "The catalog parsed from the page's JSON message block, or nil."
+  [html]
+  (some-> (re-find #"(?s)<script id=\"miniforge-messages\" type=\"application/json\">(.*?)</script>" html)
+          second
+          json/parse-string))
 
 (deftest ^{:stratum 0} title->pane-maps-known-titles
   (testing "known dashboard titles map to stable pane ids"
@@ -119,6 +132,19 @@
   (let [result (render-str (sut/layout "PR Fleet" [:div "Fleet body"]))]
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))
     (is (not (str/includes? result "href=\"/\" class=\"active\"")))))
+
+(deftest ^{:stratum 1} layout-carries-the-catalog-as-a-json-data-block
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+    (testing "i18n.js reads the catalog from a data block the browser does not run"
+      (is (= "Connected" (get (messages-block-catalog result) "ws/status-connected"))))
+    (testing "no inline script assigns the catalog to a global"
+      (is (not (str/includes? result "MINIFORGE_MESSAGES"))))))
+
+(deftest ^{:stratum 1} layout-escapes-a-closing-tag-inside-the-catalog
+  (with-redefs [messages/all-as-json-map (constantly hostile-catalog)]
+    (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+      (testing "the block keeps the whole catalog: no message ends it early"
+        (is (= hostile-catalog (messages-block-catalog result)))))))
 
 (deftest ^{:stratum 1} layout-banner-carries-no-tagline-or-emoji-labels
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]

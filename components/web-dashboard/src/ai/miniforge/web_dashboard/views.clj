@@ -48,9 +48,10 @@
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
 
-(defn- ^{:stratum 0} messages-hydration-script
-  "Serialize the loaded message catalog into an inline <script> block so
-   the browser-side translator has the same strings the server uses.
+(defn- ^{:stratum 0} messages-data-block
+  "Serialize the loaded message catalog into a JSON data block, so the
+   browser-side translator (i18n.js) has the same strings the server uses.
+   A script of type application/json is data: the browser does not run it.
 
    Locale today is en-US only. When a second locale lands, this is the
    place to negotiate Accept-Language → catalog → emit."
@@ -59,7 +60,7 @@
         ;; Standard JSON-in-HTML escape: prevent the JSON from terminating
         ;; the <script> early if a string value ever contains `</`.
         safe (str/replace payload "</" "<\\/")]
-    [:script (hutil/raw-string (str "window.MINIFORGE_MESSAGES = " safe ";"))]))
+    [:script#miniforge-messages {:type "application/json"} (hutil/raw-string safe)]))
 
 (def ^{:stratum 0} ^:private sidebar-nav-items
   [{:pane :dashboard     :href "/"              :label-key :layout/nav-dashboard}
@@ -194,7 +195,7 @@
    [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
    [:title (messages/t :layout/page-title {:title title})]
    [:link {:rel "stylesheet" :href stylesheet-path}]
-   (messages-hydration-script)
+   (messages-data-block)
    [:script {:src i18n-script-path}]
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
