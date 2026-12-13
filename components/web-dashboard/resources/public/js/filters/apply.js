@@ -22,7 +22,10 @@ export function registerFilterApply(runtime) {
     refreshTargets.forEach((el) => {
       const url = new URL(el.getAttribute('hx-get'), window.location.origin);
       url.search = params.toString();
-      el.setAttribute('hx-get', url.pathname + '?' + url.search);
+      el.setAttribute('hx-get', url.pathname + url.search);
+      // htmx read hx-get when it processed the element; processing it
+      // again makes the next refresh use the new URL.
+      window.htmx?.process(el);
     });
 
     if (refreshTargets.length === 0 && window.location.pathname === '/dag') {
