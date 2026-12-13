@@ -202,6 +202,20 @@
         (is (= artifact (contract/read-value contract/ArtifactRef (:body entry))))
         (is (= :not-found (error-code refused)))))))
 
+(deftest ^{:stratum 1} test-control-replay-returns-the-current-effect-state
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        path (str "/v1/jobs/" run-id "/controls")
+        at (Instant/parse "2026-12-13T08:00:00Z")
+        base {:control-id run-id :kind :cancel :requested-at at}
+        applied {:state :applied :applied-at (.plusSeconds at 1)}
+        verified (assoc applied :state :verified :verified-at (.plusSeconds at 2))]
+    (doseq [status [applied verified {:state :refused}]]
+      (let [current (merge base status)]
+        (with-redefs [service/queue-control! (constantly current)]
+          (let [answer (handler (request :post path {:body (stream "{}")}))]
+            (is (= 200 (:status answer)))
+            (is (= current (contract/read-value contract/ControlStatus (:body answer))))))))))
+
 (deftest ^{:stratum 1} test-artifact-content-is-served-as-an-attachment
   (let [handler (http/handler {} {:max-body-bytes 256})
         path (str "/v1/jobs/" run-id "/artifacts/" run-id "/content")]
@@ -212,6 +226,18 @@
         (is (= {"Content-Type" "application/octet-stream" "Content-Disposition" "attachment"
                 "X-Content-Type-Options" "nosniff" "Cache-Control" "no-store"}
                headers))))))
+
+(deftest ^{:stratum 1} test-unavailable-artifact-content-returns-a-json-refusal
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        path (str "/v1/jobs/" run-id "/artifacts/" run-id "/content")]
+    (with-redefs [service/artifact-content
+                  (constantly (anomaly/sub-anomaly :unsupported :anomalies.job-service/artifact-content-unavailable
+                                                  "Fixture provider detail" {:job-service/error :unsupported}))]
+      (let [{:keys [status headers body]} (handler (request :get path))]
+        (is (= 422 status))
+        (is (= {"Content-Type" "application/json" "Cache-Control" "no-store"} headers))
+        (is (= {:error :unsupported :message "Artifact downloads are disabled or this artifact exceeds the download limit"}
+               (contract/read-value contract/ErrorBody body)))))))
 
 (comment
   (test-health-routes))
