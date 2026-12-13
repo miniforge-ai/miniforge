@@ -4,12 +4,12 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# feat(job-service-http): expose controls and evidence metadata
+# feat(job-service-http): expose scoped controls and verified evidence
 
 ## Overview
 
-Part of #2508. Connect the control submission and status operations and
-the artifact and receipt metadata reads to v1 HTTP.
+Part of #2508. Expose control submission and status, evidence references,
+and verified artifact downloads in the v1 HTTP API.
 
 ## Motivation
 
@@ -23,6 +23,10 @@ through the same authenticated job service.
   its current state.
 - Project artifact or receipt metadata through the corresponding v1 schemas.
   The routes use the service's run authorization and trusted reader.
+- Send an authorized artifact as a private attachment after the service
+  verifies its length and digest.
+- Return HTTP 422 with a specific error message when a runner cannot
+  enforce the requested resources.
 
 ## Testing Plan
 
@@ -31,5 +35,13 @@ acknowledgement, scoped refusal mapping and closed response records.
 
 ## Deployment Plan
 
-The deployment must supply its trusted target and evidence providers.
-Control reconciliation and artifact content delivery remain separate work.
+The deployment supplies trusted target and evidence providers and sets an
+artifact download size limit. A trusted supervisor advances queued control
+effects.
+
+## Dependencies
+
+- #2886 provides scoped, durable control operations.
+- #2879 and #2881 provide authorized evidence and verified content.
+- #2888 provides the hosted service. Run the checks on main after these
+  prerequisites land.
