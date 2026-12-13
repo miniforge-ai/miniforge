@@ -107,6 +107,11 @@
       (is (= :queued (:state (service/queue-control! svc owner run-id request)))))
     (testing "the scope, policy and target are checked before the application is called"
       (is (= :not-found (code (service/reconcile-acceptance! svc [(str (random-uuid))] run-id control-id))))
+      (let [revoked (assoc svc :authorizer (f/denying :run/accept))]
+        (is (anomaly/anomaly? (service/reconcile-acceptance! revoked scope run-id control-id)))
+        (is (= :queued (:state (service/inspect-control revoked owner run-id control-id))))
+        (is (= :validated (get-in (service/inspect revoked owner run-id) [:domain :state])))
+        (is (empty? @application-calls)))
       (reset! policy "r2")
       (is (= :stale (code (reconcile!))))
       (reset! policy "r1")
