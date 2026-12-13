@@ -51,6 +51,14 @@
      :recovery/stopped? recovery-stopped?
      :runner/shutdown @runner-answer}))
 
+(defn- ^{:stratum 0} rollback-listener! [listener accepting? failure]
+  (reset! accepting? false)
+  (try
+    ((:stop! listener))
+    (catch Throwable cleanup
+      (when-not (identical? failure cleanup)
+        (.addSuppressed ^Throwable failure cleanup)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} open-listener! [store job-runner listener-settings service-ports recovery]
@@ -59,9 +67,13 @@
     (anomaly/let-ok [svc (service/service
                          (fenced-ports (assoc service-ports :store store :runner job-runner) gate accepting?))
                      running (listener/start! svc listener-settings)]
-      (let [stop-recovery! (recovery/start! svc recovery)
-            halted (delay (stop! running job-runner stop-recovery! gate accepting?))]
-        (assoc running :stop! #(deref halted))))))
+      (try
+        (let [stop-recovery! (recovery/start! svc recovery)
+              halted (delay (stop! running job-runner stop-recovery! gate accepting?))]
+          (assoc running :stop! #(deref halted)))
+        (catch Throwable failure
+          (rollback-listener! running accepting? failure)
+          (throw failure))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
