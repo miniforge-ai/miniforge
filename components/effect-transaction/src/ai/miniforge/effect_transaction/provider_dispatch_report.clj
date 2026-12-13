@@ -10,7 +10,8 @@
    :dispatch/invalid-message invalid})
 
 (defn ^{:stratum 0} unconfirmed [messages invoked?]
-  {:effect/outcome (if invoked? :unknown-outcome :failed)
-   :effect/failure (:dispatch/unconfirmed-message messages)})
+  (let [outcome (if invoked? :unknown-outcome :failed)]
+    {:effect/outcome outcome
+     :effect/failure (:dispatch/unconfirmed-message messages)}))
 
 (comment (unconfirmed {} true))

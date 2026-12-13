@@ -33,6 +33,19 @@
         (is interrupted?))
       (finally (Thread/interrupted)))))
 
+(deftest ^{:stratum 0} test-unconfirmed-observation-preserves-diagnostics-and-never-retries
+  (let [messages (fixture/provider-messages)]
+    (doseq [finish! [(constantly nil) #(throw (IllegalStateException.))]]
+      (let [handle (Object.)
+            seen (atom [])
+            observe! (fn [owned]
+                       (swap! seen conj owned)
+                       (finish!))
+            result (effect/call-with-provider-handoff! fixture/dispatch! (constantly handle) observe! messages)]
+        (is (= :unknown-outcome (:effect/outcome result)))
+        (is (= (:dispatch/unconfirmed-message messages) (:effect/failure result)))
+        (is (= [handle] @seen))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-owned-launch-runs-once-and-observation-follows-admission-release
