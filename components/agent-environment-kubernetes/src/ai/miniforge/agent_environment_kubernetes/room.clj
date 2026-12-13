@@ -69,13 +69,18 @@
 (defn- ^{:stratum 0} endpoint [{:keys [ip port]}]
   {:to [{:ipBlock {:cidr (str ip "/32")}}] :ports [{:protocol "TCP" :port port}]})
 
-(defn- ^{:stratum 0} quota [limits]
-  {"requests.cpu" (str (:limits/cpu-millicores limits) "m")
-   "limits.cpu" (str (:limits/cpu-millicores limits) "m")
-   "limits.ephemeral-storage" (str (:limits/ephemeral-storage-mib limits) "Mi")
-   "limits.memory" (str (:limits/memory-mib limits) "Mi")
-   "count/pods" "48" "count/services" "24" "count/configmaps" "48"
-   "count/jobs.batch" "24" "count/deployments.apps" "24" "count/replicasets.apps" "48"})
+(defn- ^{:stratum 0} quota [limits defaults]
+  (into {"requests.cpu" (str (:limits/cpu-millicores limits) "m")
+         "limits.cpu" (str (:limits/cpu-millicores limits) "m")
+         "limits.ephemeral-storage" (str (:limits/ephemeral-storage-mib limits) "Mi")
+         "limits.memory" (str (:limits/memory-mib limits) "Mi")}
+        (map (fn [[kind n]] [(str "count/" (name kind)) (str n)]))
+        (:room/counts defaults)))
+
+(defn- ^{:stratum 0} container-defaults [defaults]
+  {:type "Container"
+   :default {:cpu (str (:limits/cpu-millicores defaults) "m")
+             :ephemeral-storage (str (:limits/ephemeral-storage-mib defaults) "Mi")}})
 
 (defn ^{:stratum 0} project
   "Mount the rotating credentials only on the workload."
@@ -96,17 +101,18 @@
   "Quota and network isolation precede the account. Bind last."
   [settings target]
   (let [space (:target/namespace target)
-        metadata {:namespace space :name account}
+        defaults (:kubernetes/room-limits settings)
+        metadata {:namespace space :name account :labels {"miniforge.ai/room-uid" (:target/uid target)}}
         network {:apiVersion "networking.k8s.io/v1" :kind "NetworkPolicy" :metadata metadata}]
     [[:step/room-quota {:apiVersion "v1" :kind "ResourceQuota" :metadata metadata
-                        :spec {:hard (quota (:kubernetes/max-limits settings))}}]
+                        :spec {:hard (quota (:kubernetes/max-limits settings) defaults)}}]
      [:step/room-network (assoc network :spec {:podSelector {} :policyTypes ["Ingress" "Egress"]
                                                :ingress [{:from [local-peer]}] :egress [{:to [local-peer]} dns]})]
      [:step/room-api (assoc network :metadata (assoc metadata :name "miniforge-api")
                             :spec {:podSelector {:matchLabels {label "true"}} :policyTypes ["Egress"]
                                    :egress (mapv endpoint (:kubernetes/room-api settings))})]
      [:step/room-defaults {:apiVersion "v1" :kind "LimitRange" :metadata metadata
-                           :spec {:limits [{:type "Container" :default {:cpu "500m" :ephemeral-storage "256Mi"}}]}}]
+                           :spec {:limits [(container-defaults defaults)]}}]
      [:step/room-account {:apiVersion "v1" :kind "ServiceAccount" :metadata metadata :automountServiceAccountToken false}]
      [:step/room-key {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
                       :metadata (assoc metadata :name (binding-name target))

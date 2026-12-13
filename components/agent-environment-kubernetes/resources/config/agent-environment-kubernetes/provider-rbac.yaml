@@ -188,8 +188,10 @@ spec:
          namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
          (request.operation == 'DELETE' ?
           request.name == 'room-key-' + dyn(namespaceObject.metadata)['uid'] :
-          (object.metadata.name == 'miniforge-room' ||
-           (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api'))))
+          (has(object.metadata.labels) && 'miniforge.ai/room-uid' in object.metadata.labels &&
+           object.metadata.labels['miniforge.ai/room-uid'] == dyn(namespaceObject.metadata)['uid'] &&
+           (object.metadata.name == 'miniforge-room' ||
+            (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api')))))
       message: "the provider may bootstrap and revoke only its keyed room"
     - expression: >-
         request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||

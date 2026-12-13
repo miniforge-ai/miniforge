@@ -64,6 +64,21 @@
    [:limits/memory-mib pos-int?]
    [:limits/ephemeral-storage-mib pos-int?]])
 
+(def ^{:stratum 0} RoomLimits
+  [:map {:closed true}
+   [:limits/cpu-millicores pos-int?]
+   [:limits/ephemeral-storage-mib pos-int?]
+   [:room/counts [:map {:closed true}
+                  [:pods pos-int?] [:services pos-int?] [:configmaps pos-int?]
+                  [:jobs.batch pos-int?] [:deployments.apps pos-int?] [:replicasets.apps pos-int?]]]])
+
+(defn- ^{:stratum 0} room-defaults-fit? [settings]
+  (let [defaults (:kubernetes/room-limits settings)
+        maximum (:kubernetes/max-limits settings)
+        fits? (fn [k] (and (pos-int? (get defaults k)) (pos-int? (get maximum k)) (<= (get defaults k) (get maximum k))))]
+    (or (nil? (:kubernetes/room-api settings))
+        (and (fits? :limits/cpu-millicores) (fits? :limits/ephemeral-storage-mib)))))
+
 (def ^{:stratum 0} ServiceName
   "A container name other than the workload's, short enough that `tmp-`
    before it is still a volume name."
@@ -122,6 +137,7 @@
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
+    [:kubernetes/room-limits {:optional true} RoomLimits]
     [:kubernetes/room-api {:optional true} [:vector {:min 1} ApiEndpoint]]
     [:kubernetes/image PinnedImage]
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
@@ -159,7 +175,8 @@
                                                      [:service/ready Probe]
                                                      [:service/limits Limits]]]]]
    [:fn dedicated-kernel-names-a-class?]
-   [:fn distinct-service-names?]])
+   [:fn distinct-service-names?]
+   [:fn room-defaults-fit?]])
 
 (def ^{:stratum 1} defaults
   (delay (:agent-environment-kubernetes/provider (edn/read-string (slurp (io/resource defaults-resource))))))

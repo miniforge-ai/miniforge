@@ -21,8 +21,10 @@
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]]))
@@ -38,7 +40,7 @@
 (defn- ^{:stratum 0} request []
   {:environment/isolation :isolation/shared-kernel :environment/namespace-key? true
    :environment/tenant-id (random-uuid) :environment/run-id (random-uuid) :environment/task-id (random-uuid)
-   :environment/limits {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64}})
+   :environment/limits {:limits/cpu-millicores 500 :limits/memory-mib 256 :limits/ephemeral-storage-mib 256}})
 
 (defn- ^{:stratum 0} as-provider [admin settings args stdin]
   (admin settings (into ["--as=system:serviceaccount:miniforge-agent-environment:provider"] args) stdin))
@@ -47,12 +49,48 @@
   (let [reply (run (into ["get" "-n" "default" "-o" "json"] args) nil)]
     (when (zero? (:kubectl/exit reply)) (json/parse-string (:kubectl/out reply) true))))
 
-(defn- ^{:stratum 0} may-deploy? [run space answer]
-  (let [account (str "--as=system:serviceaccount:" space ":miniforge-room")
-        result (run [account "-n" space "auth" "can-i" "create" "deployments.apps"] nil)]
-    (= answer (str/trim (:kubectl/out result)))))
+(def ^{:stratum 0} client "/tmp/kubectl")
+
+(defn- ^{:stratum 0} linux-client
+  "Copy only an executable Linux binary. Never copy a credential wrapper or a config."
+  []
+  (let [configured (System/getenv "MINIFORGE_ROOM_TEST_KUBECTL")
+        paths (str/split (System/getenv "PATH") (re-pattern java.io.File/pathSeparator))
+        file (if configured (io/file configured) (some #(let [f (io/file % "kubectl")] (when (.canExecute f) f)) paths))]
+    (when (and file (.isFile file) (.canExecute file))
+      (with-open [input (io/input-stream file)]
+        (when (= [127 69 76 70] (vec (.readNBytes input 4))) (.getCanonicalPath file))))))
+
+(defn- ^{:stratum 0} in-room [provider leased argv]
+  (protocol/exec! provider leased {:exec/argv argv :exec/timeout-ms 20000}))
+
+(defn- ^{:stratum 0} allow-api [run settings space]
+  (let [crd (run ["get" "crd" "ciliumnetworkpolicies.cilium.io" "--ignore-not-found" "-o" "name"] nil)
+        ports (mapv (fn [n] {:port (str n) :protocol "TCP"}) (distinct (map :port (rest (:kubernetes/room-api settings)))))
+        policy {:apiVersion "cilium.io/v2" :kind "CiliumNetworkPolicy"
+                :metadata {:namespace space :name "key-api"}
+                :spec {:endpointSelector {:matchLabels {room/label "true"}}
+                       :egress [{:toEntities ["kube-apiserver"] :toPorts [{:ports ports}]}]}}]
+    (when (seq (:kubectl/out crd))
+      (is (seq ports))
+      (when (seq ports)
+        (is (= 0 (:kubectl/exit (run ["create" "-f" "-"] (json/generate-string policy)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} stage-client [provider run leased]
+  (let [space (:target/namespace leased)
+        pod (manifests/pod-name (last (str/split (:target/uid leased) #"/")))
+        binary (linux-client)]
+    (when (is (some? binary) "Supply a Linux kubectl for the workload architecture via MINIFORGE_ROOM_TEST_KUBECTL")
+      (is (= 0 (:kubectl/exit (run ["-n" space "cp" binary (str pod ":" client)] nil))))
+      (is (= 0 (:exec/exit (in-room provider leased ["chmod" "700" client])))))))
+
+(defn- ^{:stratum 1} check-access [provider leased namespace allowed?]
+  (let [args [client "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps"]
+        result (in-room provider leased (cond-> args namespace (conj "-n" namespace)))]
+    (is (= (if allowed? 0 1) (:exec/exit result)))
+    (is (= (if allowed? "yes" "no") (str/trim (str (:exec/stdout result)))))))
 
 (defn- ^{:stratum 1} addresses [run]
   (let [service (:spec (read-api run ["service" "kubernetes"]))
@@ -76,6 +114,8 @@
         submit (fn [manifest] (as-provider admin settings ["create" "-f" "-" "--dry-run=server"]
                                            (json/generate-string manifest)))]
     (testing "given delayed creates from a prior room → neither workload nor binding can use this room"
+      (doseq [[_ object] (butlast (room/resources settings (assoc leased :target/uid stale)))]
+        (is (str/includes? (:kubectl/err (submit object)) "bootstrap and revoke only its keyed room")))
       (is (str/includes? (:kubectl/err (submit delayed)) "miniforge-agent-environment-provider-pods"))
       (let [old (assoc-in binding [:metadata :name] (str "room-key-" stale))]
         (is (str/includes? (:kubectl/err (submit old)) "miniforge-agent-environment-provider-rolebindings"))))
@@ -87,18 +127,19 @@
           (is (= 1 (:kubectl/exit result)))
           (is (str/includes? (:kubectl/err result) "miniforge-agent-environment-provider-rolebindings")))))))
 
-(defn- ^{:stratum 1} verify-key [provider run leased]
+(defn- ^{:stratum 1} verify-key [provider leased]
   (let [space (:target/namespace leased)
         command {:exec/argv ["sh" "-c" check-files "sh" space] :exec/timeout-ms 10000}]
     (testing "given a live key → projected files and local deployment authority"
       (is (= 0 (:exec/exit (protocol/exec! provider leased command))))
-      (is (may-deploy? run space "yes")))
+      (check-access provider leased nil true)
+      (check-access provider leased "default" false))
     (testing "given a stale handle → no withdrawal"
       (is (not= :outcome/applied (protocol/revoke-key! provider (update leased :target/uid str "-old"))))
-      (is (may-deploy? run space "yes")))
+      (check-access provider leased space true))
     (testing "given two withdrawals → idempotent and no more deployment authority"
       (dotimes [_ 2] (is (= :outcome/applied (protocol/revoke-key! provider leased))))
-      (is (may-deploy? run space "no")))))
+      (check-access provider leased nil false))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -117,7 +158,9 @@
           (try+
             (when (is (= [:step/pod-ready :outcome/applied]
                          ((juxt :step/name :step/outcome) (peek (:provision/steps provisioned)))))
-              (verify-key provider run leased)
+              (allow-api run settings (:target/namespace leased))
+              (stage-client provider run leased)
+              (verify-key provider leased)
               (check-binding admin settings leased))
             (finally
               (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased)))))))))))))

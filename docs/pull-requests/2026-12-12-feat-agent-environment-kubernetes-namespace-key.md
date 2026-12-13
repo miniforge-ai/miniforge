@@ -26,7 +26,8 @@ account, an external kubeconfig or credentials in the environment request.
 - Require shared-kernel default placement, no sidecars and explicit API endpoints.
   Bind the local account only after quota, local traffic, DNS and API egress policies
   have been created. Stop on any failed step. Ordinary requests retain the old pod.
-- Check the workload and binding names against the live namespace UID at admission. Use a one-hour projection with the
+- Match every bootstrap object's room UID label and the workload and binding names
+  against the live namespace UID at admission. Use a one-hour projection with the
   service account's default audience, CA and namespace. Project a kubeconfig with
   the local context, namespace and token file path. Never request token data
   from the controller. Readiness check pods have no projection.
@@ -40,6 +41,11 @@ Check invalid API targets, unsupported placement, ordinary pods, every bootstrap
 failure and the rendered key. On disposable K3s, install access and provision as the
 restricted provider. Check projected files without printing credentials, verify local
 deployment rights, reject a stale handle, withdraw twice and verify teardown.
+The committed native test copies a Linux kubectl executable into the disposable
+workload and checks the current namespace, denial in default and withdrawal through
+the mounted kubeconfig. Set `MINIFORGE_ROOM_TEST_KUBECTL` to an absolute path to
+a trusted Linux binary for the node architecture if the local kubectl is unsuitable.
+With the Cilium policy CRD present, the test installer adds the scoped API rule below.
 
 ## Deployment Plan
 
@@ -58,7 +64,8 @@ deployment rights, reject a stale handle, withdraw twice and verify teardown.
    on its Deployments and Jobs. The room's aggregate limits include the workload and
    checks. CPU, memory and ephemeral storage share the configured ceilings.
    A LimitRange supplies 500m CPU and 256Mi of ephemeral storage per container
-   when the repository omits those limits. The ResourceQuota bounds the totals.
+   when the repository omits those limits. Configure the defaults and object counts in
+   `:kubernetes/room-limits` in provider.edn. Default limits must fit the aggregate ceilings.
 3. Request `:environment/namespace-key? true` on both the request and authoritative
    grant scope. The provider sets `KUBECONFIG` to the mounted config file. Verify
    access and isolation on the target CNI before accepting a tenant stack.
@@ -98,7 +105,7 @@ acceptance gate is separate.
 
 - [x] Test bootstrap and default-off behavior.
 - [x] Verify issuance, revocation and cleanup on disposable K3s v1.37.3+k3s1.
-  Extra hosted probes copied the Linux kubectl client into the workload.
+  The initial hosted probes copied the Linux kubectl client into the workload.
   [Flannel](https://github.com/miniforge-ai/miniforge/actions/runs/49062352615/job/150916663837)
   passed all 24 assertions and
   [Cilium with the rule above](https://github.com/miniforge-ai/miniforge/actions/runs/49062820471/job/150918169258)
