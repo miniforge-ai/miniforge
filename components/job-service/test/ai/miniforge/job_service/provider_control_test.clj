@@ -45,6 +45,14 @@
                           {:api-version "1.0" :control-id control-id :kind kind
                            :payload payload :expected expected})))
 
+(deftest ^{:stratum 0} provider-callbacks-must-be-configured-as-a-pair
+  (let [callbacks {:read-control-proof! (constantly nil) :apply-provider-control! (constantly nil)}]
+    (doseq [key (keys callbacks)]
+      (is (= :anomalies.job-service/invalid-ports
+             (anomaly/subtype (service/service (f/ports (select-keys callbacks [key])))))))
+    (is (not (anomaly/anomaly? (service/service (f/ports callbacks)))))
+    (is (not (anomaly/anomaly? (service/service (f/ports {})))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} accepted-provider-effects-can-be-reconciled-after-lost-replies
@@ -108,6 +116,12 @@
     (f/walked ledger run-id 0 1)
     (is (= :queued (:state (service/queue-control! svc owner run-id (request :input control-id)))))
     (is (= :applied (:state (service/reconcile-provider-control! svc scope run-id control-id))))
+    (let [completion (store/append-event! ledger run-id 3 (nth f/walk 2))
+          revision (get-in completion [:job-store/run :run/revision])]
+      (is (= 4 revision))
+      (is (= :stale (code (service/queue-control! svc owner run-id (request :input (random-uuid) revision)))))
+      (is (= [:running :queued :applied :completed]
+             (mapv :event/to (:job-store/events (store/run-history ledger run-id))))))
     (is (= [1] (mapv :control/attempt @calls)))))
 
 (deftest ^{:stratum 1} later-queue-entries-do-not-stale-an-unchanged-target

@@ -146,6 +146,7 @@
   "Read the status of a control when the caller can read its run."
   [svc material run-id control-id]
   (control/inspect svc material run-id control-id))
+
 (defn ^{:stratum 0} artifacts
   "Artifact references for a readable run, from the trusted evidence reader."
   [svc material run-id]
@@ -221,7 +222,7 @@
    false for a stale or denied binding, or an anomaly for an unknown outcome.
    Without this callback new controls fail with not-write-ready.
    Optional :read-control-proof! and :apply-provider-control! are a
-   trusted pair. Both receive the full stored scope, run ID, attempt and
+   trusted pair. Supply both or neither. Both receive the full stored scope, run ID, attempt and
    immutable control intent and its digest. The effect call also supplies
    the confirmed current revision, which can include subsequent queued
    controls. Return a matching ControlProof,
@@ -239,26 +240,31 @@
    ID when requested. It returns the same run ID, scope and operation with
    `:evidence/body` containing the projected record, or an anomaly."
   [max-workflows]
-  [:map {:closed true}
-   [:authenticator [:fn authenticator?]]
-   [:authorizer [:fn authorizer?]]
-   [:store [:fn job-store?]]
-   [:store-write-ready? fn?]
-   [:ownership-ready? fn?]
-   [:confirm-control-target! {:optional true} fn?]
-   [:read-control-proof! {:optional true} fn?]
-   [:apply-provider-control! {:optional true} fn?]
-   [:write-fence! {:optional true} fn?]
-   [:runner [:fn job-runner?]]
-   [:evidence-reader {:optional true} fn?]
-   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
-   [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
-   [:ceilings {:optional true} ceiling/Ceilings]
-   [:paging {:optional true} paging/Paging]
-   [:now {:optional true} fn?]
-   [:run-id {:optional true} fn?]
-   [:refusal-log {:optional true} fn?]
-   [:execution-log {:optional true} fn?]])
+  [:and
+   [:map {:closed true}
+    [:authenticator [:fn authenticator?]]
+    [:authorizer [:fn authorizer?]]
+    [:store [:fn job-store?]]
+    [:store-write-ready? fn?]
+    [:ownership-ready? fn?]
+    [:confirm-control-target! {:optional true} fn?]
+    [:read-control-proof! {:optional true} fn?]
+    [:apply-provider-control! {:optional true} fn?]
+    [:write-fence! {:optional true} fn?]
+    [:runner [:fn job-runner?]]
+    [:evidence-reader {:optional true} fn?]
+    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
+    [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
+    [:ceilings {:optional true} ceiling/Ceilings]
+    [:paging {:optional true} paging/Paging]
+    [:now {:optional true} fn?]
+    [:run-id {:optional true} fn?]
+    [:refusal-log {:optional true} fn?]
+    [:execution-log {:optional true} fn?]]
+   [:fn {:error/message "Provider control callbacks must be supplied together"}
+    (fn [ports]
+      (= (contains? ports :read-control-proof!)
+         (contains? ports :apply-provider-control!)))]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
