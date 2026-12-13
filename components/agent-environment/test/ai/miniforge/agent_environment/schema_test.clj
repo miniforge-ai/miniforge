@@ -33,6 +33,17 @@
   (is (not (m/validate env/Command {:exec/argv [] :exec/timeout-ms 1})))
   (is (not (m/validate env/Command {:exec/argv '("ls") :exec/timeout-ms 1}))))
 
+(deftest ^{:stratum 0} test-a-provider-declares-the-namespace-key-as-a-boolean
+  (let [capabilities {:capabilities/provider :provider/fake
+                      :capabilities/isolation #{:isolation/shared-kernel}
+                      :capabilities/max-limits {:limits/cpu-millicores 1000 :limits/memory-mib 512
+                                                :limits/ephemeral-storage-mib 1024}}]
+    (testing "given the declaration absent or a boolean → valid"
+      (is (every? #(m/validate env/Capabilities %) [capabilities (assoc capabilities :capabilities/namespace-key? true)
+                                                       (assoc capabilities :capabilities/namespace-key? false)])))
+    (testing "given anything but a boolean → invalid"
+      (is (not (m/validate env/Capabilities (assoc capabilities :capabilities/namespace-key? "true")))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} request
@@ -58,3 +69,11 @@
     (is (not (m/validate env/Request (request :environment/contract-version "agent-environment/v0"))))
     (is (not (m/validate env/Request (request :environment/extra true))))
     (is (not (m/validate env/Request (request :environment/isolation :isolation/none))))))
+
+(deftest ^{:stratum 2} test-the-namespace-key-is-an-optional-boolean
+  (testing "given the key absent, true or false → valid"
+    (is (every? #(m/validate env/Request %) [(request) (request :environment/namespace-key? true)
+                                              (request :environment/namespace-key? false)])))
+  (testing "given anything but a boolean → invalid"
+    (is (not (m/validate env/Request (request :environment/namespace-key? "true"))))
+    (is (not (m/validate env/Request (request :environment/namespace-key? nil))))))

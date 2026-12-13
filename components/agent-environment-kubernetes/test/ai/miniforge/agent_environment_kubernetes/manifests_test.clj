@@ -77,8 +77,18 @@
   (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :name]))))
 
 (deftest ^{:stratum 1} test-the-pod-is-owned-by-the-namespace-uid-it-was-made-for
-  (is (= [{:apiVersion "v1" :kind "Namespace" :name (:target/namespace fx/placed) :uid (:target/uid fx/placed)}]
-         (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences]))))
+  (let [owner {:apiVersion "v1"
+               :kind "Namespace"
+               :name (:target/namespace fx/placed)
+               :uid (:target/uid fx/placed)
+               :controller true}
+        spec {:pod/image "i"
+              :pod/argv ["a"]}
+        check-pod (manifests/check-pod-manifest (fx/settings) default-runtime fx/placed "check-x" spec 1)]
+    (testing "the workload pod and a check pod each name their namespace as controller, so no other controller adopts them"
+      (is (= [[owner] [owner]]
+             [(get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences])
+              (get-in check-pod [:metadata :ownerReferences])])))))
 
 (deftest ^{:stratum 1} test-node-default-runtime-omits-the-runtime-class
   (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))]
@@ -115,3 +125,28 @@
       (is (not-any? #{"tmp-db" "tmp-cache"} (tmp-of workload)))
       (is (every? :emptyDir (:volumes spec)))
       (is (= {:cpu "100m" :memory "128Mi" :ephemeral-storage "64Mi"} (get-in cache [:resources :limits]))))))
+
+(deftest ^{:stratum 1} test-a-check-pod-carries-only-what-the-provider-and-admission-need
+  (let [placed (assoc fx/placed :target/isolation "dedicated-kernel")
+        spec {:pod/image "registry.example/probe@sha256:0" :pod/argv ["probe"]}
+        pod (manifests/check-pod-manifest (fx/settings) kata-runtime placed "check-x" spec 16)
+        container (get-in pod [:spec :containers 0])
+        limits (manifests/quantities (:kubernetes/check-limits (fx/settings)))]
+    (testing "labelled with its isolation level and as a readiness check only, never with the workload's or provider's labels"
+      (is (= {"miniforge.ai/isolation" "dedicated-kernel"
+              manifests/check-label "true"}
+             (get-in pod [:metadata :labels]))))
+    (testing "named as given, owned by its namespace's UID, ended by its deadline, placed for its isolation level"
+      (is (= ["check-x" fx/namespace-name [fx/uid] 16 fx/kata fx/kata-nodes "Never"]
+             [(get-in pod [:metadata :name]) (get-in pod [:metadata :namespace]) (mapv :uid (get-in pod [:metadata :ownerReferences]))
+              (get-in pod [:spec :activeDeadlineSeconds]) (get-in pod [:spec :runtimeClassName]) (get-in pod [:spec :nodeSelector])
+              (get-in pod [:spec :restartPolicy])])))
+    (testing "the spec's image and argv, non-root on a read-only root with only an emptyDir /tmp, no token, fixed limits"
+      (is (= [(:pod/image spec) (:pod/argv spec) manifests/container-security manifests/pod-security false false]
+             [(:image container) (:command container) (:securityContext container) (get-in pod [:spec :securityContext])
+              (get-in pod [:spec :automountServiceAccountToken]) (get-in pod [:spec :enableServiceLinks])]))
+      (is (= [[{:name "tmp" :emptyDir {}}] [{:name "tmp" :mountPath "/tmp"}]]
+             [(get-in pod [:spec :volumes]) (:volumeMounts container)]))
+      (is (= {:requests limits :limits limits} (:resources container))))
+    (testing "a readiness gate nothing sets, so it is never a ready endpoint"
+      (is (= [{:conditionType manifests/check-readiness-gate}] (get-in pod [:spec :readinessGates]))))))

@@ -75,7 +75,9 @@
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy, export and judge also need the acquire's grant to still authorize
-   it when they run. Providers check no authority of their own. `:judge`
+   it when they run. A definitive denial of that grant on a keyed lease
+   withdraws the key through NamespaceKeyProvider. An unconfirmed withdrawal
+   returns key-revocation-uncertain. Providers check no authority of their own. `:judge`
    overrides the readiness judge's bounds in `judge.edn`, and `:sleep!`
    waits between its snapshots: `(sleep! ms)`, false when cut short
    (default: the calling thread sleeps). A bound that is not a positive
@@ -97,10 +99,14 @@
 (defn ^{:stratum 0} acquire!
   "The environment for `request`, or a refusal or failure anomaly. The same
    request again returns the same environment; a different request for the
-   same run and task is refused. `grant` must be a live root
-   `:effect/provision` grant issued to the acting principal whose scope
-   covers the request's tenant, run and task. A provision that stops part
-   way is cleaned up and receipted, and returns `provisioning-failed`."
+   same run and task is refused. `grant` names a grant that the grant
+   authority (`:current-grant`) records as a live root `:effect/provision`
+   grant issued to the acting principal whose scope covers the request's
+   tenant, run and task; the record decides, not the copy presented. A
+   request with `:environment/namespace-key? true` also needs that scope to
+   bind it to true and a NamespaceKeyProvider declaring `:capabilities/namespace-key?`.
+   A grant that binds it admits only such requests. A provision that stops
+   part way is cleaned up and receipted, and returns `provisioning-failed`."
   [c acting grant request]
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
       (lifecycle/acquire! c acting grant request)))
@@ -113,7 +119,7 @@
 
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
-   Refused, with no provider call, unless `acting` is the principal that
+   Refused without running the command unless `acting` is the principal that
    acquired it and the grant that authorized the acquire still does now.
    The call is recorded on the lease's ledger entry before it reaches the
    provider and cleared after: when the ledger cannot record it, nothing is
