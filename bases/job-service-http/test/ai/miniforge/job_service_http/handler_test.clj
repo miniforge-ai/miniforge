@@ -41,6 +41,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-refused-resource-limits-name-the-unsupported-capability
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        refused (anomaly/sub-anomaly :unsupported :anomalies.job-service/unsupported-resource-limits
+                                    "private fixture" {:job-service/error :unsupported})]
+    (with-redefs [service/submit! (constantly refused)]
+      (let [response (handler (request :post "/v1/jobs" {:body (stream "{}")}))
+            error (contract/read-value contract/ErrorBody (:body response))]
+        (is (= 422 (:status response)))
+        (is (= :unsupported (:error error)))
+        (is (= "The configured runner cannot enforce these resource limits" (:message error)))))))
+
 (deftest ^{:stratum 1} test-submit-preserves-the-signed-request
   (testing "given a submit → the service sees the same body bytes and idempotency key"
     (let [captured (atom [])

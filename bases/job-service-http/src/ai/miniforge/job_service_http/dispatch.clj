@@ -36,12 +36,14 @@
     (response/error :not-write-ready)))
 
 (defn- ^{:stratum 0} submitted [answer]
-  (anomaly/let-ok [answer answer]
-    (let [{:job-service/keys [job run-id created?]} answer
-          status (if created? response/created response/ok)]
-      (if job
-        (response/record status contract/Job job)
-        (response/record status contract/JobRef {:run-id run-id})))))
+  (if (= :anomalies.job-service/unsupported-resource-limits (anomaly/subtype answer))
+    (response/error :unsupported :error/resource-limits-unsupported (:unsupported response/statuses))
+    (anomaly/let-ok [answer answer]
+      (let [{:job-service/keys [job run-id created?]} answer
+            status (if created? response/created response/ok)]
+        (if job
+          (response/record status contract/Job job)
+          (response/record status contract/JobRef {:run-id run-id}))))))
 
 (defn- ^{:stratum 0} queue-control [svc material path-id view]
   (let [run-id (parse-uuid path-id)
