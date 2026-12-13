@@ -79,8 +79,6 @@
                        "components/job-store/resources"
                        "components/job-service/src"
                        "components/job-service/resources"
-                       "bases/job-service-http/src"
-                       "bases/job-service-http/resources"
                        "components/qualification/src"
                        "components/qualification/resources"
                        "components/caller-identity/src"
@@ -294,7 +292,8 @@
                        "components/bb-qualify/src"
                        "components/bb-qualify/resources"
                        "components/bb-task-classpath/src"]
-         :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
+         :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/lsp-mcp-bridge {:local/root "bases/lsp-mcp-bridge"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
@@ -619,7 +618,8 @@
                        "components/bb-etl-runner/test"
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
-         :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
+         :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}
