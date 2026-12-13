@@ -20,10 +20,10 @@ The vendored `htmx.min.js` and `htmx-ws.js` stay classic scripts in the
 page head. A small `theme-boot.js` module in the head applies the stored
 theme before first paint.
 
-Two filter bugs are fixed on the way: panel refreshes now carry the active
-filters to the server.
+Two filter bugs are fixed on the way. Panel refreshes now carry the active
+filters to the server, and the rebuilt URL no longer has a doubled `?`.
 
-This PR builds on the delegated-actions PR
+This PR builds on #2919, the delegated-actions PR
 (`2026-12-13-claude-miniforge-ux-review-6rhttj-web-console-modules.md`),
 which removed every inline handler.
 
@@ -80,7 +80,7 @@ data the browser does not run.
 
 - `views.clj`: `messages-hydration-script` becomes `messages-data-block`.
   It emits `<script id="miniforge-messages" type="application/json">`.
-  It keeps the `</` to `<\/` escape.
+  It keeps main's `</` to `<\/` escape; commit 10 widens it.
 - `i18n.js` parses that block once, when it loads.
 
 ### Commit 4: i18n becomes a module
@@ -124,6 +124,15 @@ hold the first paint for it; others run it without waiting for parsing or
 the other modules. `app.js` still checks the value against its theme list
 and owns switching and storage. A value it does not know renders as the
 default until then, as the CSS styles only the known themes.
+
+### Commit 10: the data block escapes every `<`
+
+The `</` escape stops a value from closing the block. A value holding an
+HTML comment opener could still move where the block ends. Inside script
+data, a comment opener and then `<script` keep the next `</script>` from
+closing it. `<` appears in the JSON only inside strings, so the block
+now writes every `<` as `\u003c`. `JSON.parse` reads it back as the same
+character.
 
 ### Load order
 
@@ -178,16 +187,16 @@ one test in `views_test.clj` to higher layers.
 
 ### Automated
 
-- Web-dashboard suite, 27 namespaces through the shared runner. Base: 357
-  tests, 1195 assertions. This branch: 360 tests, 1200 assertions,
+- Web-dashboard suite, 27 namespaces through the shared runner. Base: 358
+  tests, 1201 assertions. This branch: 361 tests, 1207 assertions,
   0 failures.
 - The full suite passed after commits 1 and 2, and on the final head.
   The views tests passed after commits 3, 4 and 6.
 - `bb pre-commit` passed before each commit. Commit budgets were 138, 183,
-  50, 164, 30, 4, 0, 3 and 29 lines.
+  50, 164, 30, 4, 0, 3, 29 and 44 lines.
 - Pre-commit smoke: 395 tests, 1551 assertions. GraalVM: 17 tests, 881
   assertions.
-- `bb pr-budget` against the delegated-actions PR: 549 of 600 lines.
+- `bb pr-budget` against #2919: 559 of 600 lines.
 - `node --input-type=module --check` passes for `app.js`, `i18n.js`,
   `theme-boot.js` and each `filters/*.js` file.
 
@@ -202,11 +211,12 @@ one test in `views_test.clj` to higher layers.
 - `layout-carries-the-catalog-as-a-json-data-block` parses the data block
   and compares it with the catalog. It also checks that no
   `MINIFORGE_MESSAGES` script remains.
-- `layout-escapes-a-closing-tag-inside-the-catalog` renders a hostile
-  catalog value. The block must still parse to that value.
+- `layout-escapes-a-closing-tag-inside-the-catalog` renders hostile
+  catalog values, a closing tag and a comment opener. The block must still
+  parse to them, and no `<` may remain in it.
 
-On the base commit, the first three of these fail, with 5 failures. With the `</`
-escape removed, the escape test fails.
+On the base commit, the first three of these fail, with 5 failures. With
+main's `</` escape, the escape test fails on the comment opener.
 
 ### Browser
 
@@ -259,12 +269,10 @@ release. Browsers load the module graph on the next page load.
 
 - Rules: `languages/javascript.mdc` (250), `foundations/no-dead-code.mdc`
   (008), `languages/clojure.mdc`, `workflows/pre-commit-discipline.mdc`.
-- Builds on the delegated-actions PR, which this branch is stacked on.
+- Builds on #2919, the delegated-actions PR.
 
 ## What remains
 
-- The data block escapes `</` but not an HTML comment opener. The catalog
-  is trusted configuration.
 - `htmx-ws.js` is loaded, but no markup uses `ws-connect`.
 - Carried over from the previous PR: JS-006, JS-007 and BSEC-004, the
   `hx-trigger` expression, and UI-013.

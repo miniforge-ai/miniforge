@@ -43,15 +43,15 @@
   (second (re-find #"src=\"([^\"]+)\"" tag)))
 
 (def ^{:stratum 0} ^:private hostile-catalog
-  "A message whose text would end a script element early if not escaped."
-  {"test/hostile" "</script><script>alert(1)</script>"})
+  "Messages whose text would end a script element early, or move where it
+   ends by opening an HTML comment, if not escaped."
+  {"test/hostile" "</script><script>alert(1)</script>"
+   "test/comment" "<!--<script>"})
 
-(defn- ^{:stratum 0} messages-block-catalog
-  "The catalog parsed from the page's JSON message block, or nil."
+(defn- ^{:stratum 0} messages-block-text
+  "The raw text of the page's JSON message block, or nil."
   [html]
-  (some-> (re-find #"(?s)<script id=\"miniforge-messages\" type=\"application/json\">(.*?)</script>" html)
-          second
-          json/parse-string))
+  (second (re-find #"(?s)<script id=\"miniforge-messages\" type=\"application/json\">(.*?)</script>" html)))
 
 (deftest ^{:stratum 0} title->pane-maps-known-titles
   (testing "known dashboard titles map to stable pane ids"
@@ -84,6 +84,11 @@
     (is (not (str/includes? result "AI Risk")))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} messages-block-catalog
+  "The catalog parsed from the page's JSON message block, or nil."
+  [html]
+  (some-> (messages-block-text html) json/parse-string))
 
 (defn- ^{:stratum 1} module-script-srcs
   [html]
@@ -133,19 +138,6 @@
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))
     (is (not (str/includes? result "href=\"/\" class=\"active\"")))))
 
-(deftest ^{:stratum 1} layout-carries-the-catalog-as-a-json-data-block
-  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
-    (testing "i18n.js reads the whole catalog from a data block the browser does not run"
-      (is (= (messages/all-as-json-map) (messages-block-catalog result))))
-    (testing "no inline script assigns the catalog to a global"
-      (is (not (str/includes? result "MINIFORGE_MESSAGES"))))))
-
-(deftest ^{:stratum 1} layout-escapes-a-closing-tag-inside-the-catalog
-  (with-redefs [messages/all-as-json-map (constantly hostile-catalog)]
-    (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
-      (testing "the block keeps the whole catalog: no message ends it early"
-        (is (= hostile-catalog (messages-block-catalog result)))))))
-
 (deftest ^{:stratum 1} layout-banner-carries-no-tagline-or-emoji-labels
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
     (testing "the logo stands alone, without a slogan"
@@ -173,6 +165,21 @@
       (is (< boot (str/index-of result "/css/app.css") (str/index-of result "<body"))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} layout-carries-the-catalog-as-a-json-data-block
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+    (testing "i18n.js reads the whole catalog from a data block the browser does not run"
+      (is (= (messages/all-as-json-map) (messages-block-catalog result))))
+    (testing "no inline script assigns the catalog to a global"
+      (is (not (str/includes? result "MINIFORGE_MESSAGES"))))))
+
+(deftest ^{:stratum 2} layout-escapes-a-closing-tag-inside-the-catalog
+  (with-redefs [messages/all-as-json-map (constantly hostile-catalog)]
+    (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+      (testing "the block keeps the whole catalog: no message ends it early"
+        (is (= hostile-catalog (messages-block-catalog result))))
+      (testing "no `<` is left in the block, so no value can close it or open a comment"
+        (is (not (str/includes? (messages-block-text result) "<")))))))
 
 (deftest ^{:stratum 2} layout-loads-app-js-as-the-module-entry
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]

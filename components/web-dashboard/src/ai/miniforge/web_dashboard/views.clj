@@ -57,9 +57,10 @@
    place to negotiate Accept-Language → catalog → emit."
   []
   (let [payload (json/generate-string (messages/all-as-json-map))
-        ;; Standard JSON-in-HTML escape: prevent the JSON from terminating
-        ;; the <script> early if a string value ever contains `</`.
-        safe (str/replace payload "</" "<\\/")]
+        ;; `<` appears in JSON only inside strings, where \u003c is the same
+        ;; character. With no `<` left, no value can close the block (`</`)
+        ;; or open an HTML comment (`<!--`) that changes where it ends.
+        safe (str/replace payload "<" "\\u003c")]
     [:script#miniforge-messages {:type "application/json"} (hutil/raw-string safe)]))
 
 (def ^{:stratum 0} ^:private sidebar-nav-items
