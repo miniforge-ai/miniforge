@@ -114,7 +114,8 @@
   [script breaks capacity]
   (let [state (atom {:queued [] :room (dec capacity)})
         arrived (atom 0)
-        ready (promise)]
+        ready (promise)
+        refused-duplicate (atom nil)]
     (reify protocol/JobRunner
       (start! [this {:launch/keys [run-id inputs] :as launch}]
         (let [admission (admission-breaks breaks run-id arrived ready)
@@ -125,7 +126,10 @@
             (and (breaks :blocks-when-full) (= :anomalies.job-runner/queue-full refused))
             (do (sc/within state #(< (count (:queued @state)) (:room @state)) Long/MAX_VALUE)
                 (protocol/start! this launch))
-            refused (do (when (breaks ({:anomalies.job-runner/queue-full :runs-overflow
+            refused (do (when (and (breaks :repeats-at-shutdown) (= run-id (sc/id sc/simultaneous-run))
+                                   (= :anomalies.job-runner/already-started refused))
+                          (reset! refused-duplicate launch))
+                        (when (breaks ({:anomalies.job-runner/queue-full :runs-overflow
                                        :anomalies.job-runner/shut-down :runs-after-shutdown} refused))
                           ((:observe! script) run-id inputs))
                         (refusal/refusal :unavailable refused {}))
@@ -139,6 +143,9 @@
               ((:observe! script) run-id inputs)))
           (sc/within state #(nil? (:running @state))
                      (if (breaks :waits-for-shutdown) Long/MAX_VALUE shutdown-wait-ms))
+          (when-let [{:launch/keys [claim! finish!] :as duplicate} @refused-duplicate]
+            (claim!)
+            (finish! (ending script duplicate)))
           {:job-runner/dropped (if keep? #{} (set (map :launch/run-id (:queued before))))
            :job-runner/unfinished (set (keep :launch/run-id [(:running @state)]))})))))
 

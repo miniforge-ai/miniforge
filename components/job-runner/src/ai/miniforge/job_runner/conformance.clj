@@ -159,11 +159,12 @@
         answers (sc/paired-starts #(port/start! runner launch))]
     (deliver gate true)
     (sc/eventually log #(finished log [number]))
-    [(sc/check :start/concurrent-duplicate-is-refused
-               [{(sc/id number) 1 :anomalies.job-runner/already-started 1}
-                [:claim :completed] (once-per-run [number]) sc/nothing-left]
-               [(frequencies (map start-result answers)) (get @log number)
-                (frequencies (map first @observed)) (stopped scenario)])]))
+    (let [shutdown (stopped scenario)]
+      [(sc/check :start/concurrent-duplicate-is-refused
+                 [{(sc/id number) 1 :anomalies.job-runner/already-started 1}
+                  [:claim :completed] (once-per-run [number]) sc/nothing-left]
+                 [(frequencies (map start-result answers)) (get @log number)
+                  (frequencies (map first @observed)) shutdown])])))
 
 ;------------------------------------------------------------------------------ Layer 2
 

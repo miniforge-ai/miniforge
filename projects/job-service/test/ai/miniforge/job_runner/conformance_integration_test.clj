@@ -44,6 +44,7 @@
    :starts-twice :start/a-queued-or-running-run-is-refused-and-runs-once
    :starts-queued-twice :start/a-queued-or-running-run-is-refused-and-runs-once
    :races-duplicate :start/concurrent-duplicate-is-refused
+   :repeats-at-shutdown :start/concurrent-duplicate-is-refused
    :drops-accepted :start/a-queued-or-running-run-is-refused-and-runs-once
    :unbounded :start/past-capacity-is-refused-and-never-claimed
    :runs-overflow :start/past-capacity-is-refused-and-never-claimed
