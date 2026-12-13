@@ -19,9 +19,8 @@
   "Retry one page of admissions or controls from a trusted candidate source."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
+   [ai.miniforge.job-service-http.recovery-candidate :as candidate]
    [ai.miniforge.job-service-http.response :as response]
-   [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.messages.interface :as messages]
    [malli.core :as m])
   (:import
@@ -55,11 +54,6 @@
                          [:control-id {:optional true} :uuid]]]]
    [:next-cursor [:maybe :string]]])
 
-(defn- ^{:stratum 0} ready? [svc]
-  (and (not (.isInterrupted (Thread/currentThread)))
-       (:readiness/write? (service/readiness svc))
-       (not (.isInterrupted (Thread/currentThread)))))
-
 (defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]
   (.shutdownNow pool)
   (try
@@ -68,23 +62,14 @@
       (.interrupt (Thread/currentThread))
       false)))
 
-(defn- ^{:stratum 0} reconcile-candidate! [svc {:keys [authorize! reconcile-control!]}
-                                          {:keys [scope run-id control-id]}]
-  (if control-id
-    (let [refused (anomaly/sub-anomaly :unavailable :anomalies.job-service-http/recovery-fence-refused
-                                       (response/t :error/not-write-ready) {:job-service/error :not-write-ready})]
-      {:recovery/run-id run-id :recovery/control-id control-id
-       :recovery/result (if-let [fence (:write-fence! svc)]
-                          (let [admitted (fence (constantly true) refused)]
-                            (cond
-                              (not (true? admitted)) admitted
-                              (and (not (.isInterrupted (Thread/currentThread)))
-                                   (:readiness/write? (service/readiness svc))
-                                   (not (.isInterrupted (Thread/currentThread))))
-                              (reconcile-control! svc scope run-id control-id)
-                              :else refused))
-                          refused)})
-    (service/recover-admitted-run! svc scope run-id authorize!)))
+(defn- ^{:stratum 0} advance-page! [svc cursor settings {:keys [candidates next-cursor]}]
+  (loop [pending (seq candidates)]
+    (cond
+      (.isInterrupted (Thread/currentThread)) nil
+      (nil? pending) (reset! cursor next-cursor)
+      (and (candidate/ready? svc)
+           (candidate/reconcile-and-report! svc settings (first pending)))
+      (recur (next pending)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -93,21 +78,13 @@
     (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
                          (response/t :config/invalid-recovery) {})))
 
-(defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! reconcile-control! report! page-size] :as settings}]
+(defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! reconcile-control! page-size] :as settings}]
   (try
-    (when (ready? svc)
-      (let [{:keys [candidates next-cursor] :as page} (read-page! @cursor page-size)]
+    (when (candidate/ready? svc)
+      (let [{:keys [candidates] :as page} (read-page! @cursor page-size)]
         (when (and (vector? candidates) (<= (count candidates) page-size) (m/validate Page page)
                    (or reconcile-control! (not-any? :control-id candidates)))
-          (loop [pending (seq candidates)]
-            (if (nil? pending)
-              (when-not (.isInterrupted (Thread/currentThread))
-                (reset! cursor next-cursor))
-              (when (ready? svc)
-                (let [answer (reconcile-candidate! svc settings (first pending))]
-                  (diagnostics/report-result! report! answer)
-                  (when-not (= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
-                    (recur (next pending))))))))))
+          (advance-page! svc cursor settings page))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e
       (binding [*out* *err*]
