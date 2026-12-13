@@ -16,13 +16,22 @@
 
 (defn- ^{:stratum 0} forbidden [& _] (throw (AssertionError.)))
 
-(deftest ^{:stratum 0} test-unwound-admission-still-settles-its-owned-handle
-  (let [handle (Object.)
-        report (fixture/report :succeeded)
-        seen (atom [])
-        observe! (fn [owned] (swap! seen conj owned) report)]
-    (is (identical? report (effect/call-with-provider-handoff! fixture/after-result! (constantly handle) observe!)))
-    (is (= [handle] @seen))))
+(defn- ^{:stratum 0} record-observed-handle! [seen finish! owned]
+  (swap! seen conj owned)
+  (finish!))
+
+(defn- ^{:stratum 0} record-launch! [steps handle]
+  (swap! steps conj :started)
+  handle)
+
+(defn- ^{:stratum 0} confirm-owned-handle! [steps handle report started]
+  (is (identical? handle started))
+  (swap! steps conj :observed)
+  report)
+
+(defn- ^{:stratum 0} counted-launch! [calls]
+  (swap! calls inc)
+  (Object.))
 
 (deftest ^{:stratum 0} test-interrupted-observation-keeps-a-launched-request-unresolved
   (let [interrupt! (fn [_] (throw (InterruptedException.)))]
@@ -32,19 +41,6 @@
         (is (= :unknown-outcome (:effect/outcome result)))
         (is interrupted?))
       (finally (Thread/interrupted)))))
-
-(deftest ^{:stratum 0} test-unconfirmed-observation-preserves-diagnostics-and-never-retries
-  (let [messages (fixture/provider-messages)]
-    (doseq [finish! [(constantly nil) #(throw (IllegalStateException.))]]
-      (let [handle (Object.)
-            seen (atom [])
-            observe! (fn [owned]
-                       (swap! seen conj owned)
-                       (finish!))
-            result (effect/call-with-provider-handoff! fixture/dispatch! (constantly handle) observe! messages)]
-        (is (= :unknown-outcome (:effect/outcome result)))
-        (is (= (:dispatch/unconfirmed-message messages) (:effect/failure result)))
-        (is (= [handle] @seen))))))
 
 (deftest ^{:stratum 0} test-invalid-handoff-input-refuses-before-any-callback
   (let [calls (atom 0)
@@ -61,15 +57,31 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-unwound-admission-still-settles-its-owned-handle
+  (let [handle (Object.)
+        report (fixture/report :succeeded)
+        seen (atom [])
+        observe! (partial record-observed-handle! seen (constantly report))]
+    (is (identical? report (effect/call-with-provider-handoff! fixture/after-result! (constantly handle) observe!)))
+    (is (= [handle] @seen))))
+
+(deftest ^{:stratum 1} test-unconfirmed-observation-preserves-diagnostics-and-never-retries
+  (let [messages (fixture/provider-messages)]
+    (doseq [finish! [(constantly nil) #(throw (IllegalStateException.))]]
+      (let [handle (Object.)
+            seen (atom [])
+            observe! (partial record-observed-handle! seen finish!)
+            result (effect/call-with-provider-handoff! fixture/dispatch! (constantly handle) observe! messages)]
+        (is (= :unknown-outcome (:effect/outcome result)))
+        (is (= (:dispatch/unconfirmed-message messages) (:effect/failure result)))
+        (is (= [handle] @seen))))))
+
 (deftest ^{:stratum 1} test-owned-launch-runs-once-and-observation-follows-admission-release
   (let [steps (atom [])
         handle (Object.)
         report (fixture/report :succeeded)
-        start! #(do (swap! steps conj :started) handle)
-        observe! (fn [started]
-                   (is (identical? handle started))
-                   (swap! steps conj :observed)
-                   report)]
+        start! (partial record-launch! steps handle)
+        observe! (partial confirm-owned-handle! steps handle report)]
     (is (identical? report (effect/call-with-provider-handoff! (partial protect! steps) start! observe!)))
     (is (= [:entered :started :released :observed] @steps))))
 
@@ -81,7 +93,7 @@
 
 (deftest ^{:stratum 1} test-admission-cannot-substitute-a-handle-or-observe-a-foreign-callback
   (let [calls (atom 0)
-        start! #(do (swap! calls inc) (Object.))]
+        start! (partial counted-launch! calls)]
     (doseq [admit! [fixture/threaded! (constantly (fixture/report :succeeded))]]
       (is (= :failed (:effect/outcome (effect/call-with-provider-handoff! admit! start! forbidden)))))
     (is (zero? @calls))))
