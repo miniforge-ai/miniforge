@@ -119,9 +119,13 @@
                                  :payload {} :expected {:job-revision 0}}}
         queued (assoc request :event/control-intent intent)
         apply-cancel (f/control :cancel :applied :event/cancel-before-start? true)
-        applied (f/run-through [queued apply-cancel])
+        before (f/run-through [queued])
+        applied (job-run/transition before apply-cancel)
         verified (job-run/transition applied (f/control :cancel :verified))]
     (is (= {:state :cancelled :attempt 0} (:execution (job-run/job applied))))
+    (is (= (inc (:run/revision before)) (:run/revision applied)))
+    (is (= (job-run/next-history-hash (:run/history-hash before) apply-cancel)
+           (:run/history-hash applied)))
     (is (= :applied (get-in applied [:run/controls id :state])))
     (is (= :verified (get-in verified [:run/controls id :state])))
     (is (= (job-run/event-record (dissoc apply-cancel :event/cancel-before-start?))
