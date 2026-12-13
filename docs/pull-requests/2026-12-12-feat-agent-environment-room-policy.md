@@ -28,7 +28,8 @@ who submitted the template would leave those pods outside the room's restriction
 - In managed namespaces labelled `miniforge.ai/namespace-key=true`, admission checks the
   resulting application pods. They use the default account without credentials, pinned
   images, node-default placement and emptyDir or ConfigMap volumes. Restricted Pod Security
-  remains required. The provider and its installation probe retain their own pod checks.
+  remains required. Admission also rejects host namespaces and container privilege
+  when Pod Security exempts the controller. The provider and its installation probe retain their own pod checks.
 - Room Services must select pods and use ClusterIP. The room account cannot replace
   the root CA ConfigMap. The installer tests a forbidden Service and token mount by
   server-side dry run before granting provider access.
@@ -37,7 +38,10 @@ who submitted the template would leave those pods outside the room's restriction
 
 Run the provider tests, then the room policy namespace under `bb test:native` on a disposable
 cluster. Check a permitted pod and Service, forbidden credentials and placement, an external
-Service, the trust bundle, cross-namespace reads and prohibited API verbs.
+Service, the trust bundle, cross-namespace reads and prohibited API verbs. Exercise both
+ConfigMap input paths and rejected tags, hooks and secret inputs. As the key, submit a
+Deployment and a Job, wait for availability and completion, and confirm that a Deployment
+requesting a token reports ReplicaFailure from room pod admission.
 
 ## Deployment Plan
 

@@ -55,9 +55,31 @@
 (defn- ^{:stratum 0} controller-pod [image]
   {:apiVersion "v1" :kind "Pod" :metadata {:name "app"}
    :spec {:automountServiceAccountToken false
-          :securityContext {:runAsNonRoot true :seccompProfile {:type "RuntimeDefault"}}
+          :securityContext {:runAsNonRoot true :runAsUser 65534 :seccompProfile {:type "RuntimeDefault"}}
           :containers [{:name "app" :image image
                         :securityContext {:allowPrivilegeEscalation false :capabilities {:drop ["ALL"]}}}]}})
+
+(def ^{:stratum 0} reconciliation-bound
+  "One minute for the controller to report its first pod or a rejection, inside the client deadline."
+  "--timeout=60s")
+
+(defn- ^{:stratum 0} deployment [app spec]
+  (let [labels {"app" app}]
+    {:apiVersion "apps/v1" :kind "Deployment" :metadata {:name app}
+     :spec {:selector {:matchLabels labels}
+            :template {:metadata {:labels labels} :spec spec}}}))
+
+(defn- ^{:stratum 0} job [spec]
+  {:apiVersion "batch/v1" :kind "Job" :metadata {:name "migration"}
+   :spec {:template {:spec (assoc spec :restartPolicy "Never")}}})
+
+(defn- ^{:stratum 0} reconcile [key-run manifest resource condition]
+  (is (admitted? (key-run ["create" "-f" "-"] (json/generate-string manifest))))
+  (is (admitted? (key-run ["wait" resource (str "--for=condition=" condition) reconciliation-bound] nil))))
+
+(defn- ^{:stratum 0} security-refusal? [result]
+  (or (refused? result "violates PodSecurity")
+      (refused? result "miniforge-agent-environment-room-pods")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -66,6 +88,19 @@
         policy "miniforge-agent-environment-room-pods"]
     (testing "given a controller creating an ordinary pod → pinned image, no mounted identity"
       (is (admitted? (submit run pod))))
+    (testing "given ConfigMap inputs → allowed without secret access"
+      (is (admitted? (submit run (assoc-in pod [:spec :volumes] [{:name "site" :configMap {:name "web"}}]))))
+      (is (admitted? (submit run (assoc-in pod [:spec :containers 0 :envFrom] [{:configMapRef {:name "web"}}])))))
+    (testing "given a tag, lifecycle hook or secret environment → denied by the pod policy"
+      (doseq [overrides [{:image "busybox:latest"}
+                         {:lifecycle {:postStart {:exec {:command ["true"]}}}}
+                         {:envFrom [{:secretRef {:name "hidden"}}]}]]
+        (is (refused? (submit run (update-in pod [:spec :containers 0] merge overrides)) policy))))
+    (testing "given host namespaces or a privileged container → refused even if Pod Security acts first"
+      (doseq [field [:hostNetwork :hostPID :hostIPC]]
+        (is (security-refusal? (submit run (assoc-in pod [:spec field] true)))))
+      (let [privileged {:privileged true :allowPrivilegeEscalation true}]
+        (is (security-refusal? (submit run (assoc-in pod [:spec :containers 0 :securityContext] privileged))))))
     (testing "given another identity, a projection, a secret or chosen placement → refused"
       (doseq [spec [{:automountServiceAccountToken true}
                     {:serviceAccountName "miniforge-room"}
@@ -87,6 +122,19 @@
                     ["create" "pods"] ["create" "pods" "--subresource=exec"] ["get" "secrets"]
                     ["create" "rolebindings"] ["delete" "networkpolicies"]]]
         (is (= "no" (str/trim (:kubectl/out (key-run (into ["auth" "can-i"] args) nil)))) args)))))
+
+(defn- ^{:stratum 1} check-controllers [key-run image]
+  (let [spec (:spec (controller-pod image))
+        command-path [:containers 0 :command]
+        serving (assoc-in spec command-path ["tail" "-f" "/dev/null"])
+        forbidden (assoc serving :automountServiceAccountToken true)]
+    (testing "given a Deployment and Job created by the room key → both run real pods"
+      (reconcile key-run (deployment "app" serving) "deployment/app" "Available")
+      (reconcile key-run (job (assoc-in spec command-path ["true"])) "job/migration" "Complete"))
+    (testing "given a Deployment requesting a token → the ReplicaSet cannot create its pod"
+      (reconcile key-run (deployment "denied" forbidden) "deployment/denied" "ReplicaFailure")
+      (let [result (key-run ["get" "deployment" "denied" "-o" "jsonpath={.status.conditions[*].message}"] nil)]
+        (is (str/includes? (:kubectl/out result) "miniforge-agent-environment-room-pods"))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -110,6 +158,7 @@
           (is (refused? (run [as-key "-n" "default" "get" "pods"] nil) "Forbidden"))
           (check-pods local (:kubernetes/image settings))
           (check-key key-run)
+          (check-controllers key-run (:kubernetes/check-image settings))
           (finally
             (is (admitted? (run ["delete" "namespace" room "--wait=false"] nil)))))))))
 
