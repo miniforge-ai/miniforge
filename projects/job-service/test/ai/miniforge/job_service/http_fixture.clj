@@ -74,11 +74,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} send!
-  [^HttpClient client port actor path & [body]]
+  [^HttpClient client port actor path & [body {:keys [idempotency-key discard-body?]}]]
   (let [[caller-id principal-id] (authority actor)
         at (str (.getEpochSecond fixture-time))
         content-type "application/json"
-        key "sample-key"
+        key (or idempotency-key "sample-key")
         method (if (some? body) "POST" "GET")
         signed {:material/caller-id caller-id :material/principal-id principal-id :material/timestamp at
                 :material/request (cond-> {:request/method method :request/target path
@@ -95,7 +95,10 @@
       (.header builder "Content-Type" content-type)
       (.header builder "Idempotency-Key" key)
       (.POST builder (HttpRequest$BodyPublishers/ofString body)))
-    (let [response (.send client (.build builder) (HttpResponse$BodyHandlers/ofString))]
+    (let [body-handler (if discard-body?
+                         (HttpResponse$BodyHandlers/discarding)
+                         (HttpResponse$BodyHandlers/ofString))
+          response (.send client (.build builder) body-handler)]
       {:status (.statusCode response) :body (.body response)})))
 
 (defn ^{:stratum 1} with-service [path calls f]

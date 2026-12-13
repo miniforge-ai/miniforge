@@ -23,6 +23,7 @@
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-service.access :as access]
+   [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
@@ -122,6 +123,12 @@
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})
     result))
 
+(defn- ^{:stratum 0} existing-resource-request
+  [svc acting idempotency-key request]
+  (let [digest (contract/request-hash :submit request)]
+    (or (injected/called :store job-store/admitted-run (:store svc) (access/scope acting) idempotency-key digest)
+        (refusal/error :unsupported :anomalies.job-service/unsupported-resource-limits :unsupported {}))))
+
 (defn ^{:stratum 0} authorized
   "Return the stored run and its authorization decision for the action.
    Unknown and inaccessible runs both answer the same not-found."
@@ -173,9 +180,12 @@
                    decision (submittable svc acting (:workflow request))
                    _ (inputs/validate-request svc request)
                    _ (ceiling/above (:ceilings svc) (:resources request))
-                   _ (write/require-ready svc)
-                   pending (submission svc acting decision idempotency-key request)
-                   admitted (created (write/commit! svc #(injected/called :store job-store/create-run! (:store svc) pending)))]
+                   admitted (created
+                             (if (and (seq (:resources request)) (not (runner/resource-limits? (:runner svc))))
+                               (existing-resource-request svc acting idempotency-key request)
+                               (anomaly/let-ok [_ (write/require-ready svc)
+                                                pending (submission svc acting decision idempotency-key request)]
+                                 (write/commit! svc #(injected/called :store job-store/create-run! (:store svc) pending)))))]
     (when (:job-store/created? admitted)
       (execution/enqueue! svc (:job-store/run admitted) request))
     (receipt svc acting admitted)))
