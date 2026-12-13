@@ -50,6 +50,15 @@
 
 (def ^{:stratum 0} effect-outcomes [:applied :failed :uncertain])
 
+(def ^{:stratum 0} ArtifactRef
+  "An artifact attached to the requested run. The artifact ID addresses
+   its content under the run's artifacts path."
+  [:map {:closed true}
+   [:artifact-id :uuid]
+   [:sha256 schema/Sha256Hex]
+   [:size-bytes schema/Revision]
+   [:media-type [:and [:string {:max 128}] [:re #"\A[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*\z"]]]])
+
 (def ^{:stratum 0} error-codes
   "What a client branches on in an error body. Closed, like every enum here.
    `internal` is a fault on the service's side. `timeout` is a request the
@@ -85,11 +94,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} ReceiptRef
+  "A reference to a recorded receipt for the requested run. Its digest
+   identifies the authority's immutable receipt representation."
+  [:map {:closed true}
+   [:receipt-id :uuid]
+   [:kind schema/Name]
+   [:recorded-at Timestamp]
+   [:sha256 schema/Sha256Hex]])
+
 (def ^{:stratum 1} Workflows
   "Body of `GET /v1/workflows`. An object rather than a bare array, so a
    later minor revision can add fields beside the list."
   [:map {:closed true}
    [:workflows [:vector WorkflowDescriptor]]])
+
+(def ^{:stratum 1} Artifacts
+  [:map {:closed true}
+   [:artifacts [:vector ArtifactRef]]])
 
 (def ^{:stratum 1} run-states
   "Each state dimension of a run and the values it takes. The run model
@@ -135,6 +157,10 @@
    [:message schema/Text]])
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Receipts
+  [:map {:closed true}
+   [:receipts [:vector ReceiptRef]]])
 
 (def ^{:stratum 2} Job
   "Body of `GET /v1/jobs/{run_id}`."

@@ -54,6 +54,12 @@
 
 (def ^{:stratum 0} Workflows record/Workflows)
 
+(def ^{:stratum 0} ArtifactRef record/ArtifactRef)
+
+(def ^{:stratum 0} Artifacts record/Artifacts)
+
+(def ^{:stratum 0} Receipts record/Receipts)
+
 (def ^{:stratum 0} JobRef record/JobRef)
 
 (def ^{:stratum 0} Event history/Event)
