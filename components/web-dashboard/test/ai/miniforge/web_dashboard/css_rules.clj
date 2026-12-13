@@ -39,7 +39,8 @@
 
 (defn ^{:stratum 0} declaration
   "The value of the last declaration of prop in a rule body, which is the
-   one the cascade applies, or nil, also for a nil body."
+   one the cascade applies, or nil, also for a nil body. prop is a regex
+   fragment, so one call can match several property names."
   [body prop]
   (some->> body
            (re-seq (re-pattern (str "(?<![-\\w])" prop ":\\s*([^;]+);")))
@@ -51,13 +52,13 @@
 
 (defn ^{:stratum 1} fill-declarations
   "The `:color` and `:background` a rule body declares, leaving out any it
-   does not declare. `background-color` counts as the background."
+   does not declare. The background is whichever of `background` and
+   `background-color` the body declares last."
   [body]
   (into {}
         (remove (comp nil? val))
         {:color      (declaration body "color")
-         :background (or (declaration body "background")
-                         (declaration body "background-color"))}))
+         :background (declaration body "background(?:-color)?")}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

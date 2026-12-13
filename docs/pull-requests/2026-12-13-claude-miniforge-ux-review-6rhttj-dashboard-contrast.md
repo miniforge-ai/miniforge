@@ -74,7 +74,7 @@ There was no test of any of this; earlier checks were by hand.
 - Removed unused tokens: `--color-train-active`, `--color-pr-blocked`,
   `--shadow-sm`.
 
-### The contrast test and its helpers (commits 2, 5, 6 and 8)
+### The contrast test and its helpers (commits 2, 5, 6, 8 and 9)
 
 The test resolves each theme's tokens from the stylesheet on the classpath,
 following `var()` and `light-dark()`. It mixes colors as `color-mix(in
@@ -107,10 +107,12 @@ layers.
   this branch, all 8 pass.
 - Changing `.badge-info`'s tint from 20% to 50% fails `.badge-info` in all
   three themes. So does changing its text color to `white`.
-- Commit 8 catches four overrides that the test missed before:
+- Commits 8 and 9 catch five overrides that the test missed before:
   - a later `.badge-info` rule with white text;
   - the same rule inside `@media`;
   - a second `color` in the same rule;
+  - a later `background-color` after a `background` in the same rule
+    (commit 9);
   - a later rule that changes only the background.
 - All web-dashboard tests: 351 tests, 0 failures.
 - `bb pre-commit` passes for each commit.
