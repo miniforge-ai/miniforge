@@ -87,8 +87,9 @@
    The required :recovery settings supply a bounded candidate page source,
    reauthorization, polling interval and shutdown deadline. A trusted
    :reconcile-control! callback may also receive the service, exact stored
-   scope, run ID and control ID for candidates with a :control-id. The
-   dispatcher must call the service's fenced reconciliation operations.
+   scope, run ID and control ID for candidates with a :control-id. Fence
+   each durable mutation through :write-fence! on the supplied service.
+   The fence treats the mutation thunk and its refusal as a single choice.
    Shutdown closes the fence to new writes and interrupts the dispatcher
    without waiting for an in-flight mutation to release its gate.
    A successful handle includes the bound address and a repeatable stop."

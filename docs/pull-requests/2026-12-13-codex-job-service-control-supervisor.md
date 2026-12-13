@@ -33,7 +33,8 @@ then checks delivery of the exact control candidate and its report.
 
 Configure a bounded control candidate source and a :reconcile-control!
 callback. The callback receives the service and exact scope, run ID and
-control ID. It dispatches to the trusted provider, pre-start cancellation,
+control ID. Route durable mutations through the supplied service's write
+fence. The callback can delegate to the trusted provider, pre-start cancellation,
 or application acceptance reconciliation appropriate to the stored control.
 
 ## Dependencies
