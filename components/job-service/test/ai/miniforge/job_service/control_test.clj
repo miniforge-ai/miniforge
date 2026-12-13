@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.control-test
   (:require
+   [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
@@ -96,9 +97,43 @@
     (is (= :anomalies.job-store/stale-revision
            (:anomaly/subtype ((:launch/claim! @launch)))))
     (is (= {:state :cancelled :attempt 0} (:execution (service/inspect svc (f/as "alice") run-id))))
+    (let [before (store/run-history ledger run-id)]
+      (doseq [[history expected] [[f/down f/down] [{:job-store/events []} :stale]]]
+        (with-redefs [store/run-history (constantly history)]
+          (let [answer (service/reconcile-prestart-cancel! svc scope run-id control-id)]
+            (is (= expected (or (code answer) answer)))))
+        (is (= before (store/run-history ledger run-id)))))
     (let [verified (service/reconcile-prestart-cancel! svc scope run-id control-id)]
       (is (= :verified (:state verified)))
       (is (= verified (service/reconcile-prestart-cancel! svc scope run-id control-id))))))
+
+(deftest ^{:stratum 2} test-prestart-cancel-refuses-stale-bindings-before-applying
+  (let [ledger (store/memory-store)
+        revised (reify identity/Authorizer
+                  (authorize [_ acting action resource]
+                    (assoc (identity/authorize f/adapter acting action resource) :decision/policy-revision "new")))
+        target? (atom true)
+        checked (atom 0)
+        svc (service/service (f/ports {:store ledger
+                                       :confirm-control-target! (fn [& _] (swap! checked inc) @target?)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "stale" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (let [history (store/run-history ledger run-id)]
+      (is (= :stale (code (service/reconcile-prestart-cancel! (assoc svc :authorizer revised) scope run-id control-id))))
+      (is (= 1 @checked))
+      (reset! target? false)
+      (is (= :stale (code (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+      (is (= 2 @checked))
+      (is (= history (store/run-history ledger run-id))))
+    (reset! target? true)
+    (store/append-event! ledger run-id 1 {:event/dimension :environment :event/to :acquiring :event/at f/t0})
+    (let [history (store/run-history ledger run-id)]
+      (is (= :stale (code (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+      (is (= 2 @checked))
+      (is (= history (store/run-history ledger run-id)))
+      (is (= :queued (:state (service/inspect-control svc owner run-id control-id)))))))
 
 (comment
   (test-controls-need-current-authority-before-queuing))
