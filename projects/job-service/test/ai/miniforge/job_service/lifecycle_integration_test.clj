@@ -86,6 +86,38 @@
           (is (true? (:recovery/stopped? (stop!))))
           (finally (when stop! (stop!))))))))
 
+(deftest ^{:stratum 1} test-recovery-feeds-controls-to-the-trusted-supervisor
+  (let [captured (promise)
+        stopped-listener (promise)
+        report (promise)
+        ready? (atom false)
+        pages (atom 0)
+        run-id (random-uuid)
+        control-id (random-uuid)
+        candidate {:scope ["tenant-a" "owner-a"] :run-id run-id :control-id control-id}
+        callback (fn [svc scope run-id control-id]
+                   [(identical? svc @captured) scope run-id control-id])
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 5000
+                  :read-page! (fn [_ _]
+                                {:candidates (if (= 1 (swap! pages inc))
+                                               [candidate candidate] [candidate])
+                                 :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! callback
+                  :report! #(deliver report [% @pages])}]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [running (composition/start! (ports #(deref ready?) (constantly nil) (constantly :completed)
+                                               {:recovery recovery}))
+            stop! (:stop! running)]
+        (try
+          (is (some? @captured))
+          (is (zero? @pages))
+          (reset! ready? true)
+          (is (= [{:recovery/run-id run-id :recovery/control-id control-id
+                   :recovery/result [true (:scope candidate) run-id control-id]}
+                  2] (deref report wait-ms nil)))
+          (finally (when stop! (stop!))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-shutdown-fences-a-claim-with-a-pending-readiness-probe
