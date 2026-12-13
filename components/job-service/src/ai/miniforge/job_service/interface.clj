@@ -36,6 +36,7 @@
    [ai.miniforge.job-service.evidence :as evidence]
    [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.provider-control :as provider-control]
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
@@ -174,6 +175,12 @@
   [svc material run-id]
   (evidence/read-record svc material run-id {:evidence/operation :receipts} contract/Receipts))
 
+(defn ^{:stratum 0} reconcile-provider-control!
+  "Reconcile a queued input, active cancellation or approval through a
+   trusted supervisor. The supplied scope must equal the full stored scope."
+  [svc scope run-id control-id]
+  (provider-control/advance! svc scope run-id control-id))
+
 (defn ^{:stratum 0} reconcile-prestart-cancel!
   "Advance one pre-start cancellation from a trusted supervisor. Apply or
    verify one durable transition at a time within the given stored scope."
@@ -230,6 +237,16 @@
    binding against trusted application state. Return literal true to confirm,
    false for a stale or denied binding, or an anomaly for an unknown outcome.
    Without this callback new controls fail with not-write-ready.
+   Optional :read-control-proof! and :apply-provider-control! are a
+   trusted pair. Supply both or neither. Both receive the full stored scope, run ID, attempt and
+   immutable control intent and its digest. The effect call also supplies
+   the confirmed current revision, which can include subsequent queued
+   controls. Return a matching ControlProof,
+   nil for confirmed absence, or an anomaly for an unknown outcome.
+   Apply must verify the current authority, policy, run and target
+   (including lease, approval and target revisions when applicable) at
+   effect time, and deduplicate by scope, run and control ID. Both calls
+   must be bounded.
    The optional :write-fence! receives an admission or claim thunk and a
    typed refusal. It synchronously returns one result, committing the thunk
    only while the deployment admits new work.
@@ -248,27 +265,34 @@
    by scope/run/control, and apply only to the bound target and policy
    revision. It returns the recorded receipt or an anomaly."
   [max-workflows]
-  [:map {:closed true}
-   [:authenticator [:fn authenticator?]]
-   [:authorizer [:fn authorizer?]]
-   [:store [:fn job-store?]]
-   [:store-write-ready? fn?]
-   [:ownership-ready? fn?]
-   [:confirm-control-target! {:optional true} fn?]
-   [:read-acceptance-proof! {:optional true} fn?]
-   [:apply-acceptance! {:optional true} fn?]
-   [:write-fence! {:optional true} fn?]
-   [:runner [:fn job-runner?]]
-   [:evidence-reader {:optional true} fn?]
-   [:artifact-content-limit {:optional true} [:int {:min 1 :max Integer/MAX_VALUE}]]
-   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
-   [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
-   [:ceilings {:optional true} ceiling/Ceilings]
-   [:paging {:optional true} paging/Paging]
-   [:now {:optional true} fn?]
-   [:run-id {:optional true} fn?]
-   [:refusal-log {:optional true} fn?]
-   [:execution-log {:optional true} fn?]])
+  [:and
+   [:map {:closed true}
+    [:authenticator [:fn authenticator?]]
+    [:authorizer [:fn authorizer?]]
+    [:store [:fn job-store?]]
+    [:store-write-ready? fn?]
+    [:ownership-ready? fn?]
+    [:confirm-control-target! {:optional true} fn?]
+    [:read-control-proof! {:optional true} fn?]
+    [:apply-provider-control! {:optional true} fn?]
+    [:read-acceptance-proof! {:optional true} fn?]
+    [:apply-acceptance! {:optional true} fn?]
+    [:write-fence! {:optional true} fn?]
+    [:runner [:fn job-runner?]]
+    [:evidence-reader {:optional true} fn?]
+    [:artifact-content-limit {:optional true} [:int {:min 1 :max Integer/MAX_VALUE}]]
+    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
+    [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
+    [:ceilings {:optional true} ceiling/Ceilings]
+    [:paging {:optional true} paging/Paging]
+    [:now {:optional true} fn?]
+    [:run-id {:optional true} fn?]
+    [:refusal-log {:optional true} fn?]
+    [:execution-log {:optional true} fn?]]
+   [:fn {:error/message (refusal/t :schema/provider-control-pair)}
+    (fn [ports]
+      (= (contains? ports :read-control-proof!)
+         (contains? ports :apply-provider-control!)))]])
 
 (defn ^{:stratum 1} artifact-content
   "Read the bytes of a run's artifact after confirming its scope and digest."
