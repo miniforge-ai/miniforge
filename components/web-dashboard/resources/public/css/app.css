@@ -2036,7 +2036,13 @@ tbody td {
   margin-bottom: var(--space-sm);
 }
 
+/* A button that reads as the column heading; focus uses :focus-visible. */
 .column-filter-label {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 

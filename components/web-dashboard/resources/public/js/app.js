@@ -458,15 +458,21 @@ function saveView() {
 }
 
 const clickActions = {
+  'add-filter': (el) => filterApi().addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
   'clear-filters': () => filterApi().clearFilters('global'),
+  'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
   'reload-page': () => window.location.reload(),
   'save-view': saveView,
   'share-view': () => filterApi().shareCurrentView(),
+  'toggle-cloud-filter': (el) => filterApi().toggleCloudFilter(el),
   'workflow-command': workflowCommand
 };
 
 const changeActions = {
-  'switch-theme': (el) => switchTheme(el.value)
+  'set-text-filter': (el) => filterApi().setTextFilter(el.dataset.filterId, el.dataset.scope, el.value, el.dataset.filterOp),
+  'switch-theme': (el) => switchTheme(el.value),
+  // A checkbox without a value attribute is a yes/no filter: its value is true.
+  'toggle-filter': (el) => filterApi().toggleFilter(el.dataset.filterId, el.hasAttribute('value') ? el.value : true, el.dataset.scope, el.checked)
 };
 
 function dispatchAction(actions, event) {

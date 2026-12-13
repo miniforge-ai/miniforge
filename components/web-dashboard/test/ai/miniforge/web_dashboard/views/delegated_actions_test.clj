@@ -20,14 +20,30 @@
    Each names its handler with data-action and its arguments with data-*;
    app.js binds them through delegated listeners."
   (:require
+   [ai.miniforge.web-dashboard.messages :as msg]
    [ai.miniforge.web-dashboard.views :as sut]
    [clojure.string :as str]
-   [clojure.test :refer [are deftest is testing]]))
+   [clojure.test :refer [are deftest is testing]]
+   [hiccup2.core :as h]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private hostile-task
+  "A task whose repository name would break out of a quoted attribute."
+  {:id "task-1" :status :ready :repo "acme/\"><script>x</script>"
+   :title "Wire actions" :train-id "train-1"})
+
 (def ^{:stratum 0} ^:private running-workflow-fixture
   {:id "wf-1" :name "Run" :status :running})
+
+(def ^{:stratum 0} ^:private modal-filters
+  "One filter of each kind the filter modal renders."
+  [{:filter/id :archived :filter/label "archived" :filter/type :bool}
+   {:filter/id :title :filter/label "title" :filter/type :text}
+   {:filter/id :entity-status :filter/label "entity-status" :filter/type :enum
+    :filter/values [:ready :done]}
+   {:filter/id :repository :filter/label "repository" :filter/type :enum
+    :filter/values :dynamic}])
 
 (defn- ^{:stratum 0} inline-handlers
   "Each on*= attribute in `html`: an event handler written into markup."
@@ -47,10 +63,17 @@
 (defn- ^{:stratum 1} rendered-surfaces
   "Each migrated surface, keyed by name, rendered to HTML."
   []
-  (let [layout       (sut/layout "Dashboard" [:div "Body"])
+  (let [modal        (fn [scope]
+                       (str (h/html (sut/filter-modal-fragment
+                                     {:scope scope :facets {} :filters modal-filters}))))
+        layout       (sut/layout "Dashboard" [:div "Body"])
+        dag          (sut/dag-kanban-view {:tasks [hostile-task]})
         workflow     (sut/workflow-detail-view running-workflow-fixture [])]
     {:layout       layout
-     :workflow     workflow}))
+     :dag          dag
+     :workflow     workflow
+     :modal-local  (modal "local")
+     :modal-global (modal "global")}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -69,4 +92,27 @@
         :layout       "reload-page"             "<button"
         :layout       "switch-theme"            "id=\"theme-select\""
         :workflow     "workflow-command"        "data-command=\"cancel\""
-        :workflow     "workflow-command"        "data-workflow-id=\"wf-1\""))))
+        :workflow     "workflow-command"        "data-workflow-id=\"wf-1\""
+        :dag          "add-filter"              "data-filter-id=\"repository\""
+        :modal-local  "toggle-filter"           "data-filter-id=\"archived\""
+        :modal-local  "set-text-filter"         "data-filter-op=\":contains\""
+        :modal-local  "set-text-filter"         "data-filter-op=\":=\""
+        :modal-local  "close-filter-modal"      "aria-label="
+        :modal-global "toggle-cloud-filter"     "data-filter-value=\":ready\""))))
+
+(deftest ^{:stratum 2} kanban-column-filter-is-a-keyboard-button
+  (let [tag (control-tag (:dag (rendered-surfaces)) "add-filter" "data-filter-value=\"blocked\"")
+        label (msg/t :dag/filter-by-status-title {:status "blocked"})]
+    (testing "given the blocked column → its filter is a real button, so Tab and Enter reach it"
+      (is (str/starts-with? tag "<button"))
+      (is (str/includes? tag "type=\"button\"")))
+    (testing "given the blocked column → the accessible name comes from the catalog"
+      (is (str/includes? tag (str "aria-label=\"" label "\""))))
+    (testing "given the blocked column → it adds the global entity-status filter"
+      (is (str/includes? tag "data-filter-id=\"entity-status\"")))))
+
+(deftest ^{:stratum 2} data-attribute-values-are-escaped
+  (testing "given a repository name with quotes and tags → the attribute stays one value"
+    (is (control-tag (:dag (rendered-surfaces))
+                     "add-filter"
+                     "data-filter-value=\"acme/&quot;&gt;&lt;script&gt;"))))
