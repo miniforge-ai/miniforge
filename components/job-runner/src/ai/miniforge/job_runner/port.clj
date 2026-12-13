@@ -50,6 +50,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} resource-limits? [runner]
+  (and (satisfies? protocol/ResourceLimits runner)
+       (true? (invoke :resource-limits? protocol/resource-limits? runner []))))
+
 (defn- ^{:stratum 1} call [port args-schema output-ok? f adapter args]
   (let [valid? (m/validate args-schema args)
         output (when valid? (invoke port f adapter args))]
@@ -62,7 +66,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start! [runner launch]
-  (call :start! [:tuple schema/Launch] queued? protocol/start! runner [launch]))
+  (call :start! [:tuple schema/Launch] queued?
+        (fn [adapter request]
+          (if (and (seq (:launch/resources request)) (not (resource-limits? adapter)))
+            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
+            (protocol/start! adapter request)))
+        runner [launch]))
 
 (defn ^{:stratum 2} shutdown! [runner]
   (call :shutdown! [:tuple] stopped? protocol/shutdown! runner []))

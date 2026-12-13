@@ -74,12 +74,14 @@
   "The `:scope` and `:submission` schemas under `limits`."
   [{:scope/keys [max-depth max-element-chars] :submission/keys [max-idempotency-key-chars]}]
   (let [scope [:vector {:min 1 :max max-depth} (visible-ascii max-element-chars)]
+        idempotency-key (visible-ascii max-idempotency-key-chars)
         submission [:map {:closed true}
                     [:submission/scope scope]
-                    [:submission/idempotency-key (visible-ascii max-idempotency-key-chars)]
+                    [:submission/idempotency-key idempotency-key]
                     [:submission/request-digest contract/Sha256Hex]
                     [:submission/admission job-run/Admission]]]
     {:scope scope
+     :idempotency-key idempotency-key
      :submission submission}))
 
 ;------------------------------------------------------------------------------ Layer 2

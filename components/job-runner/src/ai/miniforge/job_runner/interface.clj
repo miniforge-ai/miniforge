@@ -36,7 +36,13 @@
 (def ^{:stratum 0} ^:private Driver
   [:map {:closed true}
    [:load-workflow fn?]
-   [:run-workflow! fn?]])
+   [:run-workflow! fn?]
+   [:run-limited-workflow! {:optional true} fn?]])
+
+(defn ^{:stratum 0} resource-limits?
+  "True when the runner can enforce explicitly requested resource limits."
+  [runner]
+  (port/resource-limits? runner))
 
 (defn ^{:stratum 0} start!
   "Queue `launch` on `runner`: `{:job-runner/run-id id}`, or an anomaly. An
@@ -70,7 +76,9 @@
   "Create an adapter for trusted in-process workflows using the shipped EDN
    or an explicit EDN source. `load-workflow` receives the workflow ref.
    `run-workflow!` receives the loaded workflow, run ID, and inputs, and
-   returns :completed, :failed, or :cancelled."
+   returns :completed, :failed, or :cancelled. The optional
+   `:run-limited-workflow!` receives the same arguments plus the requested
+   resources, enforces them for that execution, and returns the same outcome."
   ([driver]
    (in-process-runner driver nil))
   ([driver source]

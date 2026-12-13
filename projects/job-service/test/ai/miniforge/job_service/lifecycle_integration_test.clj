@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.lifecycle-integration-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
+   [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service-http.composition :as composition]
    [ai.miniforge.job-service-http.listener :as listener]
    [ai.miniforge.job-service.http-fixture :as fixture]
@@ -175,6 +177,54 @@
           (finally
             (deliver release true)
             (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-failed-listener-start-shuts-down-the-runner-once
+  (let [refusal (anomaly/sub-anomaly :fault :anomalies.job-service-http/fixture "Fixture refusal" {})
+        thrown (ex-info "Fixture startup exception" {})
+        shutdown! runner/shutdown!]
+    (doseq [[start-listener expected] [[(constantly refusal) refusal] [(fn [& _] (throw thrown)) thrown]]]
+      (let [stops (atom 0)]
+        (with-redefs [listener/start! start-listener
+                      runner/shutdown! (fn [instance] (swap! stops inc) (shutdown! instance))]
+          (let [result (try
+                         (composition/start! (ports (constantly true) (constantly nil) (constantly :completed) {}))
+                         (catch Exception cause cause))]
+            (is (identical? expected result))
+            (is (= 1 @stops))))))))
+
+(deftest ^{:stratum 1} test-recovery-rejects-malformed-and-oversized-pages-without-advancing
+  (let [captured (promise)
+        stopped-listener (promise)
+        ready (promise)
+        run-id (random-uuid)
+        scope ["tenant-a" "owner-a"]
+        candidate {:scope scope :run-id run-id}
+        requests (atom [])
+        recovered (atom [])
+        authorized (atom [])
+        report (promise)
+        pages [{:candidates [candidate candidate] :next-cursor "wrong-size"}
+               {:candidates [(assoc candidate :run-id "bad-id")] :next-cursor "wrong-id"}
+               {:candidates [candidate] :next-cursor "valid"}]
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [cursor size]
+                                (let [n (dec (count (swap! requests conj [cursor size])))]
+                                  (get pages n {:candidates [] :next-cursor nil})))
+                  :authorize! (fn [id] (swap! authorized conj id) true)
+                  :report! #(deliver report %)}]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)
+                  service/recover-admitted-run! (fn [_ addressed-scope addressed-id authorize!]
+                                                  (swap! recovered conj [addressed-scope addressed-id])
+                                                  (authorize! addressed-id))]
+      (let [{:keys [stop!]} (composition/start!
+                             (ports #(realized? ready) (constantly nil) (constantly :completed) {:recovery recovery}))]
+        (try
+          (deliver ready true)
+          (is (true? (deref report wait-ms false)))
+          (is (= [[nil 1] [nil 1] [nil 1]] (take 3 @requests)))
+          (is (= [[scope run-id]] @recovered))
+          (is (= [run-id] @authorized))
+          (finally (when stop! (stop!))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
