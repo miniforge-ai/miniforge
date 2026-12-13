@@ -66,12 +66,14 @@
                   (reset! ran [])
                   (with-redefs [p/sh (fn [_ _ t] (swap! ran conj t) {:exit (if (= task t) 1 0)})]
                     (release/failed-stable-check)))]
-    (testing "given every check passes → nil, after poly check and the full suite both ran"
+    (testing "given every check passes → nil, after poly check, compile and the full suite all ran"
       (is (nil? (failing nil)))
-      (is (= ["poly:check" "test:all"] @ran)))
+      (is (= ["poly:check" "compile" "test:all"] @ran)))
     (testing "given one fails → that check, and later ones do not run"
       (is (= "poly:check" (failing "poly:check")))
       (is (= ["poly:check"] @ran))
+      (is (= "compile" (failing "compile")))
+      (is (= ["poly:check" "compile"] @ran))
       (is (= "test:all" (failing "test:all"))))))
 
 ;------------------------------------------------------------------------------ Layer 1

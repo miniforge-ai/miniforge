@@ -59,8 +59,9 @@
 (def ^{:stratum 0} stable-checks
   "The bb tasks a commit must pass before anyone tags it stable by hand:
    Polylith's tagging guide asks that `poly check` succeed, all code
-   compile and all tests pass. Main CI runs the same checks as jobs."
-  ["poly:check" "test:all"])
+   compile and all tests pass. The tests load only the code they require,
+   so `compile` runs as well. Main CI runs the same checks as jobs."
+  ["poly:check" "compile" "test:all"])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -105,14 +106,14 @@
 
 ;; Stable tag — run tests, tag if green
 (defn ^{:stratum 2} stable!
-  "Run `stable-checks`: poly check, then the full test suite (brick,
+  "Run `stable-checks`: poly check, compile, then the full test suite (brick,
    project integration and development). If all pass, push a
    stable-YYYYMMDD tag so poly only tests changed bricks."
   []
   (when-not (on-main?)
     (println "Must be on main to tag stable.")
     (System/exit 1))
-  (println "Running poly check and the full test suite...")
+  (println "Running poly check, compile and the full test suite...")
   (if-let [failed (failed-stable-check)]
     (do (println (str "bb " failed " failed — not tagging."))
         (System/exit 1))

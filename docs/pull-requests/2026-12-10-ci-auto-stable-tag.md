@@ -66,9 +66,9 @@ Infrastructure: a CI job and the bb task it runs.
 7. `bb-test-runner` and `tagged-objects` read only `stable-` tags as stable, as
    poly now does. The last `stable/` tag on main dates from May. The newest
    `stable-` tag is on 785ebd15b.
-8. `bb stable` runs `bb poly:check` before the tests (`failed-stable-check`).
-   The guide counts a passing `poly check` as part of stable, and the task did
-   not run it.
+8. `bb stable` runs `bb poly:check` and `bb compile` before the tests
+   (`failed-stable-check`). The guide counts both as part of stable, and the
+   task ran only the tests. Those load only the code they require.
 9. N1 §4.2.2, now 0.10.0-draft:
    1. Defines stable by the guide's conditions and requires the CI tag.
    2. Moves dogfooding and the P0/P1 check from stable tags to release tags.
@@ -126,13 +126,13 @@ Infrastructure: a CI job and the bb task it runs.
    3. The plan's error, skip and tag outcomes.
    4. Names poly's pattern must not match: a branch, an old `stable/` tag, and
       `unstable-…`.
-   5. `failed-stable-check` with `bb` stubbed: both checks run in order, and the
-      first failure stops and is named.
+   5. `failed-stable-check` with `bb` stubbed: the three checks run in order, and
+      the first failure stops and is named.
    6. `tag-ci-commit!` with `git` stubbed: a failed listing or a tagged
       commit runs no git command. Otherwise one annotated tag, then a push
       of that tag alone.
 2. With the existing release tests and `bb-test-runner`'s stable-scope tests:
-   31 tests, 87 assertions, all passing.
+   31 tests, 89 assertions, all passing.
 3. Thirteen in-memory mutations of the two task files at 2b80bc4fb, all caught:
    1. A prefix outside the globs, or the bare `stable-` of `cut!`.
    2. A seven-digit commit suffix, or no date.
@@ -140,10 +140,10 @@ Infrastructure: a CI job and the bb task it runs.
    4. No skip, no commit id check, or upper-case ids accepted.
    5. A failed listing ignored.
    6. No bot identity, a lightweight tag, or `push --tags`.
-4. Nine file mutations of the guide changes, all caught: the pattern without
+4. Ten file mutations of the guide changes, all caught: the pattern without
    `^` or as `stable/*`; `stable/` read as stable in the glob, the prefix check
-   or the tagged commits; and `bb stable` without `poly check`, without tests,
-   running on after a failure, or ignoring one.
+   or the tagged commits; and `bb stable` without `poly check`, `compile` or
+   the tests, running on after a failure, or ignoring one.
 5. `clojure -M:poly info` with the new pattern gives
    "stable since: 785ebd1 | stable-20261211".
 6. Under bb 1.12.217 against the real remote, the plan skips 785ebd15b,
