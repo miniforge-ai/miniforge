@@ -17,8 +17,9 @@ The service composition needs a transport with a bounded request body, explicit 
 
 ## Changes in Detail
 
-- Bind to loopback by default using the same pinned HTTP Kit version as the existing webhook listener.
-- Limit request bodies and header lines at the transport. Keep the handler's own body limit.
+- Bind to loopback by default using [HTTP Kit 2.9.0](https://github.com/http-kit/http-kit/releases/tag/v2.9.0).
+- Limit request bodies and individual header lines at the transport. HTTP Kit limits the request line, headers
+  and trailers together to 64 KiB. Keep the handler's own body limit.
 - Return the bound port and an idempotent stop function. Bind failures return an anomaly.
 - Keep TLS and request timeouts at the deployment ingress; the service composition owns runner shutdown.
 

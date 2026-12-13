@@ -59,6 +59,9 @@
       (with-redefs [http/run-server (fn [& _] (swap! calls inc) (throw (BindException.)))]
         (is (= :anomalies.job-service-http/invalid-listener
                (anomaly/subtype (listener/start! {} (source (dissoc settings :max-body-bytes))))))
+        (doseq [limit [1 65537]]
+          (is (= :anomalies.job-service-http/invalid-listener
+                 (anomaly/subtype (listener/start! {} (source (assoc settings :max-header-line-bytes limit)))))))
         (is (zero? @calls))
         (is (= :anomalies.job-service-http/listen-failed
                (anomaly/subtype (listener/start! {} (source settings)))))

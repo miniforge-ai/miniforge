@@ -37,6 +37,10 @@
 
 (def ^{:stratum 0} PositiveInteger [:int {:min 1 :max (dec Integer/MAX_VALUE)}])
 
+(def ^{:stratum 0} HeaderLineBytes
+  "Keep HTTP Kit's per-line limit enabled and its aggregate cap at 64 KiB."
+  [:int {:min 2 :max 65536}])
+
 (defn- ^{:stratum 0} nonblank? [value] (not (str/blank? value)))
 
 (defn- ^{:stratum 0} one-form [source]
@@ -55,7 +59,7 @@
    [:host [:and :string [:fn nonblank?]]]
    [:port Port]
    [:max-body-bytes PositiveInteger]
-   [:max-header-line-bytes PositiveInteger]
+   [:max-header-line-bytes HeaderLineBytes]
    [:shutdown-wait-ms PositiveInteger]])
 
 ;------------------------------------------------------------------------------ Layer 2
