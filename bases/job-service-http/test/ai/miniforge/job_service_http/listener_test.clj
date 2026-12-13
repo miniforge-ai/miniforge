@@ -57,8 +57,11 @@
   (testing "given missing limits or a bind failure → the caller gets a typed startup fault"
     (let [calls (atom 0)]
       (with-redefs [http/run-server (fn [& _] (swap! calls inc) (throw (BindException.)))]
-        (is (= :anomalies.job-service-http/invalid-listener
-               (anomaly/subtype (listener/start! {} (source (dissoc settings :max-body-bytes))))))
+        (let [fault (listener/start! {} (source (-> settings (dissoc :max-body-bytes)
+                                                    (assoc :port "private bad port setting"))))]
+          (is (= :anomalies.job-service-http/invalid-listener (anomaly/subtype fault)))
+          (is (= #{[:port] [:max-body-bytes]} (set (get-in fault [:anomaly/data :invalid-fields]))))
+          (is (not (.contains (pr-str fault) "private bad port setting"))))
         (doseq [limit [1 65537]]
           (is (= :anomalies.job-service-http/invalid-listener
                  (anomaly/subtype (listener/start! {} (source (assoc settings :max-header-line-bytes limit)))))))
