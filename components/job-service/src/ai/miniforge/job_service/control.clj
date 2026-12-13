@@ -47,7 +47,7 @@
              :event/control-id control-id :event/kind kind :event/control-intent intent}
       (:decision payload) (assoc :event/decision (:decision payload)))))
 
-(defn- ^{:stratum 0} status [run control-id]
+(defn ^{:stratum 0} status [run control-id]
   (anomaly/let-ok [job (job-run/job run)]
     (or (some #(when (= control-id (:control-id %)) %) (:controls job))
         (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {}))))
@@ -60,7 +60,7 @@
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})
     result))
 
-(defn- ^{:stratum 0} confirm-target [svc acting run request]
+(defn ^{:stratum 0} confirm-target [svc acting run request]
   (if-let [confirm! (:confirm-control-target! svc)]
     (anomaly/let-ok [confirmed (injected/called :control-target confirm! acting (job-run/job run) request)]
       (when-not (true? confirmed)

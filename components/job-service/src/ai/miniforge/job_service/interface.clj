@@ -27,6 +27,7 @@
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-runner.interface.protocol :as runner]
+   [ai.miniforge.job-service.cancel-reconciliation :as cancel]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
@@ -142,6 +143,12 @@
   "Read the status of a control when the caller can read its run."
   [svc material run-id control-id]
   (control/inspect svc material run-id control-id))
+
+(defn ^{:stratum 0} reconcile-prestart-cancel!
+  "Advance one pre-start cancellation from a trusted supervisor. Apply or
+   verify one durable transition at a time within the given stored scope."
+  [svc scope run-id control-id]
+  (cancel/advance! svc scope run-id control-id))
 
 ;------------------------------------------------------------------------------ Layer 1
 

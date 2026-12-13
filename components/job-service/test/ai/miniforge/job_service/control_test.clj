@@ -74,5 +74,31 @@
         (is (= :admitted (get-in saved [:job-store/run :run/dimensions :execution :state])))
         (is (= [[0 :cancel] [0 :cancel]] @targets))))))
 
+(deftest ^{:stratum 2} test-prestart-cancel-rechecks-current-authority-and-verifies-separately
+  (let [ledger (store/memory-store)
+        launch (atom nil)
+        checked (atom 0)
+        confirm! (fn [_ _ _] (swap! checked inc) true)
+        svc (service/service
+             (f/ports {:store ledger :confirm-control-target! confirm!
+                       :runner (f/recording-runner (fn [request] (reset! launch request)
+                                                    {:job-runner/run-id (:launch/run-id request)}))}))
+        run-id (get-in (service/submit! svc (f/as "alice") "key" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (is (= :not-found (code (service/reconcile-prestart-cancel! svc ["other-tenant"] run-id control-id))))
+    (is (= :forbidden
+           (code (service/reconcile-prestart-cancel! (assoc svc :authorizer (f/denying :run/control))
+                                                    scope run-id control-id))))
+    (is (= 1 @checked))
+    (is (= :applied (:state (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+    (is (= 2 @checked))
+    (is (= :anomalies.job-store/stale-revision
+           (:anomaly/subtype ((:launch/claim! @launch)))))
+    (is (= {:state :cancelled :attempt 0} (:execution (service/inspect svc (f/as "alice") run-id))))
+    (let [verified (service/reconcile-prestart-cancel! svc scope run-id control-id)]
+      (is (= :verified (:state verified)))
+      (is (= verified (service/reconcile-prestart-cancel! svc scope run-id control-id))))))
+
 (comment
   (test-controls-need-current-authority-before-queuing))
