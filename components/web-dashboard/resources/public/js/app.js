@@ -382,12 +382,6 @@ window.miniforge = Object.assign(window.miniforge || {}, {
   removeFilterChip,
   getActiveFilters: () => Array.from(activeFilters.entries()),
   queryEvents,
-  fleet: {
-    addRepo: fleetAddRepo,
-    discoverRepos: fleetDiscoverRepos,
-    syncPrs: fleetSyncPrs,
-    discoverAndSync: fleetDiscoverAndSync
-  },
   filters: {
     addFilter(field, op, value, _scope) {
       addFilterChip(window.miniforge.t('filter/chip-label-op', { field, op, value }), field, value);
@@ -445,6 +439,20 @@ function workflowCommand(el) {
   postWorkflowCommand(workflowId, command);
 }
 
+function trainAction(el) {
+  const { trainId, trainAction: action } = el.dataset;
+  const query = new URLSearchParams({ 'train-id': trainId, action });
+  postJson('/api/train/action?' + query)
+    .then((res) => {
+      if (!res.success) {
+        throw new Error(apiErrorMessage(res, window.miniforge.t('fleet/error-train-action')));
+      }
+      showToast(window.miniforge.t('toast/train-action-requested', { action }), 'success');
+      dispatchRefresh();
+    })
+    .catch((err) => toastError(err.message));
+}
+
 // filters/init.js installs the filter API after this script has run.
 function filterApi() {
   return window.miniforge.filters;
@@ -461,10 +469,15 @@ const clickActions = {
   'add-filter': (el) => filterApi().addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
   'clear-filters': () => filterApi().clearFilters('global'),
   'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
+  'fleet-add-repo': fleetAddRepo,
+  'fleet-discover-and-sync': fleetDiscoverAndSync,
+  'fleet-discover-repos': fleetDiscoverRepos,
+  'fleet-sync-prs': fleetSyncPrs,
   'reload-page': () => window.location.reload(),
   'save-view': saveView,
   'share-view': () => filterApi().shareCurrentView(),
   'toggle-cloud-filter': (el) => filterApi().toggleCloudFilter(el),
+  'train-action': trainAction,
   'workflow-command': workflowCommand
 };
 

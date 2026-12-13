@@ -18,7 +18,7 @@
 (ns ai.miniforge.web-dashboard.views.delegated-actions-test
   "Server-rendered controls carry no inline handlers (javascript.mdc JS-004).
    Each names its handler with data-action and its arguments with data-*;
-   app.js binds them through delegated listeners."
+   app.js binds them through delegated listeners. Navigation is a link."
   (:require
    [ai.miniforge.web-dashboard.messages :as msg]
    [ai.miniforge.web-dashboard.views :as sut]
@@ -32,6 +32,18 @@
   "A task whose repository name would break out of a quoted attribute."
   {:id "task-1" :status :ready :repo "acme/\"><script>x</script>"
    :title "Wire actions" :train-id "train-1"})
+
+(def ^{:stratum 0} ^:private train-fixture
+  {:train/id "train-1" :train/name "Release train" :train/status :open :train/prs []})
+
+(def ^{:stratum 0} ^:private evidence-fixture
+  {:trains [{:train-name "Release train" :pr-count 1
+             :has-evidence true :evidence-bundle-id "bundle-t"}]
+   :workflows [{:workflow-name "Run" :status :completed
+                :has-evidence true :evidence-bundle-id "bundle-w"}]})
+
+(def ^{:stratum 0} ^:private stats-fixture
+  {:workflows {:running 1 :total 2} :trains {:active 1} :health {:critical 0}})
 
 (def ^{:stratum 0} ^:private running-workflow-fixture
   {:id "wf-1" :name "Run" :status :running})
@@ -67,10 +79,20 @@
                        (str (h/html (sut/filter-modal-fragment
                                      {:scope scope :facets {} :filters modal-filters}))))
         layout       (sut/layout "Dashboard" [:div "Body"])
+        stats        (str (sut/stats-fragment stats-fixture))
+        fleet        (sut/fleet-view {:trains [train-fixture]})
+        fleet-empty  (sut/fleet-view {:trains []})
+        train-detail (sut/train-detail-view train-fixture)
         dag          (sut/dag-kanban-view {:tasks [hostile-task]})
+        evidence     (sut/evidence-view evidence-fixture)
         workflow     (sut/workflow-detail-view running-workflow-fixture [])]
     {:layout       layout
+     :stats        stats
+     :fleet        fleet
+     :fleet-empty  fleet-empty
+     :train-detail train-detail
      :dag          dag
+     :evidence     evidence
      :workflow     workflow
      :modal-local  (modal "local")
      :modal-global (modal "global")}))
@@ -91,6 +113,12 @@
         :layout       "save-view"               "<button"
         :layout       "reload-page"             "<button"
         :layout       "switch-theme"            "id=\"theme-select\""
+        :fleet        "fleet-add-repo"          "<button"
+        :fleet        "fleet-discover-repos"    "<button"
+        :fleet        "fleet-sync-prs"          "<button"
+        :fleet-empty  "fleet-discover-and-sync" "<button"
+        :train-detail "train-action"            "data-train-action=\"merge-next\""
+        :train-detail "train-action"            "data-train-id=\"train-1\""
         :workflow     "workflow-command"        "data-command=\"cancel\""
         :workflow     "workflow-command"        "data-workflow-id=\"wf-1\""
         :dag          "add-filter"              "data-filter-id=\"repository\""
@@ -99,6 +127,18 @@
         :modal-local  "set-text-filter"         "data-filter-op=\":=\""
         :modal-local  "close-filter-modal"      "aria-label="
         :modal-global "toggle-cloud-filter"     "data-filter-value=\":ready\""))))
+
+(deftest ^{:stratum 2} navigation-renders-as-links
+  (let [{:keys [fleet fleet-empty evidence stats]} (rendered-surfaces)]
+    (testing "given a train row → its name links to the train (HTML-002)"
+      (is (str/includes? fleet "<a class=\"train-row-link\" href=\"/train/train-1\">")))
+    (testing "given Run workflow → a link to the workflows page"
+      (is (str/includes? fleet "<a class=\"btn btn-primary btn-md\" href=\"/workflows\""))
+      (is (str/includes? fleet-empty "<a class=\"btn btn-primary btn-md\" href=\"/workflows\"")))
+    (testing "given an evidence bundle → a link to the bundle"
+      (is (str/includes? evidence "<a class=\"btn btn-sm btn-ghost\" href=\"/api/evidence/bundle-t\">")))
+    (testing "given a stat card with :href → the card is a link"
+      (is (str/includes? stats "<a class=\"stat-card\" href=\"/workflows\">")))))
 
 (deftest ^{:stratum 2} kanban-column-filter-is-a-keyboard-button
   (let [tag (control-tag (:dag (rendered-surfaces)) "add-filter" "data-filter-value=\"blocked\"")

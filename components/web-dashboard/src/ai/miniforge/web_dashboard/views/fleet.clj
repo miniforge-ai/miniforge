@@ -88,14 +88,15 @@
      (c/badge (name type) {:variant variant})
      [:span.blocker-message (or message (messages/t :blocker/fallback-message))]]))
 
-(defn ^{:stratum 0} fleet-action-onclick
+(defn ^{:stratum 0} fleet-data-action
+  "The data-action name app.js binds for a fleet `action`, or nil."
   [action]
   (case action
-    :add-repo "window.miniforge.fleet.addRepo()"
-    :discover-repos "window.miniforge.fleet.discoverRepos()"
-    :sync-prs "window.miniforge.fleet.syncPrs()"
-    :discover-sync "window.miniforge.fleet.discoverAndSync()"
-    ""))
+    :add-repo "fleet-add-repo"
+    :discover-repos "fleet-discover-repos"
+    :sync-prs "fleet-sync-prs"
+    :discover-sync "fleet-discover-and-sync"
+    nil))
 
 (defn ^{:stratum 0} format-sync-time
   [ts]
@@ -168,10 +169,9 @@
       [:h3 (messages/t :fleet/no-trains-heading)]
       [:p (messages/t :fleet/no-trains-body)]
       [:div.empty-actions
-       (c/button (messages/t :fleet/btn-run-workflow) {:variant :primary
-                                    :onclick "location.href='/workflows'"})
+       [:a.btn.btn-primary.btn-md {:href "/workflows"} (messages/t :fleet/btn-run-workflow)]
        (c/button (messages/t :fleet/btn-discover-sync) {:variant :secondary
-                                    :onclick (fleet-action-onclick :discover-sync)})]]
+                                    :data-action (fleet-data-action :discover-sync)})]]
      [:div.train-table
       [:table.fleet-table
        [:thead
@@ -186,8 +186,9 @@
         (for [train trains]
           (let [readiness-summary (:train/readiness-summary train)
                 blocked-details (:train/blocking-details train)]
-            [:tr.train-row {:onclick (str "location.href='/train/" (:train/id train) "'")}
-             [:td.train-name (:train/name train)]
+            [:tr.train-row
+             [:td.train-name
+              [:a.train-row-link {:href (str "/train/" (:train/id train))} (:train/name train)]]
              [:td (c/badge (name (:train/status train))
                            {:variant (case (:train/status train)
                                        :merged :success
@@ -230,14 +231,14 @@
        [:div.train-actions
         (c/button (messages/t :cp/btn-pause)
                   {:variant :ghost
-                   :onclick (str "fetch('/api/train/action?train-id="
-                                 (:train/id train)
-                                 "&action=pause', {method: 'POST'})")})
+                   :data-action "train-action"
+                   :data-train-id (str (:train/id train))
+                   :data-train-action "pause"})
         (c/button (messages/t :fleet/btn-merge-next)
                   {:variant :primary
-                   :onclick (str "fetch('/api/train/action?train-id="
-                                 (:train/id train)
-                                 "&action=merge-next', {method: 'POST'})")})]]
+                   :data-action "train-action"
+                   :data-train-id (str (:train/id train))
+                   :data-train-action "merge-next"})]]
 
       [:div.train-detail-grid
        ;; PR list
@@ -305,21 +306,20 @@
         (messages/t :fleet/summary-configured
                     {:count (get-in fleet-state [:summary :configured-repos] 0)})]]
       [:div.fleet-actions
-       (c/button (messages/t :fleet/btn-run-workflow)
-                 {:variant :primary
-                  :onclick "location.href='/workflows'"
-                  :title (messages/t :fleet/btn-run-workflow-title)})
+       [:a.btn.btn-primary.btn-md {:href "/workflows"
+                                   :title (messages/t :fleet/btn-run-workflow-title)}
+        (messages/t :fleet/btn-run-workflow)]
        (c/button (messages/t :fleet/btn-add-repo)
                  {:variant :secondary
-                  :onclick (fleet-action-onclick :add-repo)
+                  :data-action (fleet-data-action :add-repo)
                   :title (messages/t :fleet/btn-add-repo-title)})
        (c/button (messages/t :fleet/btn-discover-repos)
                  {:variant :secondary
-                  :onclick (fleet-action-onclick :discover-repos)
+                  :data-action (fleet-data-action :discover-repos)
                   :title (messages/t :fleet/btn-discover-repos-title)})
        (c/button (messages/t :fleet/btn-sync-prs)
                  {:variant :secondary
-                  :onclick (fleet-action-onclick :sync-prs)
+                  :data-action (fleet-data-action :sync-prs)
                   :title (messages/t :fleet/btn-sync-prs-title)})]]
      (sync-status-fragment (:last-sync fleet-state))
      [:div.pane-filter-toolbar

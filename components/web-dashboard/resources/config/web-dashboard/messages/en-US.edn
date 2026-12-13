@@ -176,12 +176,14 @@
   :toast/workflow-failed       "Workflow failed: {reason}"
   :toast/phase-started         "Phase started: {phase}"
   :toast/phase-completed       "Phase completed: {phase}"
+  :toast/train-action-requested "Train action requested: {action}"
 
   ;; fleet error fallbacks (api response missing :error/:message)
   :fleet/error-add-repo        "Unable to add repo"
   :fleet/error-discover        "Repository discovery failed"
   :fleet/error-sync            "Sync failed for {count} repo(s)"
   :fleet/error-sync-fallback   "Unable to synchronize PRs"
+  :fleet/error-train-action    "Train action failed"
 
   ;; browser prompts
   :prompt/repo-input           "Repository (owner/name):"
