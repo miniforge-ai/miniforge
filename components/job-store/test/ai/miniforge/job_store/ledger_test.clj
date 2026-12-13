@@ -140,12 +140,8 @@
       (is (= {:ledger/entry {} :ledger/revision 2} (ledger/read-entry ledger entries/write-probe-key)))
       (is (= [run] (job-store/list-runs store ["tenant-a"])))
       (is (= before (job-store/run-history store id)))))
-  (testing "a readable ledger may refuse writes or lose the probe's compare-and-set"
-    (let [ledger (ledger-store/memory-ledger)
-          read-only (meddling ledger (atom {entries/write-probe-key (constantly down)}))]
-      (is (= ledger/absent (ledger/read-entry read-only entries/write-probe-key)))
-      (is (false? (job-store/probe-ledger-write! read-only)))
-      (is (false? (job-store/probe-ledger-write! (conflicting-on :job-store/write-probe)))))))
+  (testing "a ledger without bounded probe support provides no readiness evidence"
+    (is (false? (job-store/probe-ledger-write! (conflicting-on :job-store/write-probe))))))
 
 (deftest ^{:stratum 1} broken-history-test
   (testing "an event the run's history hash leads to is missing"

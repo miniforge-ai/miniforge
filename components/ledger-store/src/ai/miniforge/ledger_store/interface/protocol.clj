@@ -41,3 +41,8 @@
      Returns `{:ledger/revision n}`, the revision the write created.")
   (entries [store]
     "Every key with an entry: `[{:ledger/key :ledger/entry :ledger/revision}]`."))
+
+(defprotocol ^{:stratum 0} WriteProbe
+  (probe-write! [store key]
+    "Return true when the reserved key advances. Implement only on adapters
+     that keep bounded history for repeated probes."))

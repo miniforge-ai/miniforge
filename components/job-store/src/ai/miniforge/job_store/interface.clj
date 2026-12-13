@@ -73,6 +73,14 @@
   [harness]
   (faults/check-adapter harness))
 
+(defn ^{:stratum 0} probe-ledger-write!
+  "True after an acknowledged compare-and-set on the ledger a job store uses.
+   Every call makes a real write. Use bounded, scheduled probes in a deployed
+   service. A refusal or an adapter without bounded probe storage returns false."
+  [ledger]
+  (and (satisfies? ledger-store/WriteProbe ledger)
+       (true? (ledger-store/probe-write! ledger entries/write-probe-key))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ledger-backed-store
@@ -81,13 +89,6 @@
   [ledger]
   (or (refusal/invalid [:fn ledger-store?] ledger)
       (ledger/->LedgerJobStore ledger)))
-
-(defn ^{:stratum 1} probe-ledger-write!
-  "True after an acknowledged compare-and-set on the ledger a job store uses.
-   Every call makes a real write. Use bounded, scheduled probes in a deployed
-   service. A refusal, including concurrent use of the probe key, returns false."
-  [ledger]
-  (and (ledger-store? ledger) (true? (entries/probe-write! ledger))))
 
 (defn- ^{:stratum 1} refusal-for
   "Nil when `values` are a store and values of the schemas `(f shapes)`

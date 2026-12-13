@@ -18,8 +18,10 @@ A ledger can keep serving trusted history while refusing new writes.
 ## Changes in Detail
 
 Run a compare-and-set against one reserved entry. A successful probe confirms
-that the ledger acknowledged the next revision. A refused or contested write
-provides no readiness evidence.
+that the ledger acknowledged a newer revision. A refused or contested write
+provides no readiness evidence. Only adapters with bounded revision storage
+participate. The file ledger overwrites the same entry. A journal ledger keeps
+its full append-only history and declines this probe.
 
 ## Testing Plan
 
