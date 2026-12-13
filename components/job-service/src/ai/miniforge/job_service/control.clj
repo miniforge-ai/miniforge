@@ -45,7 +45,8 @@
   (let [{:keys [control-id kind payload]} (:intent/request intent)]
     (cond-> {:event/dimension :control :event/to :queued :event/at at
              :event/control-id control-id :event/kind kind :event/control-intent intent}
-      (:decision payload) (assoc :event/decision (:decision payload)))))
+      (:decision payload) (assoc :event/decision (:decision payload))
+      (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1))))
 
 (defn- ^{:stratum 0} status [run control-id]
   (anomaly/let-ok [job (job-run/job run)]

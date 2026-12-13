@@ -41,6 +41,28 @@
   {:api-version "1.0" :control-id control-id :kind :cancel :expected {:job-revision 0}
    :payload {:reason "fixture"}})
 
+(deftest ^{:stratum 1} test-queued-acceptance-requires-a-receipt
+  (let [ledger (store/memory-store)
+        svc (service/service (f/ports {:store ledger :authorizer f/allowing
+                                       :confirm-control-target! (constantly true)}))
+        run-id (get-in (service/submit! svc (f/as "alice") "accept" (f/body "fixture")) [:job-service/job :run-id])
+        candidate-hash (:event/candidate-hash (second f/walk))
+        request {:api-version "1.0" :control-id control-id :kind :acceptance-decision
+                 :expected {:job-revision 4 :candidate-hash candidate-hash :policy-revision "r1"}
+                 :payload {:decision :approve}}
+        event {:event/dimension :control :event/to :applied :event/control-id control-id :event/at f/t0}
+        proof {:proof/run-id run-id :proof/control-id control-id :proof/receipt-id (random-uuid)
+               :proof/sha256 (apply str (repeat 64 "d")) :proof/candidate-hash candidate-hash
+               :proof/policy-revision "r1" :proof/decision :approve}]
+    (f/walked ledger run-id 0 4)
+    (is (= :queued (:state (queue! svc "alice" run-id request))))
+    (is (= :receipt-v1 (get-in (store/read-run ledger run-id)
+                              [:job-store/run :run/controls control-id :acceptance-protocol])))
+    (is (= :anomalies.job-run/invalid-acceptance-proof
+           (anomaly/subtype (store/append-event! ledger run-id 5 event))))
+    (is (= :accepted (get-in (store/append-event! ledger run-id 5 (assoc event :event/acceptance-proof proof))
+                             [:job-store/run :run/dimensions :domain :state])))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-controls-need-current-authority-before-queuing
