@@ -36,10 +36,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} execute!
-  [{:keys [load-workflow run-workflow!]} {:launch/keys [workflow run-id inputs]}]
+  [{:keys [load-workflow run-workflow! run-limited-workflow!]} {:launch/keys [workflow run-id inputs resources]}]
   (let [loaded (load-workflow workflow)]
     (if (and loaded (not (anomaly/anomaly? loaded)))
-      (get outcomes (run-workflow! loaded run-id inputs) :failed)
+      (get outcomes (if (seq resources)
+                      (run-limited-workflow! loaded run-id inputs resources)
+                      (run-workflow! loaded run-id inputs))
+           :failed)
       :failed)))
 
 ;------------------------------------------------------------------------------ Layer 2

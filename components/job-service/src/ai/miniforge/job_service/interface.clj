@@ -29,6 +29,8 @@
    [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.evidence :as evidence]
+   [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
@@ -47,7 +49,7 @@
 
 (defn- ^{:stratum 0} job-runner? [value] (satisfies? runner/JobRunner value))
 
-(defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
+(defn- ^{:stratum 0} empty-input-document? [descriptor] (empty? (:input-schema descriptor)))
 
 (defn ^{:stratum 0} describe
   "The `ServiceDescriptor` `GET /v1` answers, for any principal `material`
@@ -131,6 +133,24 @@
   [svc]
   (ops/readiness svc))
 
+(defn ^{:stratum 0} artifacts
+  "Artifact references for a readable run, from the trusted evidence reader."
+  [svc material run-id]
+  (evidence/read-record svc material run-id {:evidence/operation :artifacts} contract/Artifacts))
+
+(defn ^{:stratum 0} artifact
+  "One reference from a readable run's artifact collection."
+  [svc material run-id artifact-id]
+  (if (uuid? artifact-id)
+    (evidence/read-record svc material run-id {:evidence/operation :artifact :evidence/artifact-id artifact-id}
+                          contract/ArtifactRef)
+    (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request {})))
+
+(defn ^{:stratum 0} receipts
+  "Receipt references for a readable run, from the trusted evidence reader."
+  [svc material run-id]
+  (evidence/read-record svc material run-id {:evidence/operation :receipts} contract/Receipts))
+
 (defn ^{:stratum 0} recover-admitted!
   "Retry durable admissions in the trusted supervisor's `scope`, oldest
    first. `authorize!` must affirm the stored scope, workflow, run ID and
@@ -144,15 +164,23 @@
   "Try a supervisor's candidate using its full scope and run ID. Re-read
    the stored admission and obtain current authority before enqueue."
   [svc scope run-id authorize!]
-  (recovery/admitted-run! svc scope run-id authorize!))
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recovery/admitted-run! svc scope run-id authorize!)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema
   "What `service` takes, for a catalog of at most `max-workflows`
-   workflows. `:workflows` is the catalog of published workflows, each
-   with an empty `:input-schema`: workflows cannot declare inputs yet, so
-   `inputs` is checked only as a JSON object. `:ceilings` caps each
+   workflows. `:workflows` is the catalog of published workflows. Supply
+   an empty `:input-schema` on each entry and declare supported inputs
+   with `:input-shapes`, a map from workflow references to Malli object
+   schemas with string property keys. Discovery uses the generated JSON
+   Schema. A workflow without a declared shape accepts a JSON object.
+   `:ceilings` caps each
    resource limit a submit asks for, and `:paging` sizes a page of
    events. `:now` returns the current `Instant` and `:run-id` a new run
    id. `:refusal-log` is called with the record of each request the
@@ -171,7 +199,10 @@
    typed refusal. It synchronously returns one result, committing the thunk
    only while the deployment admits new work.
    The optional `:execution-log` receives enqueue, claim and outcome failures
-   as run ID, stage and failure subtype."
+   as run ID, stage and failure subtype. The optional `:evidence-reader`
+   receives the authorized run ID, stored scope, operation and an artifact
+   ID when requested. It returns the same run ID, scope and operation with
+   `:evidence/body` containing the projected record, or an anomaly."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -181,7 +212,9 @@
    [:ownership-ready? fn?]
    [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
-   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
+   [:evidence-reader {:optional true} fn?]
+   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
+   [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
@@ -199,7 +232,8 @@
   (anomaly/let-ok [settings catalog/shipped]
     (let [schema (ports-schema (:max-workflows settings))]
       (if (m/validate schema ports)
-        (ops/configured ports)
+        (anomaly/let-ok [configured (inputs/configure ports)]
+          (ops/configured configured))
         (let [explain (me/humanize (m/explain schema ports))]
           (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))))
 

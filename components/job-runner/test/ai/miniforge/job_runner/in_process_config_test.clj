@@ -35,6 +35,33 @@
     (is (= :anomalies.job-runner/invalid-driver
            (anomaly/subtype (runner/in-process-runner {:load-workflow identity}))))))
 
+(deftest ^{:stratum 0} test-requested-limits-reach-only-the-limited-driver
+  (let [run-id (random-uuid)
+        workflow {:id "sample" :version "1.0.0"}
+        limits {:cpu-millicores 500 :memory-mib 256}
+        checked (atom 0)
+        args (promise)
+        outcome (promise)
+        driver {:load-workflow identity :run-workflow! (constantly :failed)}
+        launch {:launch/run-id run-id :launch/workflow workflow :launch/inputs {"name" "fixture"}
+                :launch/resources limits :launch/claim! #(do (swap! checked inc) true)
+                :launch/finish! #(deliver outcome %)}
+        ordinary (runner/in-process-runner driver)
+        limited (runner/in-process-runner
+                 (assoc driver :run-limited-workflow! (fn [& request] (deliver args request) :completed)))]
+    (try
+      (is (false? (runner/resource-limits? ordinary)))
+      (is (= :anomalies.job-runner/unsupported-resource-limits (anomaly/subtype (runner/start! ordinary launch))))
+      (is (zero? @checked))
+      (is (true? (runner/resource-limits? limited)))
+      (is (= {:job-runner/run-id run-id} (runner/start! limited launch)))
+      (is (= :completed (deref outcome 2000 :timed-out)))
+      (is (= [workflow run-id {"name" "fixture"} limits] (deref args 2000 nil)))
+      (is (= 1 @checked))
+      (finally
+        (runner/shutdown! ordinary)
+        (runner/shutdown! limited)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-settings-validated-before-use

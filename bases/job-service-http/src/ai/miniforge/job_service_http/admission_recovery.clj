@@ -21,11 +21,15 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service-http.response :as response]
    [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.messages.interface :as messages]
    [malli.core :as m])
   (:import
    [java.util.concurrent ScheduledThreadPoolExecutor ThreadFactory TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} log-message
+  (messages/create-translator "config/job-service-http/messages/system.edn" :job-service-http/system))
 
 (def ^{:stratum 0} Settings
   [:map {:closed true}
@@ -69,7 +73,7 @@
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e
       (binding [*out* *err*]
-        (println "Job admission recovery could not complete a pass" (.getName (class e)))))))
+        (println (log-message :recovery/pass-failed {:exception-class (.getName (class e))}))))))
 
 (defn ^{:stratum 1} invalid [settings]
   (when-not (m/validate Settings settings)
