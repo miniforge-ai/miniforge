@@ -28,5 +28,5 @@
   :anomalies.job-service/not-found "No run with this id is visible to the caller"
   :anomalies.job-service/no-evidence "No evidence is visible for this request"
   :anomalies.job-service/invalid-evidence "The evidence reader returned an invalid reference"
-  :anomalies.job-service/artifact-content-unavailable "This artifact's content is outside the service's download limit"
+  :anomalies.job-service/artifact-content-unavailable "Artifact downloads are disabled or this artifact exceeds the download limit"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"}}
