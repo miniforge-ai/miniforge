@@ -259,33 +259,6 @@
   (or (lease/lease-refusal entry operation lease (now c))
       (admission/principal-refusal acting (:entry/request entry))))
 
-(defn- ^{:stratum 1} withdrawn? [c entry]
-  (let [withdraw (partial protocol/revoke-key! (provider c))
-        target (controller/target entry)]
-    (= :outcome/applied (uninterruptible #(answered withdraw target)))))
-
-(defn- ^{:stratum 1} after-denial [c entry reason]
-  (cond
-    (or (nil? reason) (not (admission/key-asked? (:entry/request entry)))) reason
-    (withdrawn? c entry) (vary-meta (refusal/reason-anomaly reason {}) assoc ::controller/withdrawal :outcome/applied)
-    :else (let [failure (refusal/reason-anomaly :anomalies.agent-environment/key-revocation-uncertain {:grant/reason reason})]
-            (vary-meta failure assoc ::controller/withdrawal :outcome/uncertain))))
-
-(defn ^{:stratum 1} authority-refusal
-  "Nil when `operation` runs under no live grant, or when the grant that
-   authorized `entry` still authorizes `acting` for its request now; else
-   the refusal reason, or the anomaly when the authority cannot be read.
-   Checked at each call, so a revoked grant refuses even a call queued
-   before the revocation. A definitive denial on a keyed entry also
-   withdraws its binding. A lookup failure alone cannot establish revocation."
-  [c operation acting entry]
-  (let [effect (get admission/operation-effects operation)
-        grant (when effect (live-grant c (:entry/grant-id entry)))]
-    (cond
-      (nil? effect) nil
-      (anomaly/anomaly? grant) grant
-      :else (after-denial c entry (admission/grant-refusal effect grant acting (:entry/request entry) (now c))))))
-
 (defn ^{:stratum 1} grant-record-refusal
   "Nil when, at the time read after the lookup, `request` has not expired
    and the grant authority's own record of the grant whose id `grant` names

@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.judge-settings :as settings]
+   [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -100,7 +101,7 @@
   [c acting lease]
   (let [checked #(support/entry-check c :environment/judge acting lease)
         {:keys [entry refusal]} (checked)
-        reason (or refusal (support/authority-refusal c :environment/judge acting entry) (:refusal (checked)))]
+        reason (or refusal (grant-check/authority-refusal c :environment/judge acting entry) (:refusal (checked)))]
     (if (keyword? reason) (refusal/reason-anomaly reason {}) reason)))
 
 (defn- ^{:stratum 0} retry?

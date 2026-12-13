@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
+   [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
    [ai.miniforge.agent-environment.lifecycle.judge :as judge]
    [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
@@ -128,7 +129,7 @@
    cancel or release that lands meanwhile must refuse the call."
   [c operation acting lease]
   (let [checked (support/entry-check c operation acting lease)
-        authority (when-not (:refusal checked) (support/authority-refusal c operation acting (:entry checked)))]
+        authority (when-not (:refusal checked) (grant-check/authority-refusal c operation acting (:entry checked)))]
     (cond
       (:refusal checked) checked
       authority (assoc checked :refusal authority)
