@@ -44,5 +44,5 @@ Part of #2511 after #2838. The separate Kubernetes policy change is #2856.
 
 ## Checklist
 
-- [x] Verify revocation and rechecks.
+- [x] Verify revocation and rechecks, including namespace recreation before and after withdrawal.
 - [x] Run the affected project tests.
