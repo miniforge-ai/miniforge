@@ -22,7 +22,12 @@
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-store.interface :as store]
-   [clojure.test :refer [deftest is]]))
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is]])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -91,6 +96,46 @@
     (is (= :not-found (code (reconcile!))))
     (with-redefs [store/read-run (constantly f/down)]
       (is (= :not-write-ready (code (reconcile!)))))))
+
+(deftest ^{:stratum 1} provider-proof-and-control-history-survive-a-store-outage-and-reopen
+  (let [root (Files/createTempDirectory "provider-control-ledger" (make-array FileAttribute 0))
+        history-path (str (.resolve root "history"))
+        receipt-file (io/file (str (.resolve root "receipt.edn")))
+        open-store #(store/ledger-backed-store (ledger/file-ledger history-path))
+        history (open-store)
+        ports {:authorizer f/allowing
+               :confirm-control-target! (constantly true)
+               :read-control-proof! (fn [_]
+                                      (when (.isFile receipt-file) (edn/read-string (slurp receipt-file))))
+               :apply-provider-control! (fn [binding]
+                                          (let [receipt (proof binding)]
+                                            (spit receipt-file (pr-str receipt))
+                                            receipt))}
+        svc (service/service (f/ports (assoc ports :store history)))
+        owner (f/as "alice")]
+    (try
+      (let [run-id (get-in (service/submit! svc owner "restart" (f/body "fixture")) [:job-service/job :run-id])
+            control-id (random-uuid)
+            scope (:job-store/scope (store/read-run history run-id))
+            reconcile! #(service/reconcile-provider-control! % scope run-id control-id)]
+        (f/walked history run-id 0 1)
+        (is (= :queued (:state (service/queue-control! svc owner run-id (request :input control-id)))))
+        (with-redefs [store/append-event! (constantly f/down)]
+          (is (= :not-write-ready (code (reconcile! svc)))))
+        (let [replacement (open-store)
+              reopened (service/service
+                        (f/ports (assoc ports :store replacement
+                                              :apply-provider-control! (fn [_] (throw (AssertionError. "Duplicate effect"))))))
+              event-order #(mapv :event/to (:job-store/events (store/run-history replacement run-id)))]
+          (is (= [:running :queued] (event-order)))
+          (is (= :queued (:state (service/inspect-control reopened owner run-id control-id))))
+          (is (= :applied (:state (reconcile! reopened))))
+          (is (= [:running :queued :applied] (event-order)))
+          (is (= :verified (:state (reconcile! reopened))))
+          (is (= [:running :queued :applied :verified] (event-order)))))
+      (finally
+        (doseq [file (reverse (file-seq (io/file (str root))))]
+          (io/delete-file file))))))
 
 (comment
   (accepted-provider-effects-can-be-reconciled-after-lost-replies))
