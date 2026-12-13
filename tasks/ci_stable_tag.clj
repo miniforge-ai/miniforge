@@ -55,7 +55,7 @@
   [ls-remote-out]
   (set (for [line (str/split-lines (str ls-remote-out))
              :let [[object ref] (str/split (str/trim line) #"\s+")]
-             :when (and ref (str/starts-with? ref "refs/tags/stable"))]
+             :when (and ref (str/starts-with? ref "refs/tags/stable-"))]
          object)))
 
 ;------------------------------------------------------------------------------ Layer 1

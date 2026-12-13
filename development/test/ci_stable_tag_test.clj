@@ -37,10 +37,12 @@
 (def ^{:stratum 0} other-tags
   "`git ls-remote --tags` lines for tags that do not make the commit
    785ebd15b stable: an annotated and a lightweight stable tag on other
-   commits, and a release tag on 785ebd15b itself."
+   commits, and on 785ebd15b itself a release tag and an old `stable/`
+   tag, which poly does not read as stable."
   (str "954e10b0f37d24c383ac7ff086ab1e548009309d\trefs/tags/stable-20261211\n"
        "1111111111111111111111111111111111111111\trefs/tags/stable-20261211^{}\n"
-       "2222222222222222222222222222222222222222\trefs/tags/stable/2026-05-26-policy-enforcement\n"
+       "2222222222222222222222222222222222222222\trefs/tags/stable-20260516\n"
+       "785ebd15b79fd93688a13b215f8b11beaf99e17b\trefs/tags/stable/2026-05-26-policy-enforcement\n"
        "3333333333333333333333333333333333333333\trefs/tags/v2026.12.11.1\n"
        "785ebd15b79fd93688a13b215f8b11beaf99e17b\trefs/tags/v2026.12.11.1^{}\n"))
 
@@ -51,12 +53,26 @@
 
 (def ^{:stratum 0} lightweight-on-sha
   "A `git ls-remote --tags` line for a lightweight stable tag on 785ebd15b."
-  "785ebd15b79fd93688a13b215f8b11beaf99e17b\trefs/tags/stable/by-hand\n")
+  "785ebd15b79fd93688a13b215f8b11beaf99e17b\trefs/tags/stable-lisa\n")
 
 (defn ^{:stratum 0} workspace-stable-pattern
   "The `:stable` tag pattern poly reads from workspace.edn."
   []
   (-> (slurp "workspace.edn") edn/read-string :tag-patterns :stable))
+
+(deftest ^{:stratum 0} failed-stable-check-test
+  (let [ran (atom [])
+        failing (fn [task]
+                  (reset! ran [])
+                  (with-redefs [p/sh (fn [_ _ t] (swap! ran conj t) {:exit (if (= task t) 1 0)})]
+                    (release/failed-stable-check)))]
+    (testing "given every check passes → nil, after poly check and the full suite both ran"
+      (is (nil? (failing nil)))
+      (is (= ["poly:check" "test:all"] @ran)))
+    (testing "given one fails → that check, and later ones do not run"
+      (is (= "poly:check" (failing "poly:check")))
+      (is (= ["poly:check"] @ran))
+      (is (= "test:all" (failing "test:all"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -67,6 +83,9 @@
     (let [tag (sut/tag-name day sha)]
       (is (re-find (re-pattern (workspace-stable-pattern)) tag))
       (is (bb-test-runner/stable-tags-present? [tag]))))
+  (testing "given a branch or an old tag with stable elsewhere in its name → poly's pattern does not match it"
+    (doseq [other ["github/ci/auto-stable-tag" "stable/main-2026-02-27" "unstable-20261211"]]
+      (is (nil? (re-find (re-pattern (workspace-stable-pattern)) other)) other)))
   (testing "given the name → it is not the stable-YYYYMMDD tag that cut! deletes and re-creates"
     (is (not (re-matches #"stable-\d{8}" (sut/tag-name day sha))))))
 
