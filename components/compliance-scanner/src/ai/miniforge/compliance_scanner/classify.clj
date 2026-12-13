@@ -23,7 +23,8 @@
    Exclusion-context matching lives in `classify-exclusion` (rule 210: a
    fourth real layer here is the signal to split it).
 
-   Layer 0: Remediation-strategy lookup and the non-mechanical strategy set
+   Layer 0: Remediation-strategy lookup, the non-mechanical strategy set,
+            and the checks for a line patch that cannot change the file
    Layer 1: Single-violation classification
    Layer 2: Top-level classify-violations entry point"
   (:require [ai.miniforge.compliance-scanner.classify-exclusion :as exclusion]
@@ -47,6 +48,13 @@
   (get-in violation [:remediation :strategy]
           (get violation :remediation-strategy)))
 
+(defn- ^{:stratum 0} line-replacement?
+  "True when the patcher applies this violation by replacing `:current`
+   with `:suggested` on its line. A `:prepend` or `:append` patch writes the
+   `:remediation-template` instead and reads neither."
+  [violation]
+  (not (contains? #{:prepend :append} (get violation :remediation-type))))
+
 (defn- ^{:stratum 0} spans-lines?
   "True when the violation's matched text crosses a line break, as a
    `:multiline?` rule's match can. The patcher replaces text within one line,
@@ -58,8 +66,7 @@
   "True when the violation's suggestion equals its matched text, so applying
    it changes nothing. The suggestion is computed from the matched text
    alone; a pattern whose match depends on lookaround context finds no match
-   there and returns the text unchanged. A nil suggestion is not checked:
-   prepend and append remediations carry none."
+   there and returns the text unchanged. A nil suggestion is not checked."
   [violation]
   (let [suggested (get violation :suggested)]
     (and (some? suggested) (= suggested (get violation :current)))))
@@ -72,16 +79,19 @@
    Violations declaring a non-mechanical remediation strategy (:semantic or
    :manual) are never auto-fixable — the declared strategy overrides the
    rule's :auto-fixable-default rather than being weighed against it. Nor is
-   a violation whose match spans lines, which the line patcher cannot apply,
-   or whose suggestion equals its match, which would change nothing."
+   a line replacement whose match spans lines, which the line patcher
+   cannot apply, or whose suggestion equals its match, which would change
+   nothing. Prepend and append remediations are exempt from both: their
+   template does not depend on the match."
   [violation]
   (let [auto-default (get violation :auto-fixable-default true)
         excludes     (get violation :exclude-contexts [])
         excluded?    (boolean (some #(exclusion/matches-exclude-context? violation %) excludes))
         strategy     (remediation-strategy violation)
         non-mech?    (contains? non-mechanical-strategies strategy)
-        spans?       (spans-lines? violation)
-        unchanged?   (unchanged-suggestion? violation)]
+        line?        (line-replacement? violation)
+        spans?       (and line? (spans-lines? violation))
+        unchanged?   (and line? (unchanged-suggestion? violation))]
     (assoc violation
            :auto-fixable? (and auto-default (not excluded?) (not non-mech?)
                                (not spans?) (not unchanged?))

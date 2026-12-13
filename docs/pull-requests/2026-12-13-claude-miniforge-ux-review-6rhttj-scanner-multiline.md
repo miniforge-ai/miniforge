@@ -42,6 +42,7 @@ flagged by the pattern; the rule's `excludeGlobs` skip it in a real scan.
 | `compliance-scanner/.../scan_content.clj` | New `whole-content-matches`; `violations-for-positive-rule` uses it when the rule sets `:multiline?` |
 | `compliance-scanner/.../classify.clj` | A match that spans lines, or a suggestion equal to its match, is never auto-fixable |
 | `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern, and two scan-to-classify tests |
+| `compliance-scanner/test/.../classify_test.clj` | The two guards apply to line replacements only |
 
 A whole-file match can cross a line break, but the patcher replaces text
 within one line. `execute` counts every auto-fixable violation as fixed. So
@@ -53,8 +54,17 @@ text alone. A match that needs its lookaround context, such as
 `first(?=\nsecond)`, finds no match there. The suggestion then equals the
 match, and the patch would change nothing while `execute` counts it fixed.
 `classify` leaves that for review too. This also covers a per-line rule
-with lookaround, which had the same gap before this PR. A nil suggestion is
-not checked, because prepend and append remediations carry none.
+with lookaround, which had the same gap before this PR.
+
+Both guards apply only to line replacements. A prepend or append patch
+writes its `:remediation-template` and reads neither the match nor the
+suggestion, so neither guard holds it back. A nil suggestion is not
+checked.
+
+A `:multiline?` rule reports only its first match in a file, as
+`any-pattern-matches-multiline?` does for the policy gate. Rule 740 has
+at most one match per file, because its pattern anchors on the shebang. A
+rule that can match several times per file reports one match per scan.
 
 No current rule is affected: 740 declares no replacement.
 
@@ -72,7 +82,10 @@ still matches line by line; a diff has no whole file to match against.
     review. This test fails without the `classify` change.
   - A match that needs its lookahead gets an unchanged suggestion and is
     classified for review. This test fails without the `classify` change.
-- All 57 `policy-pack` and `compliance-scanner` test namespaces: 444 tests, 0 failures.
+  - A prepend or append violation stays auto-fixable when its match spans
+    lines or equals its suggestion. A line replacement does not. The
+    template test fails if the guards apply to every violation.
+- All 57 `policy-pack` and `compliance-scanner` test namespaces: 446 tests, 0 failures.
 - `bb pre-commit` passes, including `poly check` and stratum-lint.
 
 ## Deployment Plan
