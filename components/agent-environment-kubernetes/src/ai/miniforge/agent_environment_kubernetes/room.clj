@@ -1,0 +1,97 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.room
+  "Bootstrap a keyed namespace before its workload exists. Only the kubelet
+   handles the projected token. Withdrawal removes its UID-specific binding.")
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} account "miniforge-room")
+(def ^{:stratum 0} label "miniforge.ai/namespace-key")
+(def ^{:stratum 0} role "miniforge-agent-environment-room")
+(def ^{:stratum 0} mount-path "/var/run/secrets/kubernetes.io/serviceaccount")
+(def ^{:stratum 0} volume-name "room-key")
+
+(def ^{:stratum 0} projection
+  {:name volume-name
+   :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 3600}}
+                         {:configMap {:name "kube-root-ca.crt" :items [{:key "ca.crt" :path "ca.crt"}]}}
+                         {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}]}}]}})
+
+(def ^{:stratum 0} local-peer {:podSelector {}})
+(def ^{:stratum 0} dns
+  {:to [{:namespaceSelector {:matchLabels {"kubernetes.io/metadata.name" "kube-system"}}
+         :podSelector {:matchLabels {"k8s-app" "kube-dns"}}}]
+   :ports [{:protocol "UDP" :port 53} {:protocol "TCP" :port 53}]})
+
+(defn ^{:stratum 0} requested? [request] (true? (:environment/namespace-key? request)))
+
+(defn ^{:stratum 0} supported?
+  "Controller pods use default placement. Do not promise other isolation."
+  [settings]
+  (let [runtime (get-in settings [:kubernetes/runtimes :isolation/shared-kernel])]
+    (and (some? (:kubernetes/room-api settings)) (some? runtime) (empty? (:kubernetes/services settings))
+         (nil? (:runtime/class runtime)) (empty? (:runtime/node-selector runtime)) (empty? (:runtime/tolerations runtime)))))
+
+(defn ^{:stratum 0} binding-name [target] (str "room-key-" (:target/uid target)))
+
+(defn- ^{:stratum 0} endpoint [{:keys [ip port]}]
+  {:to [{:ipBlock {:cidr (str ip "/32")}}] :ports [{:protocol "TCP" :port port}]})
+
+(defn- ^{:stratum 0} quota [limits]
+  {"limits.cpu" (str (:limits/cpu-millicores limits) "m")
+   "limits.memory" (str (:limits/memory-mib limits) "Mi")
+   "count/pods" "48" "count/services" "24" "count/configmaps" "48"
+   "count/jobs.batch" "24" "count/deployments.apps" "24" "count/replicasets.apps" "48"})
+
+(defn ^{:stratum 0} project
+  "Mount the rotating credentials only on the workload."
+  [spec]
+  (-> spec
+      (assoc :serviceAccountName account)
+      (update :volumes conj projection)
+      (update-in [:containers 0 :volumeMounts] conj {:name volume-name :mountPath mount-path :readOnly true})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} unavailable? [settings request]
+  (and (requested? request)
+       (or (not= :isolation/shared-kernel (:environment/isolation request)) (not (supported? settings)))))
+
+(defn ^{:stratum 1} resources
+  "Quota and network isolation precede the account. Bind last."
+  [settings target]
+  (let [space (:target/namespace target)
+        metadata {:namespace space :name account}
+        network {:apiVersion "networking.k8s.io/v1" :kind "NetworkPolicy" :metadata metadata}]
+    [[:step/room-quota {:apiVersion "v1" :kind "ResourceQuota" :metadata metadata
+                        :spec {:hard (quota (:kubernetes/max-limits settings))}}]
+     [:step/room-network (assoc network :spec {:podSelector {} :policyTypes ["Ingress" "Egress"]
+                                               :ingress [{:from [local-peer]}] :egress [{:to [local-peer]} dns]})]
+     [:step/room-api (assoc network :metadata (assoc metadata :name "miniforge-api")
+                            :spec {:podSelector {:matchLabels {label "true"}} :policyTypes ["Egress"]
+                                   :egress (mapv endpoint (:kubernetes/room-api settings))})]
+     [:step/room-account {:apiVersion "v1" :kind "ServiceAccount" :metadata metadata :automountServiceAccountToken false}]
+     [:step/room-key {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
+                      :metadata (assoc metadata :name (binding-name target))
+                      :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name role}
+                      :subjects [{:kind "ServiceAccount" :name account :namespace space}]}]]))
+
+(comment
+  (binding-name {:target/uid "room-id"})
+  :rcf)

@@ -108,12 +108,18 @@
    cluster serves, and a readiness check's call may take
    `:kubernetes/check-grace-ms` past the check's own timeout. A check run in
    a pod of its own runs `:kubernetes/check-image` with
-   `:kubernetes/check-limits`."
+   `:kubernetes/check-limits`. Set `:kubernetes/room-api` to the exact IPv4
+   addresses and ports of the API Service and its backends to offer keys."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
+    [:kubernetes/room-api {:optional true}
+     [:vector {:min 1} [:map {:closed true}
+                        [:ip [:and [:re #"^(?:[0-9]{1,3}[.]){3}[0-9]{1,3}$"]
+                              [:fn #(every? (fn [octet] (<= (parse-long octet) 255)) (str/split % #"[.]"))]]]
+                        [:port [:int {:min 1 :max 65535}]]]]]
     [:kubernetes/image PinnedImage]
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
     [:kubernetes/runtimes
