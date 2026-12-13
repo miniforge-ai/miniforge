@@ -71,7 +71,7 @@
                                     documents)))]
     (testing "each ValidatingAdmissionPolicy in provider-rbac.yaml is in `policies`, with a binding of its name"
       (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
-      (is (= 4 (count access/policies))))))
+      (is (= 6 (count access/policies))))))
 
 (defn- ^{:stratum 0} class-admitted
   "`run`, with a server-side dry run of a pod naming `fx/kata` refused as

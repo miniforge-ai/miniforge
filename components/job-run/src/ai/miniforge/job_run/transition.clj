@@ -22,30 +22,19 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as content-hash]
-   [ai.miniforge.fsm.interface :as fsm]
+   [ai.miniforge.job-run.acceptance :as acceptance]
    [ai.miniforge.job-run.invariant :as invariant]
+   [ai.miniforge.job-run.machine-state :as state]
+   [ai.miniforge.job-run.provider-control :as provider]
    [ai.miniforge.job-run.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} enter
-  "`instance` in `state`. `:entered-at` keeps the first time it entered each state."
-  [instance state at]
-  (-> instance
-      (assoc :state state)
-      (update :entered-at (partial merge {state at}))))
 
 (defn- ^{:stratum 0} instance-path
   [{:event/keys [dimension control-id]}]
   (if (= :control dimension)
     [:run/controls control-id]
     [:run/dimensions dimension]))
-
-(defn- ^{:stratum 0} next-state
-  [machine from to]
-  (let [result (fsm/transition-result machine {:_state from} to)]
-    (when-not (anomaly/anomaly? result)
-      (fsm/current-state result))))
 
 (defn- ^{:stratum 0} with-effects
   [run {:event/keys [dimension to candidate-hash]}]
@@ -62,6 +51,25 @@
   [model run]
   (into [] (comp (remove (partial invariant/kept? run)) (map :id)) (:invariants model)))
 
+(defn- ^{:stratum 0} stale-intent?
+  [run {{:intent/keys [request policy-revision]} :event/control-intent}]
+  (when request
+    (let [{:keys [job-revision candidate-hash] requested-policy :policy-revision} (:expected request)]
+      (or (not= job-revision (:run/revision run))
+          (and candidate-hash (not= candidate-hash (:run/candidate-hash run)))
+          (and requested-policy (not= requested-policy policy-revision))))))
+
+(defn- ^{:stratum 0} invalid-proof [run]
+  (refusal/refusal :conflict :anomalies.job-run/invalid-acceptance-proof {:run/id (:run/id run)}))
+
+(defn ^{:stratum 0} admit
+  [model {:run/keys [created-at] :as admission}]
+  (anomaly/let-ok [compiled model]
+    (let [history-hash (content-hash/content-hash admission)
+          states (update-vals (:dimensions compiled) #(state/enter {} (:fsm/initial %) created-at))]
+      (assoc admission :run/revision 0 :run/attempt 0 :run/history-hash history-hash
+             :run/dimensions states :run/controls {}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recorded
@@ -73,26 +81,43 @@
 (defn- ^{:stratum 1} moved
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
-  [model run {:event/keys [dimension to at kind decision] :as event}]
+  [model run {:event/keys [dimension to at kind decision control-intent
+                          cancel-before-start? acceptance-protocol acceptance-proof provider-control?] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
         queues? (and (nil? current) (= :control dimension) (= to (get-in model [:control :fsm/initial])))
-        state (when current (next-state machine (:state current) to))
+        state (when current (state/next-state machine (:state current) to))
+        bound? (and (= :control dimension) (acceptance/bound-decision? current))
+        execution-path [:run/dimensions :execution]
+        prestart-state (when (and cancel-before-start? (:intent current) (= :cancel (:kind current))
+                                  (= :admitted (:state (get-in run execution-path)))
+                                  (= :none (get-in run [:run/dimensions :environment :state])))
+                         (state/next-state (get-in model [:machines :execution]) :admitted :cancelled))
         refused {:run/id (:run/id run) :event event :from (:state current)}]
     (cond
-      queues? (assoc-in run path (enter (cond-> {:kind kind} decision (assoc :decision decision)) to at))
+      (and queues? (stale-intent? run event))
+      (refusal/refusal :conflict :anomalies.job-run/stale-control-intent {:run/id (:run/id run)})
+      queues? (assoc-in run path
+                        (state/enter (cond-> {:kind kind}
+                                 decision (assoc :decision decision)
+                                 control-intent (assoc :intent control-intent)
+                                 acceptance-protocol (assoc :acceptance-protocol acceptance-protocol)
+                                 provider-control? (assoc :provider-attempt (:run/attempt run)))
+                               to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
-      :else (with-effects (update-in run path enter state at) event))))
-
-(defn ^{:stratum 1} admit
-  [model {:run/keys [created-at] :as admission}]
-  (anomaly/let-ok [compiled model]
-    (let [history-hash (content-hash/content-hash admission)
-          states (update-vals (:dimensions compiled) #(enter {} (:fsm/initial %) created-at))]
-      (assoc admission :run/revision 0 :run/attempt 0 :run/history-hash history-hash
-             :run/dimensions states :run/controls {}))))
+      (and cancel-before-start? (nil? prestart-state))
+      (refusal/refusal :conflict :anomalies.job-run/cannot-cancel-before-start {:run/id (:run/id run)})
+      (acceptance/direct-decision? run dimension to) (invalid-proof run)
+      (and acceptance-proof (not bound?)) (invalid-proof run)
+      (and bound? (= :applied to))
+      (or (acceptance/applied model run state event) (invalid-proof run))
+      (and bound? (= :verified to) (not (and acceptance-proof (= acceptance-proof (:acceptance-proof current)))))
+      (invalid-proof run)
+      (provider/handled? current event) (provider/moved model run state event)
+      :else (cond-> (with-effects (update-in run path state/enter state at) event)
+              prestart-state (update-in execution-path state/enter prestart-state at)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
