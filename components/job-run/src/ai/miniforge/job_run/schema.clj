@@ -42,6 +42,15 @@
    [:run/created-at contract/Timestamp]
    [:run/policy-revision caller-identity/PolicyRevision]])
 
+(def ^{:stratum 0} ControlIntent
+  "A decoded control and the authenticated actor and authorization revision
+   that the service recorded when it queued the control."
+  [:map {:closed true}
+   [:intent/request contract/ControlRequest]
+   [:intent/tenant-id :uuid]
+   [:intent/principal-id :uuid]
+   [:intent/policy-revision caller-identity/PolicyRevision]])
+
 (defn- ^{:stratum 0} instance
   "A machine instance in one of `states`, with the first time it entered each."
   [states]
@@ -73,7 +82,13 @@
          (every? (fn [[event target]] (and (= event target) (contains? declared target)))
                  (mapcat :on (vals states))))))
 
-(defn- ^{:stratum 0} fields-fit-the-event?
+(defn- ^{:stratum 0} intent-fits-the-event?
+  [{:event/keys [control-id kind decision] {request :intent/request} :event/control-intent}]
+  (= [control-id kind decision] [(:control-id request) (:kind request) (get-in request [:payload :decision])]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} fields-fit-the-event?
   "A control event names its control; the one that queues it names its kind
    and, for a decision kind, the decision. Only entering `:candidate` has a hash."
   [{:event/keys [dimension to kind] :as event}]
@@ -83,9 +98,8 @@
     (and (= control? (contains? event :event/control-id))
          (= queued? (contains? event :event/kind))
          (= (and queued? (contract/decision-kind? kind)) (contains? event :event/decision))
+         (or (not (contains? event :event/control-intent)) (and queued? (intent-fits-the-event? event)))
          (= candidate? (contains? event :event/candidate-hash)))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Run
   "A run as `admit` makes it and `transition` keeps it. Each instance has
@@ -102,6 +116,7 @@
          [:run/controls [:map-of :uuid [:and
                                         (conj (instance (:control contract/run-states))
                                               [:kind contract/ControlKind]
+                                              [:intent {:optional true} ControlIntent]
                                               [:decision {:optional true} contract/Decision])
                                         [:map [:entered-at [:map [:queued contract/Timestamp]]]]
                                         StateEntered
@@ -132,7 +147,9 @@
   (= (update-vals (machines definition) (comp set keys :fsm/states))
      (update-vals contract/run-states set)))
 
-(def ^{:stratum 1} Event
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Event
   [:and
    [:map {:closed true}
     [:event/dimension (into [:enum] (keys contract/run-states))]
@@ -141,10 +158,9 @@
     [:event/control-id {:optional true} :uuid]
     [:event/kind {:optional true} contract/ControlKind]
     [:event/decision {:optional true} contract/Decision]
+    [:event/control-intent {:optional true} ControlIntent]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])
-
-;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} Model
   [:and

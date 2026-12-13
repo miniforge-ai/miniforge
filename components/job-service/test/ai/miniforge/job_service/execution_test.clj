@@ -230,5 +230,29 @@
       (is (= [:running :completed] (execution-states store run-id)))
       (is (= 1 (get-in (store/read-run store run-id) [:job-store/run :run/attempt]))))))
 
+(deftest ^{:stratum 2} test-unconfirmed-readiness-blocks-new-admissions-and-queued-claims
+  (doseq [probe [:store-write-ready? :ownership-ready?]
+          state [false :unknown]]
+    (let [store (store/memory-store)
+          queued (atom nil)
+          ready (atom true)
+          svc (service/service
+               (fixtures/ports {:store store probe #(deref ready)
+                                :runner (fixtures/recording-runner
+                                         #(do (reset! queued %) (queued-answer %)))}))
+          run-id (get-in (submit svc "initial") [:job-service/job :run-id])
+          scope (:job-store/scope (store/read-run store run-id))]
+      (reset! ready state)
+      (is (= {:readiness/write? false} (service/readiness svc)))
+      (is (= :anomalies.job-service/not-write-ready
+             (anomaly/subtype (service/submit! svc material "other-key" (fixtures/body "initial")))))
+      (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @queued)))))
+      (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
+      (is (= [] (execution-states store run-id)))
+      (is (= [run-id] (mapv :run/id (store/list-runs store scope))))
+      (reset! ready true)
+      (is (= {:readiness/write? true} (service/readiness svc)))
+      (is (true? ((:launch/claim! @queued)))))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))
