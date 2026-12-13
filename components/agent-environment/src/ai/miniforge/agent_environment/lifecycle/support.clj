@@ -237,7 +237,11 @@
 (defn ^{:stratum 1} preflight-failures
   [c request]
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
-    (if (seq declared) declared (protocol/probe (provider c) request))))
+    (cond
+      (seq declared) declared
+      (and (admission/key-asked? request) (not (satisfies? protocol/NamespaceKeyProvider (provider c))))
+      [:anomalies.agent-environment/namespace-key-unavailable]
+      :else (protocol/probe (provider c) request))))
 
 (defn ^{:stratum 1} call-refusal
   "Why `acting` may not run `operation` on `entry` under `lease`, or nil:
@@ -246,19 +250,30 @@
   (or (lease/lease-refusal entry operation lease (now c))
       (admission/principal-refusal acting (:entry/request entry))))
 
+(defn- ^{:stratum 1} withdrawn? [c entry]
+  (let [withdraw (partial protocol/revoke-key! (provider c))
+        target (controller/target entry)]
+    (= :outcome/applied (uninterruptible #(answered withdraw target)))))
+
+(defn- ^{:stratum 1} after-denial [c entry reason]
+  (if (and reason (admission/key-asked? (:entry/request entry)) (not (withdrawn? c entry)))
+    (refusal/reason-anomaly :anomalies.agent-environment/key-revocation-uncertain {:grant/reason reason})
+    reason))
+
 (defn ^{:stratum 1} authority-refusal
   "Nil when `operation` runs under no live grant, or when the grant that
    authorized `entry` still authorizes `acting` for its request now; else
    the refusal reason, or the anomaly when the authority cannot be read.
    Checked at each call, so a revoked grant refuses even a call queued
-   before the revocation."
+   before the revocation. A definitive denial on a keyed entry also
+   withdraws its binding. A lookup failure alone cannot establish revocation."
   [c operation acting entry]
   (let [effect (get admission/operation-effects operation)
         grant (when effect (live-grant c (:entry/grant-id entry)))]
     (cond
       (nil? effect) nil
       (anomaly/anomaly? grant) grant
-      :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+      :else (after-denial c entry (admission/grant-refusal effect grant acting (:entry/request entry) (now c))))))
 
 (defn ^{:stratum 1} grant-record-refusal
   "Nil when, at the time read after the lookup, `request` has not expired

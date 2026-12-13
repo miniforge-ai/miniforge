@@ -440,7 +440,6 @@
          read-digest (atom (or frozen applied-digest))
          requests (enforcement/requests "ns" {} {})
          by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) requests)
-         room-pod (first (filter :probe/installer? requests))
          check-pod (first (filter #(get-in % [:probe/manifest :metadata :labels manifests/check-label]) requests))]
      (fn [_settings args stdin]
        (let [answer (run args stdin)
@@ -451,9 +450,6 @@
            (not= ::refused answer) answer
            (get-in (sent) [:metadata :labels (keyword enforcement/parameter-label)]) (probe-refusal @read-digest)
            :else (let [labelled? (get-in (sent) [:metadata :labels (keyword manifests/check-label)])
-                       {:probe/keys [policy message]} (cond
-                                                       labelled? check-pod
-                                                       (get-in (sent) [:spec :automountServiceAccountToken]) room-pod
-                                                       :else (by-kind (:kind (sent))))]
+                       {:probe/keys [policy message]} (if labelled? check-pod (by-kind (:kind (sent))))]
                    (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
                                      "' denied request: " message)))))))))
