@@ -189,7 +189,9 @@
    Without this callback new controls fail with not-write-ready.
    Optional :read-control-proof! and :apply-provider-control! are a
    trusted pair. Both receive the full stored scope, run ID, attempt and
-   immutable control intent and its digest. Return a matching ControlProof,
+   immutable control intent and its digest. The effect call also supplies
+   the confirmed current revision, which can include subsequent queued
+   controls. Return a matching ControlProof,
    nil for confirmed absence, or an anomaly for an unknown outcome.
    Apply must verify the current authority, policy, run and target
    (including lease, approval and target revisions when applicable) at

@@ -39,8 +39,8 @@
 (defn- ^{:stratum 0} code [answer]
   (get-in answer [:anomaly/data :job-service/error]))
 
-(defn- ^{:stratum 0} request [kind control-id]
-  (let [expected {:job-revision 1}
+(defn- ^{:stratum 0} request [kind control-id & [revision]]
+  (let [expected {:job-revision (or revision 1)}
         [payload expected] (case kind
                              :input [{:value {"text" "fixture"}} expected]
                              :approval-decision [{:decision :approve}
@@ -136,6 +136,26 @@
       (finally
         (doseq [file (reverse (file-seq (io/file (str root))))]
           (io/delete-file file))))))
+
+(deftest ^{:stratum 1} later-queue-entries-do-not-stale-an-unchanged-target
+  (let [ledger (store/memory-store)
+        calls (atom [])
+        apply! (fn [binding] (swap! calls conj binding) (proof binding))
+        svc (service/service (f/ports {:store ledger :authorizer f/allowing
+                                       :confirm-control-target! (constantly true)
+                                       :read-control-proof! (constantly nil) :apply-provider-control! apply!}))
+        owner (f/as "alice")
+        id (get-in (service/submit! svc owner "inputs" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger id))
+        first-id (random-uuid)
+        second-id (random-uuid)]
+    (f/walked ledger id 0 1)
+    (is (= :queued (:state (service/queue-control! svc owner id (request :input first-id 1)))))
+    (is (= :queued (:state (service/queue-control! svc owner id (request :input second-id 2)))))
+    (is (= :applied (:state (service/reconcile-provider-control! svc scope id first-id))))
+    (is (= 3 (:control/observed-job-revision (first @calls))))
+    (is (= :stale (code (service/reconcile-provider-control! svc scope id second-id))))
+    (is (= 1 (count @calls)))))
 
 (comment
   (accepted-provider-effects-can-be-reconciled-after-lost-replies))
