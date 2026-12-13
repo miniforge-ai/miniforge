@@ -19,7 +19,8 @@
   "Process entry point for a trusted deployment of the hosted job service."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.job-service-http.composition :as composition]))
+   [ai.miniforge.job-service-http.composition :as composition]
+   [ai.miniforge.job-service-http.response :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,13 +44,15 @@
   [& [factory settings & extra]]
   (when-not (and factory settings (empty? extra)
                  (re-matches #"[A-Za-z0-9._-]+/[A-Za-z0-9._!?-]+" factory))
-    (throw (ex-info "Expected a deployment factory namespace/name and a settings path" {})))
+    (throw (ex-info (response/t :cli/invalid-arguments)
+                    {:subtype :anomalies.job-service-http/invalid-arguments})))
   (let [make-ports (some-> (requiring-resolve (symbol factory)) deref)
         _ (when-not (fn? make-ports)
-            (throw (ex-info "No deployment factory function found" {})))
+            (throw (ex-info (response/t :cli/missing-factory)
+                            {:subtype :anomalies.job-service-http/missing-factory})))
         running (composition/start! (make-ports settings))]
     (if (anomaly/anomaly? running)
-      (throw (ex-info "Hosted job service could not start" {:subtype (anomaly/subtype running)}))
+      (throw (ex-info (response/t :cli/start-failed) {:subtype (anomaly/subtype running)}))
       (serve-until-shutdown! running))))
 
 (comment
