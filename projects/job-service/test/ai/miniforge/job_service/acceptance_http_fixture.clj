@@ -47,11 +47,11 @@
      :proof/decision (get-in request [:payload :decision])
      :proof/sha256 (apply str (repeat 64 "b"))}))
 
-(defn ^{:stratum 0} await-completed [read-job]
+(defn ^{:stratum 0} await-execution [read-job terminal-state]
   (let [deadline (+ (System/nanoTime) (.toNanos f/timeout))]
     (loop []
       (let [job (read-job)]
-        (if (or (= :completed (get-in job [:execution :state]))
+        (if (or (= terminal-state (get-in job [:execution :state]))
                 (<= deadline (System/nanoTime)))
           job
           (do (Thread/sleep 10) (recur)))))))
@@ -70,14 +70,17 @@
      (store/append-event! jobs run-id revision
                           (merge {:event/dimension dimension :event/to to :event/at f/fixture-time} data)))))
 
-(defn ^{:stratum 1} with-service [root {:keys [audit-ready? effects proof runs]} visit]
+(defn ^{:stratum 1} with-service [root {:keys [audit-ready? effects proof runs workflow-result]
+         :or {workflow-result (constantly :completed)}} visit]
   (let [directory (assoc caller/conformance-scenario :directory/signing-keys f/fixture-keys)
         adapter (require-success (caller/signed-reference-adapter directory {:now (constantly f/fixture-time)}))
         backing (require-success (ledger/file-ledger root))
         jobs (require-success (store/ledger-backed-store backing))
         worker (require-success (runner/in-process-runner
                                  {:load-workflow identity
-                                  :run-workflow! (fn [_ id _] (swap! runs conj id) :completed)}
+                                  :run-workflow! (fn [_ id inputs]
+                                                   (swap! runs conj id)
+                                                   (workflow-result inputs))}
                                  (StringReader. "{:concurrency 1 :capacity 2 :shutdown-wait-ms 1000}")))]
     (try
       (let [svc (require-success

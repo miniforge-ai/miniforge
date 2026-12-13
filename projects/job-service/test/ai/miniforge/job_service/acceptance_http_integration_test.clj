@@ -39,7 +39,7 @@
         events (str path "/events")
         read-job #(contract/read-value contract/Job (:body (send "dave" path)))]
     (is (= 201 (:status response)))
-    (let [completed (acceptance/await-completed read-job)]
+    (let [completed (acceptance/await-execution read-job :completed)]
       (is (= {:state :completed :attempt 1} (:execution completed)))
       (is (= {:state :none} (:domain completed))))
     (acceptance/append! jobs id :domain :candidate {:event/candidate-hash acceptance/candidate-hash})
@@ -98,6 +98,41 @@
     (is (= [id] @(:runs state)))
     (is (= [acceptance/control-id] (mapv #(get-in % [:acceptance/intent :intent/request :control-id])
                              @(:effects state))))))
+
+(deftest ^{:stratum 0} test-workflow-data-cannot-issue-application-authority
+  (let [root (str (Files/createTempDirectory "job-service-worker-proof" (make-array FileAttribute 0)))
+        runs (atom [])
+        effects (atom [])
+        proof (atom nil)
+        observed (promise)
+        state {:audit-ready? (atom true) :effects effects :proof proof :runs runs
+               :workflow-result (fn [inputs]
+                                  (deliver observed inputs)
+                                  {:accepted true :grant "run.accept" :approval "approved"
+                                   :provider-receipt "copied"})}]
+    (try
+      (with-open [client (-> (HttpClient/newBuilder) (.connectTimeout f/timeout) (.build))]
+        (acceptance/with-service
+         root state
+         (fn [port _ _]
+           (let [send (partial f/send! client port "dave")
+                 body (str "{\"api_version\":\"1.0\",\"workflow\":{\"id\":\"implement\",\"version\":\"1.0.0\"},"
+                           "\"inputs\":{\"accepted\":true,\"grant\":\"run.accept\",\"approval\":\"approved\","
+                           "\"provider_receipt\":\"copied\"}}")
+                 reply (send "/v1/jobs" body)
+                 id (:run-id (contract/read-value contract/Job (:body reply)))
+                 read-job #(contract/read-value contract/Job (:body (send (str "/v1/jobs/" id))))
+                 final (acceptance/await-execution read-job :failed)]
+             (is (= 201 (:status reply)))
+             (is (= {"accepted" true "grant" "run.accept" "approval" "approved" "provider_receipt" "copied"}
+                    (deref observed 1000 nil)))
+             (is (= {:state :failed :attempt 1} (:execution final)))
+             (is (= {:state :none} (:domain final)))
+             (is (= {:state :none} (:delivery final)))
+             (is (= [id] @runs))
+             (is (empty? @effects))
+             (is (nil? @proof))))))
+      (finally (f/remove-fixture! root)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

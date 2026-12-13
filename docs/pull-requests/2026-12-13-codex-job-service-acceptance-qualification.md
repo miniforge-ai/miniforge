@@ -21,6 +21,8 @@ disposable file ledger to follow a fictional job through application acceptance.
   one effect for the original control, and check the ordered history after
   trusted delivery and publication. Compare the execution, domain, and delivery
   states independently.
+- Send forged authority as workflow input and return it from the worker. The
+  execution fails and the trusted application sees no acceptance effect.
 
 ## Testing Plan
 
@@ -39,8 +41,8 @@ shasum -a 256 deps.edn test/ai/miniforge/job_service/{http_fixture,acceptance_ht
 
 | File | SHA-256 |
 | --- | --- |
-| Acceptance fixture | `715e55f0f0bb0e73a0fde06c107c327168fbf7e48f059f3e6aeaa2c1b94fbc70` |
-| Acceptance integration test | `7445e927c1d0a6ac26eb8fa3fafa3a3a02e5c0424578ef2b9ea9851001b57936` |
+| Acceptance fixture | `07c267009ea15298387fdac8ee1acaafa23b6ea1622a67f99ee9b98509824bad` |
+| Acceptance integration test | `ebb71f778283ef07aa818029f28d10d2bdf4ac5662d5a118fcd193184bd86a44` |
 
 ## Deployment Plan
 
