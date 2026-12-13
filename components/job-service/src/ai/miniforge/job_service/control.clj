@@ -48,12 +48,12 @@
       (:decision payload) (assoc :event/decision (:decision payload))
       (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1))))
 
-(defn- ^{:stratum 0} status [run control-id]
+(defn ^{:stratum 0} status [run control-id]
   (anomaly/let-ok [job (job-run/job run)]
     (or (some #(when (= control-id (:control-id %)) %) (:controls job))
         (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {}))))
 
-(defn- ^{:stratum 0} write-refusal [result]
+(defn ^{:stratum 0} write-refusal [result]
   (case (anomaly/subtype result)
     (:anomalies.job-store/stale-revision :anomalies.job-run/stale-control-intent)
     (refusal/error :conflict :anomalies.job-service/stale-control :stale {})
@@ -61,7 +61,7 @@
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})
     result))
 
-(defn- ^{:stratum 0} confirm-target [svc acting run request]
+(defn ^{:stratum 0} confirm-target [svc acting run request]
   (if-let [confirm! (:confirm-control-target! svc)]
     (anomaly/let-ok [confirmed (injected/called :control-target confirm! acting (job-run/job run) request)]
       (when-not (true? confirmed)
@@ -78,6 +78,12 @@
     answer))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} supervisor-run [svc run-id]
+  (let [answer (injected/called :store store/read-run (:store svc) run-id)]
+    (if (= :anomalies.job-store/run-not-found (anomaly/subtype answer))
+      (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {})
+      (write-refusal answer))))
 
 (defn- ^{:stratum 1} authorize-request [svc acting run-id request]
   (service/authorized svc (write-refusal (injected/called :store store/read-run (:store svc) run-id))

@@ -21,4 +21,5 @@
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}
 
- :aliases {:integration {:extra-paths ["test"]}}}
+ :aliases {:serve {:main-opts ["-m" "ai.miniforge.job-service-http.main"]}
+           :integration {:extra-paths ["test"]}}}
