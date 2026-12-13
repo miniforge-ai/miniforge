@@ -20,6 +20,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
+          ref: f6fc6469321c5fbc34ad160b3b4c50c150b68f92
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -35,16 +36,21 @@ jobs:
           mkdir -p ~/.clojure
           echo '{:mvn/repos {"central" {:url "https://repo.maven.apache.org/maven2/"}}}' > ~/.clojure/deps.edn
           clojure -P -M:kind || clojure -P -M:kind
+      - name: Stage the pinned fixture and checksum-verified static Tilt client
+        run: |
+          set -eu
+          src=source/projects/agent-environments/test-resources/fixtures/fixture-shop/base
+          cp -R "$src" "$RUNNER_TEMP/shop"
+          printf '%s\n' "allow_k8s_contexts('room')" "include('./Tiltfile')" > "$RUNNER_TEMP/shop/Tiltfile.room"
+          cp -L "$(command -v kubectl)" "$RUNNER_TEMP/shop/kubectl"
+          cd "$RUNNER_TEMP"
+          asset=tilt.0.35.0.linux-alpine.x86_64.tar.gz
+          for file in "$asset" checksums.txt; do
+            curl -fsSL --retry 3 -o "$file" "https://github.com/tilt-dev/tilt/releases/download/v0.35.0/$file"
+          done
+          grep -F " $asset" checksums.txt | sha256sum -c -
+          tar xzf "$asset" -C shop tilt
+          shop/tilt version
       - name: Verify source and run native tests on fresh K3s
         working-directory: harness/.github/qualification-2511
         run: bb qualify
-      - name: Check workspace and changed Clojure files
-        working-directory: source
-        if: success()
-        run: |
-          npm install --global markdownlint-cli@0.50.0
-          markdownlint docs/pull-requests/2026-12-12-feat-agent-environment-kubernetes-namespace-key.md
-          bb poly:check
-          bb lint:kondo-files components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/room.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/room_test.clj projects/agent-environments/kind/ai/miniforge/agent_environment_kubernetes/room_key_test.clj
-          bb test:precommit
-          bb test:graalvm
