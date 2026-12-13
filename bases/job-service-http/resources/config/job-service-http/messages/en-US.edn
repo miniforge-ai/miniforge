@@ -1,0 +1,31 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+
+;; The message each /v1 error body carries, keyed by `:error/<code>`. A body
+;; never carries an anomaly's own message or data.
+{:job-service-http/messages
+ {:error/invalid-request "The request does not match the /v1 contract"
+  :error/method-not-allowed "This path does not take this method; the Allow header lists the ones it takes"
+  :error/not-authenticated "The request did not prove which caller sent it and which principal it acts for"
+  :error/not-found "Nothing at this path is visible to the caller"
+  :error/key-conflict "The Idempotency-Key was already used for a different request"
+  :error/cursor-ahead "The cursor is past the end of this run's events"
+  :error/cursor-diverged "This run's events at the cursor do not match it; read again without a cursor"
+  :error/unsupported "The body names an api_version this service does not accept; GET /v1 lists the ones it does"
+  :error/internal "The service failed to answer this request"
+  :error/not-write-ready "The service cannot take writes now; retrying the same request with the same Idempotency-Key is safe"}}
