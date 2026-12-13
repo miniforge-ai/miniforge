@@ -16,12 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-service-http.admission-recovery
-  "Retry one page of durable admissions at a time using a trusted candidate source."
+  "Retry one page of admissions or controls from a trusted candidate source."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
+   [ai.miniforge.job-service-http.recovery-candidate :as candidate]
    [ai.miniforge.job-service-http.response :as response]
-   [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.messages.interface :as messages]
    [malli.core :as m])
   (:import
@@ -39,16 +38,20 @@
    [:shutdown-wait-ms [:int {:min 1}]]
    [:read-page! fn?]
    [:authorize! fn?]
+   [:reconcile-control! {:optional true} fn?]
    [:report! {:optional true} fn?]])
 
 (defn- ^{:stratum 0} scheduler []
   (ScheduledThreadPoolExecutor.
    1 (reify ThreadFactory
-       (newThread [_ task] (doto (Thread. ^Runnable task "job-admission-recovery") (.setDaemon true))))))
+       (newThread [_ task] (doto (Thread. ^Runnable task "job-service-recovery") (.setDaemon true))))))
 
 (def ^{:stratum 0} Page
   [:map {:closed true}
-   [:candidates [:vector [:map {:closed true} [:scope [:vector {:min 1} :string]] [:run-id :uuid]]]]
+   [:candidates [:vector [:map {:closed true}
+                         [:scope [:vector {:min 1} :string]]
+                         [:run-id :uuid]
+                         [:control-id {:optional true} :uuid]]]]
    [:next-cursor [:maybe :string]]])
 
 (defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]
@@ -59,6 +62,15 @@
       (.interrupt (Thread/currentThread))
       false)))
 
+(defn- ^{:stratum 0} advance-page! [svc cursor settings {:keys [candidates next-cursor]}]
+  (loop [pending (seq candidates)]
+    (cond
+      (.isInterrupted (Thread/currentThread)) nil
+      (nil? pending) (reset! cursor next-cursor)
+      (and (candidate/ready? svc)
+           (candidate/reconcile-and-report! svc settings (first pending)))
+      (recur (next pending)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} invalid [settings]
@@ -66,17 +78,13 @@
     (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
                          (response/t :config/invalid-recovery) {})))
 
-(defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! authorize! report! page-size]}]
+(defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! reconcile-control! page-size] :as settings}]
   (try
-    (when (:readiness/write? (service/readiness svc))
-      (let [{:keys [candidates next-cursor] :as page} (read-page! @cursor page-size)]
-        (when (and (vector? candidates) (<= (count candidates) page-size) (m/validate Page page))
-          (doseq [{:keys [scope run-id]} candidates
-                  :while (not (.isInterrupted (Thread/currentThread)))]
-            (let [answer (service/recover-admitted-run! svc scope run-id authorize!)]
-              (diagnostics/report-result! report! answer)))
-          (when-not (.isInterrupted (Thread/currentThread))
-            (reset! cursor next-cursor)))))
+    (when (candidate/ready? svc)
+      (let [{:keys [candidates] :as page} (read-page! @cursor page-size)]
+        (when (and (vector? candidates) (<= (count candidates) page-size) (m/validate Page page)
+                   (or reconcile-control! (not-any? :control-id candidates)))
+          (advance-page! svc cursor settings page))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e
       (binding [*out* *err*]

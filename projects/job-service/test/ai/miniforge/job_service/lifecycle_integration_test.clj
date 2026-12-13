@@ -22,6 +22,7 @@
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service-http.admission-recovery :as recovery]
    [ai.miniforge.job-service-http.composition :as composition]
+   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
    [ai.miniforge.job-service-http.listener :as listener]
    [ai.miniforge.job-service.http-fixture :as fixture]
    [ai.miniforge.job-service.interface :as service]
@@ -58,6 +59,18 @@
     (deliver service svc)
     {:stop! (fn [] (deliver stopping true) true)}))
 
+(deftest ^{:stratum 0} test-shutdown-diagnostics-report-incomplete-work
+  (let [healthy {:listener/stopped? true :recovery/stopped? true :runner/shutdown {:job-runner/unfinished #{}}}
+        unfinished (-> healthy
+                       (assoc :recovery/stopped? false)
+                       (assoc-in [:runner/shutdown :job-runner/unfinished] #{(random-uuid)}))
+        runner-error (assoc healthy :runner/shutdown (anomaly/sub-anomaly :fault :fixture/drain "Fixture drain" {}))
+        output (fn [answer]
+                      (with-out-str (binding [*err* *out*] (diagnostics/report-shutdown! answer))))]
+    (is (= "" (output healthy)))
+    (is (re-find #"recovery stopped: false, unfinished workflows: 1" (output unfinished)))
+    (is (re-find #"runner failure: :fixture/drain" (output runner-error)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} submit [svc key]
@@ -88,6 +101,169 @@
           (is (empty? @worker-calls))
           (is (true? (:recovery/stopped? (stop!))))
           (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-recovery-feeds-controls-to-the-trusted-supervisor
+  (let [captured (promise)
+        stopped-listener (promise)
+        report (promise)
+        ready? (atom false)
+        pages (atom 0)
+        run-id (random-uuid)
+        control-id (random-uuid)
+        candidate {:scope ["tenant-a" "owner-a"] :run-id run-id :control-id control-id}
+        callback (fn [svc scope run-id control-id]
+                   [(identical? svc (deref captured 0 nil)) scope run-id control-id])
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 5000
+                  :read-page! (fn [_ _]
+                                {:candidates (if (= 1 (swap! pages inc))
+                                               [candidate candidate] [candidate])
+                                 :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! callback
+                  :report! #(deliver report [% @pages])}]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [running (composition/start! (ports #(deref ready?) (constantly nil) (constantly :completed)
+                                               {:recovery recovery}))
+            stop! (:stop! running)]
+        (try
+          (is (some? (deref captured wait-ms nil)))
+          (is (zero? @pages))
+          (reset! ready? true)
+          (is (= [{:recovery/run-id run-id :recovery/control-id control-id
+                   :recovery/result [true (:scope candidate) run-id control-id]}
+                  2] (deref report wait-ms nil)))
+          (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-control-recovery-respects-the-composed-write-fence
+  (let [captured (promise)
+        stopped-listener (promise)
+        report (promise)
+        called (atom false)
+        cursors (atom [])
+        reread (promise)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [cursor _]
+                                (when (= 2 (count (swap! cursors conj cursor)))
+                                  (deliver reread @cursors))
+                                {:candidates [{:scope ["tenant-a" "owner-a"]
+                                               :run-id (random-uuid) :control-id (random-uuid)}]
+                                 :next-cursor "next"})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [& _] (reset! called true))
+                  :report! #(deliver report %)}
+        opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
+                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused)))]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (= :not-write-ready (get-in (deref report wait-ms nil)
+                                         [:recovery/result :anomaly/data :job-service/error])))
+          (is (= [nil nil] (deref reread wait-ms nil)))
+          (is (false? @called))
+          (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-recovery-pauses-between-candidates-without-advancing
+  (let [captured (promise)
+        stopped-listener (promise)
+        readiness-lost (promise)
+        advanced (promise)
+        ready? (atom true)
+        calls (atom [])
+        cursors (atom [])
+        scope ["tenant-a" "owner-a"]
+        run-id (random-uuid)
+        control-ids [(random-uuid) (random-uuid)]
+        candidates (mapv #(hash-map :scope scope :run-id run-id :control-id %) control-ids)
+        ownership? (fn []
+                     (let [answer @ready?]
+                       (when-not answer (deliver readiness-lost true))
+                       answer))
+        recovery {:interval-ms 10 :page-size 2 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [cursor _]
+                                (swap! cursors conj cursor)
+                                (when cursor (deliver advanced [cursor @calls]))
+                                {:candidates (if cursor [] candidates) :next-cursor "next"})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [_ _ _ id]
+                                        (when (= 1 (count (swap! calls conj id)))
+                                          (reset! ready? false))
+                                        :reconciled)}
+        opts (ports ownership? (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)
+            [first-id second-id] control-ids]
+        (try
+          (is (true? (deref readiness-lost wait-ms false)))
+          (is (= [first-id] @calls))
+          (is (= [nil] @cursors))
+          (reset! ready? true)
+          (is (= ["next" [first-id first-id second-id]] (deref advanced wait-ms nil)))
+          (is (= [nil nil "next"] (take 3 @cursors)))
+          (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-interrupted-readiness-does-not-start-control-recovery
+  (let [captured (promise)
+        stopped-listener (promise)
+        probing (promise)
+        release (promise)
+        probes (atom 0)
+        calls (atom 0)
+        ownership? (fn []
+                     (when (= 2 (swap! probes inc))
+                       (deliver probing true)
+                       (try (deref release wait-ms nil)
+                            (catch InterruptedException _ (.interrupt (Thread/currentThread)))))
+                     true)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [& _] (swap! calls inc))}
+        opts (ports ownership? (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (true? (deref probing wait-ms false)))
+          (is (true? (:recovery/stopped? (stop!))))
+          (is (zero? @calls))
+          (finally
+            (deliver release true)
+            (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-shutdown-during-a-fence-preflight-refuses-control-dispatch
+  (let [captured (promise)
+        stopped-listener (promise)
+        preflight (promise)
+        release (promise)
+        report (promise)
+        calls (atom 0)
+        deployment-fence (fn [commit! _]
+                           (let [answer (commit!)]
+                             (deliver preflight answer)
+                             (try (deref release wait-ms nil)
+                                  (catch InterruptedException _ (.interrupt (Thread/currentThread))))
+                             answer))
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor "next"})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [& _] (swap! calls inc))
+                  :report! #(deliver report %)}
+        opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
+                 (assoc-in [:service-ports :write-fence!] deployment-fence))]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (true? (deref preflight wait-ms false)))
+          (is (true? (:recovery/stopped? (stop!))))
+          (is (= :not-write-ready (get-in (deref report wait-ms nil)
+                                         [:recovery/result :anomaly/data :job-service/error])))
+          (is (zero? @calls))
+          (finally
+            (deliver release true)
+            (when stop! (stop!))))))))
 
 (deftest ^{:stratum 1} test-failed-listener-start-shuts-down-the-runner-once
   (let [refusal (anomaly/sub-anomaly :fault :anomalies.job-service-http/fixture "Fixture refusal" {})
@@ -152,6 +328,28 @@
           (is (= [[nil 1] [nil 1] [nil 1]] (take 3 @requests)))
           (is (= [[scope run-id]] @recovered))
           (is (= [run-id] @authorized))
+          (finally (when stop! (stop!))))))))
+
+(deftest ^{:stratum 1} test-recovery-keeps-advancing-when-the-reporter-fails
+  (let [captured (promise)
+        stopped-listener (promise)
+        progress (promise)
+        visited (atom [])
+        scope ["tenant-a" "owner-a"]
+        [first-id second-id :as run-ids] [(random-uuid) (random-uuid)]
+        page (mapv #(hash-map :scope scope :run-id %) run-ids)
+        recovery {:interval-ms 10 :page-size 2 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [cursor _]
+                                (when cursor (deliver progress [cursor @visited]))
+                                {:candidates (if cursor [] page) :next-cursor "next"})
+                  :authorize! (constantly false)
+                  :report! #(when (= first-id %) (throw (ex-info "Fixture failed to report" {})))}
+        opts (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)
+                  service/recover-admitted-run! (fn [_ _ id _] (swap! visited conj id) id)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (= ["next" [first-id second-id]] (deref progress wait-ms nil)))
           (finally (when stop! (stop!))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -265,6 +463,36 @@
           (finally
             (deliver release true)
             (is (true? (deref exited wait-ms false)))
+            (when stop! (stop!))))))))
+
+(deftest ^{:stratum 2} test-shutdown-returns-while-a-fenced-control-is-in-flight
+  (let [captured (promise)
+        stopped-listener (promise)
+        entered (promise)
+        release (promise)
+        after-shutdown (promise)
+        callback (fn [svc _ _ _]
+                   (let [fence (:write-fence! svc)]
+                     (fence #(do (deliver entered true) (wait-ignoring-interruption release)) :closed)
+                     (deliver after-shutdown (fence (constantly :wrote) :closed))))
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 25
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false) :reconcile-control! callback}
+        opts (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (true? (deref entered wait-ms false)))
+          (let [stopping (future (stop!))
+                answer (deref stopping wait-ms {})]
+            (is (true? (:listener/stopped? answer)))
+            (is (false? (:recovery/stopped? answer))))
+          (deliver release true)
+          (is (= :closed (deref after-shutdown wait-ms nil)))
+          (finally
+            (deliver release true)
             (when stop! (stop!))))))))
 
 (comment
