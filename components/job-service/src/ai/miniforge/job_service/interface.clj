@@ -108,7 +108,8 @@
    run in another tenant and a run the Authorizer does not let the
    principal read, its workflow considered, all answer the same
    `not-found`, carrying only the id asked for. Reads go to the store
-   whether or not it takes writes."
+   whether or not it takes writes. A configured approval authority can
+   supplement the inspected Job with verified pending gates."
   [svc material run-id]
   (ops/inspect svc material run-id))
 
@@ -178,7 +179,12 @@
    typed refusal. It synchronously returns one result, committing the thunk
    only while the deployment admits new work.
    The optional `:execution-log` receives enqueue, claim and outcome failures
-   as run ID, stage and failure subtype."
+   as run ID, stage and failure subtype.
+   Optional :read-pending-approvals! reads current gates for a binding
+   containing the authorized principal, stored scope, run ID, run revision,
+   and policy revision. Return exactly :approval/binding and
+   :approval/pending, with the unchanged binding and up to 256 gates.
+   Return an anomaly on an unknown outcome."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -187,6 +193,7 @@
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
    [:confirm-control-target! {:optional true} fn?]
+   [:read-pending-approvals! {:optional true} fn?]
    [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]

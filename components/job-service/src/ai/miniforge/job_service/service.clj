@@ -27,6 +27,7 @@
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.pending-approvals :as approvals]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as job-store])
@@ -189,13 +190,15 @@
   (anomaly/let-ok [acting (access/acting svc material)]
     (reduce (partial usable svc acting) [] (:workflows svc))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} inspect
+(defn ^{:stratum 1} inspect
   [svc material run-id]
   (anomaly/let-ok [acting (access/acting svc material)
-                   stored (readable svc acting run-id)]
-    (job-run/job (:job-store/run stored))))
+                   result (authorized svc (injected/called :store job-store/read-run (:store svc) run-id)
+                                      acting run-id :run/read)
+                   job (job-run/job (get-in result [:stored :job-store/run]))]
+    (approvals/view svc acting result job)))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} events
   [svc material run-id cursor-text]

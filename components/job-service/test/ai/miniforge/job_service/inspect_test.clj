@@ -30,6 +30,7 @@
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m])
   (:import
+   [java.time Instant]
    [java.util UUID]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,6 +44,46 @@
   "The whole anomaly but the instant it was made."
   [refusal]
   (dissoc refusal :anomaly/at))
+
+(deftest ^{:stratum 0} pending-approvals-are-bound-to-the-authorized-run-and-reader
+  (let [store (job-store/memory-store)
+        observed (atom [])
+        change (atom identity)
+        read-approvals (fn [binding]
+                         (swap! observed conj binding)
+                         (@change {:approval/binding binding
+                                   :approval/pending [{:approval-id (UUID. 4 4) :gate "review"
+                                                       :expires-at (.plusSeconds ^Instant f/t0 60)
+                                                       :policy-revision (:approval/policy-revision binding)}]}))
+        svc (job-service/service (f/ports {:store store :now (constantly f/t0)
+                                           :read-pending-approvals! read-approvals}))
+        job (:job-service/job (job-service/submit! svc (f/as "alice") "approvals" (f/body "a")))
+        id (:run-id job)
+        read-job #(job-service/inspect %1 (f/as %2) id)
+        refused :anomalies.job-service/invalid-approval-snapshot]
+    (is (= [] (:pending-approvals job)))
+    (doseq [principal ["bob" "erin"]]
+      (is (= :anomalies.job-service/not-found (anomaly/subtype (read-job svc principal)))))
+    (is (empty? @observed))
+    (let [answer (read-job (assoc svc :ownership-ready? (constantly false)) "alice")
+          [binding] @observed]
+      (is (= [(UUID. 4 4)] (mapv :approval-id (:pending-approvals answer))))
+      (is (= id (:approval/run-id binding)))
+      (is (= (:revision answer) (:approval/job-revision binding)))
+      (is (= (:job-store/scope (job-store/read-run store id)) (:approval/scope binding)))
+      (is (= (:material/principal-id (f/as "alice")) (:approval/principal-id binding))))
+    (doseq [edit [#(assoc-in % [:approval/binding :approval/scope] ["other-tenant"])
+                  #(assoc-in % [:approval/binding :approval/job-revision] 1000)
+                  #(assoc-in % [:approval/pending 0 :policy-revision] "obsolete")
+                  #(assoc-in % [:approval/pending 0 :candidate-hash] (apply str (repeat 64 "a")))
+                  #(assoc-in % [:approval/pending 0 :expires-at] f/t0)
+                  #(assoc-in % [:approval/pending 0 :accepted] true)
+                  #(update % :approval/pending (fn [pending] (into pending pending)))
+                  (constantly nil)]]
+      (reset! change edit)
+      (is (= refused (anomaly/subtype (read-job svc "alice")))))
+    (reset! change #(assoc % :approval/pending []))
+    (is (empty? (:pending-approvals (read-job svc "alice"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
