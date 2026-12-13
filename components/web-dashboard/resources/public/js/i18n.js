@@ -47,4 +47,3 @@ function substitute(template, params) {
 export function t(key, params) {
   return substitute(lookupTemplate(key), params);
 }
-
