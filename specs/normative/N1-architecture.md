@@ -6,8 +6,8 @@
 
 # N1 — Core Architecture & Concepts
 
-**Version:** 0.9.1-draft
-**Date:** 2026-11-04
+**Version:** 0.10.0-draft
+**Date:** 2026-12-13
 **Status:** Draft
 **Conformance:** MUST
 
@@ -2050,53 +2050,38 @@ All components MUST:
 
 #### 4.2.2 Polylith Stability Tagging
 
-Implementations MUST use git tags to mark stable points for Polylith test tracking.
+Implementations MUST mark Polylith's stable points with git tags, as Polylith's
+[tagging guide](https://github.com/polyfy/polylith/blob/master/doc/tagging.adoc) describes.
 
-**When to create stable tags:**
+**A commit is stable when the whole workspace is valid at it:**
 
-1. After **E2E test verification** - All integration tests pass
-2. After **dogfooding runs** - Core workflows tested in real usage
-3. Before **release candidates** - Preparing for production deployment
-4. After **major milestone completion** - Significant features fully functional
+1. All code compiles.
+2. All tests pass: every brick's, every project's integration tests and the development tests.
+3. `poly check` succeeds.
 
-**Stable tag format:**
+**Tagging:**
 
-```bash
-git tag -a stable-YYYYMMDD -m "Stable: <milestone description>"
-git push --tags
-```
+1. CI MUST tag each commit that heads a push to `main`, once every check, build and test job of its run
+   has passed.
+   The tag is `stable-ci-YYYYMMDD-<first 12 digits of the commit id>`.
+2. A tag MUST NOT be written on a commit that has not met all three conditions.
+3. A CI tag MUST NOT be moved. A commit that already has a stable tag needs no second one.
+4. Failing to write a tag MUST NOT fail the CI run. The commit is as tested either way.
+5. A person MAY add a `stable-` tag to a commit that meets the conditions.
+   `bb stable` and `bb release` write `stable-YYYYMMDD`.
+6. `workspace.edn` MUST set the `:stable` tag pattern to `^stable-.*`. Poly searches for the pattern
+   inside every tag and branch name on a commit, so an unanchored one can match a branch.
 
-Example:
+**What a stable tag is for:** `poly info`, `poly diff` and `poly test` compare with the newest stable
+tag behind `HEAD`. A pull request therefore tests the bricks and projects its own change affects.
+When the newest tag is old, every pull request also retests what main has already tested.
 
-```bash
-git tag -a stable-20260206 -m "Stable: DAG orchestration + PR lifecycle integration"
-```
+**What it is not for:** a stable tag makes no claim that a commit is ready to release. Before tagging
+a release (`vYYYY.MM.DD.N`):
 
-**DO NOT tag on every merge:**
-
-- Stable tags represent verified production-ready snapshots
-- Tagging every merge defeats incremental test tracking
-- Between stable points, `poly info` shows which components have changed since last verification
-- This enables focused testing of changed components only
-
-**Verification checklist before tagging stable:**
-
-- [ ] All `poly test` runs pass (0 failures, 0 errors)
-- [ ] Pre-commit hooks pass on all changed files
-- [ ] E2E integration tests pass
-- [ ] Dogfooding: Core workflows execute successfully in real repository
-- [ ] No known P0/P1 bugs in changed components
-
-**Stable tag lifecycle:**
-
-```text
-[Initial Commit] → [Development] → [E2E Pass] → [Dogfood Success] → [Tag Stable]
-     stable-init      stx flags       verify         verify           stable-YYYYMMDD
-                      (tests marked)                               (tests unmarked)
-```
-
-After tagging stable, `poly info` will show `s--` (stable, has tests, not marked) for
-unchanged components and `stx` only for components modified since the tag.
+- [ ] The commit is stable: its CI run on `main` passed
+- [ ] Dogfooding: Core workflows execute successfully in a real repository
+- [ ] No known P0/P1 bugs in components changed since the last release
 
 ### 4.3 OSS Component Boundaries
 
@@ -2934,6 +2919,11 @@ N1 states the model; the gaps surface downstream.
 
 **Version History:**
 
+- 0.10.0-draft (2026-12-13): §4.2.2 follows Polylith's tagging guide. A stable tag marks a commit where
+  the workspace compiles, all tests pass and `poly check` succeeds, and CI writes one for each passing
+  commit on `main`. Previous drafts allowed a tag only after dogfooding and never on every merge.
+  Dogfooding and the P0/P1 check now precede a release tag instead. Product-owner approval is recorded
+  in SPEC_INDEX's approved contract decisions.
 - 0.9.1-draft (2026-11-04): Clarified the operator-approved separation between
   OPSV final actuation and independently authorized temporary staging experiments.
 - 0.9.0-draft (2026-10-04): Added chain definitions/runs/steps/edges and durable

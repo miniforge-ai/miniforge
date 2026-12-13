@@ -13,6 +13,11 @@ Polylith stable point. Pull requests test only the projects changed or
 affected since the newest stable tag, so their scope shrinks to their own
 change.
 
+This follows Polylith's
+[tagging guide](https://github.com/polyfy/polylith/blob/master/doc/tagging.adoc),
+as the product owner decided on 2026-12-13. N1 §4.2.2 forbade a stable tag on
+every merge, so this PR amends it.
+
 ## Motivation
 
 Pull requests run `bb test`, which asks poly for the projects changed or
@@ -54,6 +59,30 @@ Infrastructure: a CI job and the bb task it runs.
 4. `.github/workflows/ci.yml`: a `stable-tag` job runs `bb stable:ci-tag`.
    It needs the six other jobs and runs on pushes to main only.
 5. `docs/development-guidelines.md`: the CI section names the new tag.
+6. `workspace.edn`: the guide's patterns, `^stable-.*` and `^v[0-9].*`. Poly
+   0.2.21 applies each with `re-find` to the names on a tagged commit, branches
+   included. The old `stable/*` matched any name containing "stable", such as
+   this PR's branch.
+7. `bb-test-runner` and `tagged-objects` read only `stable-` tags as stable, as
+   poly now does. The last `stable/` tag on main dates from May. The newest
+   `stable-` tag is on 785ebd15b.
+8. `bb stable` runs `bb poly:check` before the tests (`failed-stable-check`).
+   The guide counts a passing `poly check` as part of stable, and the task did
+   not run it.
+9. N1 §4.2.2, now 0.10.0-draft:
+   1. Defines stable by the guide's conditions and requires the CI tag.
+   2. Moves dogfooding and the P0/P1 check from stable tags to release tags.
+      `docs/RELEASE.md` lists them as steps before `bb release`.
+   3. The approval is recorded in `SPEC_INDEX.md`.
+
+## How CI meets the guide
+
+| Guide | Job on a push to main |
+|-------|-----------------------|
+| All code compiles | Lint, Test and Build |
+| All tests pass | Test: `test:poly`, `test:integration`, `test:dev` and `test:graalvm`, plus Windows and the minimum Babashka |
+| `poly check` succeeds | Structure |
+| CI uses its own tag pattern | `stable-ci-YYYYMMDD-<commit>` |
 
 ## Design
 
@@ -61,9 +90,8 @@ Infrastructure: a CI job and the bb task it runs.
    need a force push, and clones that have it keep the old commit. A plain
    `git fetch` leaves it, and `git fetch --tags` fails with "would clobber
    existing tag".
-2. The `stable-` start keeps the name inside workspace.edn's `stable/*`
-   pattern, which poly reads as a regex. It also matches bb-test-runner's
-   `stable-*` glob.
+2. The `stable-` start keeps the name inside workspace.edn's `^stable-.*`
+   pattern and bb-test-runner's `stable-*` glob.
 3. The `ci-` part keeps it apart from `stable-YYYYMMDD`, which
    `release/cut!` deletes and re-creates on release days.
 4. The job's `if` has no status function, so it implies `success()`. It
@@ -92,21 +120,32 @@ Infrastructure: a CI job and the bb task it runs.
       `stable-tags-present?`.
    2. Annotated, lightweight and release tags in `ls-remote` output.
    3. The plan's error, skip and tag outcomes.
-   4. `tag-ci-commit!` with `git` stubbed: a failed listing or a tagged
+   4. Names poly's pattern must not match: a branch, an old `stable/` tag, and
+      `unstable-…`.
+   5. `failed-stable-check` with `bb` stubbed: both checks run in order, and the
+      first failure stops and is named.
+   6. `tag-ci-commit!` with `git` stubbed: a failed listing or a tagged
       commit runs no git command. Otherwise one annotated tag, then a push
       of that tag alone.
-2. With the existing release tests: 9 tests, 46 assertions, all passing.
-3. Thirteen in-memory mutations of the two task files, all caught:
+2. With the existing release tests and `bb-test-runner`'s stable-scope tests:
+   31 tests, 87 assertions, all passing.
+3. Thirteen in-memory mutations of the two task files at 2b80bc4fb, all caught:
    1. A prefix outside the globs, or the bare `stable-` of `cut!`.
    2. A seven-digit commit suffix, or no date.
    3. Any tag counting as stable, or only peeled lines counting.
    4. No skip, no commit id check, or upper-case ids accepted.
    5. A failed listing ignored.
    6. No bot identity, a lightweight tag, or `push --tags`.
-4. Under bb 1.12.217 against the real remote, the plan skips 785ebd15b,
+4. Nine file mutations of the guide changes, all caught: the pattern without
+   `^` or as `stable/*`; `stable/` read as stable in the glob, the prefix check
+   or the tagged commits; and `bb stable` without `poly check`, without tests,
+   running on after a failure, or ignoring one.
+5. `clojure -M:poly info` with the new pattern gives
+   "stable since: 785ebd1 | stable-20261211".
+6. Under bb 1.12.217 against the real remote, the plan skips 785ebd15b,
    which `stable-20261211` already points at. For an untagged commit it
    gives `stable-ci-20261211-…`. Only the plan ran; nothing was pushed.
-5. Not run: the job itself, which runs only on pushes to main. Its first
+7. Not run: the job itself, which runs only on pushes to main. Its first
    run is this PR's merge commit.
 
 ## Deployment Plan
@@ -118,6 +157,7 @@ and a `stable-ci-*` tag should point at that commit. Until then,
 ## Related Issues/PRs
 
 1. #2722 and #2782 are the scope measurements above.
+2. miniforge-ai/miniforge-standards#156 amends rule 210 the same way.
 
 ## Checklist
 
@@ -125,4 +165,6 @@ and a `stable-ci-*` tag should point at that commit. Until then,
 - [x] Git calls tested with stubs
 - [x] CI job gated on every other job
 - [x] A failed tag cannot turn main red
+- [x] N1 §4.2.2 amended, with the approval recorded
+- [ ] Standard 210 amended (miniforge-ai/miniforge-standards#156) and pinned
 - [ ] First run on main (after merge)
