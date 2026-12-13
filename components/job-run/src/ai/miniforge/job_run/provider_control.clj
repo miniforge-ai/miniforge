@@ -38,14 +38,14 @@
 
 (defn- ^{:stratum 0} after-cancel [model run at]
   (let [path [:run/dimensions :execution]
-        prior (:state (get-in run path))]
-    (if (#{:cancelled :completed :failed} prior)
-      run
-      (if-let [target (when (= :running prior)
-                        (state/next-state (get-in model [:machines :execution]) prior :cancelled))]
-        (update-in run path state/enter target at)
-        (refusal/refusal :conflict :anomalies.job-run/cannot-record-active-cancel
-                         {:run/id (:run/id run) :execution/state prior})))))
+        prior (:state (get-in run path))
+        target (when (= :running prior)
+                 (state/next-state (get-in model [:machines :execution]) prior :cancelled))]
+    (cond
+      (#{:cancelled :completed :failed} prior) run
+      target (update-in run path state/enter target at)
+      :else (refusal/refusal :conflict :anomalies.job-run/cannot-record-active-cancel
+                             {:run/id (:run/id run) :execution/state prior}))))
 
 (defn- ^{:stratum 0} invalid-proof [run]
   (refusal/refusal :conflict :anomalies.job-run/invalid-control-proof {:run/id (:run/id run)}))
@@ -54,14 +54,16 @@
 
 (defn ^{:stratum 1} moved [model run target {:event/keys [control-id to at control-proof]}]
   (let [path [:run/controls control-id]
-        control (get-in run path)]
-    (if-not (matches? run control control-proof)
+        {:keys [kind provider-attempt] :as control} (get-in run path)
+        applying? (= :applied to)]
+    (cond
+      (not (matches? run control control-proof)) (invalid-proof run)
+      (and applying? (not= :approval-decision kind) (not= (:run/attempt run) provider-attempt))
       (invalid-proof run)
-      (anomaly/let-ok [updated (case to
-                                :applied (if (= (:run/attempt run) (:provider-attempt control))
-                                           (if (= :cancel (:kind control)) (after-cancel model run at) run)
-                                           (invalid-proof run))
-                                :verified (if (= control-proof (:control-proof control)) run (invalid-proof run)))]
+      (and (= :verified to) (not= control-proof (:control-proof control)))
+      (invalid-proof run)
+      :else
+      (anomaly/let-ok [updated (if (and applying? (= :cancel kind)) (after-cancel model run at) run)]
         (assoc-in updated path (assoc (state/enter control target at) :control-proof control-proof))))))
 
 (comment

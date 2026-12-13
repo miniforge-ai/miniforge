@@ -109,10 +109,13 @@
         apply (f/event :control :applied :event/control-id id :event/control-proof (proof queued event))
         applied (run/transition queued apply)
         running (run/transition applied (f/event :execution :running))
-        verified (run/transition running (assoc apply :event/to :verified))]
+        verify (assoc apply :event/to :verified)
+        verified (run/transition running verify)
+        recovered (run/transition (run/transition queued (f/event :execution :running)) apply)]
     (is (= 1 (:run/attempt verified)))
     (is (= :verified (get-in verified [:run/controls id :state])))
-    (is (refused? (run/transition (run/transition queued (f/event :execution :running)) apply)))))
+    (is (= :applied (get-in recovered [:run/controls id :state])))
+    (is (= :verified (get-in (run/transition recovered verify) [:run/controls id :state])))))
 
 (comment
   (provider-proof-applies-and-verifies-one-control))
