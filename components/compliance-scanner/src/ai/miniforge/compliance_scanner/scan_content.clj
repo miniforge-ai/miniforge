@@ -21,11 +21,13 @@
    against a single file's content — the leaf-level detection primitives
    for :content-scan rules.
 
-   Layer 0: Header/pattern presence + positive-match line finder
+   Layer 0: Header/pattern presence + positive-match finders (per line, or
+            whole content for a `:multiline?` rule)
    Layer 1: Positive/negative rule scanning for one file
    Layer 2: Per-file scan dispatch by :detect-mode"
   (:require [ai.miniforge.compliance-scanner.factory  :as factory]
             [ai.miniforge.compliance-scanner.messages :as msg]
+            [ai.miniforge.policy-pack.interface       :as policy-pack]
             [clojure.string                           :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -59,6 +61,13 @@
                          :match (if (string? m) m (first m))})))
        (filter :match)))
 
+(defn ^{:stratum 0} whole-content-matches
+  "Match pattern against the whole content, for a rule whose pattern spans
+   lines (`:multiline?`). Returns the first match as a one-element seq of
+   maps carrying :line and :match, or an empty seq."
+  [pattern content]
+  (or (policy-pack/any-pattern-matches-multiline? [pattern] content) []))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} violations-for-positive-rule
@@ -71,7 +80,9 @@
         title    (get rule-cfg :title)
         pattern  (get rule-cfg :pattern)
         suggest  (get rule-cfg :suggest-fn)
-        matches  (positive-matches pattern content)]
+        matches  (if (get rule-cfg :multiline?)
+                   (whole-content-matches pattern content)
+                   (positive-matches pattern content))]
     (mapv (fn [{:keys [line match]}]
             (factory/->violation
              rule-id

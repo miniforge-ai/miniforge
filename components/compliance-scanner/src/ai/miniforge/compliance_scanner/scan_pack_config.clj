@@ -114,6 +114,9 @@
         (get detection :email-pattern)
         (assoc :email-pattern (re-pattern (get detection :email-pattern)))
 
+        (true? (get detection :multiline?))
+        (assoc :multiline? true)
+
         remediation
         (assoc :remediation remediation)))))
 

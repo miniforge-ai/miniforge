@@ -1,0 +1,85 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.compliance-scanner.scan-content-test
+  "A `:multiline?` content-scan rule matched against the whole file."
+  (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.compliance-scanner.scan-content     :as sut]
+            [ai.miniforge.compliance-scanner.scan-pack-config :as pack-config]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} shebang-without-bb-pattern
+  "The bb-over-shell (740) pattern: a shell or Python shebang on the first
+   line of a file that never mentions `bb`. It only works on the whole file."
+  "\\A#![^\\n]*\\b(bash|sh|zsh|python[0-9.]*)\\b(?![\\s\\S]*\\bbb\\b)")
+
+(def ^{:stratum 0} bash-shebang
+  "The first line of every script below."
+  "#!/usr/bin/env bash")
+
+(def ^{:stratum 0} shebang-line
+  "The line a whole-file match reports for a shebang hit."
+  1)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} thin-shim
+  "A permitted shim: a guard and a bb invocation, `bb` on a later line."
+  (str bash-shebang "\nset -e\nexec bb build:release\n"))
+
+(def ^{:stratum 1} plain-script
+  "Automation logic in shell, with no bb invocation."
+  (str bash-shebang "\necho building\nmake all\n"))
+
+(defn ^{:stratum 1} shell-rule-cfg
+  "The scanner config for a 740-style pack rule, shaped like the one in
+   miniforge-standards.pack.edn, with `:multiline?` as given."
+  [multiline?]
+  (pack-config/pack-rule->detection-config
+   {:rule/id         :std/bb-over-shell
+    :rule/category   "740"
+    :rule/title      "Babashka tasks over shell and Python scripts"
+    :rule/detection  (cond-> {:type    :content-scan
+                              :pattern shebang-without-bb-pattern
+                              :mode    :positive}
+                       multiline? (assoc :multiline? true))
+    :rule/applies-to {:file-globs ["**/*.sh"]}}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} pack-config-carries-multiline-test
+  (testing "given a pack rule with :multiline? true → the scanner config keeps it"
+    (is (true? (:multiline? (shell-rule-cfg true)))))
+  (testing "given a pack rule without it → the scanner config has none"
+    (is (nil? (:multiline? (shell-rule-cfg false))))))
+
+(deftest ^{:stratum 2} multiline-rule-scans-whole-file-test
+  (let [cfg (shell-rule-cfg true)]
+    (testing "given a shim that invokes bb on a later line → no violation"
+      (is (empty? (sut/scan-file cfg "scripts/release.sh" thin-shim))))
+    (testing "given a script that never mentions bb → one violation, at its shebang"
+      (let [[v & more] (sut/scan-file cfg "scripts/build.sh" plain-script)]
+        (is (nil? more))
+        (is (= shebang-line (:line v)))
+        (is (= bash-shebang (:current v)))))))
+
+(deftest ^{:stratum 2} per-line-rule-misses-later-lines-test
+  (testing "given no :multiline? → the lookahead sees only the shebang line, so a shim is flagged"
+    (is (= 1 (count (sut/scan-file (shell-rule-cfg false)
+                                   "scripts/release.sh"
+                                   thin-shim))))))

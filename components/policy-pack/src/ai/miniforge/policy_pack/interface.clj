@@ -224,6 +224,13 @@
    clean."
   checking/detect-violation)
 
+(def ^{:stratum 0} any-pattern-matches-multiline?
+  "Match each pattern against the whole content, for a rule with
+   `:rule/detection :multiline?`. (any-pattern-matches-multiline? patterns
+   content) returns a one-element vec of {:match :line :column :context} for
+   the first hit, or nil."
+  checking/any-pattern-matches-multiline?)
+
 (def ^{:stratum 0} detect-semantic
   "Run the LLM-as-judge detector for a heuristic :custom rule.
    (detect-semantic rule artifact context) returns a :type :semantic violation
