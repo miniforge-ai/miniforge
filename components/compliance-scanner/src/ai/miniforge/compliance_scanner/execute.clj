@@ -38,15 +38,18 @@
 (defn- ^{:stratum 0} patch-tasks!
   "Patch each task's file with its auto-fixable violations. Returns
    `{:patched [{:file f :violations [...]}] :refused [<anomaly> ...]}`; a
-   refused file was not patched."
+   refused file was not patched. :violations holds only the violations that
+   changed the file, and a file none of them changed is left out, so a
+   skipped violation is not counted as fixed."
   [repo-path tasks]
   (reduce (fn [acc task]
             (let [file   (get task :task/file)
                   viols  (filterv :auto-fixable? (get task :task/violations))
                   result (patch/patch-file! repo-path file viols)]
-              (if (anomaly/anomaly? result)
-                (update acc :refused conj result)
-                (update acc :patched conj {:file file :violations viols}))))
+              (cond
+                (anomaly/anomaly? result) (update acc :refused conj result)
+                (seq result)              (update acc :patched conj {:file file :violations result})
+                :else                     acc)))
           {:patched [] :refused []}
           tasks))
 
@@ -100,8 +103,8 @@
    Returns a result map with :branch, :pr-url, :violations-fixed, :files-changed, :pr-doc
    and :files-refused, the anomaly of each file not patched because it is, or
    sits under, a symbolic link, or could not be read or written. A refused
-   file is not staged or counted, and
-   when every file is refused no commit, push or PR is made."
+   file, or one none of whose fixes applied, is not staged or counted, and
+   when no file is patched no commit, push or PR is made."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
@@ -134,8 +137,8 @@
    and :files-refused, the anomaly of each file not patched because it is, or
    sits under, a symbolic link, or could not be read or written. :prs holds
    the result of each rule that opened
-   a PR; a rule whose files were all refused opened none and is left out, though
-   its refusals are counted."
+   a PR; a rule with no file patched, because each was refused or none of its
+   fixes applied, opened none and is left out, though its refusals are counted."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)

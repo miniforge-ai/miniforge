@@ -30,30 +30,28 @@
 
 ;; File patch helpers
 (defn- ^{:stratum 0} apply-line-replacement
-  "Replace :current with :suggested on the violation's line.
+  "Reducing step over `{:lines :applied}`: replace :current with :suggested
+   on the violation's line and add the violation to :applied.
    lines is a vector of strings (0-indexed). line numbers in violations are 1-indexed.
    With a 1-based :column the replacement goes at that column, and only when
    the line still holds :current there; the first occurrence of :current
-   may be a different one. Without a :column it replaces the first occurrence."
-  [lines violation]
+   may be a different one. Without a :column it replaces the first occurrence.
+   When the violation has no :suggested, its line is out of range, or the
+   line does not hold :current where expected, acc is returned unchanged."
+  [acc violation]
   (let [idx       (dec (get violation :line 1))
+        line      (get-in acc [:lines idx])
         current   (get violation :current "")
         suggested (get violation :suggested)
-        line      (get lines idx "")
-        start     (some-> (get violation :column) dec)
-        end       (when start (+ start (count current)))]
-    (cond
-      (not (and suggested (< -1 idx (count lines))))
-      lines
-
-      (nil? start)
-      (update lines idx str/replace-first current suggested)
-
-      (and (<= 0 start) (<= end (count line)) (= current (subs line start end)))
-      (assoc lines idx (str (subs line 0 start) suggested (subs line end)))
-
-      :else
-      lines)))
+        column    (get violation :column)
+        found     (when (and line suggested)
+                    (str/index-of line current (max 0 (dec (or column 1)))))]
+    (if (and found (or (nil? column) (= found (dec column))))
+      (-> acc
+          (assoc-in [:lines idx]
+                    (str (subs line 0 found) suggested (subs line (+ found (count current)))))
+          (update :applied conj violation))
+      acc)))
 
 (defn- ^{:stratum 0} prepend-violation?
   "True when the pack rule declares `remediation.type` prepend. The declared
@@ -88,6 +86,9 @@
 
 (defn ^{:stratum 1} patch-file-content
   "Apply all violations for one file to its string content. Pure — no I/O.
+   Returns `{:content patched :applied [violation ...]}`. :applied holds the
+   violations that changed the content; one left out was skipped, so it is
+   still unresolved.
 
    Line-replacement violations are applied bottom-up (descending line number,
    then descending column) so prior edits do not shift subsequent line indices
@@ -100,25 +101,28 @@
         line-viols    (remove #(or (prepend-violation? %) (append-violation? %)) violations)
         ;; Preserve trailing newline: split with limit -1 keeps trailing empty segment
         lines         (str/split content #"\n" -1)
-        patched-lines (reduce apply-line-replacement lines
+        line-result   (reduce apply-line-replacement {:lines lines :applied []}
                               (sort-by (juxt :line #(get % :column 0))
                                        #(compare %2 %1)
                                        line-viols))
-        patched       (str/join "\n" patched-lines)
+        patched       (str/join "\n" (:lines line-result))
         ;; Apply prepends then appends
         patched       (if (seq prepend-viols)
                         (apply-prepend patched (first prepend-viols))
                         patched)
         patched       (if (seq append-viols)
                         (reduce apply-append patched append-viols)
-                        patched)]
-    patched))
+                        patched)
+        templated     (filter :remediation-template (cons (first prepend-viols) append-viols))]
+    {:content patched
+     :applied (into (:applied line-result) templated)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} patch-file!
   "Apply auto-fixable violations to a file on disk. No-op if content is unchanged.
-   Returns the absolute file path. When `file`, or a directory between
+   Returns the violations that changed the file, as `patch-file-content`'s
+   :applied; an empty vector means none applied. When `file`, or a directory between
    `repo-path` and it, is a symbolic link, nothing is read or written and an
    `:invalid-input` anomaly naming `file` is returned: the link can point
    outside the repo. The read and the write each check again
@@ -132,7 +136,7 @@
     (let [content (symlink/read-in-repo repo-path file)]
       (if (anomaly/anomaly? content)
         content
-        (let [patched (patch-file-content content violations)]
+        (let [{patched :content applied :applied} (patch-file-content content violations)]
           (or (when (not= content patched)
                 (symlink/write-in-repo! repo-path file patched))
-              (str repo-path "/" file)))))))
+              applied))))))

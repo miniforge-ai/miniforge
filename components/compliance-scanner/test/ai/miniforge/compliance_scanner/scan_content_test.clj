@@ -145,11 +145,11 @@
                        classify/classify-violations)]
       (is (= 5 (:column v)))
       (is (true? (:auto-fixable? v)))
-      (is (= "foo joined\nbar\n" (patch/patch-file-content content [v])))))
+      (is (= "foo joined\nbar\n" (:content (patch/patch-file-content content [v]))))))
   (testing "given a per-line match that is not the first occurrence of its text → the patch replaces the match"
     (let [content "xfoo foo\n"
           [v]     (->> (sut/scan-file (joining-rule-cfg "\\bfoo\\b" false) "notes.txt" content)
                        (mapv #(pack-config/enrich-violation % joining-remediation))
                        classify/classify-violations)]
       (is (= 6 (:column v)))
-      (is (= "xfoo joined\n" (patch/patch-file-content content [v]))))))
+      (is (= "xfoo joined\n" (:content (patch/patch-file-content content [v])))))))
