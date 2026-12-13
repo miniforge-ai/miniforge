@@ -125,6 +125,12 @@
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})
     result))
 
+(defn- ^{:stratum 0} existing-resource-request
+  [svc acting idempotency-key request]
+  (let [digest (contract/request-hash :submit request)]
+    (or (injected/called :store job-store/admitted-run (:store svc) (access/scope acting) idempotency-key digest)
+        (refusal/error :unsupported :anomalies.job-service/unsupported-resource-limits :unsupported {}))))
+
 (defn ^{:stratum 0} visible
   "`stored` when its run is in `acting`'s tenant and the Authorizer lets
    `acting` read it. An unknown id, a run in another tenant and a run the
@@ -176,11 +182,11 @@
                    request (requested body)
                    decision (submittable svc acting (:workflow request))
                    _ (ceiling/above (:ceilings svc) (:resources request))
-                   _ (when (and (seq (:resources request)) (not (runner/resource-limits? (:runner svc))))
-                       (refusal/error :unsupported :anomalies.job-service/unsupported-resource-limits
-                                      :unsupported {}))
-                   pending (submission svc acting decision idempotency-key request)
-                   admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
+                   admitted (created
+                             (if (and (seq (:resources request)) (not (runner/resource-limits? (:runner svc))))
+                               (existing-resource-request svc acting idempotency-key request)
+                               (anomaly/let-ok [pending (submission svc acting decision idempotency-key request)]
+                                 (injected/called :store job-store/create-run! (:store svc) pending))))]
     (execution/start-created! svc admitted request)
     (receipt svc acting admitted)))
 

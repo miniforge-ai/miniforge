@@ -342,8 +342,17 @@
              (anomaly/subtype (job-service/submit! ordinary (f/as "alice") "key-1" body))))
       (is (empty? (tenant-runs ledger))))
     (testing "a request at each ceiling is admitted and those limits reach a resource-aware runner"
-      (is (:job-service/created? (job-service/submit! svc (f/as "alice") "key-1" body)))
-      (is (= f/ceilings (:launch/resources @launch))))
+      (let [initial (job-service/submit! svc (f/as "alice") "key-1" body)]
+        (is (:job-service/created? initial))
+        (is (= f/ceilings (:launch/resources @launch)))
+        (testing "a replacement service with an incapable runner can read the existing exact claim"
+          (let [replay (job-service/submit! ordinary (f/as "alice") "key-1" body)
+                different (f/body "changed" (f/asking f/ceilings))]
+            (is (false? (:job-service/created? replay)))
+            (is (= (get-in initial [:job-service/job :run-id]) (get-in replay [:job-service/job :run-id])))
+            (is (= :anomalies.job-service/key-conflict
+                   (anomaly/subtype (job-service/submit! ordinary (f/as "alice") "key-1" different))))
+            (is (= 1 (count (tenant-runs ledger))))))))
     (testing "a limit above its ceiling is refused, naming only that limit and its ceiling"
       (let [asked (f/above :memory-mib)]
         (is (= {:resources (select-keys asked [:memory-mib])
