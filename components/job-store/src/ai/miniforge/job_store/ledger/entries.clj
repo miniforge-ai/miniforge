@@ -29,6 +29,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} write-probe-key
+  "Reserved for the service's store write probe and outside every run index."
+  [:job-store/write-probe])
+
 (def ^{:stratum 0} max-tries
   "How many times a write that keeps losing a race is tried before the store
    gives up as unavailable, so a ledger that always conflicts cannot hold a
@@ -82,6 +86,13 @@
 (defn ^{:stratum 1} written!
   [store k revision entry]
   (answered (ledger/write-entry! store k revision entry)))
+
+(defn ^{:stratum 1} probe-write!
+  "Confirm the ledger acknowledges a new revision of its reserved entry."
+  [store]
+  (anomaly/let-ok [before (ledger/read-entry store write-probe-key)
+                   after (ledger/write-entry! store write-probe-key (:ledger/revision before) {})]
+    (= (inc (or (:ledger/revision before) 0)) (:ledger/revision after))))
 
 (defn ^{:stratum 1} listing
   [store]

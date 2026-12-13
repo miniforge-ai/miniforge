@@ -30,6 +30,7 @@
    [ai.miniforge.job-store.conformance-faults :as faults]
    [ai.miniforge.job-store.interface.protocol :as protocol]
    [ai.miniforge.job-store.ledger :as ledger]
+   [ai.miniforge.job-store.ledger.entries :as entries]
    [ai.miniforge.job-store.limits :as limits]
    [ai.miniforge.job-store.memory :as memory]
    [ai.miniforge.job-store.refusal :as refusal]
@@ -80,6 +81,13 @@
   [ledger]
   (or (refusal/invalid [:fn ledger-store?] ledger)
       (ledger/->LedgerJobStore ledger)))
+
+(defn ^{:stratum 1} probe-ledger-write!
+  "True after an acknowledged compare-and-set on the ledger a job store uses.
+   Every call makes a real write. Use bounded, scheduled probes in a deployed
+   service. A refusal, including concurrent use of the probe key, returns false."
+  [ledger]
+  (and (ledger-store? ledger) (true? (entries/probe-write! ledger))))
 
 (defn- ^{:stratum 1} refusal-for
   "Nil when `values` are a store and values of the schemas `(f shapes)`
