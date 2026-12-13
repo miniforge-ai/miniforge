@@ -42,6 +42,36 @@
    [:run/created-at contract/Timestamp]
    [:run/policy-revision caller-identity/PolicyRevision]])
 
+(def ^{:stratum 0} ControlIntent
+  "A decoded control and the authenticated actor and authorization revision
+   that the service recorded when it queued the control."
+  [:map {:closed true}
+   [:intent/request contract/ControlRequest]
+   [:intent/tenant-id :uuid]
+   [:intent/principal-id :uuid]
+   [:intent/policy-revision caller-identity/PolicyRevision]])
+
+(def ^{:stratum 0} AcceptanceProof
+  "Opaque receipt reference and the binding the trusted application confirmed."
+  [:map {:closed true}
+   [:proof/receipt-id :uuid]
+   [:proof/run-id :uuid]
+   [:proof/control-id :uuid]
+   [:proof/sha256 contract/Sha256Hex]
+   [:proof/candidate-hash contract/Sha256Hex]
+   [:proof/policy-revision caller-identity/PolicyRevision]
+   [:proof/decision contract/Decision]])
+
+(def ^{:stratum 0} ControlProof
+  "Private reference tying a provider effect to one run, attempt and intent."
+  [:map {:closed true}
+   [:proof/receipt-id :uuid]
+   [:proof/run-id :uuid]
+   [:proof/control-id :uuid]
+   [:proof/attempt [:int {:min 0}]]
+   [:proof/intent-hash contract/Sha256Hex]
+   [:proof/sha256 contract/Sha256Hex]])
+
 (defn- ^{:stratum 0} instance
   "A machine instance in one of `states`, with the first time it entered each."
   [states]
@@ -73,7 +103,13 @@
          (every? (fn [[event target]] (and (= event target) (contains? declared target)))
                  (mapcat :on (vals states))))))
 
-(defn- ^{:stratum 0} fields-fit-the-event?
+(defn- ^{:stratum 0} intent-fits-the-event?
+  [{:event/keys [control-id kind decision] {request :intent/request} :event/control-intent}]
+  (= [control-id kind decision] [(:control-id request) (:kind request) (get-in request [:payload :decision])]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} fields-fit-the-event?
   "A control event names its control; the one that queues it names its kind
    and, for a decision kind, the decision. Only entering `:candidate` has a hash."
   [{:event/keys [dimension to kind] :as event}]
@@ -83,9 +119,17 @@
     (and (= control? (contains? event :event/control-id))
          (= queued? (contains? event :event/kind))
          (= (and queued? (contract/decision-kind? kind)) (contains? event :event/decision))
+         (or (not (contains? event :event/control-intent)) (and queued? (intent-fits-the-event? event)))
+         (or (not (contains? event :event/acceptance-protocol))
+             (and queued? (= :acceptance-decision kind) (contains? event :event/control-intent)))
+         (or (not (:event/provider-control? event))
+             (and queued? (#{:input :cancel :approval-decision} kind) (:event/control-intent event)))
+         (or (not (:event/control-proof event))
+             (and control? (#{:applied :verified} to)
+                  (not (:event/acceptance-proof event)) (not (:event/cancel-before-start? event))))
+         (or (not (contains? event :event/acceptance-proof)) (and control? (#{:applied :verified} to)))
+         (or (not (contains? event :event/cancel-before-start?)) (= [:control :applied] [dimension to]))
          (= candidate? (contains? event :event/candidate-hash)))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Run
   "A run as `admit` makes it and `transition` keeps it. Each instance has
@@ -102,6 +146,11 @@
          [:run/controls [:map-of :uuid [:and
                                         (conj (instance (:control contract/run-states))
                                               [:kind contract/ControlKind]
+                                              [:intent {:optional true} ControlIntent]
+                                              [:acceptance-protocol {:optional true} [:= :receipt-v1]]
+                                              [:acceptance-proof {:optional true} AcceptanceProof]
+                                              [:provider-attempt {:optional true} [:int {:min 0}]]
+                                              [:control-proof {:optional true} ControlProof]
                                               [:decision {:optional true} contract/Decision])
                                         [:map [:entered-at [:map [:queued contract/Timestamp]]]]
                                         StateEntered
@@ -125,6 +174,7 @@
         [:control {:optional true} [:map {:closed true}
                                     [:kind contract/ControlKind]
                                     [:decision {:optional true} contract/Decision]
+                                    [:provider-backed? {:optional true} :boolean]
                                     [:states [:set {:min 1} (into [:enum] (:control contract/run-states))]]]]))
 
 (defn- ^{:stratum 1} contract-states?
@@ -132,7 +182,9 @@
   (= (update-vals (machines definition) (comp set keys :fsm/states))
      (update-vals contract/run-states set)))
 
-(def ^{:stratum 1} Event
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Event
   [:and
    [:map {:closed true}
     [:event/dimension (into [:enum] (keys contract/run-states))]
@@ -141,10 +193,14 @@
     [:event/control-id {:optional true} :uuid]
     [:event/kind {:optional true} contract/ControlKind]
     [:event/decision {:optional true} contract/Decision]
+    [:event/control-intent {:optional true} ControlIntent]
+    [:event/acceptance-protocol {:optional true} [:= :receipt-v1]]
+    [:event/acceptance-proof {:optional true} AcceptanceProof]
+    [:event/provider-control? {:optional true} [:= true]]
+    [:event/control-proof {:optional true} ControlProof]
+    [:event/cancel-before-start? {:optional true} [:= true]]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])
-
-;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} Model
   [:and
