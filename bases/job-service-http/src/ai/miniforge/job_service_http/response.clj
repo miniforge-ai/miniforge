@@ -39,6 +39,8 @@
 
 (def ^{:stratum 0} created 201)
 
+(def ^{:stratum 0} accepted 202)
+
 (def ^{:stratum 0} no-content 204)
 
 (def ^{:stratum 0} method-not-allowed 405)

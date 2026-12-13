@@ -56,6 +56,8 @@
 
 (def ^{:stratum 0} ArtifactRef record/ArtifactRef)
 
+(def ^{:stratum 0} ControlStatus record/ControlStatus)
+
 (def ^{:stratum 0} Artifacts record/Artifacts)
 
 (def ^{:stratum 0} Receipts record/Receipts)

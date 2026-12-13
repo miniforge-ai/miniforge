@@ -23,7 +23,8 @@
    [ai.miniforge.job-service.interface :as service]
    [clojure.test :refer [deftest is testing]])
   (:import [java.io ByteArrayInputStream]
-           [java.nio.charset StandardCharsets]))
+           [java.nio.charset StandardCharsets]
+           [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -140,6 +141,50 @@
         (let [ready (handler (request :get "/v1/health/ready"))]
           (is (= 503 (:status ready)))
           (is (= :not-write-ready (error-code ready))))))))
+
+(deftest ^{:stratum 1} test-controls-dispatch-signed-requests-and-projected-state
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        path (str "/v1/jobs/" run-id "/controls")
+        control-id #uuid "00000000-0000-0000-0000-000000000002"
+        queued {:control-id control-id :kind :cancel :state :queued
+                :requested-at (Instant/parse "2026-12-13T08:00:00Z")}
+        seen (atom [])]
+    (with-redefs [service/queue-control! (fn [_ material id body]
+                                         (swap! seen conj [(get-in material [:material/request :request/target]) id body])
+                                         queued)
+                  service/inspect-control (fn [_ material id control]
+                                            (swap! seen conj [(get-in material [:material/request :request/target]) id control])
+                                            queued)]
+      (let [target (str path "/" control-id)
+            sent (handler (request :post path {:body (stream "{}")}))
+            read (handler (request :get target))]
+        (is (= [202 200] (mapv :status [sent read])))
+        (is (= [[path run-id "{}"] [target run-id control-id]] @seen))
+        (is (= [queued queued] (mapv #(contract/read-value contract/ControlStatus (:body %)) [sent read])))
+        (is (= 400 (:status (handler (request :get (str path "/wrong-id"))))))
+        (is (= 2 (count @seen)))))))
+
+(deftest ^{:stratum 1} test-evidence-routes-return-scoped-refusals-and-metadata
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        path (str "/v1/jobs/" run-id)
+        artifact-id #uuid "00000000-0000-0000-0000-000000000012"
+        artifact {:artifact-id artifact-id :sha256 (apply str (repeat 64 "a"))
+                  :size-bytes 3 :media-type "text/plain"}
+        asked (atom nil)]
+    (with-redefs [service/artifacts (constantly {:artifacts [artifact]})
+                  service/artifact (fn [_ _ id artifact-id]
+                                     (reset! asked [id artifact-id])
+                                     artifact)
+                  service/receipts (constantly (anomaly/anomaly :not-found "private provider detail"
+                                                               {:job-service/error :not-found}))]
+      (let [listing (handler (request :get (str path "/artifacts")))
+            entry (handler (request :get (str path "/artifacts/" artifact-id)))
+            refused (handler (request :get (str path "/receipts")))]
+        (is (= [200 200 404] (mapv :status [listing entry refused])))
+        (is (= [run-id artifact-id] @asked))
+        (is (= {:artifacts [artifact]} (contract/read-value contract/Artifacts (:body listing))))
+        (is (= artifact (contract/read-value contract/ArtifactRef (:body entry))))
+        (is (= :not-found (error-code refused)))))))
 
 (comment
   (test-health-routes))

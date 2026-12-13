@@ -37,6 +37,7 @@
   {"artifact"           record/ArtifactRef
    "artifacts"          record/Artifacts
    "control-request"    schema/ControlRequest
+   "control-status"     record/ControlStatus
    "error-body"         record/ErrorBody
    "events-page"        history/EventsPage
    "job"                record/Job

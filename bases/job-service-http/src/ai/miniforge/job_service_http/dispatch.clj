@@ -43,6 +43,15 @@
         (response/record status contract/Job job)
         (response/record status contract/JobRef {:run-id run-id})))))
 
+(defn- ^{:stratum 0} queue-control [svc material path-id view]
+  (let [run-id (parse-uuid path-id)
+        text (request/utf8 (:http/body view))]
+    (if (and run-id text)
+      (anomaly/let-ok [control (service/queue-control! svc material run-id text)]
+        (response/record (if (= :queued (:state control)) response/accepted response/ok)
+                         contract/ControlStatus control))
+      (response/error :invalid-request))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} submit [svc material view]
@@ -50,11 +59,19 @@
     (submitted (service/submit! svc material (get-in view [:http/headers "idempotency-key"]) text))
     (response/error :invalid-request)))
 
-(defn- ^{:stratum 1} job-read [svc material op path-id query]
-  (if-let [run-id (parse-uuid path-id)]
+(defn- ^{:stratum 1} job-read [svc material op params query]
+  (if-let [run-id (parse-uuid (:run-id params))]
     (case op
       :inspect (encode response/ok contract/Job (service/inspect svc material run-id))
-      :events (encode response/ok contract/EventsPage (service/events svc material run-id (get query "cursor"))))
+      :events (encode response/ok contract/EventsPage (service/events svc material run-id (get query "cursor")))
+      :inspect-control (if-let [id (parse-uuid (:control-id params))]
+                         (encode response/ok contract/ControlStatus (service/inspect-control svc material run-id id))
+                         (response/error :invalid-request))
+      :artifacts (encode response/ok contract/Artifacts (service/artifacts svc material run-id))
+      :artifact (if-let [id (parse-uuid (:artifact-id params))]
+                  (encode response/ok contract/ArtifactRef (service/artifact svc material run-id id))
+                  (response/error :invalid-request))
+      :receipts (encode response/ok contract/Receipts (service/receipts svc material run-id)))
     (response/error :invalid-request)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -69,7 +86,9 @@
                  :workflows (anomaly/let-ok [items (service/workflows svc material)]
                               (response/record response/ok contract/Workflows {:workflows items}))
                  :submit (submit svc material view)
-                 (:inspect :events) (job-read svc material op (:run-id params) query))]
+                 :queue-control (queue-control svc material (:run-id params) view)
+                 (:inspect :events :inspect-control :artifacts :artifact :receipts)
+                 (job-read svc material op params query))]
     (if (anomaly/anomaly? answer)
       (response/error (response/code answer))
       answer)))
