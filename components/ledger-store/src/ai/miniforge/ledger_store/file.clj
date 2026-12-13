@@ -25,6 +25,7 @@
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.write-probe :as probe]
    [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -63,7 +64,9 @@
       (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
   (write-entry! [_ k revision entry]
     (or (disk/key-refusal k) (disk/with-lock dir k (partial written dir k revision entry))))
-  (entries [_] (listed dir)))
+  (entries [_] (listed dir))
+  ledger/WriteProbe
+  (probe-write! [this key] (probe/check! this key)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
