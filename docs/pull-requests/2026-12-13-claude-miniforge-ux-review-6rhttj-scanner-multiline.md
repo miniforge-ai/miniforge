@@ -40,14 +40,23 @@ flagged by the pattern; the rule's `excludeGlobs` skip it in a real scan.
 | `policy-pack/.../interface/checking.clj`, `policy-pack/.../interface.clj` | Expose `any-pattern-matches-multiline?` as an interface pass-through |
 | `compliance-scanner/.../scan_pack_config.clj` | `pack-rule->detection-config` carries `:multiline? true` into the rule config |
 | `compliance-scanner/.../scan_content.clj` | New `whole-content-matches`; `violations-for-positive-rule` uses it when the rule sets `:multiline?` |
-| `compliance-scanner/.../classify.clj` | A violation whose match spans lines is never auto-fixable |
-| `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern, and a scan-to-classify test |
+| `compliance-scanner/.../classify.clj` | A match that spans lines, or a suggestion equal to its match, is never auto-fixable |
+| `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern, and two scan-to-classify tests |
 
 A whole-file match can cross a line break, but the patcher replaces text
 within one line. `execute` counts every auto-fixable violation as fixed. So
 `classify` now leaves a match that spans lines for review, whatever the
-rule's `autoFixable` says. No current rule is affected: 740 declares no
-replacement.
+rule's `autoFixable` says.
+
+The suggestion is computed by running the pattern again on the matched
+text alone. A match that needs its lookaround context, such as
+`first(?=\nsecond)`, finds no match there. The suggestion then equals the
+match, and the patch would change nothing while `execute` counts it fixed.
+`classify` leaves that for review too. This also covers a per-line rule
+with lookaround, which had the same gap before this PR. A nil suggestion is
+not checked, because prepend and append remediations carry none.
+
+No current rule is affected: 740 declares no replacement.
 
 Negative-mode rules were already whole-file, so the Kubernetes pack's
 `:multiline?` negative rule is unchanged. The diff scan (`scan-diff-rule`)
@@ -61,7 +70,9 @@ still matches line by line; a diff has no whole file to match against.
   - Without `:multiline?` the shim is flagged, the old behaviour.
   - An auto-fixable rule whose match crosses a line break is classified for
     review. This test fails without the `classify` change.
-- All 57 `policy-pack` and `compliance-scanner` test namespaces: 443 tests, 0 failures.
+  - A match that needs its lookahead gets an unchanged suggestion and is
+    classified for review. This test fails without the `classify` change.
+- All 57 `policy-pack` and `compliance-scanner` test namespaces: 444 tests, 0 failures.
 - `bb pre-commit` passes, including `poly check` and stratum-lint.
 
 ## Deployment Plan

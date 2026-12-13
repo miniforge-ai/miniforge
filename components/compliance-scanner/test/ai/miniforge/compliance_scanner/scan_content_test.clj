@@ -37,12 +37,12 @@
   "The line a whole-file match reports for a shebang hit."
   1)
 
-(def ^{:stratum 0} spanning-remediation
+(def ^{:stratum 0} joining-remediation
   "A mechanical, auto-fixable replacement, as a compiled pack rule carries it."
   {:strategy :mechanical :replacement "joined" :auto-fixable-default true})
 
-(def ^{:stratum 0} spanning-content
-  "A file whose match for the spanning rule crosses a line break."
+(def ^{:stratum 0} two-line-content
+  "A file with `first` and `second` on consecutive lines."
   "start\nfirst\nsecond\nend\n")
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -69,19 +69,18 @@
                        multiline? (assoc :multiline? true))
     :rule/applies-to {:file-globs ["**/*.sh"]}}))
 
-(defn ^{:stratum 1} spanning-rule-cfg
-  "A `:multiline?` rule with a mechanical replacement whose match crosses a
-   line break."
-  []
+(defn ^{:stratum 1} joining-rule-cfg
+  "A `:multiline?` rule with a mechanical replacement and the given pattern."
+  [pattern]
   (pack-config/pack-rule->detection-config
-   {:rule/id          :std/spanning-example
+   {:rule/id          :std/joining-example
     :rule/category    "999"
-    :rule/title       "Spanning example"
+    :rule/title       "Joining example"
     :rule/detection   {:type       :content-scan
-                       :pattern    "first\\nsecond"
+                       :pattern    pattern
                        :mode       :positive
                        :multiline? true}
-    :rule/remediation spanning-remediation
+    :rule/remediation joining-remediation
     :rule/applies-to  {:file-globs ["**/*.txt"]}}))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -110,10 +109,21 @@
 
 (deftest ^{:stratum 2} spanning-match-is-never-auto-fixable-test
   (testing "given an auto-fixable rule whose match crosses a line break → classify leaves it for review"
-    (let [cfg        (spanning-rule-cfg)
-          scanned    (sut/scan-file cfg "notes.txt" spanning-content)
-          enriched   (mapv #(pack-config/enrich-violation % spanning-remediation) scanned)
+    (let [cfg        (joining-rule-cfg "first\\nsecond")
+          scanned    (sut/scan-file cfg "notes.txt" two-line-content)
+          enriched   (mapv #(pack-config/enrich-violation % joining-remediation) scanned)
           [v & more] (classify/classify-violations enriched)]
       (is (nil? more))
       (is (= "first\nsecond" (:current v)))
+      (is (= "joined" (:suggested v)))
+      (is (false? (:auto-fixable? v))))))
+
+(deftest ^{:stratum 2} context-dependent-suggestion-is-never-auto-fixable-test
+  (testing "given a match that needs its lookahead → the suggestion comes back unchanged, so classify leaves it for review"
+    (let [cfg        (joining-rule-cfg "first(?=\\nsecond)")
+          scanned    (sut/scan-file cfg "notes.txt" two-line-content)
+          enriched   (mapv #(pack-config/enrich-violation % joining-remediation) scanned)
+          [v & more] (classify/classify-violations enriched)]
+      (is (nil? more))
+      (is (= "first" (:current v) (:suggested v)))
       (is (false? (:auto-fixable? v))))))

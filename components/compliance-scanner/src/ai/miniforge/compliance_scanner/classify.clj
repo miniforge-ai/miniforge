@@ -54,6 +54,16 @@
   [violation]
   (str/includes? (str (get violation :current)) "\n"))
 
+(defn- ^{:stratum 0} unchanged-suggestion?
+  "True when the violation's suggestion equals its matched text, so applying
+   it changes nothing. The suggestion is computed from the matched text
+   alone; a pattern whose match depends on lookaround context finds no match
+   there and returns the text unchanged. A nil suggestion is not checked:
+   prepend and append remediations carry none."
+  [violation]
+  (let [suggested (get violation :suggested)]
+    (and (some? suggested) (= suggested (get violation :current)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} classify-one
@@ -62,21 +72,25 @@
    Violations declaring a non-mechanical remediation strategy (:semantic or
    :manual) are never auto-fixable — the declared strategy overrides the
    rule's :auto-fixable-default rather than being weighed against it. Nor is
-   a violation whose match spans lines, which the line patcher cannot apply."
+   a violation whose match spans lines, which the line patcher cannot apply,
+   or whose suggestion equals its match, which would change nothing."
   [violation]
   (let [auto-default (get violation :auto-fixable-default true)
         excludes     (get violation :exclude-contexts [])
         excluded?    (boolean (some #(exclusion/matches-exclude-context? violation %) excludes))
         strategy     (remediation-strategy violation)
         non-mech?    (contains? non-mechanical-strategies strategy)
-        spans?       (spans-lines? violation)]
+        spans?       (spans-lines? violation)
+        unchanged?   (unchanged-suggestion? violation)]
     (assoc violation
-           :auto-fixable? (and auto-default (not excluded?) (not non-mech?) (not spans?))
+           :auto-fixable? (and auto-default (not excluded?) (not non-mech?)
+                               (not spans?) (not unchanged?))
            ;; `non-mech?` catches a strategy added to the set without its own branch.
            :rationale     (cond
                             (= :semantic strategy) (msg/t :classify/semantic-review)
                             non-mech?              (msg/t :classify/manual-strategy)
                             spans?                 (msg/t :classify/spans-lines)
+                            unchanged?             (msg/t :classify/unchanged-suggestion)
                             excluded?              (msg/t :classify/json-context)
                             auto-default           (msg/t :classify/literal-default)
                             :else                  (str (get violation :rule/title "Manual review")
