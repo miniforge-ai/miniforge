@@ -59,17 +59,6 @@
     (is (= :observed (:record/status observed)))
     (is (= (record/content record/original) (:record/content created) (:record/content observed)))))
 
-(deftest ^{:stratum 0 :integration true} test-released-root-refuses-before-worker-start
-  (support/with-root
-   (fn [root]
-     (let [handle (qualification/qualify! root)
-           calls (atom 0)]
-       (durability/release-qualified-root! handle)
-       (with-redefs [process/start! (fn [& _] (swap! calls inc))]
-         (is (anomaly/anomaly? (durability/operate-record! handle (record/request :reserve) fixture/budget))))
-       (is (zero? @calls))
-       (is (empty? (fs/list-dir root)))))))
-
 (deftest ^{:stratum 0 :integration true} test-public-adapter-confirms-named-pipe-refusal
   (support/with-root
    (fn [root]

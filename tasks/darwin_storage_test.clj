@@ -24,6 +24,7 @@
                        ai.miniforge.file-durability.record-frames-test
                        ai.miniforge.file-durability.record-worker-integration-test
                        ai.miniforge.file-durability.record-protection-integration-test
+                       ai.miniforge.file-durability.record-call-admission-integration-test
                        ai.miniforge.file-durability.record-call-integration-test
                        ai.miniforge.file-durability.record-call-race-integration-test
                        ai.miniforge.file-durability.macos-acl-integration-test
