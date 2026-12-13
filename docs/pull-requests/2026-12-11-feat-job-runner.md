@@ -157,9 +157,8 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    true when only a later change makes it hold, and false when it never holds, and leaves no watch on the atom.
 4. The suite passed 6 tests and 23 assertions. The new checks catch an adapter that loses a middle launch or
    accepts duplicates while room remains, and verify that aborted scenarios interrupt starts and close each runner.
-5. Before the integration test move, `run_mutants_b1.py` (kept outside the repo) applied 18 mutants, one guard each, ran
-  `port_test` and
-   `conformance_test`, and restored each file byte-identically (checked by SHA-256). All 18 were caught. The suite's
+5. Before the move, `run_mutants_b1.py` (outside the repo) applied 18 mutants, one guard each, ran `port_test`
+   and `conformance_test`, and restored each file byte-identically (checked by SHA-256). All 18 were caught. The suite's
    own checks are shown to fail by the seven broken fakes rather than by mutants.
 
 | # | Mutant | File | Result |
