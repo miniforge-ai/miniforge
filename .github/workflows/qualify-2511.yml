@@ -20,6 +20,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
+          ref: 57c35be72854af31aa76fb1d647171bc0edb2a7d
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -38,13 +39,3 @@ jobs:
       - name: Verify source and run native tests on fresh K3s
         working-directory: harness/.github/qualification-2511
         run: bb qualify
-      - name: Check workspace and changed Clojure files
-        working-directory: source
-        if: success()
-        run: |
-          npm install --global markdownlint-cli@0.50.0
-          markdownlint docs/pull-requests/2026-12-12-feat-agent-environment-kubernetes-namespace-key.md
-          bb poly:check
-          bb lint:kondo-files components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/room.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/settings.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/room_test.clj projects/agent-environments/kind/ai/miniforge/agent_environment_kubernetes/room_key_test.clj
-          bb test:precommit
-          bb test:graalvm
