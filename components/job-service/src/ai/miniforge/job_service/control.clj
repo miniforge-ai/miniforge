@@ -41,13 +41,6 @@
   {:intent/tenant-id tenant-id :intent/principal-id principal-id
    :intent/policy-revision policy-revision :intent/request request})
 
-(defn- ^{:stratum 0} queued-event [intent at]
-  (let [{:keys [control-id kind payload]} (:intent/request intent)]
-    (cond-> {:event/dimension :control :event/to :queued :event/at at
-             :event/control-id control-id :event/kind kind :event/control-intent intent}
-      (:decision payload) (assoc :event/decision (:decision payload))
-      (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1))))
-
 (defn ^{:stratum 0} status [run control-id]
   (anomaly/let-ok [job (job-run/job run)]
     (or (some #(when (= control-id (:control-id %)) %) (:controls job))
@@ -67,6 +60,23 @@
       (when-not (true? confirmed)
         (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))
+
+(defn- ^{:stratum 0} queued-event [svc run intent at]
+  (let [{:keys [control-id kind payload]} (:intent/request intent)]
+    (cond-> {:event/dimension :control :event/to :queued :event/at at
+             :event/control-id control-id :event/kind kind :event/control-intent intent}
+      (:decision payload) (assoc :event/decision (:decision payload))
+      (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1)
+      (and (:read-control-proof! svc) (:apply-provider-control! svc)
+           (or (= :approval-decision kind)
+               (and (#{:input :cancel} kind)
+                    (= :running (get-in run [:run/dimensions :execution :state])))))
+      (assoc :event/provider-control? true))))
+
+(defn- ^{:stratum 0} require-input-attempt [svc run kind]
+  (when (and (= :input kind) (:read-control-proof! svc) (:apply-provider-control! svc)
+             (not= :running (get-in run [:run/dimensions :execution :state])))
+    (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
 
 (defn- ^{:stratum 0} replay-stale [answer control-id reauthorize! replay!]
   (if (= :anomalies.job-service/stale-control (anomaly/subtype answer))
@@ -97,11 +107,17 @@
     (status run control-id)
     (refusal/error :conflict :anomalies.job-service/control-id-conflict :key-conflict {})))
 
+(defn ^{:stratum 1} inspect [svc material run-id control-id]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   stored (service/readable svc acting run-id)]
+    (status (:job-store/run stored) control-id)))
+
 (defn- ^{:stratum 1} record! [svc acting run intent]
-  (let [{:keys [control-id expected] :as request} (:intent/request intent)]
+  (let [{:keys [control-id expected kind] :as request} (:intent/request intent)]
     (anomaly/let-ok [_ (write/require-ready svc)
+                     _ (require-input-attempt svc run kind)
                      at (injected/now svc)
-                     queued (queued-event intent at)
+                     queued (queued-event svc run intent at)
                      _ (write-refusal (job-run/transition run queued))
                      _ (confirm-target svc acting run request)
                      _ (write/require-ready svc)
@@ -109,11 +125,6 @@
                             (write/commit! svc #(injected/called :store store/append-event! (:store svc)
                                                                (:run/id run) (:job-revision expected) queued)))]
       (status (:job-store/run saved) control-id))))
-
-(defn ^{:stratum 1} inspect [svc material run-id control-id]
-  (anomaly/let-ok [acting (access/acting svc material)
-                   stored (service/readable svc acting run-id)]
-    (status (:job-store/run stored) control-id)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

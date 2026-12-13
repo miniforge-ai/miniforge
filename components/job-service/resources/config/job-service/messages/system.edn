@@ -6,6 +6,7 @@
 ;; is the job-contract error code a response carries.
 {:job-service/messages
  {:anomalies.job-service/invalid-ports "The job service's ports or workflow catalog failed validation"
+  :schema/provider-control-pair "Provider control callbacks must be supplied together"
   :anomalies.job-service/not-authenticated "The request's authentication material did not prove a caller acting for its principal"
   :anomalies.job-service/forbidden "The acting principal may not take this action on this run"
   :anomalies.job-service/unsupported-version "The body names an api_version this service does not accept"
