@@ -15,7 +15,8 @@ to know which services that run targeted without guessing from proposal text.
 
 Scope the existing read-only view through a linked N3 planning event. Match
 the workflow, bundle, pack hash, and retained event ID. Check the sealed
-workflow range and event version. Refuse conflicting copies and targets.
+workflow range and event version. Refuse conflicting copies, positions,
+and targets.
 In a multi-service run, keep candidates proposed in each service view.
 The view never labels a verified candidate as the deployed policy.
 

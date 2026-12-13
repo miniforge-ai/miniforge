@@ -94,4 +94,17 @@
     (is (some? (evidence/opsv-service-policy-state service bundle replay)))
     (is (nil? (evidence/opsv-service-policy-state other-service bundle replay)))))
 
+(deftest ^{:stratum 2} test-two-event-ids-cannot-occupy-one-sealed-workflow-position
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)
+        earlier (assoc (planned (second fixture/event-ids) other-service)
+                       :opsv/experiment-pack-hash "sha256:earlier-pack")
+        unrecognized (assoc event :event/type :future/other :event/id (random-uuid) :scope/type :workflow)
+        view #(evidence/opsv-service-policy-state service bundle %)]
+    (is (nil? (view [event earlier])))
+    (is (nil? (view [event unrecognized])))
+    (is (some? (view [event (assoc unrecognized :event/sequence-number 1)])))
+    (is (some? (view [event (assoc unrecognized :workflow/id (random-uuid))])))
+    (is (some? (view [event (assoc unrecognized :scope/type :repo)])))))
+
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.opsv-service-policy-view-test))
