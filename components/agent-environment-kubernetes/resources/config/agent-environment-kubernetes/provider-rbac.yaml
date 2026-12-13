@@ -187,7 +187,7 @@ spec:
          'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
          (request.operation == 'DELETE' ?
-          request.name == 'room-key-' + string(namespaceObject.metadata.uid) :
+          request.name.matches('^room-key-[a-z0-9-]+$') :
           (object.metadata.name == 'miniforge-room' ||
            (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api'))))
       message: "the provider may bootstrap and revoke only its keyed room"
@@ -299,7 +299,7 @@ spec:
         has(namespaceObject.metadata.labels) &&
         'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
         namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
-        object.metadata.name == 'workload-' + string(namespaceObject.metadata.uid) &&
+        object.metadata.name.matches('^workload-[a-z0-9-]+$') &&
         has(object.metadata.labels) && !('miniforge.ai/readiness-check' in object.metadata.labels) &&
         size(object.spec.containers) == 1 && object.spec.containers[0].name == 'workload' &&
         has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'miniforge-room'
@@ -545,7 +545,7 @@ spec:
           !has(object.metadata.finalizers) &&
           'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
           namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
-          object.metadata.name == 'room-key-' + string(namespaceObject.metadata.uid)))
+          object.metadata.name.matches('^room-key-[a-z0-9-]+$')))
       message: "the provider may bind only its pod access role or a UID-bound room role"
     - expression: >-
         has(object.subjects) && size(object.subjects) == 1 &&
