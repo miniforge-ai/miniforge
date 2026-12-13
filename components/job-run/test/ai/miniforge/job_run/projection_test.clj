@@ -68,18 +68,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-control-intent-cannot-change-the-event-decision
+(deftest ^{:stratum 1} test-control-intent-matches-the-decision-and-candidate
   (let [event (f/queue :approve)
+        run (f/run-through (:validated f/paths))
         intent {:intent/request {:api-version "1.0" :control-id (:event/control-id event)
                                  :kind :acceptance-decision :payload {:decision :approve}
-                                 :expected {:job-revision 0 :policy-revision "policy-r1"
-                                            :candidate-hash (apply str (repeat 64 "a"))}}
+                                 :expected {:job-revision (:run/revision run) :policy-revision "policy-r1"
+                                            :candidate-hash f/digest}}
                 :intent/tenant-id (first ids) :intent/principal-id (second ids)
                 :intent/policy-revision "policy-r1"}
-        queued (assoc event :event/control-intent intent)]
+        queued (assoc event :event/control-intent intent)
+        stale (assoc-in queued [:event/control-intent :intent/request :expected :candidate-hash]
+                        (apply str (repeat 64 "b")))]
     (is (= (job-run/event-record event) (job-run/event-record queued)))
     (is (= :invalid-input
-           (:anomaly/type (job-run/event-record (assoc queued :event/decision :reject)))))))
+           (:anomaly/type (job-run/event-record (assoc queued :event/decision :reject)))))
+    (is (= intent (get-in (job-run/transition run queued) [:run/controls (:event/control-id event) :intent])))
+    (is (= :anomalies.job-run/stale-control-intent (:anomaly/subtype (job-run/transition run stale))))))
 
 (deftest ^{:stratum 1} test-control-intent-is-retained-privately
   (let [control (f/queue :cancel)
