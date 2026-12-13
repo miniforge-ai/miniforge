@@ -79,11 +79,6 @@
       (when-not (:fake/no-steps? opts)
         {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]})))
 
-  protocol/NamespaceKeyProvider
-  (revoke-key! [_ target]
-    (let [updated (swap! state world/revoked target)]
-      (if (world/live updated target) :outcome/applied :outcome/uncertain)))
-
   protocol/ReadinessProvider
   (observe-state [_ target timeout-ms]
     (let [takes-ms (get opts :fake/observe-ms 0)]
@@ -108,9 +103,6 @@
    generation, as an outside actor reusing the name would."
   [provider namespace]
   (swap! (:state provider) world/recreated namespace))
-
-(defn ^{:stratum 0} key-revoked? [provider namespace]
-  (true? (get-in @(:state provider) [namespace :key-revoked?])))
 
 (defn ^{:stratum 0} commands
   "Every command exec'd in `namespace`, in order."

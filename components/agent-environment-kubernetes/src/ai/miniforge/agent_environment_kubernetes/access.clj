@@ -49,7 +49,9 @@
   ["miniforge-agent-environment-provider"
    "miniforge-agent-environment-provider-pods"
    "miniforge-agent-environment-provider-rolebindings"
-   "miniforge-agent-environment-check-pods"])
+   "miniforge-agent-environment-check-pods"
+   "miniforge-agent-environment-room-pods"
+   "miniforge-agent-environment-room-objects"])
 
 (def ^{:stratum 0} minimum-server
   "The oldest Kubernetes `[major minor]` the install accepts: the first to

@@ -154,19 +154,21 @@
         failure (checked calls pauses [])
         [namespace-create binding-create] (take 2 @calls)
         dry-runs (filter dry-run? @calls)]
-    (testing "given every request refused by its policy → passed after three rounds of five"
+    (testing "given every request refused by its policy → passed after three rounds of seven"
       (is (nil? failure))
-      (is (= 15 (count dry-runs)))
+      (is (= 21 (count dry-runs)))
       (is (= "true" (get-in (json/parse-string (:stdin (last dry-runs))) ["metadata" "labels" "miniforge.ai/parameter-probe"])))
       (is (= [1000 1000] @pauses)))
     (testing "the namespace labelled as the provider's and the check's, then the probe's pod access there"
       (is (= {"app.kubernetes.io/managed-by" "miniforge-agent-environment" "miniforge.ai/install-probe" "true"
+              "miniforge.ai/namespace-key" "true"
               "pod-security.kubernetes.io/enforce" "restricted" "pod-security.kubernetes.io/enforce-version" "latest"}
              (get-in (json/parse-string (:stdin namespace-create)) ["metadata" "labels"])))
       (is (= ["miniforge-agent-environment-probe-x1" "miniforge-agent-environment-provider-pods" [enforcement/account]]
              ((juxt (comp :namespace :metadata) (comp :name :roleRef) :subjects) (json/parse-string (:stdin binding-create) true)))))
-    (testing "each dry run made as the probe account, and the namespace deleted last without waiting"
-      (is (every? #(= "--as=system:serviceaccount:miniforge-agent-environment:provider-probe" (last (:args %))) dry-runs))
+    (testing "only the two room probes per round use the installer, and the namespace deleted last without waiting"
+      (is (= {"--as=system:serviceaccount:miniforge-agent-environment:provider-probe" 15 "name" 6}
+             (frequencies (map #(last (:args %)) dry-runs))))
       (is (= ["delete" "namespace" "miniforge-agent-environment-probe-x1" "--wait=false"] (:args (peek @calls)))))))
 
 (deftest ^{:stratum 2} test-the-check-fails-when-a-request-is-never-refused

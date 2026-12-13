@@ -156,8 +156,7 @@
    the lease and the entry's state, the principal that acquired it, and
    for exec, copy, export and judge the grant that authorized it, as it stands
    now, and the call's admission, cleared once the provider answers. A
-   refused call never runs. A denied grant on a keyed entry triggers only
-   key withdrawal. A call that throws is `answered`'s anomaly,
+   refusal reaches no provider. A call that throws is `answered`'s anomaly,
    settled and receipted as any failure. The call settles and is receipted
    `uninterruptible`: a durable ledger's file channel closes on an
    interrupt, even one this thread already consumed, and the call's end

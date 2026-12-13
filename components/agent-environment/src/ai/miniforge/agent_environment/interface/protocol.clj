@@ -78,10 +78,3 @@
      the check; one whose end was unseen is marked as for `exec!`. An
      interrupt is never thrown: the call returns a `check-interrupted`
      anomaly marked that way, with the thread's interrupt flag set again."))
-
-(defprotocol ^{:stratum 0} NamespaceKeyProvider
-  "Required when offering namespace keys. Issuance happens during provision."
-  (revoke-key! [provider target]
-    "Withdraw the key binding for this target only. A repeated call on the
-     same UID is safe. Return :outcome/applied once access is withdrawn,
-     otherwise :outcome/uncertain or an anomaly. Never return credentials."))

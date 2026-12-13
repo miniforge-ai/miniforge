@@ -47,9 +47,6 @@
     (when (and space (= (:target/uid target) (:uid space)))
       space)))
 
-(defn ^{:stratum 0} revoked [world target]
-  (cond-> world (live world target) (assoc-in [(:target/namespace target) :key-revoked?] true)))
-
 (defn ^{:stratum 0} echo
   "The default exec: exit zero with the argv joined as stdout, at once."
   [command]
