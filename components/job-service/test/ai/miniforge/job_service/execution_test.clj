@@ -140,24 +140,27 @@
                :execution/failure :anomalies.job-store/store-unavailable}]
              @failures)))))
 
-(deftest ^{:stratum 2} test-ownership-loss-blocks-new-admissions-and-queued-claims
-  (testing "given unresolved ownership → admissions and claims stop while persisted state stays readable"
+(deftest ^{:stratum 2} test-unconfirmed-readiness-blocks-new-admissions-and-queued-claims
+  (doseq [probe [:store-write-ready? :ownership-ready?]
+          state [false :unknown]]
     (let [store (store/memory-store)
           queued (atom nil)
-          ownership (atom true)
+          ready (atom true)
           svc (service/service
-               (fixtures/ports {:store store :ownership-ready? #(deref ownership)
+               (fixtures/ports {:store store probe #(deref ready)
                                 :runner (fixtures/recording-runner
                                          #(do (reset! queued %) (queued-answer %)))}))
-          run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
-      (reset! ownership :unknown)
+          run-id (get-in (submit svc "initial") [:job-service/job :run-id])
+          scope (:job-store/scope (store/read-run store run-id))]
+      (reset! ready state)
       (is (= {:readiness/write? false} (service/readiness svc)))
       (is (= :anomalies.job-service/not-write-ready
              (anomaly/subtype (service/submit! svc material "other-key" (fixtures/body "initial")))))
       (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @queued)))))
       (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
       (is (= [] (execution-states store run-id)))
-      (reset! ownership true)
+      (is (= [run-id] (mapv :run/id (store/list-runs store scope))))
+      (reset! ready true)
       (is (= {:readiness/write? true} (service/readiness svc)))
       (is (true? ((:launch/claim! @queued)))))))
 
