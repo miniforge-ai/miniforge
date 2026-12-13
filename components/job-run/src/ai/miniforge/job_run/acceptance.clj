@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-run.acceptance
-  "Checks private receipt bindings for an authority-backed acceptance control.")
+  "Checks private receipt bindings for an authority-backed acceptance control."
+  (:require [ai.miniforge.job-run.machine-state :as state]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +43,19 @@
        (#{:accepted :rejected} to)
        (= :validated (get-in run [:run/dimensions :domain :state]))
        (some bound-decision? (vals (:run/controls run)))))
+
+(defn ^{:stratum 1} applied
+  [model run control-state {:event/keys [control-id at acceptance-proof]}]
+  (let [domain-path [:run/dimensions :domain]
+        control-path [:run/controls control-id]
+        domain (get-in run domain-path)
+        control (get-in run control-path)
+        target-state (when (= :validated (:state domain))
+                       (state/next-state (get-in model [:machines :domain]) :validated (target (:decision control))))]
+    (when (and target-state (matches? run control acceptance-proof))
+      (-> run
+          (update-in domain-path state/enter target-state at)
+          (assoc-in control-path (assoc (state/enter control control-state at) :acceptance-proof acceptance-proof))))))
 
 (comment
   (bound-decision? {:kind :cancel}))
