@@ -21,7 +21,6 @@
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
-   [ai.miniforge.job-service.provider-control-test :as control]
    [ai.miniforge.job-store.interface :as store]
    [ai.miniforge.ledger-store.interface :as ledger]
    [clojure.edn :as edn]
@@ -45,7 +44,7 @@
                :apply-provider-control! (fn [binding]
                                           (when (.exists receipt-file)
                                             (throw (AssertionError. "Duplicate effect before reopening")))
-                                          (let [receipt (#'control/proof binding)]
+                                          (let [receipt (f/provider-proof binding)]
                                             (spit receipt-file (pr-str receipt))
                                             receipt))}
         svc (service/service (f/ports (assoc ports :store history)))
@@ -56,9 +55,9 @@
             scope (:job-store/scope (store/read-run history run-id))
             reconcile! #(service/reconcile-provider-control! % scope run-id control-id)]
         (f/walked history run-id 0 1)
-        (is (= :queued (:state (service/queue-control! svc owner run-id (#'control/request :input control-id)))))
+        (is (= :queued (:state (service/queue-control! svc owner run-id (f/provider-control-request :input control-id)))))
         (with-redefs [store/append-event! (constantly f/down)]
-          (is (= :not-write-ready (#'control/code (reconcile! svc)))))
+          (is (= :not-write-ready (f/error-code (reconcile! svc)))))
         (let [replacement (open-store)
               reopened (service/service
                         (f/ports (assoc ports :store replacement
@@ -89,19 +88,19 @@
                        :read-control-proof! (fn [_] @application)
                        :apply-provider-control! (fn [binding]
                                                   (swap! calls inc)
-                                                  (reset! application (#'control/proof binding))
+                                                  (reset! application (f/provider-proof binding))
                                                   (throw (ex-info "Fixture lost the approval reply" {})))}))
         owner (f/as "alice")
         id (get-in (service/submit! svc owner "approve" (f/body "fixture")) [:job-service/job :run-id])
         scope (:job-store/scope (store/read-run history id))
         control-id (random-uuid)
         reconcile! #(service/reconcile-provider-control! svc scope id control-id)]
-    (is (= :queued (:state (service/queue-control! svc owner id (#'control/request :approval-decision control-id 0)))))
+    (is (= :queued (:state (service/queue-control! svc owner id (f/provider-control-request :approval-decision control-id 0)))))
     (reset! permission? false)
-    (is (= :forbidden (#'control/code (reconcile!))))
+    (is (= :forbidden (f/error-code (reconcile!))))
     (reset! permission? true)
     (reset! policy "r2")
-    (is (= :stale (#'control/code (reconcile!))))
+    (is (= :stale (f/error-code (reconcile!))))
     (is (zero? @calls))
     (is (= :queued (:state (service/inspect-control svc owner id control-id))))
     (reset! policy "r1")

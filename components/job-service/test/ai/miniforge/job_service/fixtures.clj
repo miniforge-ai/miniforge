@@ -24,6 +24,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
+   [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.interface :as job-service]
    [ai.miniforge.job-store.interface :as job-store]
@@ -103,10 +104,24 @@
   [{:keys [cpu-millicores memory-mib]}]
   (str ",\"resources\":{\"cpu_millicores\":" cpu-millicores ",\"memory_mib\":" memory-mib "}"))
 
-(defn ^{:stratum 0} error-body
-  [refusal]
-  (let [code (get-in refusal [:anomaly/data :job-service/error])]
-    {:error code :message (:anomaly/message refusal)}))
+(defn ^{:stratum 0} provider-proof [{:control/keys [run-id attempt intent intent-hash]}]
+  {:proof/run-id run-id :proof/control-id (get-in intent [:intent/request :control-id])
+   :proof/attempt attempt :proof/intent-hash intent-hash
+   :proof/receipt-id (random-uuid) :proof/sha256 (apply str (repeat 64 "a"))})
+
+(defn ^{:stratum 0} error-code [answer]
+  (get-in answer [:anomaly/data :job-service/error]))
+
+(defn ^{:stratum 0} provider-control-request [kind control-id & [revision]]
+  (let [expected {:job-revision (or revision 1)}
+        [payload expected] (case kind
+                             :input [{:value {"text" "fixture"}} expected]
+                             :approval-decision [{:decision :approve}
+                                                 (assoc expected :approval-id (random-uuid) :policy-revision "r1")]
+                             [{} expected])]
+    (contract/write-value contract/ControlRequest
+                          {:api-version "1.0" :control-id control-id :kind kind
+                           :payload payload :expected expected})))
 
 (defn ^{:stratum 0} append-adapter
   "Delegate to `inner`, replacing only how appends are performed."
@@ -120,6 +135,10 @@
     (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} error-body
+  [refusal]
+  {:error (error-code refusal) :message (:anomaly/message refusal)})
 
 (def ^{:stratum 1} faulty
   "An Authorizer whose policy engine fails."
