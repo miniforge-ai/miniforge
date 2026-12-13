@@ -99,6 +99,7 @@
          (= queued? (contains? event :event/kind))
          (= (and queued? (contract/decision-kind? kind)) (contains? event :event/decision))
          (or (not (contains? event :event/control-intent)) (and queued? (intent-fits-the-event? event)))
+         (or (not (contains? event :event/cancel-before-start?)) (= [:control :applied] [dimension to]))
          (= candidate? (contains? event :event/candidate-hash)))))
 
 (def ^{:stratum 1} Run
@@ -159,6 +160,7 @@
     [:event/kind {:optional true} contract/ControlKind]
     [:event/decision {:optional true} contract/Decision]
     [:event/control-intent {:optional true} ControlIntent]
+    [:event/cancel-before-start? {:optional true} [:= true]]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])
 
