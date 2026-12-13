@@ -11,9 +11,9 @@
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
-   [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
@@ -39,27 +39,6 @@
   []
   (descriptor/executable (:descriptor (podman-executor))))
 
-(deftest ^{:stratum 1} test-kubernetes-exec-argv
-  (let [lookups (atom 0)
-        executor (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
-    (with-redefs [client/get-pod-for-job (fn [_kubectl _ns job _until]
-                                           (swap! lookups inc)
-                                           (if (= "job-1" job)
-                                             (result/ok {:pod-name "pod-1"})
-                                             (result/err :pod-not-found "no pod")))]
-      (testing "given a job → kubectl exec on its pod, the supervised command; the pod is looked up once"
-        (dotimes [_ 2]
-          (is (= (kubernetes-exec/exec-argv (client/executable nil) "capsules" "pod-1" deadline-ms ["claude" "-p"])
-                 (:argv (:data (proto/exec-argv executor "job-1" ["claude" "-p"] {:timeout-ms deadline-ms}))))))
-        (is (= 1 @lookups)))
-      (testing "given a job with no pod → the lookup's error"
-        (is (= :pod-not-found (get-in (proto/exec-argv executor "job-2" ["claude"] {}) [:error :code]))))
-      (testing "given env entries → refused before any lookup"
-        (reset! lookups 0)
-        (is (= :env-unsupported
-               (get-in (proto/exec-argv executor "job-3" ["claude"] {:env {"A" "1"}}) [:error :code])))
-        (is (zero? @lookups))))))
-
 (deftest ^{:stratum 1} test-host-executors-give-no-exec-argv
   (testing "given a worktree executor → unsupported: its commands run on this host"
     (is (= :unsupported
@@ -73,6 +52,34 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-a-deadline-puts-the-command-under-the-supervisor
+  (testing "given a 60-second deadline → sh runs the supervisor script, then the command"
+    (is (= ["sh" "-c"] (take 2 supervised)))
+    (is (= ["claude" "-p"] (take-last 2 supervised)))
+    (is (< 2 (count (drop-last 2 supervised))))))
+
+(deftest ^{:stratum 2} test-kubernetes-exec-argv
+  (let [lookups (atom 0)
+        executor (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
+    (with-redefs [client/get-pod-for-job (fn [_kubectl _ns job _until]
+                                           (swap! lookups inc)
+                                           (if (= "job-1" job)
+                                             (result/ok {:pod-name "pod-1"})
+                                             (result/err :pod-not-found "no pod")))]
+      (testing "given a job → kubectl exec on its pod, the supervised command; the pod is looked up once"
+        (dotimes [_ 2]
+          (is (= (into [(client/executable nil) "exec" "pod-1" "-n" "capsules" "-i" "--"] supervised)
+                 (:argv (:data (proto/exec-argv executor "job-1" ["claude" "-p"] {:timeout-ms deadline-ms}))))))
+        (is (= 1 @lookups)))
+      (testing "given a job with no pod → the lookup's error"
+        (is (= :pod-not-found (get-in (proto/exec-argv executor "job-2" ["claude"] {}) [:error :code]))))
+      (testing "given env entries → refused before any lookup, naming them"
+        (reset! lookups 0)
+        (let [r (proto/exec-argv executor "job-3" ["claude"] {:env {"B" "2" "A" "1"}})]
+          (is (= :env-unsupported (get-in r [:error :code])))
+          (is (= (messages/t :executor/exec-argv-env {:names "[\"A\" \"B\"]"}) (get-in r [:error :message]))))
+        (is (zero? @lookups))))))
+
 (deftest ^{:stratum 2} test-oci-exec-argv
   (testing "given a deadline and a workdir → podman exec -i -w, the container, the supervised command"
     (is (= (into [(podman) "exec" "-i" "-w" "/workspace" "c1"] supervised)
@@ -84,7 +91,8 @@
   (testing "given env entries → refused, naming them"
     (let [r (dag-exec/exec-argv (podman-executor) "c1" ["claude"] {:env {"B" "2" "A" "1"}})]
       (is (result/err? r))
-      (is (= :env-unsupported (get-in r [:error :code])))))
+      (is (= :env-unsupported (get-in r [:error :code])))
+      (is (= (messages/t :executor/exec-argv-env {:names "[\"A\" \"B\"]"}) (get-in r [:error :message])))))
   (testing "given the same call to execute! → the runtime runs the same arguments"
     (let [seen (atom nil)]
       (with-redefs [oci-run/run-runtime-process-until (fn [_close-at _host-ms _descriptor args]
@@ -92,8 +100,8 @@
                                                         {:exit 0 :out "" :err ""})]
         (oci-ctr/exec-in-container (:descriptor (podman-executor)) "c1" ["claude" "-p"]
                                    {:timeout-ms deadline-ms :workdir "/workspace"} (System/nanoTime)))
-      (is (= (into ["exec" "-i" "-w" "/workspace" "c1"] (take 4 supervised))
-             (take 9 @seen))))))
+      (is (= (into ["exec" "-i" "-w" "/workspace" "c1"] supervised)
+             (vec (take (+ 5 (count supervised)) @seen)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
