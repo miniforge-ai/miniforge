@@ -185,6 +185,10 @@
                    {:refusal-log "log"}
                    {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
                    {:workflows (vec (repeat (inc cap) (first f/catalog)))}]))))
+    (testing "both readiness probes are required functions"
+      (doseq [probe [:store-write-ready? :ownership-ready?]
+              ports [(dissoc (f/ports {}) probe) (f/ports {probe true})]]
+        (is (= :anomalies.job-service/invalid-ports (anomaly/subtype (job-service/service ports))))))
     (testing "a catalog of the loaded max-workflows entries is taken"
       (is (not (anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat cap (first f/catalog)))})))))))
   (testing "the cap is the loaded value: loaded as 3, a catalog of 4 is refused and one of 3 taken"
