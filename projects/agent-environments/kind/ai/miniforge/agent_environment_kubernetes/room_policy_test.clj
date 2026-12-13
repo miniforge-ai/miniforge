@@ -160,7 +160,7 @@
           (check-key key-run)
           (check-controllers key-run (:kubernetes/check-image settings))
           (finally
-            (is (admitted? (run ["delete" "namespace" room "--wait=false"] nil)))))))))
+            (is (admitted? (run ["delete" "namespace" room "--wait=true" (str "--timeout=" (:kubernetes/delete-timeout-seconds settings) "s")] nil)))))))))
 
 (comment
   (web-service)
