@@ -117,13 +117,19 @@
     (f/walked ledger run-id 0 4)
     (let [request (contract/write-value contract/ControlRequest (approve (service/inspect svc owner run-id)))]
       (is (= :queued (:state (service/queue-control! svc owner run-id request)))))
+    (let [fenced (assoc svc :write-fence! (fn [_ refused] refused))]
+      (is (= :not-write-ready (code (service/reconcile-acceptance! fenced scope run-id control-id))))
+      (is (zero? @applications)))
     (with-redefs [store/append-event! (constantly f/down)]
       (is (= :not-write-ready (code (service/reconcile-acceptance! svc scope run-id control-id)))))
     (is (some? @receipt))
     (is (= :validated (get-in (service/inspect svc owner run-id) [:domain :state])))
     (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
-    (let [reopened (service/service ports)]
+    (let [reopened (service/service ports)
+          fenced (assoc reopened :write-fence! (fn [_ refused] refused))]
+      (is (= :not-write-ready (code (service/reconcile-acceptance! fenced scope run-id control-id))))
       (is (= :applied (:state (service/reconcile-acceptance! reopened scope run-id control-id))))
+      (is (= :not-write-ready (code (service/reconcile-acceptance! fenced scope run-id control-id))))
       (is (= :verified (:state (service/reconcile-acceptance! reopened scope run-id control-id)))))
     (is (= 1 @applications))))
 

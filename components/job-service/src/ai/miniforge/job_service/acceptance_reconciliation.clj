@@ -44,8 +44,10 @@
   (let [event {:event/dimension :control :event/to state :event/at at
                :event/control-id control-id :event/acceptance-proof proof}]
     (anomaly/let-ok [_ (job-run/transition run event)
+                     _ (write/require-ready svc)
                      saved (control/write-refusal
-                            (injected/called :store store/append-event! (:store svc) id revision event))]
+                            (write/commit! svc #(injected/called :store store/append-event! (:store svc)
+                                                                 id revision event)))]
       (control/status (:job-store/run saved) control-id))))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -22,7 +22,8 @@
    [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.control :as control]
    [ai.miniforge.job-service.injected :as injected]
-   [ai.miniforge.job-service.refusal :as refusal]))
+   [ai.miniforge.job-service.refusal :as refusal]
+   [ai.miniforge.job-service.write :as write]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,8 +41,9 @@
              (= (:candidate-hash expected) (:run/candidate-hash run)))
       (anomaly/let-ok [decision (access/allowed svc acting :run/accept (access/run-in stored))
                        _ (when-not (= policy-revision (:decision/policy-revision decision)) (stale))
-                       _ (control/confirm-target svc acting run request)]
-        (injected/called :acceptance-effect (:apply-acceptance! svc) binding))
+                       _ (control/confirm-target svc acting run request)
+                       _ (write/require-ready svc)]
+        (write/commit! svc #(injected/called :acceptance-effect (:apply-acceptance! svc) binding)))
       (stale))))
 
 (comment
