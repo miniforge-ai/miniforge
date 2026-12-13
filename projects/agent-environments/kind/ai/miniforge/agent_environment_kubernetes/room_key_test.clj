@@ -89,8 +89,15 @@
         (is (= 0 (:exec/exit (command ["chmod" "700" path]))))))
     (println "In-pod metadata" (:exec/stdout (command ["sh" "-c" "cd /var/run/secrets/kubernetes.io/serviceaccount && test -r token && test -r ca.crt && echo readable $KUBERNETES_SERVICE_HOST $KUBERNETES_SERVICE_PORT"])))
     (println "In-pod targets" (:kubernetes/room-api (:settings provider)))
+    (when (= "yes" expected)
+      (let [root "/var/run/secrets/kubernetes.io/serviceaccount/"
+            config {:kind "Config" :apiVersion "v1" :current-context "room"
+                    :clusters [{:name "local" :cluster {:server "https://kubernetes.default.svc" :certificate-authority (str root "ca.crt")}}]
+                    :contexts [{:name "room" :context {:cluster "local" :user "room" :namespace space}}]
+                    :users [{:name "room" :user {:tokenFile (str root "token")}}]}]
+        (is (= 0 (:exec/exit (command ["sh" "-c" "echo \"$1\" >/tmp/local" "sh" (json/generate-string config)]))))))
     (doseq [[namespace answer] [[space expected] ["default" "no"]]]
-      (let [result (command [path "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps" "-n" namespace])]
+      (let [result (command [path "--kubeconfig=/tmp/local" "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps" "-n" namespace])]
         (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "destination" (re-find #"(?:localhost|[0-9.]+):[0-9]+" (str (:exec/stderr result))) "error" (re-find #"(?i)context deadline exceeded|i/o timeout|timed out|connection refused|no such host|certificate|unauthorized|forbidden|not found|permission denied" (str (:exec/stderr result))) "reply" (str/trim (str (:exec/stdout result))))
         (is (= answer (str/trim (str (:exec/stdout result)))))))))
 (defn- ^{:stratum 1} verify-key [provider run leased]
