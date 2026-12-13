@@ -81,9 +81,9 @@
     (let [admin (partial target/pinned-run kube/kubectl-run cluster)
           run (partial admin (:cluster/settings cluster))
           settings (assoc (:cluster/settings cluster) :kubernetes/room-api (addresses run))
-          provider (kube/create-provider settings (partial as-provider admin))
+          provider (kube/create-provider settings (fn [s args input] (let [r (as-provider admin s args input)] (when (and (not= 0 (:kubectl/exit r)) (contains? #{"create" "delete" "get"} (first args))) (println :failed (first args) (subs (str (:kubectl/err r)) 0 (min 850 (count (str (:kubectl/err r))))))) r)))
           target {:target/namespace (str "mf-env-key-" (random-uuid)) :target/generation 1}
-          installed (kube/install-access! settings admin)]
+          installed (kube/install-access! settings admin)] (when (:install/failure installed) (println :install (peek (:install/steps installed)) (take-last 1 [(subs (str (get-in installed [:install/failure :kubectl/err])) 0 (min 1800 (count (str (get-in installed [:install/failure :kubectl/err])))))]) (keys (:install/failure installed))))
       (when (is (= :outcome/applied (:step/outcome (peek (:install/steps installed)))))
         (is (true? (:capabilities/namespace-key? (protocol/capabilities provider))))
         (let [provisioned (protocol/provision! provider target (request))

@@ -120,9 +120,10 @@
 (defn- ^{:stratum 0} revoke!
   "Delete by the verified namespace UID. Repeating an acknowledged delete succeeds."
   [run target]
-  (let [result (run ["delete" "rolebinding" (room/binding-name target) "-n" (:target/namespace target)
-                     "--ignore-not-found" "--wait=false"] nil)]
-    (if (cluster/ok? result) :outcome/applied :outcome/uncertain)))
+  (let [args ["rolebinding" (room/binding-name target) "-n" (:target/namespace target) "--ignore-not-found"]
+        deleted (run (into ["delete"] (conj args "--wait=false")) nil)
+        after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
+    (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
 
 (defn- ^{:stratum 0} bootstrap!
   "Stop at the first failed or uncertain create, retaining each step for cleanup."
@@ -159,8 +160,8 @@
   [settings]
   (let [offered (set (keys (:kubernetes/runtimes settings)))]
     (cond-> {:capabilities/provider :provider/kubernetes
-     :capabilities/isolation offered
-     :capabilities/max-limits (:kubernetes/max-limits settings)}
+             :capabilities/isolation offered
+             :capabilities/max-limits (:kubernetes/max-limits settings)}
       (room/supported? settings) (assoc :capabilities/namespace-key? true))))
 
 (defn- ^{:stratum 0} observed-state

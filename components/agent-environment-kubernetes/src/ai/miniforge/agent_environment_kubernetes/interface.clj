@@ -33,7 +33,10 @@
 
 (def ^{:stratum 0} Settings
   "Provider settings: `:kubernetes/runtimes` maps each offered isolation
-   level to its RuntimeClass (nil for the node default) and node selector."
+   level to its RuntimeClass (nil for the node default) and node selector.
+   To offer keys for shared-kernel workloads with default placement and no
+   sidecars, set `:kubernetes/room-api` to a vector of API Service and backend
+   endpoints, each an IPv4 `:ip` and TCP `:port`. Omitted by default."
   settings/Settings)
 
 (defn ^{:stratum 0} default-settings
