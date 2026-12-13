@@ -109,7 +109,7 @@
         control-id (random-uuid)
         candidate {:scope ["tenant-a" "owner-a"] :run-id run-id :control-id control-id}
         callback (fn [svc scope run-id control-id]
-                   [(identical? svc @captured) scope run-id control-id])
+                   [(identical? svc (deref captured 0 nil)) scope run-id control-id])
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 5000
                   :read-page! (fn [_ _]
                                 {:candidates (if (= 1 (swap! pages inc))
@@ -123,7 +123,7 @@
                                                {:recovery recovery}))
             stop! (:stop! running)]
         (try
-          (is (some? @captured))
+          (is (some? (deref captured wait-ms nil)))
           (is (zero? @pages))
           (reset! ready? true)
           (is (= [{:recovery/run-id run-id :recovery/control-id control-id
