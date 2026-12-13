@@ -29,6 +29,7 @@
    [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.acceptance-reconciliation :as acceptance]
    [ai.miniforge.job-service.artifact-content :as artifact-content]
+   [ai.miniforge.job-service.cancel-reconciliation :as cancel]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
@@ -171,6 +172,12 @@
   "Receipt references for a readable run, from the trusted evidence reader."
   [svc material run-id]
   (evidence/read-record svc material run-id {:evidence/operation :receipts} contract/Receipts))
+
+(defn ^{:stratum 0} reconcile-prestart-cancel!
+  "Advance one pre-start cancellation from a trusted supervisor. Apply or
+   verify one durable transition at a time within the given stored scope."
+  [svc scope run-id control-id]
+  (cancel/advance! svc scope run-id control-id))
 
 (defn ^{:stratum 0} recover-admitted!
   "Retry durable admissions in the trusted supervisor's `scope`, oldest
