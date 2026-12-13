@@ -242,7 +242,7 @@ jobs:
           echo "::endgroup::"
 
       # Every *_test.clj under projects/miniforge/{test,integration},
-      # projects/miniforge-core/test and projects/agent-environments/test,
+      # projects/miniforge-core/test, projects/agent-environments/test and projects/job-service/test,
       # on pull requests and main alike.
       # Polylith never runs these (they are not on the projects' :test
       # paths), so this step is their only CI coverage. It replaces the
