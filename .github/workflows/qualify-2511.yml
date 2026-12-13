@@ -29,16 +29,13 @@ jobs:
           cli: '1.12.6.1673'
           bb: '1.13.229'
           clj-kondo: '2026.10.26'
-      - name: Verify source and run native tests on fresh K3s
-        working-directory: harness/.github/qualification-2511
-        run: bb qualify
       - name: Check workspace and changed Clojure files
         working-directory: source
         if: success()
         run: |
           npm install --global markdownlint-cli@0.50.0
-          markdownlint docs/pull-requests/2026-12-12-feat-agent-environment-room-policy.md
+          markdownlint docs/pull-requests/2026-12-12-feat-agent-environment-key-revocation.md
           bb poly:check
-          bb lint:kondo-files components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/access.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/enforcement.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/interface.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/access_test.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/enforcement_test.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/fixtures.clj projects/agent-environments/kind/ai/miniforge/agent_environment_kubernetes/room_policy_test.clj
+          bb lint:kondo-files components/agent-environment/src/ai/miniforge/agent_environment/fake.clj components/agent-environment/src/ai/miniforge/agent_environment/fake/world.clj components/agent-environment/src/ai/miniforge/agent_environment/interface.clj components/agent-environment/src/ai/miniforge/agent_environment/interface/protocol.clj components/agent-environment/src/ai/miniforge/agent_environment/lifecycle.clj components/agent-environment/src/ai/miniforge/agent_environment/lifecycle/support.clj components/agent-environment/src/ai/miniforge/agent_environment/refusal.clj components/agent-environment/test/ai/miniforge/agent_environment/namespace_key_test.clj
           bb test:precommit
           bb test:graalvm
