@@ -52,6 +52,7 @@
    :runs-dropped :shutdown/dropped-and-refused-runs-never-claimed
    :runs-after-shutdown :shutdown/dropped-and-refused-runs-never-claimed
    :keeps-queued :shutdown/drops-queued-and-names-unfinished
+   :refuses-blocked-after-admission :shutdown/drops-queued-and-names-unfinished
    :waits-for-shutdown :shutdown/drops-queued-and-names-unfinished
    :accepts-after-shutdown :shutdown/refuses-new-starts
    :finishes-twice :run/claims-then-finishes-once-with-the-outcome

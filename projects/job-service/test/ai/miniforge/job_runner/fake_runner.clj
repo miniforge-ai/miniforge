@@ -89,6 +89,13 @@
       (conj breaks :starts-twice))
     breaks))
 
+(defn- ^{:stratum 0} refusal-after-admission?
+  [breaks {:launch/keys [run-id workflow]}]
+  (or (and (breaks :refuses-unheld-after-admission)
+           (#{(sc/id 3) (sc/id 4)} run-id)
+           (= "completes" (:id workflow)))
+      (and (breaks :refuses-blocked-after-admission) (= (sc/id 2) run-id) (= "blocks" (:id workflow)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} work!
@@ -134,9 +141,7 @@
                           ((:observe! script) run-id inputs))
                         (refusal/refusal :unavailable refused {}))
             :else (do (when-not (:running before) (if (breaks :runs-in-start) (work) (future (work))))
-                      (if (and (breaks :refuses-unheld-after-admission)
-                               (#{(sc/id 3) (sc/id 4)} run-id)
-                               (= "completes" (get-in launch [:launch/workflow :id])))
+                      (if (refusal-after-admission? breaks launch)
                         (refusal/refusal :unavailable :anomalies.job-runner/already-started {})
                         {:job-runner/run-id run-id})))))
       (shutdown! [_]

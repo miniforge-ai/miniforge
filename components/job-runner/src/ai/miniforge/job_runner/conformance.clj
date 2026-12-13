@@ -138,23 +138,25 @@
 (defn- ^{:stratum 1} shutdown-checks
   [{:keys [concurrency]} {:keys [runner log gate observed] :as scenario}]
   (let [taken (range 1 (inc concurrency))
-        queued (inc concurrency)]
-    (in-turn runner log 1 #(sc/launch log % "blocks" :holds) taken)
-    (sc/answered #(port/start! runner (sc/launch log queued "blocks" :holds)))
-    (let [shutdown (stopped scenario)
-          at-stop @log
-          after (sc/answered #(port/start! runner (sc/launch log (inc queued) "completes" :holds)))]
-      (deliver gate true)
-      (sc/eventually log #(finished log taken))
-      [(sc/check :shutdown/drops-queued-and-names-unfinished
-                 {:job-runner/dropped #{(sc/id queued)} :job-runner/unfinished (set (map sc/id taken))} shutdown)
-       (sc/check :shutdown/leaves-taken-runs-claimed-without-an-outcome (zipmap taken (repeat [:claim])) at-stop)
-       (sc/check :shutdown/refuses-new-starts :anomalies.job-runner/shut-down (anomaly/subtype after))
-       (sc/check :shutdown/taken-runs-still-record-their-outcome
-                 (zipmap taken (repeat [:claim :completed])) (select-keys @log taken))
-       (sc/check :shutdown/dropped-and-refused-runs-never-claimed
-                 [nil nil (once-per-run taken)]
-                 [(get @log queued) (get @log (inc queued)) (frequencies (map first @observed))])])))
+        queued (inc concurrency)
+        taken-answers (in-turn runner log 1 #(sc/launch log % "blocks" :holds) taken)
+        queued-answer (sc/answered #(port/start! runner (sc/launch log queued "blocks" :holds)))
+        shutdown (stopped scenario)
+        at-stop @log
+        after (sc/answered #(port/start! runner (sc/launch log (inc queued) "completes" :holds)))]
+    (deliver gate true)
+    (sc/eventually log #(finished log taken))
+    [(sc/check :shutdown/drops-queued-and-names-unfinished
+               [(mapv sc/id (concat taken [queued]))
+                {:job-runner/dropped #{(sc/id queued)} :job-runner/unfinished (set (map sc/id taken))}]
+               [(mapv start-result (conj taken-answers queued-answer)) shutdown])
+     (sc/check :shutdown/leaves-taken-runs-claimed-without-an-outcome (zipmap taken (repeat [:claim])) at-stop)
+     (sc/check :shutdown/refuses-new-starts :anomalies.job-runner/shut-down (anomaly/subtype after))
+     (sc/check :shutdown/taken-runs-still-record-their-outcome
+               (zipmap taken (repeat [:claim :completed])) (select-keys @log taken))
+     (sc/check :shutdown/dropped-and-refused-runs-never-claimed
+               [nil nil (once-per-run taken)]
+               [(get @log queued) (get @log (inc queued)) (frequencies (map first @observed))])]))
 
 (defn- ^{:stratum 1} duplicate-checks
   [_ {:keys [runner log gate observed] :as scenario}]
