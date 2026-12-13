@@ -87,13 +87,15 @@ each file keeps to three layers.
 - Against `main`'s stylesheet the new test fails 5 assertions. Against this
   branch, all 8 pass.
 - All web-dashboard tests: 351 tests, 0 failures.
-- `bb pre-commit` passes for both commits.
+- `bb pre-commit` passes for each commit.
 - Headless Chromium, one sample page per theme:
   - no console errors;
   - 384 rules parse, against 401 on `main`; the 17 removed rules account
     for the difference;
   - the computed chip colors match the harness's mix;
-  - `.empty-state` padding is 32px.
+  - `.empty-state` padding is 32px;
+  - the fleet table's train name computes to 14px at weight 500, on `main`
+    and here. Without commit 3 it was 14.4px.
 
 ## Deployment Plan
 
