@@ -6,6 +6,7 @@
             [ai.miniforge.phase-opsv.pr-fixtures :as clock]
             [ai.miniforge.phase-opsv.run-control :as control]
             [ai.miniforge.phase-opsv.run-control-fixtures :as fixture]
+            [ai.miniforge.phase-opsv.run-control-state :as state]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -14,6 +15,15 @@
   (:control (opsv/register-run-control! supervisor (random-uuid) "/tmp/not-used" (constantly true))))
 
 (defn- ^{:stratum 0} throw-before-observation! [] (throw (IllegalStateException.)))
+
+(defn- ^{:stratum 0} start-recovery-when-released! [run go entered finish]
+  (when (true? (deref go fixture/wait-ms :timeout))
+    (control/track-recovery! run (partial fixture/await-work entered finish))))
+
+(defn- ^{:stratum 0} forget-after-recovery-starts! [forget! go entered run]
+  (deliver go true)
+  (is (true? (deref entered fixture/wait-ms :timeout)))
+  (forget! run))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -41,5 +51,22 @@
         run (register! supervisor)]
     (is (thrown? IllegalStateException (control/track-recovery! run throw-before-observation!)))
     (is (:retired? (opsv/retire-run-control! run clock/now)))))
+
+(deftest ^{:stratum 1} retirement-rechecks-recovery-after-a-zero-work-snapshot
+  (let [run (register! (opsv/create-run-supervisor))
+        go (promise)
+        entered (promise)
+        finish (promise)
+        work (future (start-recovery-when-released! run go entered finish))
+        racing-forget! (partial forget-after-recovery-starts! state/forget-idle! go entered)]
+    (try
+      (with-redefs [state/forget-idle! racing-forget!]
+        (let [report (opsv/retire-run-control! run clock/now)]
+          (is (zero? (:recovery-in-flight report)))
+          (is (false? (:retired? report)))))
+      (deliver finish :observed)
+      (is (= :observed (deref work fixture/wait-ms :timeout)))
+      (is (:retired? (opsv/retire-run-control! run clock/now)))
+      (finally (deliver go false) (deliver finish :cleanup) (future-cancel work)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.run-control-recovery-test))

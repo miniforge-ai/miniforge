@@ -30,6 +30,8 @@ that an external effect completed or was recalled.
 On Java and Babashka, prove the false-settled negative control, then verify
 the corrected stop report, retirement racing with active recovery, refusal
 after retirement, and accounting cleanup after errors. Use mock transport.
+Use a latch at retirement's locked recheck to exercise the window after a
+zero-work snapshot; prove removing the recheck invalidates the test.
 
 ## Deployment Plan
 
