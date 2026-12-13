@@ -36,19 +36,29 @@
     (is (= :unknown (:policy-state/current view)))
     (is (nil? (evidence/opsv-service-policy-state other-service bundle [event])))))
 
-(deftest ^{:stratum 2} test-rejects-foreign-invalid-or-conflicting-planning-provenance
+(deftest ^{:stratum 2} test-rejects-foreign-or-invalid-planning-provenance
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)
-        event (planned (first fixture/event-ids) service)
-        conflicting (planned (second fixture/event-ids) other-service)]
+        event (planned (first fixture/event-ids) service)]
     (doseq [replay [[]
                     [(assoc event :workflow/id (random-uuid))]
                     [(assoc event :opsv/evidence-bundle-id (random-uuid))]
                     [(assoc event :event/id (random-uuid))]
                     [(assoc event :opsv/experiment-pack-hash "sha256:other-pack")]
-                    [(dissoc event :event/sequence-number)]
-                    [event conflicting]]]
+                    [(dissoc event :event/sequence-number)]]]
       (is (nil? (evidence/opsv-service-policy-state service bundle replay)) (pr-str replay)))
     (is (nil? (evidence/opsv-service-policy-state service (dissoc bundle :evidence/content-hash) [event])))))
+
+(deftest ^{:stratum 2} test-valid-plans-for-one-pack-cannot-disagree-on-targets
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        [first-id second-id] fixture/event-ids
+        first-plan (planned first-id service)
+        second-plan (assoc (planned second-id other-service) :event/sequence-number 1)
+        view #(evidence/opsv-service-policy-state %1 bundle %2)
+        replay [first-plan second-plan]]
+    (is (some? (view service [first-plan])))
+    (is (some? (view other-service [second-plan])))
+    (doseq [target [service other-service]]
+      (is (nil? (view target replay))))))
 
 (deftest ^{:stratum 2} test-multi-service-run-verdict-does-not-become-a-per-service-verdict
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)
