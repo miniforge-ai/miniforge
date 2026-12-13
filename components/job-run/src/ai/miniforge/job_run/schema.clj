@@ -174,6 +174,7 @@
         [:control {:optional true} [:map {:closed true}
                                     [:kind contract/ControlKind]
                                     [:decision {:optional true} contract/Decision]
+                                    [:provider-backed? {:optional true} :boolean]
                                     [:states [:set {:min 1} (into [:enum] (:control contract/run-states))]]]]))
 
 (defn- ^{:stratum 1} contract-states?
