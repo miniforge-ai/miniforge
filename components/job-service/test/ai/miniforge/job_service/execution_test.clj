@@ -140,5 +140,34 @@
                :execution/failure :anomalies.job-store/store-unavailable}]
              @failures)))))
 
+(deftest ^{:stratum 2} test-recover-admitted-rechecks-scope-and-authority
+  (testing "given a stored admission and a replacement service → only confirmed recovery queues it"
+    (let [store (store/memory-store)
+          refusing (fixtures/recording-runner (constantly fixtures/down))
+          initial (service/service (fixtures/ports {:store store :runner refusing}))
+          run-id (get-in (submit initial "original") [:job-service/job :run-id])
+          {scope :job-store/scope run :job-store/run} (store/read-run store run-id)
+          launches (atom [])
+          recovered (service/service
+                     (fixtures/ports {:store store :runner
+                                      (fixtures/recording-runner
+                                       #(do (swap! launches conj %) (queued-answer %)))}))
+          authorized (atom [])
+          approve! (fn [context] (swap! authorized conj context) true)]
+      (is (= [] (service/recover-admitted! recovered [(str (fixtures/id "tenant-b"))] approve!)))
+      (is (empty? @authorized))
+      (is (= [{:recovery/run-id run-id :recovery/result :unconfirmed-authorization}]
+             (service/recover-admitted! recovered scope (constantly {:allowed? true}))))
+      (is (empty? @launches))
+      (is (= [{:recovery/run-id run-id :recovery/result {:job-runner/run-id run-id}}]
+             (service/recover-admitted! recovered scope approve!)))
+      (is (= [{:recovery/run-id run-id :recovery/scope scope :recovery/workflow (:run/workflow run)
+               :recovery/policy-revision (:run/policy-revision run)}]
+             @authorized))
+      (is (= {"task" "original"} (:launch/inputs (first @launches))))
+      (is (true? ((:launch/claim! (first @launches)))))
+      (is (= [] (service/recover-admitted! recovered scope approve!)))
+      (is (= 1 (count @launches))))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))

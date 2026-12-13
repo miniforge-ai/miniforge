@@ -30,6 +30,7 @@
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
    [ai.miniforge.job-store.interface.protocol :as store]
@@ -130,6 +131,15 @@
    `not-write-ready`."
   [svc]
   (ops/readiness svc))
+
+(defn ^{:stratum 0} recover-admitted!
+  "Retry durable admissions in the trusted supervisor's `scope`, oldest
+   first. `authorize!` must affirm the stored scope, workflow, run ID and
+   policy revision before any enqueue. Returns individual results or an
+   anomaly when the scope cannot be listed. A live or lost running attempt
+   is outside this operation."
+  [svc scope authorize!]
+  (recovery/admitted! svc scope authorize!))
 
 ;------------------------------------------------------------------------------ Layer 1
 
