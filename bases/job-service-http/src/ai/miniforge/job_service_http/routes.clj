@@ -16,9 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-service-http.routes
-  "The /v1 routes this base serves, as data, and how a request's method
-   and path select one. Controls, artifacts and receipts are not routed
-   yet; their paths answer as any unknown path does."
+  "The /v1 routes this base serves and how a request's method and path select one."
   (:require
    [clojure.string :as str]))
 
@@ -35,6 +33,12 @@
    {:method :post :path ["v1" "jobs"]                    :op :submit}
    {:method :get  :path ["v1" "jobs" :run-id]            :op :inspect}
    {:method :get  :path ["v1" "jobs" :run-id "events"]   :op :events :query #{"cursor"}}
+   {:method :post :path ["v1" "jobs" :run-id "controls"] :op :queue-control}
+   {:method :get  :path ["v1" "jobs" :run-id "controls" :control-id] :op :inspect-control}
+   {:method :get  :path ["v1" "jobs" :run-id "artifacts"] :op :artifacts}
+   {:method :get  :path ["v1" "jobs" :run-id "artifacts" :artifact-id] :op :artifact}
+   {:method :get  :path ["v1" "jobs" :run-id "artifacts" :artifact-id "content"] :op :artifact-content}
+   {:method :get  :path ["v1" "jobs" :run-id "receipts"] :op :receipts}
    {:method :get  :path ["v1" "health" "live"]           :op :live :public? true}
    {:method :get  :path ["v1" "health" "ready"]          :op :ready :public? true}])
 

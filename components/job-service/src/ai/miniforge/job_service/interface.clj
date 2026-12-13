@@ -155,6 +155,7 @@
   "Read the status of a control when the caller can read its run."
   [svc material run-id control-id]
   (control/inspect svc material run-id control-id))
+
 (defn ^{:stratum 0} artifacts
   "Artifact references for a readable run, from the trusted evidence reader."
   [svc material run-id]
