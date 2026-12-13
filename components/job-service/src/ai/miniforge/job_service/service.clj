@@ -176,7 +176,7 @@
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    _ (write/require-ready svc)
                    pending (submission svc acting decision idempotency-key request)
-                   admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
+                   admitted (created (write/commit! svc #(injected/called :store job-store/create-run! (:store svc) pending)))]
     (execution/start-created! svc admitted request)
     (receipt svc acting admitted)))
 

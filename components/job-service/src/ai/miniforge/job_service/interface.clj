@@ -151,6 +151,9 @@
    probes. Each returns literal true only with current evidence of durable
    write availability or resolved worker ownership, respectively. They
    gate submissions and execution claims. A probe must be bounded.
+   The optional :write-fence! receives an admission or claim thunk and a
+   typed refusal. It synchronously returns one result, committing the thunk
+   only while the deployment admits new work.
    The optional `:execution-log` receives enqueue, claim and outcome failures
    as run ID, stage and failure subtype."
   [max-workflows]
@@ -160,6 +163,7 @@
    [:store [:fn job-store?]]
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
+   [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
