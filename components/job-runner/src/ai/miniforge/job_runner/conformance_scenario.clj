@@ -37,6 +37,10 @@
   "Time allowed for a runner operation or state change."
   10000)
 
+(def ^{:stratum 0} simultaneous-run
+  "Run number reserved for the paired start check."
+  0)
+
 (defn ^{:stratum 0} within
   "Whether `pred` holds within `ms`. It is checked once now, then again on
    each change to `ref`, the atom it reads, so nothing polls or sleeps."
@@ -97,6 +101,19 @@
                            :refuses (anomaly/anomaly :conflict "claimed elsewhere" {})
                            :throws (throw (ex-info "store gone" {}))))
      :launch/finish! logged}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} paired-starts
+  "Release both calls to `start` together and wait for both answers."
+  [start]
+  (let [arrived (atom 0)
+        ready (promise)
+        begin #(do (when (= 2 (swap! arrived inc)) (deliver ready true)) @ready (start))
+        tasks [(future (begin)) (future (begin))]]
+    (try
+      (answered #(mapv deref tasks))
+      (finally (run! future-cancel tasks)))))
 
 (comment
   (launch (atom {}) 1 "completes" :holds))

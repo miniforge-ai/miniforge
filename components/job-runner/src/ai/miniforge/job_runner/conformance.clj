@@ -56,6 +56,9 @@
 
 (defn- ^{:stratum 0} once-per-run [ids] (zipmap (map sc/id ids) (repeat 1)))
 
+(defn- ^{:stratum 0} start-result [answer]
+  (if (anomaly/anomaly? answer) (anomaly/subtype answer) (:job-runner/run-id answer)))
+
 (defn- ^{:stratum 0} in-turn
   "Start `(launch-of n)` for each n, each once the one before it has logged
    `entries` calls. The answers, in order."
@@ -149,6 +152,19 @@
                  [nil nil (once-per-run taken)]
                  [(get @log queued) (get @log (inc queued)) (frequencies (map first @observed))])])))
 
+(defn- ^{:stratum 1} duplicate-checks
+  [_ {:keys [runner log gate observed] :as scenario}]
+  (let [number sc/simultaneous-run
+        launch (sc/launch log number "blocks" :holds)
+        answers (sc/paired-starts #(port/start! runner launch))]
+    (deliver gate true)
+    (sc/eventually log #(finished log [number]))
+    [(sc/check :start/concurrent-duplicate-is-refused
+               [{(sc/id number) 1 :anomalies.job-runner/already-started 1}
+                [:claim :completed] (once-per-run [number]) sc/nothing-left]
+               [(frequencies (map start-result answers)) (get @log number)
+                (frequencies (map first @observed)) (stopped scenario)])]))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-adapter
@@ -156,7 +172,8 @@
    naming the groups a `start!` left waiting. Each group's gate is
    delivered when it ends, so no workflow is left blocked."
   [harness]
-  (let [groups [[:run run-checks] [:claim claim-checks] [:capacity capacity-checks] [:shutdown shutdown-checks]]
+  (let [groups [[:run run-checks] [:claim claim-checks] [:capacity capacity-checks] [:shutdown shutdown-checks]
+                [:duplicate duplicate-checks]]
         results (mapv (fn [[group-id checks]]
                         (let [scenario (fresh harness)]
                           (try+ {:checks (checks harness scenario)}

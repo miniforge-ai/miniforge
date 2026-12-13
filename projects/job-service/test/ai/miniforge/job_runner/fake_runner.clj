@@ -80,6 +80,15 @@
     (assoc state :running (peek queued) :queued (cond-> queued (seq queued) pop))
     (assoc state :running (first queued) :queued (vec (rest queued)))))
 
+(defn- ^{:stratum 0} admission-breaks
+  [breaks run-id arrived ready]
+  (if (and (breaks :races-duplicate) (= run-id (sc/id sc/simultaneous-run)))
+    (do
+      (when (= 2 (swap! arrived inc)) (deliver ready true))
+      @ready
+      (conj breaks :starts-twice))
+    breaks))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} work!
@@ -103,10 +112,13 @@
    with the guarantees `breaks` names broken. `shutdown!` waits up to a
    second."
   [script breaks capacity]
-  (let [state (atom {:queued [] :room (dec capacity)})]
+  (let [state (atom {:queued [] :room (dec capacity)})
+        arrived (atom 0)
+        ready (promise)]
     (reify protocol/JobRunner
       (start! [this {:launch/keys [run-id inputs] :as launch}]
-        (let [[before after] (swap-vals! state #(admitted breaks % launch))
+        (let [admission (admission-breaks breaks run-id arrived ready)
+              [before after] (swap-vals! state #(admitted admission % launch))
               refused (:refused after)
               work #(work! state script breaks launch)]
           (cond

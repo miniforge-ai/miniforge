@@ -14,10 +14,9 @@ This PR adds the job runner port for the hosted job API (#2508). A new `job-runn
 2. the port, which checks every launch and every adapter answer;
 3. `check-adapter`, a conformance suite every adapter runs.
 
-No adapter ships here. The suite is tested against a small fake runner in the test directory, a copy of it that takes
-queued launches newest first, and nine broken copies that the suite must fail. The next PR (A2, stacked on this one)
-adds the in-process runner and runs this
-suite against it. PR B then wires the runner to the service's submit.
+No adapter ships here. The suite is tested against a small fake runner, a copy that takes queued launches newest
+first, and deliberately broken copies that the suite must fail. The next PR (A2) adds the in-process runner and
+runs this suite against it. PR B then wires the runner to the service's submit.
 
 ## Motivation
 
@@ -50,7 +49,7 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    naming another run, or of the wrong shape, is `invalid-adapter-output`. This matches caller-identity's port.
 4. `refusal/on-throw`: what a `try+` `(catch Object _ …)` clause answers. It decides on `:throwable`, the object
    thrown, because slingshot's `:object` is an ex-info's data whenever an ex-info is anywhere in the cause chain.
-5. `conformance` and `conformance-scenario`: thirteen checks, run through the port.
+5. `conformance` and `conformance-scenario`: fourteen checks, run through the port.
 6. `interface`: `start!`, `shutdown!` and `check-adapter`.
 7. Six refusal messages in `config/job-runner/messages/system.edn`.
 8. Workspace: the component's paths in `deps.edn`, and the `job-service` project's brick list and deps.
@@ -124,8 +123,8 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    checks shut down right after the last outcome is logged. A shutdown wait of zero would race them. With the fake's
    one-second wait, a pause of over a second between a run's last callback and the fake clearing it fails a check: a
    false failure, never a false pass.
-4. Five of the thirteen checks have no broken fake showing that they fail: the run id answer, the run id and inputs a
-   workflow sees, the taken runs left without an outcome or recording it later, and naming nothing at the end.
+4. The paired-start check releases both callers together and catches duplicate acceptance or execution that occurs
+   during that run. It cannot force a particular interleaving inside an adapter.
 5. A check waits at most ten seconds for the runner to reach a state, and a `start!` at most ten seconds to answer. A
    machine slower than that fails the check rather than hanging.
 6. No test fails if `claim-checks` or `shutdown-checks` goes back to starting its launches together; the two mutants
@@ -135,8 +134,7 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    depending on timing. What covers the two checks instead: the code starts each held or taken run only after the
    previous one's claim is logged, and starts the queued launch only after that; and the fake that takes the newest
    queued launch first passes every check.
-7. Ordinary `shutdown!` checks call the adapter directly to measure its documented behavior. A shutdown
-   during timeout cleanup has a deadline, and the harness cancels timed-out calls.
+7. Both ordinary shutdown checks and cleanup use a deadline, and the harness cancels timed-out calls.
 
 ## Testing Plan
 
@@ -150,8 +148,8 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
       including for an interrupt with an ex-info cause. The test reads the flag before any assertion, because
       clojure.test's report counter runs an STM transaction that clears a pending interrupt.
 2. `conformance_integration_test` in the `job-service` project:
-   1. The fake and its LIFO copy pass all thirteen checks. Each of the nine broken copies fails the check for the
-      guarantee it breaks, the two that hang `start!` within the suite's patience.
+   1. The fake and its LIFO copy pass all fourteen checks. Each broken copy fails the check for the guarantee
+      it breaks, including the copy that accepts both starts when they reach admission together.
    2. Once `check-adapter` returns, every gate the suite made has been delivered, so no workflow is left blocked.
 3. `conformance_scenario_test` in the component checks that `within` answers true when its predicate already holds,
    true when only a later change makes it hold, and false when it never holds, and leaves no watch on the atom.

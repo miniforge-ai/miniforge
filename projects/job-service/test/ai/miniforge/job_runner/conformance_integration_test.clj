@@ -32,7 +32,8 @@
   #{:start/answers-at-once :shutdown/after-every-run-ends-names-nothing :start/answers-the-run-id
     :run/claims-then-finishes-once-with-the-outcome :run/runs-under-the-run-id-with-the-inputs
     :claim/unheld-claim-runs-nothing-and-ends :start/past-capacity-is-refused-and-never-claimed
-    :start/a-queued-or-running-run-is-refused-and-runs-once :shutdown/drops-queued-and-names-unfinished
+    :start/a-queued-or-running-run-is-refused-and-runs-once :start/concurrent-duplicate-is-refused
+    :shutdown/drops-queued-and-names-unfinished
     :shutdown/leaves-taken-runs-claimed-without-an-outcome :shutdown/refuses-new-starts
     :shutdown/taken-runs-still-record-their-outcome :shutdown/dropped-and-refused-runs-never-claimed})
 
@@ -42,6 +43,7 @@
    :runs-on-nil :claim/unheld-claim-runs-nothing-and-ends
    :starts-twice :start/a-queued-or-running-run-is-refused-and-runs-once
    :starts-queued-twice :start/a-queued-or-running-run-is-refused-and-runs-once
+   :races-duplicate :start/concurrent-duplicate-is-refused
    :drops-accepted :start/a-queued-or-running-run-is-refused-and-runs-once
    :unbounded :start/past-capacity-is-refused-and-never-claimed
    :runs-overflow :start/past-capacity-is-refused-and-never-claimed
@@ -83,8 +85,8 @@
           checks (with-redefs [sc/patience-ms 1000]
                    (job-runner/check-adapter (assoc fake/shape :build build)))]
       (is (= [[:start/answers-at-once false]] (mapv (juxt :check/id :check/passed?) checks)))
-      (is (= 4 @closed))
-      (is (sc/within interrupted #(= 4 @interrupted) sc/patience-ms)))))
+      (is (= 5 @closed))
+      (is (sc/within interrupted #(= 6 @interrupted) sc/patience-ms)))))
 
 (deftest ^{:stratum 0} test-fatal-start-releases-gate-and-preserves-failure
   (testing "given a fatal start and a fatal shutdown → the original failure survives cleanup"
