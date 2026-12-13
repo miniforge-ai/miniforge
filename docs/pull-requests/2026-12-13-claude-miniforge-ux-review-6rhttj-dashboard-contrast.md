@@ -85,7 +85,9 @@ paints as (42, 59, 79). It checks:
 - every `var(--…)` the stylesheet uses is declared;
 - no status or risk tint mixes with `transparent`.
 
-A token the harness cannot resolve fails the test rather than passing.
+A color the harness cannot resolve, such as `white`, fails the test rather
+than passing. Only `transparent`, `none` and `inherit` are skipped, since
+they give a rule no fill or text color of its own.
 The WCAG arithmetic sits in a test-helper namespace, `contrast-math`, so
 each file keeps to three layers.
 
@@ -94,7 +96,7 @@ each file keeps to three layers.
 - Against `main`'s stylesheet the new test fails 6 of 8 assertions. Against
   this branch, all 8 pass.
 - Changing `.badge-info`'s tint from 20% to 50% fails `.badge-info` in all
-  three themes.
+  three themes. So does changing its text color to `white`.
 - All web-dashboard tests: 351 tests, 0 failures.
 - `bb pre-commit` passes for each commit.
 - Headless Chromium, one sample page per theme:

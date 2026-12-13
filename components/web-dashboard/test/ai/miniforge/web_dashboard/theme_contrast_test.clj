@@ -36,11 +36,11 @@
   "WCAG 2.1 AA minimum for normal-size text."
   4.5)
 
-(def ^{:stratum 0} modeled-fill
-  "A declared color or background the harness resolves: a token, a #rrggbb
-   literal or a color-mix of them. transparent, none and inherit are not
-   fills, so a rule using them has no text-on-fill pair."
-  #"(?:var\(|#|color-mix\().*")
+(def ^{:stratum 0} non-fill-values
+  "Declared values that give a rule no text-on-fill pair of its own: no fill,
+   or a text color taken from the parent. Any other value the harness cannot
+   resolve, such as `white`, fails the test."
+  #{"transparent" "none" "inherit"})
 
 (def ^{:stratum 0} surface-tokens
   "Backgrounds that text sits on."
@@ -127,8 +127,9 @@
 
 (defn ^{:stratum 1} declared-fill-pairs
   "[selector foreground background] for each rule that sets both a text
-   color and a background fill, resolved from the rule's own declarations,
-   plus `.btn-danger` text on the `.btn-danger:hover` fill."
+   color and a background, resolved from the rule's own declarations, plus
+   `.btn-danger` text on the `.btn-danger:hover` fill. Only a rule using one
+   of `non-fill-values` is left out."
   [css palette]
   (let [color  (partial cm/resolve-color (partial resolve-token palette))
         blocks (rule-blocks css)
@@ -137,7 +138,7 @@
      (for [[selector body] blocks
            :let  [fg (declaration body "color")
                   bg (or (declaration body "background") (declaration body "background-color"))]
-           :when (and fg bg (re-matches modeled-fill fg) (re-matches modeled-fill bg))]
+           :when (and fg bg (not-any? (comp non-fill-values str/lower-case) [fg bg]))]
        [selector (color fg) (color bg)])
      [[".btn-danger on .btn-danger:hover"
        (color (declaration (get rules ".btn-danger") "color"))
