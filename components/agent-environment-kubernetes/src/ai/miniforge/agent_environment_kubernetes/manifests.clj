@@ -19,12 +19,11 @@
   "The namespace, pod access and pod one environment is made of, and the
    pods that run its checks: the workload and each declared service, and
    each check, non-root, with no host path or
-   automatically mounted service-account token, on the RuntimeClass its isolation level maps to,
+   service-account token, on the RuntimeClass its isolation level maps to,
    so a missing one fails admission instead of running on the node default.
    `:target/uid` here is the namespace's own UID, not the environment UID."
   (:require
-   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
-   [ai.miniforge.agent-environment-kubernetes.room :as room]))
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -220,7 +219,6 @@
   "The environment's namespace, annotated with `profile` when there is one."
   [target request profile]
   (let [metadata (cond-> {:name (:target/namespace target) :labels (merge (labels target request) pod-security-labels)}
-                   (room/requested? request) (assoc-in [:labels room/label] "true")
                    profile (assoc :annotations {handle/profile-annotation profile}))]
     {:apiVersion "v1"
      :kind "Namespace"
@@ -242,7 +240,7 @@
   (let [services (:kubernetes/services settings)
         workload (container settings request (mapv mount scratch-volumes))
         volumes (into (mapv volume scratch-volumes) (map #(volume (service-volume tmp-volume %))) services)
-        owner (cond-> (labels target request) (room/requested? request) (assoc room/label "true"))
+        owner (labels target request)
         owned-by (namespace-owner (:target/namespace target) (:target/uid target))
         base {:restartPolicy "Never"
               :automountServiceAccountToken false
@@ -250,15 +248,13 @@
               :securityContext pod-security
               :containers (into [workload] (map #(service-container settings %)) services)
               :volumes volumes}
-        spec (cond-> (merge base (placement runtime)) (room/requested? request) room/project)]
+        spec (merge base (placement runtime))]
     {:apiVersion "v1"
      :kind "Pod"
-     :metadata (cond-> {:name (pod-name (:target/uid target))
-                        :namespace (:target/namespace target)
-                        :labels owner
-                        :ownerReferences [owned-by]}
-                 (room/requested? request)
-                 (assoc :annotations {room/config-annotation (room/client-config (:target/namespace target))}))
+     :metadata {:name (pod-name (:target/uid target))
+                :namespace (:target/namespace target)
+                :labels owner
+                :ownerReferences [owned-by]}
      :spec spec}))
 
 (defn ^{:stratum 2} check-pod-manifest
