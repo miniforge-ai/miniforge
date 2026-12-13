@@ -60,6 +60,7 @@
    Layer 2: compile-pack"
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.policy-pack.applicability :as applicability]
    [ai.miniforge.policy-pack.compiler.check :as check]
    [ai.miniforge.policy-pack.compiler.rule :as rule]))
 
@@ -100,23 +101,34 @@
       :detector-counts {...}
       :compiled-rules [{:rule ... :detector ... :check-fn fn} ...]}
 
-   Returns an :invalid-input anomaly when pack shape is malformed or any
-   enabled rule is unbindable."
+   Returns an :invalid-input anomaly when pack shape is malformed, when a
+   rule's `:file-globs` or `:exclude-globs` holds a pattern that does not
+   compile (`applicability/scope-glob-anomaly`, naming the rule, key and
+   pattern), or when any enabled rule is unbindable. A disabled rule's globs
+   are checked too, as the rule schema checks them: resolving rules across
+   packs can enable a rule whose scope came from a disabled one."
   [pack]
   (if-not (sequential? (:pack/rules pack))
     (anomaly/anomaly :invalid-input
                      "Policy pack :pack/rules must be a sequential collection of rules"
                      {:pack-rules-type (some-> (:pack/rules pack) type str)})
-    (let [enabled    (filter rule-enabled? (:pack/rules pack))
+    (let [refused    (some applicability/scope-glob-anomaly (:pack/rules pack))
+          enabled    (filter rule-enabled? (:pack/rules pack))
           compiled   (mapv compile-rule-check enabled)
           anomalies  (filter anomaly/anomaly? compiled)
           unbindable (mapv anomaly-rule-id anomalies)]
-      (if (seq anomalies)
+      (cond
+        refused
+        refused
+
+        (seq anomalies)
         (anomaly/anomaly :invalid-input
                          (str "Policy pack has " (count anomalies)
                               " enabled rule(s) that bind to no detection mechanism")
                          {:unbindable-rule-ids unbindable
                           :rule-count          (count enabled)})
+
+        :else
         {:ok              true
          :rule-count      (count enabled)
          :detector-counts (frequencies (map compiled-entry-detector compiled))
