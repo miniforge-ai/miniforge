@@ -254,5 +254,23 @@
       (is (= {:readiness/write? true} (service/readiness svc)))
       (is (true? ((:launch/claim! @queued)))))))
 
+(deftest ^{:stratum 2} test-recovery-can-recheck-a-single-exact-candidate
+  (let [ledger (store/memory-store)
+        refused (fixtures/recording-runner (constantly fixtures/down))
+        ready (fixtures/recording-runner queued-answer)
+        initial (service/service (fixtures/ports {:store ledger :runner refused}))
+        restored (service/service (fixtures/ports {:store ledger :runner ready}))
+        run-id (get-in (submit initial "pending") [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))
+        checked (atom [])
+        confirm! (fn [context] (swap! checked conj context) true)]
+    (with-redefs [store/list-runs (fn [& _] (throw (ex-info "Unexpected scope scan" {})))]
+      (is (= :anomalies.job-service/recovery-scope-mismatch
+             (anomaly/subtype (:recovery/result (service/recover-admitted-run! restored (pop scope) run-id confirm!)))))
+      (is (empty? @checked))
+      (is (= {:recovery/run-id run-id :recovery/result {:job-runner/run-id run-id}}
+             (service/recover-admitted-run! restored scope run-id confirm!)))
+      (is (= [scope] (mapv :recovery/scope @checked))))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))

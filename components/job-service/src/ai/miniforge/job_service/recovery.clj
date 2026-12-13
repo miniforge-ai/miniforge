@@ -44,12 +44,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recover-one!
-  [svc scope authorize! {:run/keys [id]}]
+  [svc matches-scope? authorize! id]
   (outcome id
            (anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) id)]
              (let [{:job-store/keys [run request]} stored]
                (cond
-                 (not (and (= id (:run/id run)) (within? scope (:job-store/scope stored))))
+                 (not (and (= id (:run/id run)) (matches-scope? (:job-store/scope stored))))
                  (refusal/refusal :fault :anomalies.job-service/recovery-scope-mismatch {})
                  (not (admitted? run)) :already-advanced
                  (nil? request) :missing-request
@@ -66,8 +66,20 @@
   [svc scope authorize!]
   (if (fn? authorize!)
     (anomaly/let-ok [runs (injected/called :store store/list-runs (:store svc) scope)]
-      (into [] (comp (filter admitted?) (map (partial recover-one! svc scope authorize!))) runs))
+      (into [] (comp (filter admitted?) (map :run/id)
+                     (map (partial recover-one! svc (partial within? scope) authorize!))) runs))
     (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})))
+
+(defn ^{:stratum 2} admitted-run!
+  "Try one candidate by ID, using its full stored scope. No scope listing is
+   needed to reconfirm and enqueue an already admitted run."
+  [svc scope run-id authorize!]
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recover-one! svc (partial = scope) authorize! run-id)))
 
 (comment
   (admitted! {} [] nil))
