@@ -64,12 +64,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} code
-  "The error code `answer`, an anomaly, is sent as: its
-   `:job-service/error` when `statuses` lists it, else `internal`."
-  [answer]
-  (let [found (get-in answer [:anomaly/data :job-service/error])]
-    (if (contains? statuses found) found :internal)))
+(defn- ^{:stratum 1} supported-code
+  [code]
+  (if (contains? statuses code) code :internal))
 
 (defn ^{:stratum 1} body
   "A Ring response of `status` holding `text` as `content-type`."
@@ -78,10 +75,18 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} code
+  "The error code `answer`, an anomaly, is sent as: its
+   `:job-service/error` when `statuses` lists it, else `internal`."
+  [answer]
+  (supported-code (get-in answer [:anomaly/data :job-service/error])))
+
 (defn ^{:stratum 2} error
   "The error response for `code`, with the message `message-key` names,
    by default the code's own; `status` overrides the code's status."
-  ([code] (error code (keyword "error" (name code)) (statuses code)))
+  ([code]
+   (let [supported (supported-code code)]
+     (error supported (keyword "error" (name supported)) (statuses supported))))
   ([code message-key status]
    (cond-> (body status json (contract/write-value contract/ErrorBody {:error code :message (t message-key)}))
      (contains? retried status) (assoc-in [:headers "Retry-After"] (str retry-after-seconds)))))

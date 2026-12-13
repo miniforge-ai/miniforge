@@ -44,6 +44,14 @@
     (is (= (str response/retry-after-seconds) (get-in reply [:headers "Retry-After"]))))
   (is (= :internal (response/code {:anomaly/data {:job-service/error :unknown}}))))
 
+(deftest ^{:stratum 0} test-unlisted-error-response
+  (testing "given an unlisted or absent code → a 500 with the internal error body"
+    (let [fallback (response/error :internal)]
+      (is (= 500 (:status fallback)))
+      (is (= :internal (:error (contract/read-value contract/ErrorBody (:body fallback)))))
+      (doseq [unlisted [:forbidden :unknown nil]]
+        (is (= fallback (response/error unlisted)))))))
+
 (deftest ^{:stratum 0} test-response-record
   (testing "given a valid JobRef → the response carries the contract JSON and cache headers"
     (let [ref {:run-id (random-uuid)}
