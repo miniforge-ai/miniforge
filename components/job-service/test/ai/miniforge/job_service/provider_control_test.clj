@@ -18,6 +18,7 @@
 (ns ai.miniforge.job-service.provider-control-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
@@ -156,6 +157,44 @@
     (is (= 3 (:control/observed-job-revision (first @calls))))
     (is (= :stale (code (service/reconcile-provider-control! svc scope id second-id))))
     (is (= 1 (count @calls)))))
+
+(deftest ^{:stratum 1} approvals-require-current-authority-before-the-effect
+  (let [history (store/memory-store)
+        permission? (atom true)
+        policy (atom "r1")
+        application (atom nil)
+        calls (atom 0)
+        authority (reify identity/Authorizer
+                    (authorize [_ _ _ _]
+                      {:decision/allowed? @permission? :decision/policy-revision @policy
+                       :decision/reason (if @permission? :granted/any :denied/revoked)}))
+        svc (service/service
+             (f/ports {:store history :authorizer authority :confirm-control-target! (constantly true)
+                       :read-control-proof! (fn [_] @application)
+                       :apply-provider-control! (fn [binding]
+                                                  (swap! calls inc)
+                                                  (reset! application (proof binding))
+                                                  (throw (ex-info "Fixture lost the approval reply" {})))}))
+        owner (f/as "alice")
+        id (get-in (service/submit! svc owner "approve" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run history id))
+        control-id (random-uuid)
+        reconcile! #(service/reconcile-provider-control! svc scope id control-id)]
+    (is (= :queued (:state (service/queue-control! svc owner id (request :approval-decision control-id 0)))))
+    (reset! permission? false)
+    (is (= :forbidden (code (reconcile!))))
+    (reset! permission? true)
+    (reset! policy "r2")
+    (is (= :stale (code (reconcile!))))
+    (is (zero? @calls))
+    (is (= :queued (:state (service/inspect-control svc owner id control-id))))
+    (reset! policy "r1")
+    (is (anomaly/anomaly? (reconcile!)))
+    (is (= 1 @calls))
+    (is (= 1 (get-in (store/append-event! history id 1 (first f/walk)) [:job-store/run :run/attempt])))
+    (is (= :applied (:state (reconcile!))))
+    (is (= :verified (:state (reconcile!))))
+    (is (= 1 @calls))))
 
 (comment
   (accepted-provider-effects-can-be-reconciled-after-lost-replies))
