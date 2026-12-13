@@ -27,6 +27,7 @@
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.write :as write]
@@ -180,6 +181,7 @@
   (anomaly/let-ok [acting (access/acting svc material)
                    request (requested body)
                    decision (submittable svc acting (:workflow request))
+                   _ (inputs/validate-request svc request)
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    admitted (created
                              (if (and (seq (:resources request)) (not (runner/resource-limits? (:runner svc))))
