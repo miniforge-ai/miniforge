@@ -63,6 +63,18 @@
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
+(defn- ^{:stratum 0} withdrawal [world]
+  ((juxt :receipt/outcome :receipt/steps) (last @(:receipts world))))
+
+(def ^{:stratum 0} confirmed
+  [:outcome/refused [{:step/name :step/namespace-key-withdrawn :step/outcome :outcome/applied}]])
+
+(defn- ^{:stratum 0} pending-check []
+  {:declaration/contract readiness/contract-version
+   :declaration/timeout-seconds 60
+   :declaration/checks [{:check/name :api :check/kind :check/command :check/timeout-seconds 1
+                         :check/argv ["false"] :check/expect-exit-code 0}]})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-keyed-request-under-a-grant-that-binds-the-key-is-acquired-and-worked-in
@@ -197,15 +209,21 @@
                     (env/acquire! c (:a w) grant request)))]
     (is (= :anomalies.agent-environment/grant-unavailable
            (reason (acquire (ex-info "authority unavailable" {})))))
-    (is (= [:outcome/refused] (fx/outcomes w :environment/acquire)))
+    (is (= :anomalies.agent-environment/grant-unavailable
+           (reason (acquire (java.net.SocketTimeoutException. "read timed out"))))
+        "a timeout, though an InterruptedIOException, is a refusal")
+    (is (not (Thread/interrupted)))
+    (is (= [:outcome/refused :outcome/refused] (fx/outcomes w :environment/acquire)))
     (is (empty? (ledger/all-entries (get-in w [:c :controller/ledger]))))
     (is (empty? (live w)))
     (is (thrown? AssertionError (acquire (AssertionError. "fatal"))))
-    (doseq [exception [(InterruptedException.) (ClosedByInterruptException.) (FileLockInterruptionException.)]]
+    (doseq [exception [(InterruptedException.) (ClosedByInterruptException.) (FileLockInterruptionException.)
+                       (java.io.InterruptedIOException.) (proxy [ClosedByInterruptException] [])
+                       (proxy [FileLockInterruptionException] [])]]
       (let [interrupted (try
                           (acquire exception)
                           (catch Exception raised [(identical? exception raised) (Thread/interrupted)]))]
-        (is (= [true true] interrupted))))))
+        (is (= [true true] interrupted) (str (class exception)))))))
 
 (deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key
   (let [w (world offering)
@@ -241,17 +259,22 @@
     (assoc w :provider (:controller/provider (:c w))
            :room (:environment/namespace acquired) :lease (:environment/lease acquired))))
 
-(defn- ^{:stratum 1} withdrawal [world]
-  ((juxt :receipt/outcome :receipt/steps) (last @(:receipts world))))
-
-(def ^{:stratum 1} confirmed
-  [:outcome/refused [{:step/name :step/namespace-key-withdrawn :step/outcome :outcome/applied}]])
-
-(defn- ^{:stratum 1} pending-check []
-  {:declaration/contract readiness/contract-version
-   :declaration/timeout-seconds 60
-   :declaration/checks [{:check/name :api :check/kind :check/command :check/timeout-seconds 1
-                         :check/argv ["false"] :check/expect-exit-code 0}]})
+(deftest ^{:stratum 1} test-judge-withdraws-the-key-on-its-next-grant-check
+  (let [fail-check (constantly {:exec/exit 1 :exec/stdout "" :exec/stderr ""})
+        provider (env/fake-provider {:fake/capabilities offering :fake/exec-fn fail-check})
+        w (fx/world provider :isolation/shared-kernel)
+        grant (key-grant w)
+        revoke (fn [_] (swap! (:grants w) update (:grant/id grant) grant/revoke :revocation/operator) true)
+        c (assoc (:c w) :controller/sleep! revoke)
+        acquired (env/acquire! c (:a w) grant (keyed w))
+        room (:environment/namespace acquired)
+        lease (:environment/lease acquired)]
+    (testing "given revocation between attempts → no second check and the binding withdrawn"
+      (is (= :anomalies.agent-environment/grant-inactive (reason (env/judge! c (:a w) lease (pending-check) nil))))
+      (is (= confirmed (withdrawal w)))
+      (is (= 1 (count (fake/checks provider room))))
+      (is (fake/key-revoked? provider room)))
+    (is (= :outcome/applied (:call/outcome (env/release! c (:a w) lease))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -306,20 +329,3 @@
       (is (= :anomalies.agent-environment/key-revocation-uncertain (reason (env/exec! c a lease fx/probe-command))))
       (is (= (assoc-in confirmed [1 0 :step/outcome] :outcome/uncertain) (withdrawal w)))
       (is (false? (fake/key-revoked? provider room))))))
-
-(deftest ^{:stratum 2} test-judge-withdraws-the-key-on-its-next-grant-check
-  (let [fail-check (constantly {:exec/exit 1 :exec/stdout "" :exec/stderr ""})
-        provider (env/fake-provider {:fake/capabilities offering :fake/exec-fn fail-check})
-        w (fx/world provider :isolation/shared-kernel)
-        grant (key-grant w)
-        revoke (fn [_] (swap! (:grants w) update (:grant/id grant) grant/revoke :revocation/operator) true)
-        c (assoc (:c w) :controller/sleep! revoke)
-        acquired (env/acquire! c (:a w) grant (keyed w))
-        room (:environment/namespace acquired)
-        lease (:environment/lease acquired)]
-    (testing "given revocation between attempts → no second check and the binding withdrawn"
-      (is (= :anomalies.agent-environment/grant-inactive (reason (env/judge! c (:a w) lease (pending-check) nil))))
-      (is (= confirmed (withdrawal w)))
-      (is (= 1 (count (fake/checks provider room))))
-      (is (fake/key-revoked? provider room)))
-    (is (= :outcome/applied (:call/outcome (env/release! c (:a w) lease))))))

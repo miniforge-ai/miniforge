@@ -23,7 +23,8 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is]])
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [clojure.test :refer [deftest is testing]])
   (:import
    [java.time Instant]))
 
@@ -39,12 +40,21 @@
 
 (def ^{:stratum 0} reads-before-dispatch
   "Clock reads an acquire makes before its dispatch check: one for
-   admission, one for the grant record once read, one for its claim."
-  3)
+   admission, one for the grant record once read, and two for its claim,
+   before and after it reads the entry."
+  4)
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 (defn- ^{:stratum 0} stored [w req] (ledger/entry (:inner w) (lease/request-key req)))
+
+(defn- ^{:stratum 0} rewritten!
+  "Write `req`'s entry in `w`'s ledger again unchanged, as a rival whose
+   write lands first: the revision moves on."
+  [w req]
+  (let [k (lease/request-key req)
+        {:ledger/keys [entry revision]} (store/read-entry (:inner w) k)]
+    (store/write-entry! (:inner w) k revision entry)))
 
 (deftest ^{:stratum 0} test-a-dispatch-the-ledger-cannot-confirm-sends-nothing
   (let [w (outage-world)]
@@ -73,6 +83,25 @@
     (fx/acquire w (:a w) req)
     (is (= [:state/provisioned (lease/request-digest req) nil]
            ((juxt :entry/state :entry/request-digest :entry/claim) (stored w req))))))
+
+(deftest ^{:stratum 1} test-a-claim-judges-expiry-at-each-read-of-the-entry
+  (let [w (outage-world)
+        clock (atom start)
+        c (faults/restarted w #(deref clock))
+        req (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds start 60))
+        past! #(swap! clock (fn [^Instant t] (.plusSeconds t 120)))
+        claimed #((juxt :decision/kind :decision/reason) (controller/claim! c req (faults/grant-id w)))]
+    (testing "given a read of the entry that outlasts the request → request-expired, nothing reserved"
+      (swap! (:faults w) assoc :before-read past!)
+      (is (= [:refuse :anomalies.agent-environment/request-expired] (claimed)))
+      (is (nil? (stored w req))))
+    (testing "given a lost race, after which the request has expired → request-expired, the rival's entry kept"
+      (reset! clock start)
+      (is (= :new (first (claimed))))
+      (faults/abandon! w req)
+      (swap! (:faults w) assoc :before-write #(do (past!) (rewritten! w req)))
+      (is (= [:refuse :anomalies.agent-environment/request-expired] (claimed)))
+      (is (= [:state/released 1] ((juxt :entry/state :entry/generation) (stored w req)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

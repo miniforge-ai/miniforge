@@ -185,21 +185,27 @@
 (defn ^{:stratum 0} live-grant
   "The grant whose id is `grant-id`, read now through the controller's
    `:current-grant`: nil when there is no id or the authority holds none,
-   or a `grant-unavailable` anomaly when the authority cannot be read."
+   or a `grant-unavailable` anomaly when the authority cannot be read,
+   answering an anomaly or throwing an exception. An Error is thrown on,
+   and so is an interrupt, with the thread's interrupt flag set: an
+   InterruptedException or file-channel interruption, or a subclass, or an
+   InterruptedIOException of that exact class, whose subclasses, such as
+   SocketTimeoutException, report timeouts instead."
   [c grant-id]
+  ;; Plain try: this component has no slingshot dependency (rule 211).
   (try
     (let [current (when grant-id ((:controller/current-grant c) grant-id))]
       (if (anomaly/anomaly? current)
         (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
         current))
     (catch Exception exception
-      ;; Babashka does not expose the file-channel interruption classes.
-      (if (or (instance? InterruptedException exception)
-              (contains? #{"java.nio.channels.ClosedByInterruptException"
-                           "java.nio.channels.FileLockInterruptionException"}
-                         (.getName (class exception))))
-        (do (.interrupt (Thread/currentThread)) (throw exception))
-        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id})))))
+      ;; Classes by name: Babashka does not expose the file-channel ones.
+      (let [lineage (map #(.getName ^Class %) (take-while some? (iterate #(.getSuperclass ^Class %) (class exception))))
+            interrupts #{"java.lang.InterruptedException" "java.nio.channels.ClosedByInterruptException"
+                         "java.nio.channels.FileLockInterruptionException"}]
+        (if (or (some interrupts lineage) (= "java.io.InterruptedIOException" (first lineage)))
+          (do (.interrupt (Thread/currentThread)) (throw exception))
+          (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id}))))))
 
 (defn ^{:stratum 0} subject-of
   [acting request environment]

@@ -24,7 +24,9 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -82,6 +84,18 @@
       (is (= 1 (:provision! @(:calls w))))
       (is (= [[{:step/name :step/abandoned :step/outcome :outcome/applied}]] (reconcile-steps w)))
       (is (= [nil] (reconcile-uids w))))))
+
+(deftest ^{:stratum 1} test-a-request-that-expires-while-its-stale-reservation-settles-reserves-nothing
+  (let [w (outage-world)
+        req (assoc (fx/request w (:a w)) :environment/expires-at (.plusSeconds ^Instant (faults/later) 60))
+        _ (controller/claim! (:c w) req (faults/grant-id w))
+        clock (atom (faults/later))]
+    (swap! (:hooks w) assoc :observe #(do (swap! clock (fn [^Instant t] (.plusSeconds t 120))) nil))
+    (testing "given the request expires while the stale reservation is observed → it is released, nothing reserved or provisioned"
+      (is (= :anomalies.agent-environment/request-expired (reason (faults/reacquire w (faults/restarted w #(deref clock)) req))))
+      (is (= [:state/released] (states w)))
+      (is (= [[{:step/name :step/abandoned :step/outcome :outcome/applied}]] (reconcile-steps w)))
+      (is (nil? (:provision! @(:calls w)))))))
 
 (deftest ^{:stratum 1} test-a-provider-that-cannot-answer-leaves-the-reservation
   (let [w (outage-world)
