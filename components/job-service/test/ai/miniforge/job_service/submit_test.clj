@@ -278,6 +278,7 @@
                  [:map ["value" [:re #"^(a?)+$"]]]
                  [:map ["value" [:re #"^([a-z]?)+$"]]]
                  [:map ["value" [:re #"^a*a*b$"]]]
+                 [:map ["value" [:re #"^{2}a$"]]]
                  [:map ["value" :uuid]]
                  [:map {:registry {"inner" [:map [:task {:optional true} :string]]}}
                   ["value" [:ref "inner"]]]
