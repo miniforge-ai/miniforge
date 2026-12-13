@@ -18,6 +18,7 @@
 (ns ai.miniforge.job-service-http.diagnostics
   "Operator diagnostics for the hosted job service."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,12 +40,15 @@
 (defn ^{:stratum 1} report-shutdown! [answer]
   (let [listener? (:listener/stopped? answer)
         recovery? (:recovery/stopped? answer)
-        unfinished (count (get-in answer [:runner/shutdown :job-runner/unfinished]))]
-    (when-not (and listener? recovery? (zero? unfinished))
+        runner (:runner/shutdown answer)
+        failed? (anomaly/anomaly? runner)
+        unfinished (count (:job-runner/unfinished runner))]
+    (when-not (and listener? recovery? (zero? unfinished) (not failed?))
       (binding [*out* *err*]
         (println (log-message :cli/shutdown-incomplete
                               {:listener-stopped (true? listener?) :recovery-stopped (true? recovery?)
-                               :unfinished-count unfinished}))))))
+                               :unfinished-count unfinished
+                               :runner-failure (or (anomaly/subtype runner) (:anomaly/type runner) "none")}))))))
 
 (comment
   (report-shutdown! {}))
