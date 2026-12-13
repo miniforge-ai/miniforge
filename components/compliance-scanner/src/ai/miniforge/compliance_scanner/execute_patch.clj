@@ -43,13 +43,11 @@
         start     (some-> (get violation :column) dec)
         end       (when start (+ start (count current)))]
     (cond
-      (not (and suggested (< idx (count lines))))
+      (not (and suggested (< -1 idx (count lines))))
       lines
 
       (nil? start)
-      (if (str/includes? line current)
-        (update lines idx str/replace-first current suggested)
-        lines)
+      (update lines idx str/replace-first current suggested)
 
       (and (<= 0 start) (<= end (count line)) (= current (subs line start end)))
       (assoc lines idx (str (subs line 0 start) suggested (subs line end)))

@@ -29,9 +29,9 @@
    gate and in a scan — `**/*.sh` covers a root-level `build.sh` under
    policy-pack's matcher and not under java.nio's.
 
-   Layer 0: suggest-fn building, scannable-types, violation enrichment
-   Layer 1: Pack-rule filtering by the :rules option + detection config
-            conversion"
+   Layer 0: first-match replacement, scannable-types, violation enrichment
+   Layer 1: suggest-fn building, pack-rule filtering by the :rules option
+   Layer 2: detection config conversion"
   (:require [ai.miniforge.compliance-scanner.scan-rule-selector :as rule-selector]
             [ai.miniforge.policy-pack.interface :as policy-pack]
             [clojure.string :as str]))
@@ -39,34 +39,17 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Pack-driven detection config
-(defn- ^{:stratum 0} build-suggest-fn
-  "Build a suggest function from pack detection and remediation config.
-   The function takes the text the rule was matched against: the line, or the
-   whole file for a `:multiline?` rule. It returns the replacement for the
-   first match in that text, with $1/$2/$3 group references expanded. Run on
-   the matched text alone, a lookaround or an alternation can match
-   differently and yield a wrong replacement."
-  [detection remediation]
-  (let [replacement (get remediation :replacement)
-        pattern-str (get detection :pattern)]
-    (cond
-      replacement
-      (let [pat (re-pattern pattern-str)]
-        (fn [text]
-          (when text
-            (let [m (re-matcher pat text)]
-              (when (.find m)
-                ;; replace-first rewrites that same first match; cut its
-                ;; replacement out from between the unchanged head and tail.
-                (let [replaced (str/replace-first text pat replacement)
-                      tail     (- (count text) (.end m))]
-                  (subs replaced (.start m) (- (count replaced) tail))))))))
-
-      (= :prepend (get remediation :type))
-      (constantly nil)
-
-      :else
-      (constantly nil))))
+(defn- ^{:stratum 0} first-match-replacement
+  "The replacement for the first match of `pat` in `text`, with $1/$2/$3
+   group references expanded, or nil when `text` is nil or has no match.
+   `replace-first` rewrites that same match, so the replacement is what lies
+   between the unchanged head and tail."
+  [pat replacement text]
+  (let [^java.util.regex.Matcher m (some->> text (re-matcher pat))]
+    (when (and m (.find m))
+      (let [replaced (str/replace-first text pat replacement)
+            tail     (- (count text) (.end m))]
+        (subs replaced (.start m) (- (count replaced) tail))))))
 
 (def ^{:stratum 0} ^:private scannable-types
   "Detection types the compliance scanner can process."
@@ -95,7 +78,49 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} pack-rule->detection-config
+(defn- ^{:stratum 1} build-suggest-fn
+  "Build a suggest function from pack detection and remediation config.
+   The function takes the text the rule was matched against: the line, or the
+   whole file for a `:multiline?` rule. It returns `first-match-replacement`
+   for that text. Run on the matched text alone, a lookaround or an
+   alternation can match differently and yield a wrong replacement. Without
+   a `:replacement` it suggests nothing."
+  [detection remediation]
+  (if-let [replacement (get remediation :replacement)]
+    (partial first-match-replacement (re-pattern (get detection :pattern)) replacement)
+    (constantly nil)))
+
+(defn ^{:stratum 1} filter-pack-rules
+  "Filter compiled pack rules by the :rules option.
+
+   Supported selectors:
+   - :all / :always-apply — all rules with scannable detection types
+   - keyword — single rule ID match
+   - set of keywords — matches rule IDs OR category IDs
+     e.g. #{:std/clojure :mf.cat/workflows}
+
+   Only rules with scannable detection types (content-scan, diff-analysis,
+   plan-output) pass through."
+  [pack-rules opts]
+  (let [raw       (get opts :rules :always-apply)
+        requested (if (string? raw)
+                    (let [trimmed (cond-> raw (str/starts-with? raw ":") (subs 1))]
+                      (if (str/blank? trimmed) :always-apply (keyword trimmed)))
+                    raw)
+        scannable (filter #(contains? scannable-types
+                                      (get-in % [:rule/detection :type]))
+                          pack-rules)]
+    (cond
+      (contains? #{:all :always-apply} requested) scannable
+      (keyword? requested)  (filter #(= requested (:rule/id %)) scannable)
+      (set? requested)      (filter (fn [rule]
+                                      (some #(rule-selector/rule-matches-selector? rule %) requested))
+                                    scannable)
+      :else                 scannable)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} pack-rule->detection-config
   "Convert a compiled pack rule into the detection config format used by scan-file.
    Returns nil for rules without :content-scan detection.
 
@@ -127,31 +152,3 @@
 
             remediation
             (assoc :remediation remediation))))))
-
-(defn ^{:stratum 1} filter-pack-rules
-  "Filter compiled pack rules by the :rules option.
-
-   Supported selectors:
-   - :all / :always-apply — all rules with scannable detection types
-   - keyword — single rule ID match
-   - set of keywords — matches rule IDs OR category IDs
-     e.g. #{:std/clojure :mf.cat/workflows}
-
-   Only rules with scannable detection types (content-scan, diff-analysis,
-   plan-output) pass through."
-  [pack-rules opts]
-  (let [raw       (get opts :rules :always-apply)
-        requested (if (string? raw)
-                    (let [trimmed (cond-> raw (str/starts-with? raw ":") (subs 1))]
-                      (if (str/blank? trimmed) :always-apply (keyword trimmed)))
-                    raw)
-        scannable (filter #(contains? scannable-types
-                                      (get-in % [:rule/detection :type]))
-                          pack-rules)]
-    (cond
-      (contains? #{:all :always-apply} requested) scannable
-      (keyword? requested)  (filter #(= requested (:rule/id %)) scannable)
-      (set? requested)      (filter (fn [rule]
-                                      (some #(rule-selector/rule-matches-selector? rule %) requested))
-                                    scannable)
-      :else                 scannable)))

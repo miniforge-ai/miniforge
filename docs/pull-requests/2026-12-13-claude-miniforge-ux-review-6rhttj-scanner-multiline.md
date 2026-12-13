@@ -44,7 +44,7 @@ flagged by the pattern; the rule's `excludeGlobs` skip it in a real scan.
 | File | Change |
 |---|---|
 | `policy-pack/.../interface/checking.clj`, `policy-pack/.../interface.clj` | Expose `any-pattern-matches-multiline?` as an interface pass-through |
-| `compliance-scanner/.../scan_pack_config.clj` | `pack-rule->detection-config` carries `:multiline? true` into the rule config; the suggest function works in the match's line or file |
+| `compliance-scanner/.../scan_pack_config.clj` | `pack-rule->detection-config` carries `:multiline? true` into the rule config. The suggest function is `first-match-replacement`, a named helper that works in the match's line or file |
 | `compliance-scanner/.../scan_content.clj` | New `whole-content-matches`; `violations-for-positive-rule` uses it when the rule sets `:multiline?`, passes the suggest function the text it matched in, and records the match's `:column` |
 | `compliance-scanner/.../classify.clj` | A match that spans lines, or a suggestion equal to its match, is never auto-fixable |
 | `compliance-scanner/.../execute_patch.clj` | A line patch lands at the violation's `:column`; same-line patches run right to left |
