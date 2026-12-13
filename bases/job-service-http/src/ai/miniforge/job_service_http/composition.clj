@@ -20,19 +20,22 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-service-http.admission-recovery :as recovery]
    [ai.miniforge.job-service-http.listener :as listener]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-store.interface :as job-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} fenced-ports [ports accepting?]
+(defn- ^{:stratum 0} fenced-ports [ports gate accepting?]
   (let [ownership-ready? (:ownership-ready? ports)]
-    (cond-> ports
+    (cond-> (assoc ports :write-fence! (fn [commit! refused]
+                                       (locking gate (if @accepting? (commit!) refused))))
       (fn? ownership-ready?) (assoc :ownership-ready? #(and @accepting? (ownership-ready?))))))
 
-(defn- ^{:stratum 0} stop! [listener job-runner accepting?]
-  (reset! accepting? false)
+(defn- ^{:stratum 0} stop! [listener job-runner stop-recovery! gate accepting?]
+  (locking gate (reset! accepting? false))
+  (stop-recovery!)
   (let [runner-answer (volatile! nil)
         listener-stopped? (try
                             ((:stop! listener))
@@ -41,12 +44,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} open-listener! [store job-runner listener-settings service-ports]
-  (let [accepting? (atom true)]
+(defn- ^{:stratum 1} open-listener! [store job-runner listener-settings service-ports recovery]
+  (let [gate (Object.)
+        accepting? (atom true)]
     (anomaly/let-ok [svc (service/service
-                         (fenced-ports (assoc service-ports :store store :runner job-runner) accepting?))
+                         (fenced-ports (assoc service-ports :store store :runner job-runner) gate accepting?))
                      running (listener/start! svc listener-settings)]
-      (let [halted (delay (stop! running job-runner accepting?))]
+      (let [stop-recovery! (recovery/start! svc recovery)
+            halted (delay (stop! running job-runner stop-recovery! gate accepting?))]
         (assoc running :stop! #(deref halted))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -56,13 +61,16 @@
    `:runner-settings` and `:listener-settings` are optional EDN sources.
    The service ports supply identity, policy, readiness, and the published
    catalog. The runner ports supply the trusted workflow implementation.
+   The required :recovery settings supply an interval, a trusted scope source
+   and an authority for retrying stored admissions while the service is ready.
    A successful handle includes the bound address and a repeatable stop."
-  [{:keys [ledger service-ports runner-ports runner-settings listener-settings]}]
-  (anomaly/let-ok [store (job-store/ledger-backed-store ledger)
+  [{:keys [ledger service-ports runner-ports runner-settings listener-settings recovery]}]
+  (anomaly/let-ok [_ (recovery/invalid recovery)
+                   store (job-store/ledger-backed-store ledger)
                    job-runner (runner/in-process-runner runner-ports runner-settings)]
     (let [started? (volatile! false)]
       (try
-        (anomaly/let-ok [running (open-listener! store job-runner listener-settings service-ports)]
+        (anomaly/let-ok [running (open-listener! store job-runner listener-settings service-ports recovery)]
           (vreset! started? true)
           running)
         (finally

@@ -43,7 +43,7 @@
      :launch/inputs inputs
      :launch/claim! (fn []
                       (let [answer (or (write/require-ready svc)
-                                       (outcome/append! svc id revision :running))]
+                                       (write/commit! svc #(outcome/append! svc id revision :running)))]
                         (if (anomaly/anomaly? answer)
                           (report-failure! svc id :claim answer)
                           (when-some [saved (get-in answer [:job-store/run :run/attempt])]
@@ -55,12 +55,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} start-created!
-  "Attempt the initial launch only for the winning admission. A refusal leaves
-   the stored job available to inspect and reconcile."
-  [svc {:job-store/keys [created? run]} request]
-  (when created?
-    (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request)))))
+(defn ^{:stratum 2} enqueue!
+  "Request execution at the given admission revision and report any failure."
+  [svc run request]
+  (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request))))
 
 (comment
-  (start-created! {} {:job-store/created? false} {}))
+  (launch {} {:run/id (random-uuid) :run/revision 0} {:inputs {}}))

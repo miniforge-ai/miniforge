@@ -104,7 +104,10 @@
         ledger (require-success (ledger/file-ledger path))
         store (require-success (job-store/ledger-backed-store ledger))
         running (require-success
-                 (hosted/start! {:ledger ledger :listener-settings (StringReader. (pr-str transport))
+                 (hosted/start! {:ledger ledger
+                                 :recovery {:interval-ms 60000 :list-scopes! (constantly [])
+                                            :authorize! (constantly false)}
+                                 :listener-settings (StringReader. (pr-str transport))
                                  :service-ports {:authenticator adapter :authorizer adapter
                                                  :workflows [workflow] :paging {:page-size 1}
                                                  :store-write-ready? #(job-store/probe-ledger-write! ledger)
