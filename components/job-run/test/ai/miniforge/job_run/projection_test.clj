@@ -68,6 +68,48 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-control-intent-matches-the-decision-and-candidate
+  (let [event (f/queue :approve)
+        run (f/run-through (:validated f/paths))
+        intent {:intent/request {:api-version "1.0" :control-id (:event/control-id event)
+                                 :kind :acceptance-decision :payload {:decision :approve}
+                                 :expected {:job-revision (:run/revision run) :policy-revision "policy-r1"
+                                            :candidate-hash f/digest}}
+                :intent/tenant-id (first ids) :intent/principal-id (second ids)
+                :intent/policy-revision "policy-r1"}
+        queued (assoc event :event/control-intent intent)
+        stale (assoc-in queued [:event/control-intent :intent/request :expected :candidate-hash]
+                        (apply str (repeat 64 "b")))]
+    (is (= (job-run/event-record event) (job-run/event-record queued)))
+    (is (= :invalid-input
+           (:anomaly/type (job-run/event-record (assoc queued :event/decision :reject)))))
+    (is (= intent (get-in (job-run/transition run queued) [:run/controls (:event/control-id event) :intent])))
+    (is (= :anomalies.job-run/stale-control-intent (:anomaly/subtype (job-run/transition run stale))))))
+
+(deftest ^{:stratum 1} test-control-intent-is-retained-privately
+  (let [control (f/queue :cancel)
+        id (:event/control-id control)
+        intent {:intent/request {:api-version "1.0" :control-id id :kind :cancel
+                                 :expected {:job-revision 0 :policy-revision "policy-r1"}
+                                 :payload {:reason "Private fixture text"}}
+                :intent/tenant-id (first ids) :intent/principal-id (second ids)
+                :intent/policy-revision "policy-r1"}
+        queued (assoc control :event/control-intent intent)
+        run (job-run/transition (f/run-through []) queued)
+        refused (job-run/transition run (f/control :cancel :refused))]
+    (is (= intent (get-in refused [:run/controls id :intent])))
+    (is (not= (:run/history-hash run) (:run/history-hash (f/run-through [control]))))
+    (is (= (job-run/event-record control) (job-run/event-record queued)))
+    (is (= (job-run/job (f/run-through [control])) (assoc (job-run/job run)
+                                                         :history-hash (:run/history-hash (f/run-through [control])))))
+    (doseq [expected [{:job-revision 1} {:job-revision 0 :policy-revision "policy-r0"}
+                      {:job-revision 0 :candidate-hash (apply str (repeat 64 "a"))}]]
+      (let [event (assoc-in queued [:event/control-intent :intent/request :expected] expected)]
+        (is (= :anomalies.job-run/stale-control-intent
+               (:anomaly/subtype (job-run/transition (f/run-through []) event))))))
+    (is (= :invalid-input
+           (:anomaly/type (job-run/event-record (assoc queued :event/control-id (last ids))))))))
+
 (deftest ^{:stratum 1} test-projections-are-job-records
   (testing "given an admitted, a published and a cancelled run → each is written as a Job"
     (doseq [events [[] (:published f/paths) [(f/queue :cancel) (f/event :execution :cancelled)]]]

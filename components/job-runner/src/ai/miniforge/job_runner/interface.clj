@@ -23,10 +23,20 @@
    port, which checks the launch and the adapter's answer and turns an
    adapter's throw into an `adapter-failed` fault."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.conformance :as conformance]
-   [ai.miniforge.job-runner.port :as port]))
+   [ai.miniforge.job-runner.in-process :as in-process]
+   [ai.miniforge.job-runner.in-process-config :as config]
+   [ai.miniforge.job-runner.port :as port]
+   [ai.miniforge.job-runner.refusal :as refusal]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private Driver
+  [:map {:closed true}
+   [:load-workflow fn?]
+   [:run-workflow! fn?]])
 
 (defn ^{:stratum 0} start!
   "Queue `launch` on `runner`: `{:job-runner/run-id id}`, or an anomaly. An
@@ -53,6 +63,21 @@
    `:start/answers-at-once` rather than hanging the suite."
   [harness]
   (conformance/check-adapter harness))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} in-process-runner
+  "Create an adapter for trusted in-process workflows using the shipped EDN
+   or an explicit EDN source. `load-workflow` receives the workflow ref.
+   `run-workflow!` receives the loaded workflow, run ID, and inputs, and
+   returns :completed, :failed, or :cancelled."
+  ([driver]
+   (in-process-runner driver nil))
+  ([driver source]
+   (if (m/validate Driver driver)
+     (anomaly/let-ok [settings (if (nil? source) (config/shipped) (config/settings source))]
+       (in-process/runner driver settings))
+     (refusal/refusal :invalid-input :anomalies.job-runner/invalid-driver {}))))
 
 (comment
   (start! nil {})

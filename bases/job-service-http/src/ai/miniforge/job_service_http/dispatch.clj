@@ -36,8 +36,9 @@
     (response/error :not-write-ready)))
 
 (defn- ^{:stratum 0} submitted [answer]
-  (anomaly/let-ok [{:job-service/keys [job run-id created?]} answer]
-    (let [status (if created? response/created response/ok)]
+  (anomaly/let-ok [answer answer]
+    (let [{:job-service/keys [job run-id created?]} answer
+          status (if created? response/created response/ok)]
       (if job
         (response/record status contract/Job job)
         (response/record status contract/JobRef {:run-id run-id})))))
