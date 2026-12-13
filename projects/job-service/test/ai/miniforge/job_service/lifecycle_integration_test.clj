@@ -217,6 +217,40 @@
             (deliver release true)
             (when stop! (stop!))))))))
 
+(deftest ^{:stratum 1} test-shutdown-during-a-fence-preflight-refuses-control-dispatch
+  (let [captured (promise)
+        stopped-listener (promise)
+        preflight (promise)
+        release (promise)
+        report (promise)
+        calls (atom 0)
+        deployment-fence (fn [commit! _]
+                           (let [answer (commit!)]
+                             (deliver preflight answer)
+                             (try (deref release wait-ms nil)
+                                  (catch InterruptedException _ (.interrupt (Thread/currentThread))))
+                             answer))
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor "next"})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [& _] (swap! calls inc))
+                  :report! #(deliver report %)}
+        opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
+                 (assoc-in [:service-ports :write-fence!] deployment-fence))]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (true? (deref preflight wait-ms false)))
+          (is (true? (:recovery/stopped? (stop!))))
+          (is (= :not-write-ready (get-in (deref report wait-ms nil)
+                                         [:recovery/result :anomaly/data :job-service/error])))
+          (is (zero? @calls))
+          (finally
+            (deliver release true)
+            (when stop! (stop!))))))))
+
 (deftest ^{:stratum 1} test-failed-listener-start-shuts-down-the-runner-once
   (let [refusal (anomaly/sub-anomaly :fault :anomalies.job-service-http/fixture "Fixture refusal" {})
         thrown (ex-info "Fixture startup exception" {})

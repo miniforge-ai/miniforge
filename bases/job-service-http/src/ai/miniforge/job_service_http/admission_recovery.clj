@@ -54,19 +54,10 @@
                          [:control-id {:optional true} :uuid]]]]
    [:next-cursor [:maybe :string]]])
 
-(defn- ^{:stratum 0} reconcile-candidate! [svc {:keys [authorize! reconcile-control!]}
-                                          {:keys [scope run-id control-id]}]
-  (if control-id
-    (let [refused (anomaly/sub-anomaly :unavailable :anomalies.job-service-http/recovery-fence-refused
-                                       (response/t :error/not-write-ready) {:job-service/error :not-write-ready})]
-      {:recovery/run-id run-id :recovery/control-id control-id
-       :recovery/result (if-let [fence (:write-fence! svc)]
-                          (let [admitted (fence (constantly true) refused)]
-                            (if (true? admitted)
-                              (reconcile-control! svc scope run-id control-id)
-                              admitted))
-                          refused)})
-    (service/recover-admitted-run! svc scope run-id authorize!)))
+(defn- ^{:stratum 0} ready? [svc]
+  (and (not (.isInterrupted (Thread/currentThread)))
+       (:readiness/write? (service/readiness svc))
+       (not (.isInterrupted (Thread/currentThread)))))
 
 (defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]
   (.shutdownNow pool)
@@ -76,20 +67,41 @@
       (.interrupt (Thread/currentThread))
       false)))
 
+(defn- ^{:stratum 0} reconcile-candidate! [svc {:keys [authorize! reconcile-control!]}
+                                          {:keys [scope run-id control-id]}]
+  (if control-id
+    (let [refused (anomaly/sub-anomaly :unavailable :anomalies.job-service-http/recovery-fence-refused
+                                       (response/t :error/not-write-ready) {:job-service/error :not-write-ready})]
+      {:recovery/run-id run-id :recovery/control-id control-id
+       :recovery/result (if-let [fence (:write-fence! svc)]
+                          (let [admitted (fence (constantly true) refused)]
+                            (cond
+                              (not (true? admitted)) admitted
+                              (and (not (.isInterrupted (Thread/currentThread)))
+                                   (:readiness/write? (service/readiness svc))
+                                   (not (.isInterrupted (Thread/currentThread))))
+                              (reconcile-control! svc scope run-id control-id)
+                              :else refused))
+                          refused)})
+    (service/recover-admitted-run! svc scope run-id authorize!)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} invalid [settings]
+  (when-not (m/validate Settings settings)
+    (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
+                         (response/t :config/invalid-recovery) {})))
 
 (defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! reconcile-control! report! page-size] :as settings}]
   (try
-    (when (:readiness/write? (service/readiness svc))
+    (when (ready? svc)
       (let [{:keys [candidates next-cursor] :as page} (read-page! @cursor page-size)]
         (when (and (vector? candidates) (<= (count candidates) page-size) (m/validate Page page)
                    (or reconcile-control! (not-any? :control-id candidates)))
           (loop [pending (seq candidates)]
             (if (nil? pending)
               (reset! cursor next-cursor)
-              (when (and (not (.isInterrupted (Thread/currentThread)))
-                         (:readiness/write? (service/readiness svc))
-                         (not (.isInterrupted (Thread/currentThread))))
+              (when (ready? svc)
                 (let [answer (reconcile-candidate! svc settings (first pending))]
                   (when report! (report! answer))
                   (when-not (= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
@@ -98,11 +110,6 @@
     (catch Exception e
       (binding [*out* *err*]
         (println (log-message :recovery/pass-failed {:exception-class (.getName (class e))}))))))
-
-(defn ^{:stratum 1} invalid [settings]
-  (when-not (m/validate Settings settings)
-    (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
-                         (response/t :config/invalid-recovery) {})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
