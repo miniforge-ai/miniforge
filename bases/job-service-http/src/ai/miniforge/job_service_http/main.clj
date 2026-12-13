@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service-http.composition :as composition]
+   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
    [ai.miniforge.job-service-http.response :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,7 +29,7 @@
   (let [stopped (promise)
         stop (fn []
                (try
-                 ((:stop! running))
+                 (diagnostics/report-shutdown! ((:stop! running)))
                  (finally (deliver stopped true))))]
     (try
       (.addShutdownHook (Runtime/getRuntime) (Thread. ^Runnable stop "job-service-shutdown"))

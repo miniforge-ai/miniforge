@@ -19,6 +19,7 @@
   "Retry one page of admissions or controls from a trusted candidate source."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
    [ai.miniforge.job-service-http.response :as response]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.messages.interface :as messages]
@@ -100,10 +101,11 @@
                    (or reconcile-control! (not-any? :control-id candidates)))
           (loop [pending (seq candidates)]
             (if (nil? pending)
-              (reset! cursor next-cursor)
+              (when-not (.isInterrupted (Thread/currentThread))
+                (reset! cursor next-cursor))
               (when (ready? svc)
                 (let [answer (reconcile-candidate! svc settings (first pending))]
-                  (when report! (report! answer))
+                  (diagnostics/report-result! report! answer)
                   (when-not (= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
                     (recur (next pending))))))))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
