@@ -140,6 +140,24 @@
         (doseq [file (reverse (file-seq (io/file (str root))))]
           (io/delete-file file))))))
 
+(deftest ^{:stratum 1} input-requires-a-claimed-provider-attempt
+  (let [ledger (store/memory-store)
+        calls (atom [])
+        svc (service/service
+             (f/ports {:store ledger :authorizer f/allowing :confirm-control-target! (constantly true)
+                       :read-control-proof! (constantly nil)
+                       :apply-provider-control! (fn [binding] (swap! calls conj binding) (proof binding))}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "input" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))
+        control-id (random-uuid)]
+    (is (= :stale (code (service/queue-control! svc owner run-id (request :input control-id 0)))))
+    (is (empty? (:job-store/events (store/run-history ledger run-id))))
+    (f/walked ledger run-id 0 1)
+    (is (= :queued (:state (service/queue-control! svc owner run-id (request :input control-id)))))
+    (is (= :applied (:state (service/reconcile-provider-control! svc scope run-id control-id))))
+    (is (= [1] (mapv :control/attempt @calls)))))
+
 (deftest ^{:stratum 1} later-queue-entries-do-not-stale-an-unchanged-target
   (let [ledger (store/memory-store)
         calls (atom [])
