@@ -153,5 +153,20 @@
       (is (= :queued (:state (queue! svc "alice" run-id request))))
       (is (= [request] @targets)))))
 
+(deftest ^{:stratum 2} test-a-control-rechecks-readiness-after-target-confirmation
+  (doseq [probe [:store-write-ready? :ownership-ready?]]
+    (let [ledger (store/memory-store)
+          ready? (atom true)
+          target! (fn [& _] (reset! ready? false) true)
+          svc (service/service (f/ports {:store ledger probe #(deref ready?) :confirm-control-target! target!}))
+          run-id (get-in (service/submit! svc (f/as "alice") "current" (f/body "fixture")) [:job-service/job :run-id])]
+      (is (= :not-write-ready (code (queue! svc "alice" run-id cancellation))))
+      (is (= [] (:job-store/events (store/run-history ledger run-id)))))))
+
+(deftest ^{:stratum 2} test-control-store-read-outage-is-retryable
+  (let [svc (service/service (f/ports {}))]
+    (with-redefs [store/read-run (constantly f/down)]
+      (is (= :not-write-ready (code (queue! svc "alice" (random-uuid) cancellation)))))))
+
 (comment
   (test-controls-need-current-authority-before-queuing))
