@@ -61,7 +61,10 @@
                                        (response/t :error/not-write-ready) {:job-service/error :not-write-ready})]
       {:recovery/run-id run-id :recovery/control-id control-id
        :recovery/result (if-let [fence (:write-fence! svc)]
-                          (fence #(reconcile-control! (dissoc svc :write-fence!) scope run-id control-id) refused)
+                          (let [admitted (fence (constantly true) refused)]
+                            (if (true? admitted)
+                              (reconcile-control! svc scope run-id control-id)
+                              admitted))
                           refused)})
     (service/recover-admitted-run! svc scope run-id authorize!)))
 
@@ -89,7 +92,8 @@
                          (not (.isInterrupted (Thread/currentThread))))
                 (let [answer (reconcile-candidate! svc settings (first pending))]
                   (when report! (report! answer))
-                  (recur (next pending)))))))))
+                  (when-not (= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
+                    (recur (next pending))))))))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e
       (binding [*out* *err*]

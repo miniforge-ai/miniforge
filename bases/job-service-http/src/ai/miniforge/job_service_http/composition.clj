@@ -40,8 +40,8 @@
       (cond-> (assoc ports :write-fence! fence!)
         (fn? ownership-ready?) (assoc :ownership-ready? #(and @accepting? (ownership-ready?)))))))
 
-(defn- ^{:stratum 0} stop! [listener job-runner stop-recovery! gate accepting?]
-  (locking gate (reset! accepting? false))
+(defn- ^{:stratum 0} stop! [listener job-runner stop-recovery! accepting?]
+  (reset! accepting? false)
   (let [recovery-stopped? (stop-recovery!)
         runner-answer (volatile! nil)
         listener-stopped? (try
@@ -60,7 +60,7 @@
                          (fenced-ports (assoc service-ports :store store :runner job-runner) gate accepting?))
                      running (listener/start! svc listener-settings)]
       (let [stop-recovery! (recovery/start! svc recovery)
-            halted (delay (stop! running job-runner stop-recovery! gate accepting?))]
+            halted (delay (stop! running job-runner stop-recovery! accepting?))]
         (assoc running :stop! #(deref halted))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -73,9 +73,10 @@
    The required :recovery settings supply a bounded candidate page source,
    reauthorization, polling interval and shutdown deadline. A trusted
    :reconcile-control! callback may also receive the service, exact stored
-   scope, run ID and control ID for candidates with a :control-id. It must
-   finish synchronously within the composed write fence. The service
-   argument inherits that fence for the duration of the callback.
+   scope, run ID and control ID for candidates with a :control-id. The
+   dispatcher must call the service's fenced reconciliation operations.
+   Shutdown closes the fence to new writes and interrupts the dispatcher
+   without waiting for an in-flight mutation to release its gate.
    A successful handle includes the bound address and a repeatable stop."
   [{:keys [ledger service-ports runner-ports runner-settings listener-settings recovery]}]
   (anomaly/let-ok [_ (recovery/invalid recovery)

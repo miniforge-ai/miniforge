@@ -96,7 +96,7 @@
         control-id (random-uuid)
         candidate {:scope ["tenant-a" "owner-a"] :run-id run-id :control-id control-id}
         callback (fn [svc scope run-id control-id]
-                   [(= svc (dissoc @captured :write-fence!)) scope run-id control-id])
+                   [(identical? svc @captured) scope run-id control-id])
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 5000
                   :read-page! (fn [_ _]
                                 {:candidates (if (= 1 (swap! pages inc))
@@ -123,10 +123,15 @@
         stopped-listener (promise)
         report (promise)
         called (atom false)
+        cursors (atom [])
+        reread (promise)
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
-                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
-                                                        :run-id (random-uuid) :control-id (random-uuid)}]
-                                           :next-cursor nil})
+                  :read-page! (fn [cursor _]
+                                (when (= 2 (count (swap! cursors conj cursor)))
+                                  (deliver reread @cursors))
+                                {:candidates [{:scope ["tenant-a" "owner-a"]
+                                               :run-id (random-uuid) :control-id (random-uuid)}]
+                                 :next-cursor "next"})
                   :authorize! (constantly false)
                   :reconcile-control! (fn [& _] (reset! called true))
                   :report! #(deliver report %)}
@@ -137,6 +142,7 @@
         (try
           (is (= :not-write-ready (get-in (deref report wait-ms nil)
                                          [:recovery/result :anomaly/data :job-service/error])))
+          (is (= [nil nil] (deref reread wait-ms nil)))
           (is (false? @called))
           (finally (when stop! (stop!))))))))
 
@@ -281,6 +287,36 @@
           (finally
             (deliver release true)
             (is (true? (deref exited wait-ms false)))
+            (when stop! (stop!))))))))
+
+(deftest ^{:stratum 2} test-shutdown-returns-while-a-fenced-control-is-in-flight
+  (let [captured (promise)
+        stopped-listener (promise)
+        entered (promise)
+        release (promise)
+        after-shutdown (promise)
+        callback (fn [svc _ _ _]
+                   (let [fence (:write-fence! svc)]
+                     (fence #(do (deliver entered true) (wait-ignoring-interruption release)) :closed)
+                     (deliver after-shutdown (fence (constantly :wrote) :closed))))
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 25
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false) :reconcile-control! callback}
+        opts (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! opts)]
+        (try
+          (is (true? (deref entered wait-ms false)))
+          (let [stopping (future (stop!))
+                answer (deref stopping wait-ms {})]
+            (is (true? (:listener/stopped? answer)))
+            (is (false? (:recovery/stopped? answer))))
+          (deliver release true)
+          (is (= :closed (deref after-shutdown wait-ms nil)))
+          (finally
+            (deliver release true)
             (when stop! (stop!))))))))
 
 (comment
