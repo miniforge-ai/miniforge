@@ -32,7 +32,6 @@
    [ai.miniforge.evidence-bundle.extraction-bulk :as extraction-bulk]
    [ai.miniforge.evidence-bundle.opsv-assembly :as opsv-assembly]
    [ai.miniforge.evidence-bundle.opsv-finalization :as opsv-finalization]
-   [ai.miniforge.evidence-bundle.opsv-finalization-references :as opsv-references]
    [ai.miniforge.evidence-bundle.opsv-policy-view :as opsv-policy-view]
    [ai.miniforge.evidence-bundle.opsv-sealed-validation :as opsv-sealed-validation]
    [ai.miniforge.evidence-bundle.opsv-sealed-restoration :as opsv-sealed-restoration]
@@ -223,11 +222,15 @@
    candidate inherits the run verdict. :policy-state/current is :unknown:
    this query does not observe deployment, establish authenticity, or grant authority."
   [bundle]
-  (let [evidence (:evidence/opsv bundle)]
-    (when (and evidence
-               (:valid? (publication-validation/validate bundle))
-               (opsv-references/linked-artifacts? evidence))
-      (opsv-policy-view/project bundle evidence))))
+  (opsv-policy-view/project bundle))
+
+(defn ^{:stratum 0} opsv-service-policy-state
+  "Scope the sealed run view to a service using its linked N3 planned event.
+   Supply finite positioned replay events from the authorized run. Missing or
+   conflicting targets return nil. Verified does not mean deployed; current
+   remains unknown. This query makes no authenticity or authority claim."
+  [service bundle replay]
+  (opsv-policy-view/for-service service bundle replay))
 
 (defn ^{:stratum 0} export-bundle
   "Export a valid, sealed evidence bundle to canonical EDN.
