@@ -33,7 +33,10 @@
 
 (def ^{:stratum 0} Settings
   "Provider settings: `:kubernetes/runtimes` maps each offered isolation
-   level to its RuntimeClass (nil for the node default) and node selector."
+   level to its RuntimeClass (nil for the node default) and node selector.
+   To offer keys for shared-kernel workloads with default placement and no
+   sidecars, set `:kubernetes/room-api` to a vector of API Service and backend
+   endpoints, each an IPv4 `:ip` and TCP `:port`. Omitted by default."
   settings/Settings)
 
 (defn ^{:stratum 0} default-settings
@@ -59,7 +62,10 @@
   "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
    anomaly. One namespace and one pod per environment; every call on an
    existing environment checks the cluster and namespace its UID names,
-   and a release deletes only under that UID. `runner` (default: kubectl)
+   and a release deletes only under that UID. A granted key mounts a
+   namespace-scoped kubeconfig and rotating token in the workload. The
+   provider implements NamespaceKeyProvider to revoke its binding.
+   `runner` (default: kubectl)
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
