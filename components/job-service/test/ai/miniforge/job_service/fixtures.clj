@@ -55,10 +55,14 @@
 
 (def ^{:stratum 0} down (anomaly/sub-anomaly :unavailable :anomalies.job-store/store-unavailable "down" {}))
 
-(defn ^{:stratum 0} recording-runner [queued!]
-  (reify runner/JobRunner
-    (start! [_ launch] (queued! launch))
-    (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})))
+(defn ^{:stratum 0} recording-runner
+  ([queued!] (recording-runner queued! false))
+  ([queued! limited?]
+   (reify runner/JobRunner
+     (start! [_ launch] (queued! launch))
+     (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})
+     runner/ResourceLimits
+     (resource-limits? [_] limited?))))
 
 (def ^{:stratum 0} broken
   "An Authenticator whose identity provider fails."
