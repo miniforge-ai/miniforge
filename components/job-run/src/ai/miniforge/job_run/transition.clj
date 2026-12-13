@@ -110,6 +110,8 @@
                                to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
+      (and cancel-before-start? (nil? prestart-state))
+      (refusal/refusal :conflict :anomalies.job-run/cannot-cancel-before-start {:run/id (:run/id run)})
       (acceptance/direct-decision? run dimension to) (invalid-proof run)
       (and acceptance-proof (not bound?)) (invalid-proof run)
       (and bound? (= :applied to))
@@ -124,8 +126,6 @@
           (invalid-proof run)))
       (and bound? (= :verified to) (not (and acceptance-proof (= acceptance-proof (:acceptance-proof current)))))
       (invalid-proof run)
-      (and cancel-before-start? (nil? prestart-state))
-      (refusal/refusal :conflict :anomalies.job-run/cannot-cancel-before-start {:run/id (:run/id run)})
       :else (cond-> (with-effects (update-in run path enter state at) event)
               prestart-state (update-in execution-path enter prestart-state at)))))
 
