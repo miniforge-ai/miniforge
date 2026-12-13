@@ -118,6 +118,20 @@
     (is (= view (evidence/opsv-service-policy-state service bundle [event copy])))
     (is (= view (evidence/opsv-service-policy-state service bundle [copy event])))))
 
+(deftest ^{:stratum 2} test-retained-plan-rejects-malformed-optional-envelope-values
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)
+        view #(evidence/opsv-service-policy-state service bundle [%])
+        cross-references {:agent/id :agent/opsv :workflow/phase :verify
+                          :pr/id (random-uuid) :chain/run-id (random-uuid)
+                          :event/parent-id (random-uuid) :auth/context {}}]
+    (is (some? (view (merge event cross-references))))
+    (doseq [[field value] [[:agent/id service] [:workflow/phase 42]
+                          [:pr/id service] [:chain/run-id :chain/fake] [:repo/id false]
+                          [:event/parent-id true] [:auth/context []] [:org/id service]
+                          [:timestamp (:event/timestamp event)]]]
+      (is (nil? (view (assoc event field value))) (pr-str field)))))
+
 (deftest ^{:stratum 2} test-a-distinct-earlier-pack-does-not-supply-the-final-targets
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)
         earlier (assoc (planned (first fixture/event-ids) other-service)
