@@ -387,7 +387,7 @@ spec:
            has(v.projected.sources[2].downwardAPI) &&
            size(v.projected.sources[2].downwardAPI.items) == 1 &&
            v.projected.sources[2].downwardAPI.items[0].path == 'namespace' &&
-           v.projected.sources[2].downwardAPI.items[0].fieldRef.fieldPath == 'metadata.namespace')))) &&
+           v.projected.sources[2].downwardAPI.items[0].fieldRef.fieldPath == 'metadata.namespace'))) &&
         (!has(object.metadata.annotations) ||
          !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
       message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes or the authorized key projection"
