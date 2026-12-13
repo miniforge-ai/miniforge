@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.run-authority-test
+  "Durable authority scenarios with actual filesystem effects."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-fixtures :as fixture]
@@ -16,6 +17,9 @@
 (def ^{:stratum 0 :private true} private-mode
   "Authority files remain owner-only even when ancestor directories permit reads."
   "rw-------")
+
+;; Full stop can perform two native round trips, including their cleanup.
+(def ^{:stratum 0 :private true} parallel-call-wait-ms 15000)
 
 (defn- ^{:stratum 0} verify-grant-lookup [root]
   (let [issued (fixture/issued-grant)
@@ -86,18 +90,21 @@
     (is (anomaly/anomaly? (grant/register-run-authority! root id fixture/now)))
     (is (anomaly/anomaly? (grant/full-stop-run-authority! root (fixture/stop-request id))))))
 
-(defn- ^{:stratum 0} verify-parallel-admission [root]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} verify-parallel-admission [root]
   (let [id (random-uuid)
         ready (promise)
         registration (future @ready (grant/register-run-authority! root id fixture/now))
         stopped (future @ready (grant/full-stop-run-authority! root (fixture/stop-request id)))]
-    (deliver ready true)
-    (is (map? (deref registration fixture/wait-ms nil)))
-    (is (map? (deref stopped fixture/wait-ms nil)))
+    (try
+      (deliver ready true)
+      (doseq [attempt [registration stopped]]
+        (is (map? (deref attempt parallel-call-wait-ms nil))))
+      (finally
+        (doseq [attempt [registration stopped]] (future-cancel attempt))))
     (is (= :full-stop (:authority/state (grant/full-stop-run-authority! root (fixture/stop-request id)))))
     (is (= :full-stop (:authority/state (grant/read-run-authority root id))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} verify-durable-stop [root]
   (let [id (random-uuid)
@@ -128,9 +135,9 @@
 
 (deftest ^{:stratum 1} linked-state-cannot-be-used-or-overwritten (native/call-with-root verify-linked-state))
 
-(deftest ^{:stratum 1} simultaneous-stop-and-admission-cannot-reopen (native/call-with-root verify-parallel-admission))
-
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} simultaneous-stop-and-admission-cannot-reopen (native/call-with-root verify-parallel-admission))
 
 (deftest ^{:stratum 2} durable-stop-is-idempotent-and-cannot-reopen (native/call-with-root verify-durable-stop))
 

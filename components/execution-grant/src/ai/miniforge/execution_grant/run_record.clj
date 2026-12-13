@@ -5,6 +5,7 @@
   "Exchange only opaque run records through the retained storage capability."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.messages :as msg]
+            [ai.miniforge.execution-grant.run-record-config :as settings]
             [ai.miniforge.execution-grant.run-schema :as schema]
             [ai.miniforge.execution-grant.store-codec :as codec]
             [ai.miniforge.execution-grant.store-read :as reader]
@@ -12,12 +13,6 @@
   (:import [java.util Base64]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0 :private true} budget
-  "Bound individual fence records and native round trips, not the workload."
-  {:record/limit-bytes (* 64 1024)
-   :record/timeout-ms 5000
-   :record/exit-timeout-ms 1000})
 
 (defn ^{:stratum 0} failure [id type message-key]
   (anomaly/anomaly type (msg/t message-key) {:workflow-run/id id}))
@@ -38,7 +33,7 @@
                              (partial failure id :fault :run/read-failed)))
 
 (defn- ^{:stratum 1} exchange! [root id request]
-  (anomaly/let-ok [reply (durability/operate-record! root request budget)]
+  (anomaly/let-ok [reply (durability/operate-record! root request settings/budget)]
     (case (:record/status reply)
       (:busy :conflict) (failure id :conflict :run/id-conflict)
       :refused (failure id :fault (if (= :read (:record/operation request))
