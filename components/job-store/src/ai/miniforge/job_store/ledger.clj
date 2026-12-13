@@ -103,6 +103,17 @@
                      kept (e/held store (e/run-key run-id) (run-entry claim-key claim run))]
       (kept-result kept claim-key request-digest run-id))))
 
+(defn- ^{:stratum 1} admitted [store scope idempotency-key request-digest]
+  (let [k (e/claim-key scope idempotency-key)]
+    (anomaly/let-ok [found (e/read! store k)
+                     claim (:ledger/entry found)
+                     run-id (get-in claim [:submission/admission :run/id])
+                     answer (when run-id (e/read! store (e/run-key run-id)))]
+      (let [row (:ledger/entry answer)]
+        (when (= k (:job-store/claim row))
+          (or (history/claim-refusal claim request-digest)
+              (kept-result [row false] k request-digest run-id)))))))
+
 (defn- ^{:stratum 1} appended
   [store run-id revision event]
   (anomaly/let-ok [stored (e/stored-run store run-id)
@@ -141,4 +152,7 @@
   (list-runs [_ scope] (listed-runs store scope))
   (append-event! [_ run-id revision event] (appended store run-id revision event))
   (run-history [_ run-id] (replayed-history store run-id))
-  (uncommitted-events [_ run-id] (uncommitted store run-id)))
+  (uncommitted-events [_ run-id] (uncommitted store run-id))
+  protocol/AdmissionLookup
+  (admitted-run [_ scope idempotency-key request-digest]
+    (admitted store scope idempotency-key request-digest)))
