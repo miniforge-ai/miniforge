@@ -45,9 +45,12 @@ flagged by the pattern; the rule's `excludeGlobs` skip it in a real scan.
 |---|---|
 | `policy-pack/.../interface/checking.clj`, `policy-pack/.../interface.clj` | Expose `any-pattern-matches-multiline?` as an interface pass-through |
 | `compliance-scanner/.../scan_pack_config.clj` | `pack-rule->detection-config` carries `:multiline? true` into the rule config; the suggest function works in the match's line or file |
-| `compliance-scanner/.../scan_content.clj` | New `whole-content-matches`; `violations-for-positive-rule` uses it when the rule sets `:multiline?`, and passes the suggest function the text it matched in |
+| `compliance-scanner/.../scan_content.clj` | New `whole-content-matches`; `violations-for-positive-rule` uses it when the rule sets `:multiline?`, passes the suggest function the text it matched in, and records the match's `:column` |
 | `compliance-scanner/.../classify.clj` | A match that spans lines, or a suggestion equal to its match, is never auto-fixable |
-| `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern, a scan-to-classify test, and suggestion-context tests |
+| `compliance-scanner/.../execute_patch.clj` | A line patch lands at the violation's `:column`; same-line patches run right to left |
+| `compliance-scanner/.../schema.clj` | `Violation` documents the optional `:column` |
+| `compliance-scanner/test/.../scan_content_test.clj` | New tests with the real 740 pattern, a scan-to-classify test, suggestion-context tests, and scan-to-patch tests |
+| `compliance-scanner/test/.../execute_test.clj` | Patch placement by column |
 | `compliance-scanner/test/.../classify_test.clj` | The two guards apply to line replacements only |
 
 A whole-file match can cross a line break, but the patcher replaces text
@@ -66,6 +69,14 @@ file for a `:multiline?` rule. It is the replacement for that first match.
 A replacement can still rebuild the match from its own groups. `classify`
 leaves a suggestion that equals its match for review, because applying it
 changes nothing while `execute` counts it fixed.
+
+The patcher replaced the first occurrence of the matched text on the line.
+That is not always the match: `foo(?=\nbar)` on `foo foo\nbar` matches the
+second `foo`, and `\bfoo\b` on `xfoo foo` matches the second word. A
+content-scan violation now carries the match's 1-based `:column`. The patcher
+replaces at that column, and only when the line still holds the matched text
+there. Patches on one line run right to left, so an earlier column stays
+valid. A violation without a `:column` is patched as before.
 
 Both guards apply only to line replacements. A prepend or append patch
 writes its `:remediation-template` and reads neither the match nor the
@@ -95,10 +106,15 @@ still matches line by line; a diff has no whole file to match against.
     branch matches inside the matched text, both get the replacement for
     the match. These tests fail on the old suggestion code, which gave
     `first` and `fjoinedrst`.
+  - A match on the second of two equal words, whole-file or per-line, is
+    patched at that word. Against the old code these give `joined foo` and
+    `xjoined foo`.
+  - The patcher replaces at the column, leaves a line alone when the column
+    no longer holds the text, and applies two patches on one line.
   - A prepend or append violation stays auto-fixable when its match spans
     lines or equals its suggestion. A line replacement does not. The
     template test fails if the guards apply to every violation.
-- All 61 `policy-pack` and `compliance-scanner` test namespaces: 474 tests, 0 failures.
+- All 61 `policy-pack` and `compliance-scanner` test namespaces: 476 tests, 0 failures.
 - `bb pre-commit` passes, including `poly check` and stratum-lint.
 
 ## Deployment Plan

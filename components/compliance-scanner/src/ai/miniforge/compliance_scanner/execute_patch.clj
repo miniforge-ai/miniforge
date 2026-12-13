@@ -30,14 +30,31 @@
 
 ;; File patch helpers
 (defn- ^{:stratum 0} apply-line-replacement
-  "Replace the first occurrence of :current with :suggested on the violation's line.
-   lines is a vector of strings (0-indexed). line numbers in violations are 1-indexed."
+  "Replace :current with :suggested on the violation's line.
+   lines is a vector of strings (0-indexed). line numbers in violations are 1-indexed.
+   With a 1-based :column the replacement goes at that column, and only when
+   the line still holds :current there; the first occurrence of :current
+   may be a different one. Without a :column it replaces the first occurrence."
   [lines violation]
   (let [idx       (dec (get violation :line 1))
         current   (get violation :current "")
-        suggested (get violation :suggested)]
-    (if (and suggested (< idx (count lines)) (str/includes? (get lines idx "") current))
-      (update lines idx str/replace-first current suggested)
+        suggested (get violation :suggested)
+        line      (get lines idx "")
+        start     (some-> (get violation :column) dec)
+        end       (when start (+ start (count current)))]
+    (cond
+      (not (and suggested (< idx (count lines))))
+      lines
+
+      (nil? start)
+      (if (str/includes? line current)
+        (update lines idx str/replace-first current suggested)
+        lines)
+
+      (and (<= 0 start) (<= end (count line)) (= current (subs line start end)))
+      (assoc lines idx (str (subs line 0 start) suggested (subs line end)))
+
+      :else
       lines)))
 
 (defn- ^{:stratum 0} prepend-violation?
@@ -74,8 +91,9 @@
 (defn ^{:stratum 1} patch-file-content
   "Apply all violations for one file to its string content. Pure — no I/O.
 
-   Line-replacement violations are applied bottom-up (descending line number) so
-   prior edits do not shift subsequent line indices. Prepend violations
+   Line-replacement violations are applied bottom-up (descending line number,
+   then descending column) so prior edits do not shift subsequent line indices
+   or the columns of earlier matches on the same line. Prepend violations
    are applied after all line edits (they add content at position 0). Append
    violations are applied last (they add content at end of file)."
   [content violations]
@@ -84,7 +102,10 @@
         line-viols    (remove #(or (prepend-violation? %) (append-violation? %)) violations)
         ;; Preserve trailing newline: split with limit -1 keeps trailing empty segment
         lines         (str/split content #"\n" -1)
-        patched-lines (reduce apply-line-replacement lines (sort-by :line > line-viols))
+        patched-lines (reduce apply-line-replacement lines
+                              (sort-by (juxt :line #(get % :column 0))
+                                       #(compare %2 %1)
+                                       line-viols))
         patched       (str/join "\n" patched-lines)
         ;; Apply prepends then appends
         patched       (if (seq prepend-viols)

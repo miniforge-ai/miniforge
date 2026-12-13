@@ -75,6 +75,24 @@
       (is (= "  (let [state (keyword (str/lower-case (get check :state \"\")))]\n" patched)
           "Only the matched (or ...) form should be replaced, preserving surrounding code"))))
 
+(deftest ^{:stratum 0} column-places-the-replacement-test
+  (testing "given a :column → the replacement goes there, not at the first occurrence"
+    (is (= "foo baz\n"
+           (patch/patch-file-content
+            "foo foo\n"
+            [{:line 1 :column 5 :current "foo" :suggested "baz" :auto-fixable? true}]))))
+  (testing "given a :column where the line no longer holds :current → the line is left alone"
+    (is (= "foo bar\n"
+           (patch/patch-file-content
+            "foo bar\n"
+            [{:line 1 :column 5 :current "foo" :suggested "baz" :auto-fixable? true}]))))
+  (testing "given two replacements on one line → both land, the later column first"
+    (is (= "alpha-x beta-y\n"
+           (patch/patch-file-content
+            "alpha beta\n"
+            [{:line 1 :column 1 :current "alpha" :suggested "alpha-x" :auto-fixable? true}
+             {:line 1 :column 7 :current "beta" :suggested "beta-y" :auto-fixable? true}])))))
+
 (deftest ^{:stratum 0} empty-violations-returns-content-unchanged-test
   (testing "patch-file-content with empty violations returns content unchanged"
     (let [content "some content\n"]
