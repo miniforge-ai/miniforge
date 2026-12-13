@@ -80,12 +80,15 @@
    anomaly) destroys the process tree first. A process still running
    when the wait runs out (it closed stdout but did not exit) is
    destroyed too, so the agent CLI never outlives the call."
-  [{:keys [^Process process stdin-thread stderr-thread stderr]} kill? join-timeout]
+  [{:keys [^Process process hold-stdin? stdin-thread stderr-thread stderr]} kill? join-timeout]
   (when kill?
     (subprocess/destroy-process-tree! process))
   (let [result (subprocess/wait-for-stream-process process join-timeout)]
     (when (and (not kill?) (= -1 (:exit result)))
       (subprocess/destroy-process-tree! process))
+    (when hold-stdin?
+      (try+ (.close (.getOutputStream process))
+            (catch java.io.IOException _ nil)))
     (when stdin-thread
       (.join ^Thread stdin-thread subprocess/stream-reader-join-timeout-ms))
     (when stderr-thread
@@ -123,17 +126,21 @@
   (settings/client-default [:stream :post-kill-join-timeout-ms]))
 
 (defn- ^{:stratum 0} start-stream-process!
-  [cmd {:keys [workdir stdin]}]
+  "Start `cmd` with the agent environment. `stdin` is written to the
+   process and its stdin closed, unless `hold-stdin?`: then nothing is
+   written and the stdin stays open until the process ends."
+  [cmd {:keys [workdir stdin hold-stdin?]}]
   (let [builder (ProcessBuilder. ^java.util.List cmd)]
     (subprocess/apply-process-env! builder (subprocess/agent-env))
     (when workdir
       (.directory builder (io/file workdir)))
     (let [process (agent-processes/start! builder)
           stderr (atom "")
-          stdin-thread (subprocess/write-process-stdin! process stdin)
+          stdin-thread (when-not hold-stdin? (subprocess/write-process-stdin! process stdin))
           stderr-thread (subprocess/read-process-stderr! process stderr)]
       {:process process
        :stderr stderr
+       :hold-stdin? hold-stdin?
        :stdin-thread stdin-thread
        :stderr-thread stderr-thread})))
 
@@ -217,7 +224,8 @@
    Options:
    - `:progress-monitor`  — caller-supplied progress monitor; defaults
                             to a fresh `default-progress-monitor`.
-   - `:workdir`, `:stdin` — passed through to `start-stream-process!`.
+   - `:workdir`, `:stdin`, `:hold-stdin?` — passed through to
+                            `start-stream-process!`.
    - `:backend-key`       — when set, starts the network-drop monitor
                             against the corresponding provider endpoint
                             (PR-B). Disabled when omitted so legacy
@@ -235,11 +243,12 @@
    is restored before the InterruptedException is rethrown."
   ([cmd on-line]
    (stream-exec-fn cmd on-line {}))
-  ([cmd on-line {:keys [progress-monitor workdir stdin backend-key
+  ([cmd on-line {:keys [progress-monitor workdir stdin hold-stdin? backend-key
                         network-monitor-opts]}]
    (let [monitor (or progress-monitor (default-progress-monitor))
          stream-process (start-stream-process! cmd {:workdir workdir
-                                                    :stdin stdin})
+                                                    :stdin stdin
+                                                    :hold-stdin? hold-stdin?})
          process (:process stream-process)]
      ;; The implement watchdog stops a stalled agent by interrupting this
      ;; thread. Unless the agent CLI dies here it keeps running, MCP

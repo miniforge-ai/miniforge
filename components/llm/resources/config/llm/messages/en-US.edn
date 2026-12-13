@@ -72,6 +72,19 @@
   :client.system/host-exec-refused
   "A governed run starts the {backend} agent CLI only in its task capsule, and this call has no capsule exec function for it: nothing was started"
 
+  ;; A capsule exec function's call that did not reach the agent CLI.
+  :capsule/env-refused
+  "A task capsule call cannot carry its environment entries {names} into the capsule: nothing was started"
+
+  :capsule/prompt-copy-failed
+  "Could not copy the prompt into the task capsule: {reason}"
+
+  :capsule/exec-failed
+  "The task capsule did not run the agent CLI: {reason}"
+
+  :capsule/exec-argv-failed
+  "The task capsule's executor gave no exec command for the agent CLI: {reason}"
+
   :client/network-access-invalid
   ":network-access? takes true or false, and true only on the codex backend; got {value} on {backend}"
 
