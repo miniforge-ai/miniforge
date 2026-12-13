@@ -34,11 +34,14 @@
 
 (def ^{:stratum 0} bodies
   "Each /v1 body, by the name its document is served under."
-  {"control-request"    schema/ControlRequest
+  {"artifact"           record/ArtifactRef
+   "artifacts"          record/Artifacts
+   "control-request"    schema/ControlRequest
    "error-body"         record/ErrorBody
    "events-page"        history/EventsPage
    "job"                record/Job
    "job-ref"            record/JobRef
+   "receipts"           record/Receipts
    "service-descriptor" record/ServiceDescriptor
    "submit-request"     schema/SubmitRequest
    "workflows"          record/Workflows})

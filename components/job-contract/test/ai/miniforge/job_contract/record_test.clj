@@ -43,6 +43,12 @@
   "The largest position a cursor spells: 18 digits, so every position fits a long."
   999999999999999999)
 
+(deftest ^{:stratum 0} test-media-type-essence-normalizes-source-parameters
+  (is (= "text/plain" (contract/media-type-essence "TEXT/PLAIN; charset=UTF-8")))
+  (is (= "application/json" (contract/media-type-essence "Application/JSON")))
+  (is (nil? (contract/media-type-essence "text/plain; charset=UTF-8\r\n")))
+  (is (nil? (contract/media-type-essence "/text"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} event
@@ -69,6 +75,18 @@
                                :policy-revision "bundle-42" :expires-at at}]
           :controls          [{:control-id run-id :kind :approval-decision :state :queued :requested-at at}]}
          overrides))
+
+(deftest ^{:stratum 1} test-evidence-reference-records
+  (let [artifact {:artifact-id run-id :sha256 f/digest :size-bytes 0 :media-type "application/json"}
+        receipt {:receipt-id run-id :sha256 f/digest :kind "environment-release" :recorded-at at}]
+    (doseq [[schema record] [[contract/ArtifactRef artifact]
+                             [contract/Artifacts {:artifacts [artifact]}]
+                             [contract/Receipts {:receipts [receipt]}]]]
+      (is (= record (contract/read-value schema (contract/write-value schema record)))))
+    (is (= :fault (:anomaly/type (contract/write-value contract/ArtifactRef (assoc artifact :size-bytes -1)))))
+    (is (= :fault (:anomaly/type (contract/write-value contract/ArtifactRef (assoc artifact :media-type "text/html\n")))))
+    (is (= :fault (:anomaly/type (contract/write-value contract/Receipts
+                                                      {:receipts [(assoc receipt :accepted true)]}))))))
 
 (deftest ^{:stratum 1} test-cursor-reads-back
   (testing "given a cursor the service spelled → its position and hash, the position a long"
