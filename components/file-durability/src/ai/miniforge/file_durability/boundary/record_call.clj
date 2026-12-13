@@ -20,7 +20,7 @@
         child (process/start! observation budget)
         path (:storage/root observation)
         operation (partial exchange/await! until observation request budget child)
-        release (partial descriptor/release! path (:record/exit-timeout-ms budget) child)]
+        release (partial descriptor/release-when-reaped! path (:record/exit-timeout-ms budget) child)]
     (cleanup/finish! path operation release)))
 
 ;------------------------------------------------------------------------------ Layer 1

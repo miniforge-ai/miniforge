@@ -46,4 +46,10 @@
 (defn ^{:stratum 2} release! [path timeout-ms child]
   (cleanup/finish! (partial stop! path child timeout-ms) (partial close-streams! child)))
 
+(defn ^{:stratum 2} release-when-reaped!
+  "Do not wait on a live peer's pipe writer when native shutdown is unconfirmed."
+  [path timeout-ms child]
+  (stop! path child timeout-ms)
+  (close-streams! child))
+
 (comment (io/resource program-resource))

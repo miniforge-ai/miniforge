@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.file-durability.record-call-fault-fixtures
-  "Real child lifetimes with deliberately faulty protocol completion."
+  "Real child lifetimes with deliberately faulty protocol exchange."
   (:require [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
             [ai.miniforge.file-durability.record-fixtures :as record]
             [ai.miniforge.file-durability.record-reply :as reply]
@@ -23,6 +23,7 @@
    my $permit;
    sysread(STDIN, $permit, 1) == 1 && $permit eq '1' or exit 64;
    print qq($ready\n);
+   if ($fault eq 'blocked-stdin') { select(undef, undef, undef, 15); exit 71; }
    defined(do { local $/; scalar <STDIN> }) or exit 64;
    print qq($reply\n);
    print qq(trailing\n) if $fault eq 'trailing';
@@ -35,6 +36,13 @@
 (defn ^{:stratum 0} observe-release! [seen release! path timeout child]
   (vreset! seen child)
   (release! path timeout child))
+
+(defn ^{:stratum 0} observe-send! [entered send! child request]
+  (deliver entered true)
+  (send! child request))
+
+(defn ^{:stratum 0} refuse-stop! [held stop! child timeout]
+  (if (identical? @held child) false (stop! child timeout)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

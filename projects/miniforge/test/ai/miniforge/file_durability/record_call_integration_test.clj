@@ -88,7 +88,7 @@
         budget (assoc fixture/budget :record/timeout-ms faults/timeout-ms)]
     (with-redefs [process/start! (partial faults/start! child fault)
                   frames/response! (partial faults/observe-frame! frame frames/response!)
-                  descriptor/release! (partial faults/observe-release! released descriptor/release!)]
+                  descriptor/release-when-reaped! (partial faults/observe-release! released descriptor/release-when-reaped!)]
       (is (anomaly/anomaly? (durability/operate-record! handle (record/request :reserve) budget))))
     (is (= faults/frame @frame))
     (is (identical? @child @released))
@@ -110,7 +110,7 @@
     (try+
       (with-redefs [process/start! (partial capture! child process/start!)
                     exchange/await! operation
-                    descriptor/release! (partial release-with-refusal! descriptor/release! refusal)]
+                    descriptor/release-when-reaped! (partial release-with-refusal! descriptor/release-when-reaped! refusal)]
         (let [result (capture-fatal #(durability/operate-record! handle (record/request :read) fixture/budget))]
           {:exchange/result result :exchange/interrupted? (Thread/interrupted)}))
       (finally (is (false? (some-> ^Process @child .isAlive)))))))
@@ -122,7 +122,7 @@
            child (volatile! nil)
            refusal (boundary/unreaped-peer root)]
        (with-redefs [process/start! (partial capture! child process/start!)
-                     descriptor/release! (partial release-with-refusal! descriptor/release! refusal)]
+                     descriptor/release-when-reaped! (partial release-with-refusal! descriptor/release-when-reaped! refusal)]
          (is (identical? refusal (durability/operate-record! handle (record/request :read) fixture/budget))))
        (is (false? (.isAlive ^Process @child)))))))
 
