@@ -14,6 +14,7 @@
   :anomalies.job-service/invalid-workflow-inputs "The submitted inputs do not match the published workflow schema"
   :anomalies.job-service/unknown-workflow "The request names a workflow this service does not publish, or one this principal may not submit"
   :anomalies.job-service/above-ceiling "The request asks for more of a resource than this service allows one job"
+  :anomalies.job-service/unsupported-resource-limits "The configured job runner cannot enforce explicit resource limits"
   :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
   :anomalies.job-service/unreadable-ceilings "The resource ceilings config is missing or is not EDN"
   :anomalies.job-service/port-failed "A port the job service was given threw, or answered a value of the wrong type"
