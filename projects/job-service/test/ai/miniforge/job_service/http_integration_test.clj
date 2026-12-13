@@ -18,7 +18,6 @@
 (ns ai.miniforge.job-service.http-integration-test
   (:require
    [ai.miniforge.job-contract.interface :as contract]
-   [ai.miniforge.job-service.fixtures :as fixtures]
    [ai.miniforge.job-service.http-fixture :as http]
    [ai.miniforge.job-store.interface :as job-store]
    [clojure.test :refer [deftest is testing]])
@@ -30,7 +29,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} first-reader [client port store]
-  (let [receipt (http/send! client port "alice" "/v1/jobs" (fixtures/body "generated"))
+  (let [receipt (http/send! client port "alice" "/v1/jobs" (http/submit-body "generated"))
         id (:run-id (contract/read-value contract/Job (:body receipt)))
         path (str "/v1/jobs/" id)
         limit (+ (System/nanoTime) (.toNanos http/timeout))]
@@ -49,9 +48,9 @@
 (defn- ^{:stratum 0} reopened-reader [client port id cursor]
   (let [path (str "/v1/jobs/" id)
         events (str path "/events")
-        replay (http/send! client port "alice" "/v1/jobs" (fixtures/body "generated"))
-        conflict (http/send! client port "alice" "/v1/jobs" (fixtures/body "changed"))
-        forged (http/send! client port "alice" "/v1/jobs" (fixtures/body "generated" ",\"role\":\"owner\""))
+        replay (http/send! client port "alice" "/v1/jobs" (http/submit-body "generated"))
+        conflict (http/send! client port "alice" "/v1/jobs" (http/submit-body "changed"))
+        forged (http/send! client port "alice" "/v1/jobs" (http/submit-body "generated" ",\"role\":\"owner\""))
         job (contract/read-value contract/Job (:body replay))
         resumed (http/send! client port "alice" (str events "?cursor=" cursor))]
     (is (= [200 409 400] (mapv :status [replay conflict forged])))

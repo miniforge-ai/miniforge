@@ -20,7 +20,6 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.job-service-http.composition :as hosted]
-   [ai.miniforge.job-service.fixtures :as fixtures]
    [ai.miniforge.job-store.interface :as job-store]
    [ai.miniforge.ledger-store.interface :as ledger]
    [clojure.java.io :as io]
@@ -31,14 +30,31 @@
    [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers]
    [java.nio.charset StandardCharsets]
    [java.security MessageDigest]
-   [java.time Duration]
+   [java.time Duration Instant]
    [java.util HexFormat]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} timeout (Duration/ofSeconds 5))
 
+(def ^{:stratum 0} fixture-time (Instant/parse "2026-12-13T08:00:00Z"))
+
 (def ^{:stratum 0} fixture-keys {"app-a" (format "%064x" 1) "app-b" (format "%064x" 2)})
+
+(def ^{:stratum 0} workflow {:id "implement" :version "1.0.0" :input-schema {}})
+
+(defn ^{:stratum 0} submit-body
+  ([value] (submit-body value ""))
+  ([value extra]
+   (str "{\"api_version\":\"1.0\",\"workflow\":{\"id\":\"implement\",\"version\":\"1.0.0\"},"
+        "\"inputs\":{\"task\":\"" value "\"}" extra "}")))
+
+(defn- ^{:stratum 0} authority [actor]
+  (let [members (:directory/members caller/conformance-scenario)
+        principal-id (some (fn [[id member]]
+                             (when (= actor (get-in member [:member/principal :principal/display-name])) id))
+                           members)]
+    [(if (= actor "erin") "app-b" "app-a") principal-id]))
 
 (def ^{:stratum 0} transport
   {:host "127.0.0.1" :port 0 :max-body-bytes 4096 :max-header-line-bytes 8192 :shutdown-wait-ms 1000})
@@ -59,8 +75,8 @@
 
 (defn ^{:stratum 1} send!
   [^HttpClient client port actor path & [body]]
-  (let [{:material/keys [caller-id principal-id]} (fixtures/as actor)
-        at (str (.getEpochSecond fixtures/t0))
+  (let [[caller-id principal-id] (authority actor)
+        at (str (.getEpochSecond fixture-time))
         content-type "application/json"
         key "sample-key"
         method (if (some? body) "POST" "GET")
@@ -84,15 +100,15 @@
 
 (defn ^{:stratum 1} with-service [path calls f]
   (let [directory (assoc caller/conformance-scenario :directory/signing-keys fixture-keys)
-        adapter (require-success (caller/signed-reference-adapter directory {:now (constantly fixtures/t0)}))
+        adapter (require-success (caller/signed-reference-adapter directory {:now (constantly fixture-time)}))
         ledger (require-success (ledger/file-ledger path))
         store (require-success (job-store/ledger-backed-store ledger))
         running (require-success
                  (hosted/start! {:ledger ledger :listener-settings (StringReader. (pr-str transport))
-                                 :service-ports (-> (fixtures/ports {:authenticator adapter :authorizer adapter
-                                                                    :paging {:page-size 1}
-                                                                    :store-write-ready? #(job-store/probe-ledger-write! ledger)})
-                                                    (dissoc :runner :store))
+                                 :service-ports {:authenticator adapter :authorizer adapter
+                                                 :workflows [workflow] :paging {:page-size 1}
+                                                 :store-write-ready? #(job-store/probe-ledger-write! ledger)
+                                                 :ownership-ready? (constantly true)}
                                  :runner-ports {:load-workflow identity
                                                 :run-workflow! (fn [_ run-id inputs]
                                                                  (swap! calls conj [run-id inputs])
