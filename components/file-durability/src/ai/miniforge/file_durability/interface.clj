@@ -15,6 +15,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} RecordOperationBudget
+  "Closed byte, operation-time, and cleanup-time bounds for operate-record!."
+  record-call/Budget)
+
 (defn ^{:stratum 0} operate-record!
   "Perform one fixed opaque record operation through a live qualified root.
    Supply explicit byte, operation-time and cleanup-time bounds. Returns a closed
