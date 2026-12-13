@@ -32,6 +32,11 @@
   (for [[_ selector body] (re-seq #"([^{}]+)\{([^{}]*)\}" (str/replace css #"(?s)/\*.*?\*/" ""))]
     [(str/join " " (str/split (str/trim selector) #"\s+")) body]))
 
+(def ^{:stratum 0} state-suffix
+  "Trailing user-action pseudo-classes. `.btn:hover` styles the same element
+   as `.btn`, so it keeps whatever `.btn` declares and it does not."
+  #"(?::(?:hover|focus|focus-visible|focus-within|active|visited|checked|disabled))+$")
+
 (defn ^{:stratum 0} selectors
   "The selectors of a selector list, split on commas outside parentheses."
   [selector-list]
@@ -40,10 +45,11 @@
 (defn ^{:stratum 0} declaration
   "The value of the last declaration of prop in a rule body, which is the
    one the cascade applies, or nil, also for a nil body. prop is a regex
-   fragment, so one call can match several property names."
+   fragment, so one call can match several property names. A value ends at
+   `;` or at the end of the body, so a final declaration without `;` counts."
   [body prop]
   (some->> body
-           (re-seq (re-pattern (str "(?<![-\\w])" prop ":\\s*([^;]+);")))
+           (re-seq (re-pattern (str "(?<![-\\w])" prop ":\\s*([^;]+)")))
            last
            second
            str/trim))
@@ -66,10 +72,13 @@
   "[selector {:color :background}] for each rule that declares a text color
    or a background, merged over what earlier rules for the same selector
    declared. Each state an override produces is listed, so a later rule or a
-   media query that changes one half of a pair is checked with the other."
+   media query that changes one half of a pair is checked with the other.
+   A `:hover` or other `state-suffix` rule starts from its base selector's
+   state, so hover text is checked on a hover fill and the reverse."
   [css]
   (let [step (fn [[states seen] [selector decls]]
-               (let [state (merge (get seen selector) decls)]
+               (let [base  (str/replace selector state-suffix "")
+                     state (merge (get seen base) (get seen selector) decls)]
                  [(conj states [selector state]) (assoc seen selector state)]))]
     (first
      (reduce step

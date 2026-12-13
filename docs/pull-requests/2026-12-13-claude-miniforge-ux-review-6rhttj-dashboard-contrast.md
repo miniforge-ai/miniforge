@@ -74,23 +74,28 @@ There was no test of any of this; earlier checks were by hand.
 - Removed unused tokens: `--color-train-active`, `--color-pr-blocked`,
   `--shadow-sm`.
 
-### The contrast test and its helpers (commits 2, 5, 6, 8 and 9)
+### The contrast test and its helpers (commits 2, 5, 6, 8, 9 and 10)
 
 The test resolves each theme's tokens from the stylesheet on the classpath,
-following `var()` and `light-dark()`. It mixes colors as `color-mix(in
-srgb, …)` does, rounded to 8-bit channels. Chromium paints the rounded
+following `var()`, `light-dark()` and `color-mix()`. Blocks for `:root` and
+for the theme's selector apply in source order, as they share a
+specificity. It mixes colors as `color-mix(in srgb, …)` does, rounded to
+8-bit channels. Chromium paints the rounded
 color: the dark info chip computes to `color(srgb 0.163 0.230 0.309)` and
 paints as (42, 59, 79). It checks:
 
 - each text token on each of the four surfaces;
 - for every rule that declares both `color` and a `background`, the text on
-  that fill, read from the rule's own declarations. There are 38 such rules,
-  among them the badges, `.btn-primary` and the control-plane badges. Commit
-  5 replaced a fixed 20% tint with these declarations, so a changed tint is
-  now caught. `.btn-danger` text is also checked on its hover fill.
+  that fill, read from the rule's own declarations. There are 44 such
+  states per theme, among them the badges, `.btn-primary` and the
+  control-plane badges. Commit 5 replaced a fixed 20% tint with these
+  declarations, so a changed tint is now caught.
   Declarations merge per selector in source order, the last one winning, as
   in the cascade. Each state an override produces is checked. A later rule
-  or media query that changes one half of a pair is checked with the other;
+  or media query that changes one half of a pair is checked with the other.
+  A `:hover`, `:focus` or similar rule starts from its base rule, so hover
+  text is checked on the hover fill. `.btn-primary:hover` was never
+  checked before, as its fill is a `color-mix()` token; it reads 6.36:1;
 - every `var(--…)` the stylesheet uses is declared;
 - no status or risk tint mixes with `transparent`.
 
@@ -114,6 +119,9 @@ layers.
   - a later `background-color` after a `background` in the same rule
     (commit 9);
   - a later rule that changes only the background.
+- Commit 10 catches three more: white `.btn-primary:hover` text, a later
+  `:root` block that changes a status color, and a final declaration with
+  no `;`.
 - All web-dashboard tests: 351 tests, 0 failures.
 - `bb pre-commit` passes for each commit.
 - Headless Chromium, one sample page per theme:

@@ -57,7 +57,7 @@
   ["--text-primary" "--text-secondary" "--text-muted" "--color-brand-secondary"])
 
 (def ^{:stratum 0} root-selector
-  "The first `:root` block holds the themed color tokens."
+  "The selector whose blocks hold the color tokens every theme starts from."
   ":root")
 
 (def ^{:stratum 0} theme-blocks
@@ -67,28 +67,24 @@
    :dark          [nil :dark]
    :high-contrast ["[data-theme=\"high-contrast\"]" :dark]})
 
-(defn ^{:stratum 0} block-body
-  "Text of the first `selector { … }` block in css, up to its closing brace."
-  [css selector]
-  (let [start (str/index-of css (str selector " {"))]
-    (subs css start (str/index-of css "\n}" start))))
-
 (defn ^{:stratum 0} declared-tokens
-  "Custom properties declared in text, as a map of name → raw value."
+  "Custom properties declared in text, as a map of name → raw value. A
+   value ends at `;` or `}`, so a final declaration without `;` counts."
   [text]
   (into {} (map (fn [[_ k v]] [k (str/trim v)]))
-        (re-seq #"(--[\w-]+):\s*([^;]+);" text)))
+        (re-seq #"(--[\w-]+):\s*([^;}]+)" text)))
 
 (defn ^{:stratum 0} resolve-token
-  "A token's #rrggbb value in palette, following var() and light-dark(), or
-   nil for a value this harness does not model."
+  "A token's #rrggbb value in palette, or nil for a value this harness does
+   not model. It takes the theme's side of light-dark(), and follows var()
+   and color-mix() through `contrast-math/resolve-color`."
   [{:keys [tokens side] :as palette} token]
-  (let [value (get tokens token "")]
-    (if-let [[_ ref] (re-matches #"var\((--[\w-]+)\)" value)]
-      (resolve-token palette ref)
-      (if-let [[_ light dark] (re-matches #"light-dark\((#\p{XDigit}{6}),\s*(#\p{XDigit}{6})\)" value)]
-        (if (= side :light) light dark)
-        (re-matches #"#\p{XDigit}{6}" value)))))
+  (let [value          (get tokens token "")
+        [_ light dark] (re-matches #"light-dark\((#\p{XDigit}{6}),\s*(#\p{XDigit}{6})\)" value)]
+    (cm/resolve-color (partial resolve-token palette)
+                      (cond (nil? light)     value
+                            (= side :light) light
+                            :else           dark))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -98,12 +94,17 @@
   (slurp (io/resource stylesheet-resource)))
 
 (defn ^{:stratum 1} theme-palette
-  "Raw token values for theme, with its light-dark() side."
+  "Raw token values for theme, with its light-dark() side. Blocks for
+   `:root` and for the theme's selector have the same specificity, so they
+   apply in source order and a later declaration overrides an earlier one."
   [css theme]
   (let [[selector side] (get theme-blocks theme)
-        root            (declared-tokens (block-body css root-selector))
-        overrides       (if selector (declared-tokens (block-body css selector)) {})]
-    {:tokens (merge root overrides) :side side}))
+        applies?        (cond-> #{root-selector} selector (conj selector))]
+    {:tokens (into {}
+                   (comp (filter (comp applies? first))
+                         (map (comp declared-tokens second)))
+                   (css-rules/rule-blocks css))
+     :side   side}))
 
 (defn ^{:stratum 1} text-on-surface-pairs
   "[label foreground background] for every text token on every surface."
@@ -117,19 +118,12 @@
 (defn ^{:stratum 1} declared-fill-pairs
   "[selector foreground background] for each state of a selector that has
    both a text color and a background, as `css-rules/fill-states` merges
-   them, plus `.btn-danger` text on the `.btn-danger:hover` fill. Only a
-   state using one of `non-fill-values` is left out."
+   them. Only a state using one of `non-fill-values` is left out."
   [css palette]
-  (let [color  (partial cm/resolve-color (partial resolve-token palette))
-        states (css-rules/fill-states css)
-        final  (into {} states)]
-    (concat
-     (for [[selector {fg :color bg :background}] states
-           :when (and fg bg (not-any? (comp non-fill-values str/lower-case) [fg bg]))]
-       [selector (color fg) (color bg)])
-     [[".btn-danger on .btn-danger:hover"
-       (color (get-in final [".btn-danger" :color]))
-       (color (get-in final [".btn-danger:hover" :background]))]])))
+  (let [color (partial cm/resolve-color (partial resolve-token palette))]
+    (for [[selector {fg :color bg :background}] (css-rules/fill-states css)
+          :when (and fg bg (not-any? (comp non-fill-values str/lower-case) [fg bg]))]
+      [selector (color fg) (color bg)])))
 
 (defn ^{:stratum 1} failing-pairs
   "Pairs below the text minimum, or with a color the harness cannot resolve."
