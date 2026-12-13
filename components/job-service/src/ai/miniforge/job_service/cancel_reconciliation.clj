@@ -48,8 +48,9 @@
 
 (defn- ^{:stratum 0} record! [svc run-id revision {:event/keys [control-id] :as event}]
   (anomaly/let-ok [_ (write/require-ready svc)
-                   saved (write/commit! svc #(injected/called :store store/append-event! (:store svc)
-                                                            run-id revision event))]
+                   saved (control/write-refusal
+                          (write/commit! svc #(injected/called :store store/append-event! (:store svc)
+                                                               run-id revision event)))]
     (control/status (:job-store/run saved) control-id)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -67,7 +68,7 @@
                                 :event/control-id control-id :event/cancel-before-start? true}))))
 
 (defn- ^{:stratum 1} verify! [svc {:run/keys [id revision]} control-id]
-  (anomaly/let-ok [history (injected/called :store store/run-history (:store svc) id)]
+  (anomaly/let-ok [history (control/write-refusal (injected/called :store store/run-history (:store svc) id))]
     (if (applied-in-history? history control-id)
       (anomaly/let-ok [at (injected/now svc)]
         (record! svc id revision {:event/dimension :control :event/to :verified :event/at at
@@ -77,7 +78,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} advance! [svc scope run-id control-id]
-  (anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) run-id)]
+  (anomaly/let-ok [stored (control/supervisor-run svc run-id)]
     (if (matching? stored scope run-id control-id)
       (let [run (:job-store/run stored)
             {:keys [state intent]} (get-in run [:run/controls control-id])]

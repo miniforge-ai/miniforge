@@ -121,14 +121,34 @@
            (anomaly/subtype ((:launch/claim! @launch)))))
     (is (= {:state :cancelled :attempt 0} (:execution (service/inspect svc (f/as "alice") run-id))))
     (let [before (store/run-history ledger run-id)]
-      (doseq [[history expected] [[f/down f/down] [{:job-store/events []} :stale]]]
+      (doseq [[history expected] [[f/down :not-write-ready] [{:job-store/events []} :stale]]]
         (with-redefs [store/run-history (constantly history)]
-          (let [answer (service/reconcile-prestart-cancel! svc scope run-id control-id)]
-            (is (= expected (or (code answer) answer)))))
+          (is (= expected (code (service/reconcile-prestart-cancel! svc scope run-id control-id)))))
         (is (= before (store/run-history ledger run-id)))))
     (let [verified (service/reconcile-prestart-cancel! svc scope run-id control-id)]
       (is (= :verified (:state verified)))
       (is (= verified (service/reconcile-prestart-cancel! svc scope run-id control-id))))))
+
+(deftest ^{:stratum 2} test-prestart-cancel-classifies-store-read-and-append-refusals
+  (let [ledger (store/memory-store)
+        svc (service/service (f/ports {:store ledger :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "cancel-refusals" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))
+        advance! #(service/reconcile-prestart-cancel! svc scope run-id control-id)
+        stale (anomaly/sub-anomaly :conflict :anomalies.job-store/stale-revision "stale fixture" {})]
+    (is (= :not-found (code (service/reconcile-prestart-cancel! svc scope (random-uuid) control-id))))
+    (with-redefs [store/read-run (constantly f/down)]
+      (is (= :not-write-ready (code (advance!)))))
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (doseq [[stored-state next-state] [[:queued :applied] [:applied :verified]]]
+      (let [before (store/run-history ledger run-id)]
+        (doseq [[failure expected] [[f/down :not-write-ready] [stale :stale]]]
+          (with-redefs [store/append-event! (constantly failure)]
+            (is (= expected (code (advance!)))))
+          (is (= stored-state (:state (service/inspect-control svc owner run-id control-id))))
+          (is (= before (store/run-history ledger run-id))))
+        (is (= next-state (:state (advance!))))))))
 
 (deftest ^{:stratum 2} test-prestart-cancel-refuses-stale-bindings-before-applying
   (let [ledger (store/memory-store)
