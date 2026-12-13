@@ -25,6 +25,7 @@
    [ai.miniforge.job-run.acceptance :as acceptance]
    [ai.miniforge.job-run.invariant :as invariant]
    [ai.miniforge.job-run.machine-state :as state]
+   [ai.miniforge.job-run.provider-control :as provider]
    [ai.miniforge.job-run.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -81,7 +82,7 @@
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
   [model run {:event/keys [dimension to at kind decision control-intent
-                          cancel-before-start? acceptance-protocol acceptance-proof] :as event}]
+                          cancel-before-start? acceptance-protocol acceptance-proof provider-control?] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
@@ -101,7 +102,8 @@
                         (state/enter (cond-> {:kind kind}
                                  decision (assoc :decision decision)
                                  control-intent (assoc :intent control-intent)
-                                 acceptance-protocol (assoc :acceptance-protocol acceptance-protocol))
+                                 acceptance-protocol (assoc :acceptance-protocol acceptance-protocol)
+                                 provider-control? (assoc :provider-attempt (:run/attempt run)))
                                to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
@@ -113,6 +115,7 @@
       (or (acceptance/applied model run state event) (invalid-proof run))
       (and bound? (= :verified to) (not (and acceptance-proof (= acceptance-proof (:acceptance-proof current)))))
       (invalid-proof run)
+      (provider/handled? current event) (provider/moved model run state event)
       :else (cond-> (with-effects (update-in run path state/enter state at) event)
               prestart-state (update-in execution-path state/enter prestart-state at)))))
 
