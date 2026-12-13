@@ -3,6 +3,7 @@
         ai.miniforge/data-quality  {:local/root "../data-quality"}
         ai.miniforge/dataset       {:local/root "../dataset"}
         ai.miniforge/pipeline      {:local/root "../pipeline"}
+        ai.miniforge/pipeline-plan {:local/root "../pipeline-plan"}
         ai.miniforge/dag-executor     {:local/root "../dag-executor"}
         ai.miniforge/event-stream     {:local/root "../event-stream"}
         ai.miniforge/response         {:local/root "../response"}

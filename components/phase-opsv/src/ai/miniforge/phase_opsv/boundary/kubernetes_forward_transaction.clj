@@ -49,7 +49,8 @@
                  :effect-class (:effect/class proposal)
                  :proposal proposal
                  :grant-id (:grant/id issued)
-                 :envelope-id (get-in prepared [:decision :envelope/id])}]
+                 :envelope-id (get-in prepared [:decision :envelope/id])
+                 :envelope (:decision prepared)}]
     (anomaly/let-ok [_proposed (effect/propose! (:effects-directory runtime) options now)
                     _audited (audit! runtime prepared id)]
       (record-result! runtime prepared id (commit! kind runtime prepared input issued id)))))

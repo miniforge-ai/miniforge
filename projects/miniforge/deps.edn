@@ -108,7 +108,7 @@
         ai.miniforge/patterns {:local/root "../../components/patterns"}
         ;; Workflow compliance scanning (phase-level compliance checks)
         ai.miniforge/workflow-compliance-scanner {:local/root "../../components/workflow-compliance-scanner"}
-        ;; Linter connector (pre-verify lint gate)
+        ;; Linter connector (the CLI's `scan` command)
         ai.miniforge/connector-linter {:local/root "../../components/connector-linter"}
         ai.miniforge/compliance-scanner {:local/root "../../components/compliance-scanner"}
         ai.miniforge/connector {:local/root "../../components/connector"}
@@ -157,7 +157,9 @@
   :integration {:extra-paths ["test" "integration"
                               "../../components/file-durability/test"
                               "../../components/dag-executor/test"
-                              "../../components/gate/test"]}
+                              "../../components/gate/test"
+                              "../../components/subprocess/test"
+                              "../../components/llm/test"]}
   ;; Real-backend tests (claude CLI, Docker). Not run in CI; see e2e/README.md.
   ;; Carries test/ too: the e2e namespaces require its support namespaces
   ;; (ai.miniforge.workflow.isolation-support).

@@ -54,7 +54,7 @@
   (testing "default config has correct structure"
     (is (nil? (:agent verify/default-config))
         "Verify phase has no agent — runs tests directly")
-    (is (= [:pre-verify-lint :tests-pass :policy-verify] (:gates verify/default-config))
+    (is (= [:lint :tests-pass :policy-verify] (:gates verify/default-config))
         ":coverage stays out until something measures coverage; it fails without data")
     (is (map? (:budget verify/default-config)))
     (is (= 3 (get-in verify/default-config [:budget :iterations])))))
@@ -65,7 +65,7 @@
       (is (some? defaults))
       (is (nil? (:agent defaults))
           "Verify has no agent in the new environment model")
-      (is (= [:pre-verify-lint :tests-pass :policy-verify] (:gates defaults))))))
+      (is (= [:lint :tests-pass :policy-verify] (:gates defaults))))))
 
 ;------------------------------------------------------------------------------ Verify-stall coverage
 ;;
@@ -322,7 +322,7 @@
             (is (= :verify (get-in result [:phase :name])))
             (is (nil? (get-in result [:phase :agent]))
                 "No agent in new environment model")
-            (is (= [:pre-verify-lint :tests-pass :policy-verify] (get-in result [:phase :gates])))
+            (is (= [:lint :tests-pass :policy-verify] (get-in result [:phase :gates])))
             (is (= :running (get-in result [:phase :status])))
             (is (number? (get-in result [:phase :started-at]))))
 

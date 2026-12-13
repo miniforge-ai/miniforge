@@ -73,6 +73,10 @@
  {;; Wait per phase (SIGTERM, then SIGKILL) when miniforge's exit stops the
   ;; agent CLIs still running; exit waits at most twice this.
   :exit-stop-grace-ms 1000
+  ;; How much longer than its two grace periods the exit waits for the group
+  ;; stops of agents that already exited: time for their ps listings. A
+  ;; stop still pending after that is left running.
+  :exit-stop-slack-ms 1000
   ;; Per JVM os.name, a prefix (skipped when not on PATH) that execs the
   ;; agent CLI, keeping its pid and pipes, in a session beyond a terminal's
   ;; Ctrl-C.

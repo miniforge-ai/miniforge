@@ -21,6 +21,13 @@
   :run/quality-rule-unresolved "Stage {name} has a quality rule with no check fn"
   :run/preflight-failed     "Preflight refused the pipeline before any connector opened: {problems}"
 
+  ;; Spawn decisions (spawn.clj)
+  :run/spawn-fn-unresolved   "Stage {name}: spawn function {ref} is not registered"
+  :run/spawn-result-invalid  "Stage {name}: its spawn function returned something other than nil or a collection of requests"
+  :run/spawn-unnamed         "Stage {name}: its spawn function returned a request without a non-blank :spawn/name"
+  :run/spawn-duplicate       "Stage {name}: its spawn function returned two requests named {child}; a child's name is its key"
+  :run/spawn-not-plain-data  "Stage {name}: its spawn function returned a request that is not plain data, such as one holding a function; spawned children are recorded as data"
+
   ;; Preflight problems (preflight.clj)
   :preflight/connector-missing       "Stage {stage}: no connector is bound to ref {ref}"
   :preflight/connector-role          "Stage {stage}: the bound connector does not implement {ref}"

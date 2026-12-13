@@ -73,7 +73,8 @@
   (let [ran (atom false)]
     (testing "given bad shipped buckets → timing throws and the work never runs"
       (with-redefs [config/shipped (delay (config/checked (config-of 1000 100)))]
-        (is (thrown? clojure.lang.ExceptionInfo (latency/timed (constantly 0) {:span/name :work} #(reset! ran true)))))
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (latency/timed (constantly 0) (constantly nil) {:span/name :work} #(reset! ran true)))))
       (is (false? @ran)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

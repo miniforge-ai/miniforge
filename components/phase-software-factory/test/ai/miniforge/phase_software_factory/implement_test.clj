@@ -111,7 +111,7 @@
 (deftest ^{:stratum 0} default-config-test
   (testing "implement phase has correct default configuration"
     (is (= :implementer (:agent implement/default-config)))
-    (is (= [:syntax :format :lint :repo-lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
+    (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
     (is (= 3 (get-in implement/default-config [:budget :iterations])))
@@ -144,7 +144,7 @@
     (let [defaults (phase/phase-defaults :implement)]
       (is (some? defaults))
       (is (= :implementer (:agent defaults)))
-      (is (= [:syntax :format :lint :repo-lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
+      (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-include-resume-merge-base-ranges-test
   (testing "resumed workspaces diff from the original spec base to restored HEAD"
@@ -1256,6 +1256,26 @@
       (is (clojure.string/includes? text "Gate denial"))
       (is (clojure.string/includes? text "[stale-references]"))
       (is (clojure.string/includes? text "bb.edn")))))
+
+(deftest ^{:stratum 2} implement-gate-warnings-reach-the-rendered-prompt-test
+  (let [implement-warnings [{:gate :stale-references
+                             :warnings [{:message "`:a/key` is still read by src/b.clj"}]}]
+        ctx (-> (create-base-context)
+                (assoc-in [:execution/phase-results :implement :phase/gate-warnings]
+                          implement-warnings)
+                (assoc-in [:execution/phase-results :verify :phase/gate-warnings]
+                          [{:gate :policy-verify :warnings [{:message "outside the forms"}]}]))
+        {:keys [task]} (implement/build-implement-task ctx)
+        text (agent/implementer-task->text task)]
+    (testing "given implement's prior attempt passed with warnings → the task
+              and its prompt carry them"
+      (is (= implement-warnings (:task/gate-warnings task)))
+      (is (clojure.string/includes? text "[stale-references] `:a/key` is still read by src/b.clj")))
+    (testing "given verify's policy warnings → they stay out of the prompt"
+      (is (not (clojure.string/includes? text "outside the forms")))))
+  (testing "given no prior warnings → no :task/gate-warnings"
+    (is (not (contains? (:task (implement/build-implement-task (create-base-context)))
+                        :task/gate-warnings)))))
 
 (deftest ^{:stratum 2} earlier-gate-denials-reach-the-rendered-prompt-test
   ;; Linux dogfood finding 40: policy-verify denied a throw at namespace

@@ -22,11 +22,14 @@
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :dynamic true} *bound* nil)
 
 (defn- ^{:stratum 0} world
   ([] (world {}))
@@ -39,6 +42,15 @@
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 (defn- ^{:stratum 0} lease-of [environment] (:environment/lease environment))
+
+(deftest ^{:stratum 0} test-uninterruptible-work-runs-on-its-own-thread-as-if-here
+  (let [caller (Thread/currentThread)]
+    (testing "given work → run on another thread, with this one's bindings, its value returned"
+      (is (= [false :here] (binding [*bound* :here]
+                             (support/uninterruptible #(vector (= caller (Thread/currentThread)) *bound*))))))
+    (testing "given work that throws → the throw reaches the caller"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"settle failed"
+                            (support/uninterruptible #(throw (ex-info "settle failed" {}))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -115,7 +115,8 @@
       (dag/err :task-execution-failed
                (if anomaly (:anomaly/message anomaly) error)
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
-                 anomaly (assoc :merge/anomaly anomaly))))))
+                 anomaly (assoc :merge/anomaly anomaly)
+                 (false? (:rate-limited? wf-result)) (assoc :rate-limited? false))))))
 
 (defn ^{:stratum 0} runs-sub-workflow?
   "True when a task in CONTEXT runs its sub-workflow through
@@ -196,7 +197,12 @@
             ;; Carry the persisted branch name so the orchestrator can register
             ;; it for downstream tasks' base resolution.
             task-branch (assoc :task-branch task-branch))
-          (dag-plan/workflow-failure (extract-sub-workflow-error result) metrics))))))
+          (let [message (extract-sub-workflow-error result)]
+            ;; Verify's own judgement that its message is no rate limit goes
+            ;; with it: the DAG would otherwise read the message again.
+            (cond-> (dag-plan/workflow-failure message metrics)
+              (failure-source/verify-judged-no-rate-limit? (:execution/phase-results result) message)
+              (assoc :rate-limited? false))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

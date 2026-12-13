@@ -41,6 +41,11 @@
       (is (str/includes? (str (:error result)) "not found"))
       (is (str/includes? (str (:error result)) path)))))
 
+(def ^{:stratum 0} host-variable
+  "An environment variable every test host sets, so loading has a
+   placeholder it can resolve."
+  "PATH")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} load-env-config-reads-an-existing-file-test
@@ -63,3 +68,13 @@
                 "a permission error must keep its own message")))
         (finally
           (.setReadable f true false))))))
+
+(deftest ^{:stratum 1} read-env-config-keeps-placeholders-test
+  (testing "given a placeholder → read keeps it as written; load resolves it"
+    (let [written (str "${" host-variable "}")
+          f       (temp-config-file (pr-str {:env/stages {"S" {:path written}}}))
+          as-read (env/read-env-config (str f))
+          loaded  (env/load-env-config (str f))]
+      (is (schema/succeeded? as-read))
+      (is (= written (get-in as-read [:env-config :env/stages "S" :path])))
+      (is (= (System/getenv host-variable) (get-in loaded [:env-config :env/stages "S" :path]))))))

@@ -243,6 +243,18 @@
           result    (runner/execute-stage stage-def {} {} (inputs-of records))]
       (is (= :permanent-failure (outcome-kind result))))))
 
+(deftest ^{:stratum 1} test-a-transform-whose-assert-fails-fails-its-stage
+  (doseq [[label transform-fn]
+          [["directly" (fn [_records _config] (assert false "no records"))]
+           ["in its lazy records" (fn [records _config] (map (fn [_] (assert false "late")) records))]]]
+    (testing (str "given a transform whose assert fails " label " → the stage fails as permanent, nothing throws")
+      (let [transform-def (stage :transform {:stage/transform {:transform/type :asserting}})
+            context       {:transforms {:asserting transform-fn}}
+            result        (runner/execute-stage transform-def {} context (inputs-of records))]
+        (is (= :failed (:status result)))
+        (is (= :permanent-failure (outcome-kind result)))
+        (is (= "java.lang.AssertionError" (:error-type result)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-failures-are-classified

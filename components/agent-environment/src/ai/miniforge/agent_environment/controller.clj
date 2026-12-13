@@ -22,6 +22,7 @@
    emitted. A ledger change returns `{:ledger/before :ledger/after}` or the
    ledger's anomaly, so no caller acts on a change the store did not take."
   (:require
+   [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.receipt :as receipt]
@@ -30,16 +31,34 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} pause
+  "The default `:sleep!`: wait `ms` milliseconds; false when interrupted,
+   with the thread's interrupt flag set again for its caller."
+  [ms]
+  ;; Plain try: this component has no slingshot dependency (rule 211).
+  (try
+    (Thread/sleep (long ms))
+    true
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      false)))
+
 (defn ^{:stratum 0} create
-  [{:keys [provider clock emit! persist! ledger current-grant claim-ttl-ms] :or {claim-ttl-ms lease/default-claim-ttl-ms}}]
-  {:controller/id (random-uuid)
-   :controller/provider provider
-   :controller/clock clock
-   :controller/emit! emit!
-   :controller/persist! persist!
-   :controller/ledger ledger
-   :controller/current-grant current-grant
-   :controller/claim-ttl-ms claim-ttl-ms})
+  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge]
+    :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
+  (let [judge-bounds (judge-settings/resolved judge)]
+    {:controller/id (random-uuid)
+     :controller/provider provider
+     :controller/clock clock
+     :controller/sleep! sleep!
+     :controller/spans! spans!
+     :controller/emit! emit!
+     :controller/persist! persist!
+     :controller/ledger ledger
+     :controller/current-grant current-grant
+     :controller/claim-ttl-ms claim-ttl-ms
+     :controller/judge judge-bounds
+     :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}))
 
 (defn ^{:stratum 0} change-entry!
   "Apply `f` to key `k`'s entry by compare-and-set: the ledger's change or anomaly."
@@ -107,6 +126,13 @@
   [result]
   (or (anomaly/subtype result) (:anomaly/type result)))
 
+(defn- ^{:stratum 0} withdrawal-steps [result]
+  "Only the authority check adds this metadata. Ignore provider anomaly data."
+  (let [outcome (::withdrawal (meta result))]
+    (if (#{:outcome/applied :outcome/uncertain} outcome)
+      [(receipt/step :step/namespace-key-withdrawn outcome)]
+      [])))
+
 (defn ^{:stratum 0} claim-for
   [controller now]
   (lease/claim (:controller/id controller)
@@ -127,9 +153,9 @@
     (refusal/reason-anomaly reason {:receipt/id (:receipt/id refused)})))
 
 (defn ^{:stratum 1} refuse-anomaly!
-  "Receipt ledger anomaly `result` as a refusal; return it with the receipt id."
+  "Receipt a refusal, including any key withdrawal, and return it with the receipt id."
   [controller subject operation result]
-  (let [refused (record! controller subject operation :outcome/refused [] (anomaly/subtype result))]
+  (let [refused (record! controller subject operation :outcome/refused (withdrawal-steps result) (anomaly/subtype result))]
     (assoc-in result [:anomaly/data :receipt/id] (:receipt/id refused))))
 
 (defn ^{:stratum 1} finish!
@@ -139,8 +165,10 @@
    says what applied and why the ledger does not show it."
   [controller subject operation result]
   (if (anomaly/anomaly? result)
-    (do (record! controller subject operation (refusal/result-outcome result) [] (failure-reason result))
-        result)
+    (let [steps (withdrawal-steps result)
+          outcome (if (seq steps) :outcome/refused (refusal/result-outcome result))]
+      (record! controller subject operation outcome steps (failure-reason result))
+      result)
     (do (record! controller subject operation (receipt/steps-outcome (:call/steps result)) (:call/steps result)
                  (:call/reason result))
         (:call/value result))))
