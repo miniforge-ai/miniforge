@@ -1,0 +1,63 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.effect-transaction.provider-handoff-test
+  (:require [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.effect-transaction.provider-dispatch-fixtures :as fixture]
+            [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} protect! [steps launch!]
+  (swap! steps conj :entered)
+  (try
+    (launch!)
+    (is (nil? (launch!)))
+    (finally (swap! steps conj :released))))
+
+(defn- ^{:stratum 0} forbidden [& _] (throw (AssertionError.)))
+
+(deftest ^{:stratum 0} test-unwound-admission-still-settles-its-owned-handle
+  (let [handle (Object.)
+        report (fixture/report :succeeded)
+        seen (atom [])
+        observe! (fn [owned] (swap! seen conj owned) report)]
+    (is (identical? report (effect/call-with-provider-handoff! fixture/after-result! (constantly handle) observe!)))
+    (is (= [handle] @seen))))
+
+(deftest ^{:stratum 0} test-interrupted-observation-keeps-a-launched-request-unresolved
+  (let [interrupt! (fn [_] (throw (InterruptedException.)))]
+    (try
+      (let [result (effect/call-with-provider-handoff! fixture/dispatch! #(Object.) interrupt!)
+            interrupted? (.isInterrupted (Thread/currentThread))]
+        (is (= :unknown-outcome (:effect/outcome result)))
+        (is interrupted?))
+      (finally (Thread/interrupted)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-owned-launch-runs-once-and-observation-follows-admission-release
+  (let [steps (atom [])
+        handle (Object.)
+        report (fixture/report :succeeded)
+        start! #(do (swap! steps conj :started) handle)
+        observe! (fn [started]
+                   (is (identical? handle started))
+                   (swap! steps conj :observed)
+                   report)]
+    (is (identical? report (effect/call-with-provider-handoff! (partial protect! steps) start! observe!)))
+    (is (= [:entered :started :released :observed] @steps))))
+
+(deftest ^{:stratum 1} test-refusal-and-lost-launch-have-different-outcomes
+  (let [refused (fixture/refusal)]
+    (is (identical? refused (effect/call-with-provider-handoff! (constantly refused) forbidden forbidden)))
+    (is (= :failed (:effect/outcome (effect/call-with-provider-handoff! fixture/dispatch! (constantly nil) forbidden))))
+    (is (= :unknown-outcome (:effect/outcome (effect/call-with-provider-handoff! fixture/dispatch! forbidden forbidden))))))
+
+(deftest ^{:stratum 1} test-admission-cannot-substitute-a-handle-or-observe-a-foreign-callback
+  (let [calls (atom 0)
+        start! #(do (swap! calls inc) (Object.))]
+    (doseq [admit! [fixture/threaded! (constantly (fixture/report :succeeded))]]
+      (is (= :failed (:effect/outcome (effect/call-with-provider-handoff! admit! start! forbidden)))))
+    (is (zero? @calls))))
+
+(comment (clojure.test/run-tests 'ai.miniforge.effect-transaction.provider-handoff-test))
