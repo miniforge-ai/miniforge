@@ -25,6 +25,8 @@ admission. The worker must receive the same limits that admission evaluated.
 
 Run the service tests. Verify that an incapable runner leaves the ledger empty
 and that a supported driver sees the exact limits from an admitted request.
+The signed loopback test also expects HTTP 422 with the resource-specific
+message, an empty job store, and no worker invocation.
 
 ## Deployment Plan
 

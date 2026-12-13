@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.http-integration-test
   (:require
+   [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.http-fixture :as http]
    [ai.miniforge.job-store.interface :as job-store]
@@ -61,6 +62,23 @@
             endpoint [path events]]
       (is (= 404 (:status (http/send! client port actor endpoint)))))
     (is (= 200 (:status (http/send! client port "carol" path))))))
+
+(deftest ^{:stratum 0} test-unsupported-limits-are-refused-before-queuing-work
+  (let [root (str (Files/createTempDirectory "resource-limit-qualification" (make-array FileAttribute 0)))
+        calls (atom [])]
+    (try
+      (with-open [client (-> (HttpClient/newBuilder) (.connectTimeout http/timeout) (.build))]
+        (http/with-service root calls
+          (fn [port store]
+            (let [body (http/submit-body "fixture" ",\"resources\":{\"memory_mib\":64}")
+                  answer (http/send! client port "alice" "/v1/jobs" body)]
+              (is (= 422 (:status answer)))
+              (is (= "The configured runner cannot enforce these resource limits"
+                     (:message (contract/read-value contract/ErrorBody (:body answer)))))
+              (doseq [tenant-id (keys (:directory/tenants caller/conformance-scenario))]
+                (is (empty? (job-store/list-runs store [(str tenant-id)]))))))))
+      (is (empty? @calls))
+      (finally (http/remove-fixture! root)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
