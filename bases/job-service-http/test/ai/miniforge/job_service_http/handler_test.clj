@@ -60,6 +60,17 @@
           (is (= "80c0039de0b42bdb1895338b7ff11ed08907cf852d93d074923ba9060e0a3334"
                  (get-in material [:material/request :request/body-sha256]))))))))
 
+(deftest ^{:stratum 1} test-submit-conflict-is-a-contract-refusal
+  (testing "given a conflicting idempotency key → submit returns the sanitized conflict"
+    (let [handler (http/handler {} {:max-body-bytes 256})]
+      (with-redefs [service/submit! (constantly
+                                    (anomaly/anomaly :conflict "private diagnostic"
+                                                     {:job-service/error :key-conflict}))]
+        (let [response (handler (request :post "/v1/jobs" {:body (stream "{}")}))]
+          (is (= 409 (:status response)))
+          (is (= :key-conflict (error-code response)))
+          (is (not (.contains ^String (:body response) "private diagnostic"))))))))
+
 (deftest ^{:stratum 1} test-http-refusals-do-not-reach-operations
   (testing "given wrong method, duplicate query or an oversized body → a contract reply before service dispatch"
     (let [handler (http/handler {} {:max-body-bytes 4})
