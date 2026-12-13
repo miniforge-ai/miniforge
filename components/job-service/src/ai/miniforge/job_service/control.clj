@@ -72,6 +72,15 @@
                     (= :running (get-in run [:run/dimensions :execution :state])))))
       (assoc :event/provider-control? true))))
 
+(defn- ^{:stratum 0} replay-stale [answer control-id reauthorize! replay!]
+  (if (= :anomalies.job-service/stale-control (anomaly/subtype answer))
+    (anomaly/let-ok [{:keys [stored decision]} (reauthorize!)]
+      (let [run (:job-store/run stored)]
+        (if-let [winner (get-in run [:run/controls control-id])]
+          (replay! run (:intent winner) (:decision/policy-revision decision))
+          answer)))
+    answer))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} supervisor-run [svc run-id]
@@ -123,15 +132,10 @@
           intent (intention acting policy-revision request)]
       (if existing
         (replay run control-id (:intent existing) intent)
-        (let [answer (record! svc acting run intent)]
-          (if (= :anomalies.job-service/stale-control (anomaly/subtype answer))
-            (anomaly/let-ok [{:keys [stored decision]} (authorize-request svc acting run-id request)]
-              (let [fresh (:job-store/run stored)]
-                (if-let [winner (get-in fresh [:run/controls control-id])]
-                  (replay fresh control-id (:intent winner)
-                          (intention acting (:decision/policy-revision decision) request))
-                  answer)))
-            answer))))))
+        (replay-stale (record! svc acting run intent) control-id
+                      #(authorize-request svc acting run-id request)
+                      (fn [fresh saved current-policy]
+                        (replay fresh control-id saved (intention acting current-policy request))))))))
 
 (comment
   (queue! {} {} (random-uuid) "{}"))
