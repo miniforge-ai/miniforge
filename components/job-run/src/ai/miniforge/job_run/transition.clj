@@ -23,6 +23,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as content-hash]
    [ai.miniforge.fsm.interface :as fsm]
+   [ai.miniforge.job-run.acceptance :as acceptance]
    [ai.miniforge.job-run.invariant :as invariant]
    [ai.miniforge.job-run.refusal :as refusal]))
 
@@ -70,6 +71,9 @@
           (and candidate-hash (not= candidate-hash (:run/candidate-hash run)))
           (and requested-policy (not= requested-policy policy-revision))))))
 
+(defn- ^{:stratum 0} invalid-proof [run]
+  (refusal/refusal :conflict :anomalies.job-run/invalid-acceptance-proof {:run/id (:run/id run)}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recorded
@@ -81,12 +85,13 @@
 (defn- ^{:stratum 1} moved
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
-  [model run {:event/keys [dimension to at kind decision control-intent] :as event}]
+  [model run {:event/keys [dimension to at kind decision control-intent acceptance-proof] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
         queues? (and (nil? current) (= :control dimension) (= to (get-in model [:control :fsm/initial])))
         state (when current (next-state machine (:state current) to))
+        bound? (and (= :control dimension) (acceptance/bound-decision? current))
         refused {:run/id (:run/id run) :event event :from (:state current)}]
     (cond
       (and queues? (stale-intent? run event))
@@ -98,6 +103,20 @@
                                to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
+      (acceptance/direct-decision? run dimension to) (invalid-proof run)
+      (and acceptance-proof (not bound?)) (invalid-proof run)
+      (and bound? (= :applied to))
+      (let [domain-path [:run/dimensions :domain]
+            domain (get-in run domain-path)
+            target (when (= :validated (:state domain))
+                     (next-state (get-in model [:machines :domain]) :validated (acceptance/target (:decision current))))]
+        (if (and target (acceptance/matches? run current acceptance-proof))
+          (-> run
+              (update-in domain-path enter target at)
+              (assoc-in path (assoc (enter current state at) :acceptance-proof acceptance-proof)))
+          (invalid-proof run)))
+      (and bound? (= :verified to) (not (and acceptance-proof (= acceptance-proof (:acceptance-proof current)))))
+      (invalid-proof run)
       :else (with-effects (update-in run path enter state at) event))))
 
 (defn ^{:stratum 1} admit
