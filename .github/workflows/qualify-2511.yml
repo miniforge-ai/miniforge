@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          ref: 57c35be72854af31aa76fb1d647171bc0edb2a7d
+          ref: 949d4a45eff4c30e63919c132bb80fdaa17b7905
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
