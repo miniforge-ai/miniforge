@@ -51,6 +51,7 @@
    :waits-for-shutdown :shutdown/drops-queued-and-names-unfinished
    :accepts-after-shutdown :shutdown/refuses-new-starts
    :finishes-twice :run/claims-then-finishes-once-with-the-outcome
+   :runs-before-claim :run/runs-under-the-run-id-with-the-inputs
    :runs-in-start :start/answers-at-once
    :blocks-when-full :start/answers-at-once})
 

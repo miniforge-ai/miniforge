@@ -29,9 +29,20 @@
 
 (defn- ^{:stratum 0} fresh
   [harness]
-  (let [observed (atom []) gate (promise)]
-    {:runner ((:build harness) (sc/script observed gate)) :log (atom {})
-     :observed observed :gate gate :stopping? (atom false)}))
+  (let [observed (atom []) trace (atom {}) gate (promise)
+        observe! (fn [run-id inputs]
+                   (swap! trace update run-id (fnil conj []) :work)
+                   (swap! observed conj [run-id inputs]))]
+    {:runner ((:build harness) (sc/script observe! gate)) :log (atom {})
+     :observed observed :trace trace :gate gate :stopping? (atom false)}))
+
+(defn- ^{:stratum 0} trace-claim
+  [trace {:launch/keys [run-id claim!] :as launch}]
+  (assoc launch :launch/claim!
+         (fn []
+           (let [answer (claim!)]
+             (swap! trace update run-id (fnil conj []) :claim)
+             answer))))
 
 (defn- ^{:stratum 0} stopped
   [{:keys [runner stopping? gate]}]
@@ -66,15 +77,18 @@
             (when-not (identical? failure cleanup-failure)
               (.addSuppressed failure cleanup-failure))))))
 
-(defn- ^{:stratum 1} run-checks [_ {:keys [runner log observed] :as scenario}]
+(defn- ^{:stratum 1} run-checks [_ {:keys [runner log observed trace] :as scenario}]
   (let [workflows (zipmap (range 1 6) ["completes" "fails" "cancels" "throws" "unknown"])
-        answers (in-turn runner log 2 #(sc/launch log % (workflows %) :holds) (range 1 6))]
+        launch-of #(trace-claim trace (sc/launch log % (workflows %) :holds))
+        answers (in-turn runner log 2 launch-of (range 1 6))]
     [(sc/check :shutdown/after-every-run-ends-names-nothing sc/nothing-left (stopped scenario))
      (sc/check :start/answers-the-run-id (mapv #(hash-map :job-runner/run-id (sc/id %)) (range 1 6)) answers)
      (sc/check :run/claims-then-finishes-once-with-the-outcome
                (zipmap (range 1 6) (map #(vector :claim %) [:completed :failed :cancelled :failed :failed])) @log)
      (sc/check :run/runs-under-the-run-id-with-the-inputs
-               (zipmap (map #(vector (sc/id %) {"n" %}) (range 1 5)) (repeat 1)) (frequencies @observed))]))
+               [(zipmap (map #(vector (sc/id %) {"n" %}) (range 1 5)) (repeat 1))
+                (assoc (zipmap (map sc/id (range 1 5)) (repeat [:claim :work])) (sc/id 5) [:claim])]
+               [(frequencies @observed) @trace])]))
 
 (defn- ^{:stratum 1} claim-checks
   [{:keys [concurrency]} {:keys [runner log observed gate] :as scenario}]

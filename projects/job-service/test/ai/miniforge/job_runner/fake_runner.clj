@@ -88,9 +88,11 @@
   (loop [{:launch/keys [claim! finish!] :as l} launch]
     (when-not (and (breaks :drops-accepted) (= (sc/id 2) (:launch/run-id l))
                    (= "blocks" (get-in l [:launch/workflow :id])))
-      (when (holds? breaks (try+ (claim!) (catch Object _ (refusal/on-throw &throw-context (constantly nil)))))
-        (finish! (ending script l))
-        (when (breaks :finishes-twice) (finish! :completed))))
+      (let [premature (when (and (breaks :runs-before-claim) (= "throws" (get-in l [:launch/workflow :id])))
+                        (ending script l))]
+        (when (holds? breaks (try+ (claim!) (catch Object _ (refusal/on-throw &throw-context (constantly nil)))))
+          (finish! (or premature (ending script l)))
+          (when (breaks :finishes-twice) (finish! :completed)))))
     (when-let [queued (:running (swap! state (partial advanced breaks)))]
       (recur queued))))
 

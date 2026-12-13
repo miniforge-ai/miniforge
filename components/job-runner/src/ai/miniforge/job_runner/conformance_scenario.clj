@@ -55,10 +55,10 @@
    `{:blocks gate}` (it completes once `gate` is delivered, and fails if
    its wait is interrupted). Each workflow that loads calls `:observe!` with
    its run id and inputs when it starts."
-  [observed gate]
+  [observe! gate]
   {:workflows {"completes" :completes "fails" :fails "cancels" :cancels "throws" :throws
                "unknown" :unknown "blocks" {:blocks gate}}
-   :observe! (fn [run-id inputs] (swap! observed conj [run-id inputs]))})
+   :observe! observe!})
 
 ;------------------------------------------------------------------------------ Layer 1
 
