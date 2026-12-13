@@ -56,6 +56,10 @@
 
 (def ^{:stratum 0} ArtifactRef record/ArtifactRef)
 
+(def ^{:stratum 0} media-type-essence
+  "Normalize source metadata to ArtifactRef's lowercase MIME essence."
+  record/media-type-essence)
+
 (def ^{:stratum 0} Artifacts record/Artifacts)
 
 (def ^{:stratum 0} Receipts record/Receipts)

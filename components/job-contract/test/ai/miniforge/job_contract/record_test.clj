@@ -43,6 +43,12 @@
   "The largest position a cursor spells: 18 digits, so every position fits a long."
   999999999999999999)
 
+(deftest ^{:stratum 0} test-media-type-essence-normalizes-source-parameters
+  (is (= "text/plain" (contract/media-type-essence "TEXT/PLAIN; charset=UTF-8")))
+  (is (= "application/json" (contract/media-type-essence "Application/JSON")))
+  (is (nil? (contract/media-type-essence "text/plain; charset=UTF-8\r\n")))
+  (is (nil? (contract/media-type-essence "/text"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} event
