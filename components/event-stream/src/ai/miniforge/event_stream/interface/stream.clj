@@ -25,6 +25,7 @@
    [ai.miniforge.event-stream.envelope-draft :as draft]
    [ai.miniforge.event-stream.persisted-publication :as persisted]
    [ai.miniforge.event-stream.retention :as retention]
+   [ai.miniforge.event-stream.scope-policy :as scope-policy]
    [ai.miniforge.event-stream.sink-durability :as durability]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -154,6 +155,11 @@
    options (returning anomalies for invalid options), and filter by authoritative
    scope: a chain event's workflow reference is not workflow membership."
   core/get-events)
+
+(def ^{:stratum 0} current-event-scope
+  "Resolve [scope-type identity] for a current N3 event or return an anomaly.
+   This interprets scope only, not payload validity or journal authenticity."
+  scope-policy/scope)
 
 (def ^{:stratum 0} get-latest-status
   "Return the most recent :agent/status event map for a workflow (and

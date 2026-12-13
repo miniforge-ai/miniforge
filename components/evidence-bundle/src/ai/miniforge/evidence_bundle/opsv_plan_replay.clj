@@ -5,6 +5,7 @@
   (:require [ai.miniforge.evidence-bundle.schema.phase-linkage :as linkage]
             [ai.miniforge.evidence-bundle.schema.semver :as semver]
             [ai.miniforge.event-stream.interface.opsv :as event]
+            [ai.miniforge.event-stream.interface.stream :as stream]
             [malli.core :as m]
             [malli.util :as mu]))
 
@@ -29,12 +30,12 @@
   (first (filter (partial linkage/workflow-link? (:evidence-bundle/workflow-id bundle))
                  (:evidence/event-links bundle))))
 
-(defn- ^{:stratum 0} in-workflow? [workflow-id link {:keys [workflow/id scope/type event/sequence-number]}]
-  (and (= workflow-id id)
-       (some? link)
-       (or (nil? type) (= :workflow type))
+(defn- ^{:stratum 0} in-workflow? [workflow-id link {:event/keys [type sequence-number] :as record}]
+  (and (some? link)
+       (keyword? type)
        (nat-int? sequence-number)
-       (<= (:event-links/from-sequence link) sequence-number (:event-links/to-sequence link))))
+       (<= (:event-links/from-sequence link) sequence-number (:event-links/to-sequence link))
+       (= [:workflow workflow-id] (stream/current-event-scope record))))
 
 (defn- ^{:stratum 0} remember-position [positions {:event/keys [id sequence-number]}]
   (if-let [occupant (get positions sequence-number)]
@@ -46,7 +47,6 @@
 (defn- ^{:stratum 1} unambiguous-positions? [bundle link replay]
   (let [workflow-id (:evidence-bundle/workflow-id bundle)
         positioned-records (filter #(and (uuid? (:event/id %))
-                                         (or (planned? %) (= :workflow (:scope/type %)))
                                          (in-workflow? workflow-id link %)) replay)]
     (some? (reduce remember-position {} positioned-records))))
 
