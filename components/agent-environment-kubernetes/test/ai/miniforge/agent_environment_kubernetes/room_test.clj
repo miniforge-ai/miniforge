@@ -57,6 +57,23 @@
       (is (empty? (:objects (attempt settings keyed nil))))))
   (is (empty? (:objects (attempt offered (assoc fx/request :environment/namespace-key? true) nil)))))
 
+(deftest ^{:stratum 1} test-the-operator-controls-counts-and-container-defaults
+  (testing "given missing, non-positive or oversized defaults → invalid keyed settings"
+    (doseq [settings [(dissoc offered :kubernetes/room-limits)
+                      (assoc-in offered [:kubernetes/room-limits :room/counts :pods] 0)
+                      (assoc-in offered [:kubernetes/max-limits :limits/cpu-millicores] 499)
+                      (assoc-in offered [:kubernetes/max-limits :limits/ephemeral-storage-mib] 255)]]
+      (is (some? (kube/settings-failure settings)))))
+  (testing "given operator limits → enforce them and mark every setup write with the UID"
+    (let [settings (-> offered
+                       (assoc-in [:kubernetes/room-limits :room/counts :pods] 17)
+                       (assoc-in [:kubernetes/room-limits :limits/cpu-millicores] 250))
+          objects (:objects (attempt settings keyed nil))]
+      (is (= "17" (get-in objects [2 :spec :hard :count/pods])))
+      (is (= "250m" (get-in objects [5 :spec :limits 0 :default :cpu])))
+      (doseq [object (subvec objects 2 8)]
+        (is (= fx/uid (get-in object [:metadata :labels :miniforge.ai/room-uid])))))))
+
 (deftest ^{:stratum 1} test-the-workload-follows-the-room-controls
   (testing "given an ordinary request → neither label nor key nor projected volume"
     (let [objects (:objects (attempt offered (assoc keyed :environment/namespace-key? false) nil))]
