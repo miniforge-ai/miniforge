@@ -46,7 +46,7 @@
     (cond
       (or (nil? result) (= :not-found (:anomaly/type result))) (missing)
       (anomaly/anomaly? result) result
-      (and (bound-result? query result) (m/validate schema body)) body
+      (and (map? result) (bound-result? query result) (m/validate schema body)) body
       :else (refusal/refusal :fault :anomalies.job-service/invalid-evidence {}))))
 
 ;------------------------------------------------------------------------------ Layer 2
