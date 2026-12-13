@@ -188,6 +188,12 @@
     (assoc w :provider (:controller/provider (:c w))
            :room (:environment/namespace acquired) :lease (:environment/lease acquired))))
 
+(defn- ^{:stratum 1} withdrawal [world]
+  ((juxt :receipt/outcome :receipt/steps) (last @(:receipts world))))
+
+(def ^{:stratum 1} confirmed
+  [:outcome/refused [{:step/name :step/namespace-key-withdrawn :step/outcome :outcome/applied}]])
+
 (defn- ^{:stratum 1} pending-check []
   {:declaration/contract readiness/contract-version
    :declaration/timeout-seconds 60
@@ -198,22 +204,24 @@
 
 (deftest ^{:stratum 2} test-a-revocation-withdraws-only-the-authorized-leases-key
   (doseq [key? [true false]]
-    (let [{:keys [c a b lease provider room]} (revoked-world key?)]
+    (let [{:keys [c a b lease provider room] :as w} (revoked-world key?)]
       (testing "given a foreign caller → no withdrawal on the caller's behalf"
         (is (= :anomalies.agent-environment/forged-tenant (reason (env/exec! c b lease fx/probe-command))))
         (is (false? (fake/key-revoked? provider room))))
       (testing "given an inactive grant twice → both calls refused, only a keyed lease loses its binding"
         (dotimes [_ 2]
           (is (= :anomalies.agent-environment/grant-inactive (reason (env/exec! c a lease fx/probe-command))))
+          (is (= (if key? confirmed [:outcome/refused []]) (withdrawal w)))
           (is (= key? (fake/key-revoked? provider room))))
         (is (empty? (fake/commands provider room)))
         (is (= :outcome/applied (:call/outcome (env/release! c a lease))))))))
 
 (deftest ^{:stratum 2} test-revocation-does-not-touch-a-recreated-namespace
-  (let [{:keys [c a lease provider room]} (revoked-world true)]
+  (let [{:keys [c a lease provider room] :as w} (revoked-world true)]
     (fake/replace-uid! provider room)
     (testing "given another UID under the same name → no confirmation and no change to the replacement"
       (is (= :anomalies.agent-environment/key-revocation-uncertain (reason (env/exec! c a lease fx/probe-command))))
+      (is (= (assoc-in confirmed [1 0 :step/outcome] :outcome/uncertain) (withdrawal w)))
       (is (false? (fake/key-revoked? provider room))))))
 
 (deftest ^{:stratum 2} test-judge-withdraws-the-key-on-its-next-grant-check
@@ -228,6 +236,7 @@
         lease (:environment/lease acquired)]
     (testing "given revocation between attempts → no second check and the binding withdrawn"
       (is (= :anomalies.agent-environment/grant-inactive (reason (env/judge! c (:a w) lease (pending-check) nil))))
+      (is (= confirmed (withdrawal w)))
       (is (= 1 (count (fake/checks provider room))))
       (is (fake/key-revoked? provider room)))
     (is (= :outcome/applied (:call/outcome (env/release! c (:a w) lease))))))
