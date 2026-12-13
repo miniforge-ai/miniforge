@@ -40,6 +40,10 @@
    fields a control or a candidate carries."
   schema/Event)
 
+(def ^{:stratum 0} ControlProof
+  "The private, receipt-backed binding of a provider control."
+  schema/ControlProof)
+
 (defn ^{:stratum 0} next-history-hash
   "The `:run/history-hash` a run has after `event`, from `history-hash`, its
    hash before it: the step `transition` chains. A store that keeps events
