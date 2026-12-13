@@ -38,7 +38,7 @@
       (checked "." ["sudo" "install" "-m" "755" "k3s" "/usr/local/bin/k3s"])
       (checked "." ["sudo" "systemd-run" "--unit=mf2511" "/usr/local/bin/k3s" "server"
                     "--write-kubeconfig" "/root/mf2511.yaml" "--write-kubeconfig-mode" "600"
-                    "--node-name" "mf2511" "--kube-proxy-arg=proxy-mode=nftables" "--disable" "traefik,servicelb,metrics-server,local-storage"]))
+                    "--node-name" "mf2511" "--kube-proxy-arg=proxy-mode=nftables" "--flannel-backend=none" "--disable-network-policy" "--disable" "traefik,servicelb,metrics-server,local-storage"]))
     (defn target! []
       (loop [n 90]
         (when-not (zero? (:exit (command "." (System/getenv) ["sudo" "test" "-s" "/root/mf2511.yaml"])))
@@ -56,7 +56,14 @@
               (Thread/sleep 2000)
               (recur (dec n)))))
         (checked "." (into k ["wait" "--for=create" "node/mf2511" "--timeout=180s"]))
-        (println "Testing Flannel with embedded policy")
+        (println "Installing Cilium 1.20.5 network policy and CNI")
+        (checked "." ["helm" "install" "cilium" "cilium" "--repo" "https://helm.cilium.io/"
+                      "--kubeconfig" config "--kube-context" "default" "--namespace" "kube-system"
+                      "--version" "1.20.5" "--set" "operator.replicas=1"
+                      "--set" "ipam.operator.clusterPoolIPv4PodCIDRList[0]=10.42.0.0/16"
+                      "--set" "kubeProxyReplacement=false"])
+        (checked "." (into k ["-n" "kube-system" "rollout" "status" "daemonset/cilium" "--timeout=300s"]))
+        (println "Cilium daemonset ready")
         (checked "." (into k ["wait" "--for=condition=Ready" "node/mf2511" "--timeout=180s"]))
         (ensure! (= "node/mf2511" (checked "." (into k ["get" "nodes" "-o" "name"]))) "Unexpected nodes")
         (println (checked "." (into k ["version"])))

@@ -67,6 +67,11 @@
         pod (str "workload-" (last (str/split (:target/uid leased) #"/")))
         command (fn [args] (protocol/exec! provider leased {:exec/argv args :exec/timeout-ms 20000}))]
     (when (= expected "yes")
+      (let [policy {:apiVersion "cilium.io/v2" :kind "CiliumNetworkPolicy"
+                    :metadata {:namespace space :name "key-api"}
+                    :spec {:endpointSelector {:matchLabels {"miniforge.ai/namespace-key" "true"}}
+                           :egress [{:toEntities ["kube-apiserver"] :toPorts [{:ports [{:port "6443" :protocol "TCP"}]}]}]}}]
+        (is (= 0 (:kubectl/exit (run ["create" "-f" "-"] (json/generate-string policy))))))
       (let [binary (str/trim (:out (clojure.java.shell/sh "which" "kubectl")))
             copy (run ["-n" space "cp" binary (str pod ":" path)] nil)]
         (is (= 0 (:kubectl/exit copy)))
