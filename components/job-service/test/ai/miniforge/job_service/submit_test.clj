@@ -67,15 +67,15 @@
 (deftest ^{:stratum 0} store-outage-test
   (let [store (job-store/memory-store)
         job (:job-service/job (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a")))
-        read-only (f/service-on (f/failing store false))]
+        read-only (job-service/service (f/ports {:store (f/failing store false)
+                                                :store-write-ready? (constantly false)}))]
     (testing "a store that takes no write refuses the submit as not write-ready, and persisted runs still read"
       (is (= :anomalies.job-service/not-write-ready
              (anomaly/subtype (job-service/submit! read-only (f/as "alice") "key-2" (f/body "b")))))
       (is (= job (job-service/inspect read-only (f/as "alice") (:run-id job)))))
-    (testing "readiness: ready while the store answers reads, not once it stops"
-      (is (= [true true false]
-             (map (comp :readiness/write? job-service/readiness)
-                  [(f/service-on store) read-only (f/service-on (f/failing store true))]))))))
+    (testing "readiness requires current evidence the store can write"
+      (is (= [true false] (map (comp :readiness/write? job-service/readiness)
+                              [(f/service-on store) read-only]))))))
 
 (deftest ^{:stratum 0} workflows-test
   (let [svc (f/service-on (job-store/memory-store))]
@@ -185,6 +185,10 @@
                    {:refusal-log "log"}
                    {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
                    {:workflows (vec (repeat (inc cap) (first f/catalog)))}]))))
+    (testing "both readiness probes are required functions"
+      (doseq [probe [:store-write-ready? :ownership-ready?]
+              ports [(dissoc (f/ports {}) probe) (f/ports {probe true})]]
+        (is (= :anomalies.job-service/invalid-ports (anomaly/subtype (job-service/service ports))))))
     (testing "a catalog of the loaded max-workflows entries is taken"
       (is (not (anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat cap (first f/catalog)))})))))))
   (testing "the cap is the loaded value: loaded as 3, a catalog of 4 is refused and one of 3 taken"
@@ -250,7 +254,8 @@
         job (job-service/submit! (job-service/service (f/ports {:store store})) (f/as "alice") "key-1" (f/body "a"))
         run-id (get-in job [:job-service/job :run-id])
         creates-throw (job-service/service (f/ports {:store (f/raising store :create-run!)}))
-        reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)}))]
+        reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)
+                                                  :store-write-ready? f/throwing}))]
     (testing "a store whose create throws is a fault from submit!, not a throw"
       (is (= [:fault :anomalies.job-service/port-failed]
              (failure (job-service/submit! creates-throw (f/as "alice") "key-2" (f/body "a"))))))

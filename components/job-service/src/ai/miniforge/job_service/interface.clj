@@ -30,6 +30,7 @@
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
    [ai.miniforge.job-store.interface.protocol :as store]
@@ -124,12 +125,20 @@
   (ops/events svc material run-id cursor))
 
 (defn ^{:stratum 0} readiness
-  "`{:readiness/write? b}`: true when the store answers a probe read. The
-   store port has no write probe, so a store that answers reads but refuses
-   writes shows ready until a write fails, and that write answers
-   `not-write-ready`."
+  "`{:readiness/write? b}`: true when the configured probes both confirm
+   durable writes and resolved worker ownership. Read operations remain
+   available when the store can still answer them."
   [svc]
   (ops/readiness svc))
+
+(defn ^{:stratum 0} recover-admitted!
+  "Retry durable admissions in the trusted supervisor's `scope`, oldest
+   first. `authorize!` must affirm the stored scope, workflow, run ID and
+   policy revision before any enqueue. Returns individual results or an
+   anomaly when the scope cannot be listed. A live or lost running attempt
+   is outside this operation."
+  [svc scope authorize!]
+  (recovery/admitted! svc scope authorize!))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -148,6 +157,10 @@
    what the caller asked for. Left out,
    they are the shipped ceilings and paging, the system clock, a random
    UUID and a log that keeps nothing. `:runner` queues newly admitted runs.
+   `:store-write-ready?` and `:ownership-ready?` are required zero-argument
+   probes. Each returns literal true only with current evidence of durable
+   write availability or resolved worker ownership, respectively. They
+   gate submissions and execution claims. A probe must be bounded.
    The optional `:execution-log` receives enqueue, claim and outcome failures
    as run ID, stage and failure subtype."
   [max-workflows]
@@ -155,6 +168,8 @@
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
    [:store [:fn job-store?]]
+   [:store-write-ready? fn?]
+   [:ownership-ready? fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]

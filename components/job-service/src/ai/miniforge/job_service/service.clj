@@ -29,16 +29,12 @@
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as job-store])
   (:import
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} probe-run-id
-  "The run id the readiness probe reads. Run ids are random, so the store
-   answers `run-not-found` for it when it answers at all."
-  #uuid "00000000-0000-0000-0000-000000000000")
 
 (defn- ^{:stratum 0} system-now [] (Instant/now))
 
@@ -163,6 +159,9 @@
       (anomaly/anomaly? decision) (reduced decision)
       :else (conj found descriptor))))
 
+(defn ^{:stratum 0} readiness [svc]
+  {:readiness/write? (write/ready? svc)})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} configured
@@ -185,9 +184,11 @@
                    admitted (created
                              (if (and (seq (:resources request)) (not (runner/resource-limits? (:runner svc))))
                                (existing-resource-request svc acting idempotency-key request)
-                               (anomaly/let-ok [pending (submission svc acting decision idempotency-key request)]
+                               (anomaly/let-ok [_ (write/require-ready svc)
+                                                pending (submission svc acting decision idempotency-key request)]
                                  (injected/called :store job-store/create-run! (:store svc) pending))))]
-    (execution/start-created! svc admitted request)
+    (when (:job-store/created? admitted)
+      (execution/enqueue! svc (:job-store/run admitted) request))
     (receipt svc acting admitted)))
 
 (defn ^{:stratum 1} readable
@@ -200,12 +201,6 @@
   [svc material]
   (anomaly/let-ok [acting (access/acting svc material)]
     (reduce (partial usable svc acting) [] (:workflows svc))))
-
-(defn ^{:stratum 1} readiness
-  [{:keys [store]}]
-  (let [probe (injected/called :store job-store/read-run store probe-run-id)]
-    {:readiness/write? (or (not (anomaly/anomaly? probe))
-                           (= :anomalies.job-store/run-not-found (anomaly/subtype probe)))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
