@@ -17,10 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.enforcement
   "The installer's check, before it grants the provider anything, that the
-   API server enforces the admission policies. As a probe account each
-   policy matches as it matches the provider, it asks by server-side dry
-   run for a namespace, a role binding and a pod that each policy must
-   refuse, and for a pod the pod policy must refuse naming the digest of
+   API server enforces the admission policies. Server-side dry runs as the
+   probe account test the provider restrictions. Two more as installer
+   test an application pod and a Service in a keyed namespace. The last
+   pod refusal must name the digest of
    the parameter just applied, in a namespace made for the check, until
    every one is refused so several rounds in a row. An API server that
    reads an older parameter names another digest. An interrupt stops the
@@ -123,7 +123,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} requests
-  "What the probe account asks for in the check's namespace `ns`, each with
+  "What the installer and probe account ask for in the check's namespace `ns`, each with
    the policy that must refuse it and part of that refusal's message: a
    namespace not labelled as the provider's; a binding of the pod access
    role to another account; as installer, a token mount and an external Service; a readiness check's pod; and, last, a pod
@@ -238,7 +238,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} failure
-  "Check through `run`, that the API server enforces each
+  "Check through `run` that the API server enforces each
    policy and reads the parameter whose digest is `digest`: make a
    namespace for the check, bind the pod access role there to `account`,
    run rounds of `requests` and the parameter probe on `schedule`, calling

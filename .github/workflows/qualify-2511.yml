@@ -32,8 +32,11 @@ jobs:
       - name: Verify source and run native tests on fresh K3s
         working-directory: harness/.github/qualification-2511
         run: bb qualify
-      - name: Check changed Clojure files
+      - name: Check workspace and changed Clojure files
         working-directory: source
-        if: always()
+        if: success()
         run: |
-          bb lint:stratum-files components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/access.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/enforcement.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/access_test.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/enforcement_test.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/fixtures.clj projects/agent-environments/kind/ai/miniforge/agent_environment_kubernetes/room_policy_test.clj
+          bb poly:check
+          bb lint:clj-files components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/access.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/enforcement.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/interface.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/access_test.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/enforcement_test.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/fixtures.clj projects/agent-environments/kind/ai/miniforge/agent_environment_kubernetes/room_policy_test.clj
+          bb test:precommit
+          bb test:graalvm
