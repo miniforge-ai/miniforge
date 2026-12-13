@@ -110,6 +110,27 @@
     (is (= :invalid-input
            (:anomaly/type (job-run/event-record (assoc queued :event/control-id (last ids))))))))
 
+(deftest ^{:stratum 1} test-prestart-cancel-is-one-fenced-transition
+  (let [request (f/queue :cancel)
+        id (:event/control-id request)
+        intent {:intent/tenant-id (first ids) :intent/principal-id (second ids)
+                :intent/policy-revision "fixture-policy"
+                :intent/request {:api-version "1.0" :control-id id :kind :cancel
+                                 :payload {} :expected {:job-revision 0}}}
+        queued (assoc request :event/control-intent intent)
+        apply-cancel (f/control :cancel :applied :event/cancel-before-start? true)
+        applied (f/run-through [queued apply-cancel])
+        verified (job-run/transition applied (f/control :cancel :verified))]
+    (is (= {:state :cancelled :attempt 0} (:execution (job-run/job applied))))
+    (is (= :applied (get-in applied [:run/controls id :state])))
+    (is (= :verified (get-in verified [:run/controls id :state])))
+    (is (= (job-run/event-record (dissoc apply-cancel :event/cancel-before-start?))
+           (job-run/event-record apply-cancel)))
+    (doseq [events [[request] [queued (f/event :execution :running)]
+                    [queued (f/event :environment :acquiring)]]]
+      (is (= :anomalies.job-run/cannot-cancel-before-start
+             (:anomaly/subtype (job-run/transition (f/run-through events) apply-cancel)))))))
+
 (deftest ^{:stratum 1} test-projections-are-job-records
   (testing "given an admitted, a published and a cancelled run → each is written as a Job"
     (doseq [events [[] (:published f/paths) [(f/queue :cancel) (f/event :execution :cancelled)]]]
