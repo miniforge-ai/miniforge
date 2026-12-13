@@ -29,17 +29,17 @@
   (and (= :control dimension)
        (or control-proof (and (contains? control :provider-attempt) (#{:applied :verified} to)))))
 
-(defn- ^{:stratum 0} matches? [{:run/keys [id attempt]} {:keys [intent provider-attempt]} proof]
+(defn- ^{:stratum 0} matches? [{:run/keys [id]} {:keys [intent provider-attempt]} proof]
   (and (some? provider-attempt)
        (= id (:proof/run-id proof))
-       (= attempt provider-attempt (:proof/attempt proof))
+       (= provider-attempt (:proof/attempt proof))
        (= (get-in intent [:intent/request :control-id]) (:proof/control-id proof))
        (= (hash/content-hash intent) (:proof/intent-hash proof))))
 
 (defn- ^{:stratum 0} after-cancel [model run at]
   (let [path [:run/dimensions :execution]
         prior (:state (get-in run path))]
-    (if (= :cancelled prior)
+    (if (#{:cancelled :completed :failed} prior)
       run
       (if-let [target (when (= :running prior)
                         (state/next-state (get-in model [:machines :execution]) prior :cancelled))]
@@ -58,7 +58,9 @@
     (if-not (matches? run control control-proof)
       (invalid-proof run)
       (anomaly/let-ok [updated (case to
-                                :applied (if (= :cancel (:kind control)) (after-cancel model run at) run)
+                                :applied (if (= (:run/attempt run) (:provider-attempt control))
+                                           (if (= :cancel (:kind control)) (after-cancel model run at) run)
+                                           (invalid-proof run))
                                 :verified (if (= control-proof (:control-proof control)) run (invalid-proof run)))]
         (assoc-in updated path (assoc (state/enter control target at) :control-proof control-proof))))))
 

@@ -86,17 +86,33 @@
     (is (= :applied (get-in (run/transition queued (dissoc apply :event/control-proof))
                             [:run/controls (:event/control-id event) :state])))))
 
-(deftest ^{:stratum 2} a-valid-cancel-receipt-cannot-change-a-terminal-execution
+(deftest ^{:stratum 2} a-valid-cancel-receipt-can-coexist-with-the-workers-terminal-outcome
   (let [running (f/run-through [(f/event :execution :running)])
         event (queue running :cancel)
         queued (run/transition running event)
-        apply (f/event :control :applied :event/control-id (:event/control-id event)
-                       :event/control-proof (proof queued event))]
+        id (:event/control-id event)
+        apply (f/event :control :applied :event/control-id id :event/control-proof (proof queued event))]
     (doseq [state [:completed :failed]]
       (let [finished (run/transition queued (f/event :execution state))
-            answer (run/transition finished apply)]
-        (is (= :anomalies.job-run/cannot-record-active-cancel (anomaly/subtype answer)))
-        (is (= state (get-in answer [:anomaly/data :execution/state])))))))
+            applied (run/transition finished apply)
+            verified (run/transition applied (assoc apply :event/to :verified))]
+        (is (= state (get-in (run/job applied) [:execution :state])))
+        (is (= :applied (get-in applied [:run/controls id :state])))
+        (is (= state (get-in (run/job verified) [:execution :state])))
+        (is (= :verified (get-in verified [:run/controls id :state])))))))
+
+(deftest ^{:stratum 2} a-previously-applied-approval-can-be-verified-after-the-worker-starts
+  (let [admitted (f/run-through [])
+        event (queue admitted :approval-decision)
+        queued (run/transition admitted event)
+        id (:event/control-id event)
+        apply (f/event :control :applied :event/control-id id :event/control-proof (proof queued event))
+        applied (run/transition queued apply)
+        running (run/transition applied (f/event :execution :running))
+        verified (run/transition running (assoc apply :event/to :verified))]
+    (is (= 1 (:run/attempt verified)))
+    (is (= :verified (get-in verified [:run/controls id :state])))
+    (is (refused? (run/transition (run/transition queued (f/event :execution :running)) apply)))))
 
 (comment
   (provider-proof-applies-and-verifies-one-control))
