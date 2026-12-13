@@ -25,6 +25,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CLJ_CONFIG: ${{ github.workspace }}/.github/clojure
+
 jobs:
   structure:
     name: Structure
