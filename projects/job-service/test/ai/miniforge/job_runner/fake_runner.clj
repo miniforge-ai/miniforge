@@ -103,19 +103,26 @@
   [script breaks capacity]
   (let [state (atom {:queued [] :room (dec capacity)})]
     (reify protocol/JobRunner
-      (start! [this {:launch/keys [run-id] :as launch}]
+      (start! [this {:launch/keys [run-id inputs] :as launch}]
         (let [[before after] (swap-vals! state #(admitted breaks % launch))
+              refused (:refused after)
               work #(work! state script breaks launch)]
           (cond
-            (and (breaks :blocks-when-full) (= :anomalies.job-runner/queue-full (:refused after)))
+            (and (breaks :blocks-when-full) (= :anomalies.job-runner/queue-full refused))
             (do (sc/within state #(< (count (:queued @state)) (:room @state)) Long/MAX_VALUE)
                 (protocol/start! this launch))
-            (:refused after) (refusal/refusal :unavailable (:refused after) {})
+            refused (do (when (breaks ({:anomalies.job-runner/queue-full :runs-overflow
+                                       :anomalies.job-runner/shut-down :runs-after-shutdown} refused))
+                          ((:observe! script) run-id inputs))
+                        (refusal/refusal :unavailable refused {}))
             :else (do (when-not (:running before) (if (breaks :runs-in-start) (work) (future (work))))
                       {:job-runner/run-id run-id}))))
       (shutdown! [_]
         (let [keep? (breaks :keeps-queued)
               [before _] (swap-vals! state #(cond-> (assoc % :shut? true) (not keep?) (assoc :queued [])))]
+          (when (breaks :runs-dropped)
+            (doseq [{:launch/keys [run-id inputs]} (:queued before)]
+              ((:observe! script) run-id inputs)))
           (sc/within state #(nil? (:running @state))
                      (if (breaks :waits-for-shutdown) Long/MAX_VALUE shutdown-wait-ms))
           {:job-runner/dropped (if keep? #{} (set (map :launch/run-id (:queued before))))

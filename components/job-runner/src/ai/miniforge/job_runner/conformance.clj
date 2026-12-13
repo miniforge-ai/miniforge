@@ -43,6 +43,8 @@
 
 (defn- ^{:stratum 0} finished [log ns] (every? #(<= 2 (count (get @log %))) ns))
 
+(defn- ^{:stratum 0} once-per-run [ids] (zipmap (map sc/id ids) (repeat 1)))
+
 (defn- ^{:stratum 0} in-turn
   "Start `(launch-of n)` for each n, each once the one before it has logged
    `entries` calls. The answers, in order."
@@ -87,7 +89,7 @@
                [sc/nothing-left (zipmap (range 1 5) (repeat [:claim])) (set (map #(vector (sc/id %) {"n" %}) held))]
                [(stopped scenario) (select-keys @log (range 1 5)) (set @observed)])]))
 
-(defn- ^{:stratum 1} capacity-checks [{:keys [capacity concurrency]} {:keys [runner log gate] :as scenario}]
+(defn- ^{:stratum 1} capacity-checks [{:keys [capacity concurrency]} {:keys [runner log gate observed] :as scenario}]
   (let [launch #(sc/launch log % "blocks" :holds)
         start #(sc/answered (fn [] (port/start! runner (launch %))))
         ids (range 1 (inc capacity))
@@ -105,14 +107,15 @@
         _ (sc/eventually log #(finished log ids))
         shutdown (stopped scenario)]
     [(sc/check :start/past-capacity-is-refused-and-never-claimed
-               [(repeat capacity false) :anomalies.job-runner/queue-full nil]
-               [(map anomaly/anomaly? held) (anomaly/subtype over) (get @log (inc capacity))])
+               [(repeat capacity false) :anomalies.job-runner/queue-full nil (once-per-run ids)]
+               [(map anomaly/anomaly? held) (anomaly/subtype over) (get @log (inc capacity))
+                (frequencies (map first @observed))])
      (sc/check :start/a-queued-or-running-run-is-refused-and-runs-once
                [(repeat 4 :anomalies.job-runner/already-started) (repeat capacity [:claim :completed]) sc/nothing-left]
                [(map anomaly/subtype duplicates) (mapv @log ids) shutdown])]))
 
 (defn- ^{:stratum 1} shutdown-checks
-  [{:keys [concurrency]} {:keys [runner log gate] :as scenario}]
+  [{:keys [concurrency]} {:keys [runner log gate observed] :as scenario}]
   (let [taken (range 1 (inc concurrency))
         queued (inc concurrency)]
     (in-turn runner log 1 #(sc/launch log % "blocks" :holds) taken)
@@ -129,7 +132,8 @@
        (sc/check :shutdown/taken-runs-still-record-their-outcome
                  (zipmap taken (repeat [:claim :completed])) (select-keys @log taken))
        (sc/check :shutdown/dropped-and-refused-runs-never-claimed
-                 [nil nil] [(get @log queued) (get @log (inc queued))])])))
+                 [nil nil (once-per-run taken)]
+                 [(get @log queued) (get @log (inc queued)) (frequencies (map first @observed))])])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
