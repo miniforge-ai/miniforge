@@ -190,5 +190,28 @@
       (is (= fixtures/down (:recovery/result failure))))
     (is (empty? @calls))))
 
+(deftest ^{:stratum 2} test-overlapping-recoveries-have-one-execution-claim
+  (let [store (store/memory-store)
+        launches (atom [])
+        refusing (fixtures/recording-runner (constantly fixtures/down))
+        initial (service/service (fixtures/ports {:store store :runner refusing}))
+        replace-service (fn [] (service/service
+                                (fixtures/ports {:store store :runner
+                                                 (fixtures/recording-runner
+                                                  #(do (swap! launches conj %) (queued-answer %)))})))
+        run-id (get-in (submit initial "initial") [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run store run-id))]
+    (doseq [svc [(replace-service) (replace-service)]]
+      (service/recover-admitted! svc scope (constantly true)))
+    (let [[winner loser] @launches]
+      (is (= 2 (count @launches)))
+      (is (true? ((:launch/claim! winner))))
+      (is (= :anomalies.job-store/stale-revision (anomaly/subtype ((:launch/claim! loser)))))
+      (is (nil? ((:launch/finish! loser) :failed)))
+      (is (= [:running] (execution-states store run-id)))
+      ((:launch/finish! winner) :completed)
+      (is (= [:running :completed] (execution-states store run-id)))
+      (is (= 1 (get-in (store/read-run store run-id) [:job-store/run :run/attempt]))))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))
