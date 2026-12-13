@@ -81,12 +81,17 @@
 (defn- ^{:stratum 1} moved
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
-  [model run {:event/keys [dimension to at kind decision control-intent] :as event}]
+  [model run {:event/keys [dimension to at kind decision control-intent cancel-before-start?] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
         queues? (and (nil? current) (= :control dimension) (= to (get-in model [:control :fsm/initial])))
         state (when current (next-state machine (:state current) to))
+        execution-path [:run/dimensions :execution]
+        prestart-state (when (and cancel-before-start? (:intent current) (= :cancel (:kind current))
+                                  (= :admitted (:state (get-in run execution-path)))
+                                  (= :none (get-in run [:run/dimensions :environment :state])))
+                         (next-state (get-in model [:machines :execution]) :admitted :cancelled))
         refused {:run/id (:run/id run) :event event :from (:state current)}]
     (cond
       (and queues? (stale-intent? run event))
@@ -98,7 +103,10 @@
                                to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
-      :else (with-effects (update-in run path enter state at) event))))
+      (and cancel-before-start? (nil? prestart-state))
+      (refusal/refusal :conflict :anomalies.job-run/cannot-cancel-before-start {:run/id (:run/id run)})
+      :else (cond-> (with-effects (update-in run path enter state at) event)
+              prestart-state (update-in execution-path enter prestart-state at)))))
 
 (defn ^{:stratum 1} admit
   [model {:run/keys [created-at] :as admission}]

@@ -31,6 +31,7 @@
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
    [ai.miniforge.job-store.interface.protocol :as store]
@@ -143,6 +144,15 @@
   [svc material run-id control-id]
   (control/inspect svc material run-id control-id))
 
+(defn ^{:stratum 0} recover-admitted!
+  "Retry durable admissions in the trusted supervisor's `scope`, oldest
+   first. `authorize!` must affirm the stored scope, workflow, run ID and
+   policy revision before any enqueue. Returns individual results or an
+   anomaly when the scope cannot be listed. A live or lost running attempt
+   is outside this operation."
+  [svc scope authorize!]
+  (recovery/admitted! svc scope authorize!))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema
@@ -164,6 +174,9 @@
    probes. Each returns literal true only with current evidence of durable
    write availability or resolved worker ownership, respectively. They
    gate submissions and execution claims. A probe must be bounded.
+   The optional :write-fence! receives an admission or claim thunk and a
+   typed refusal. It synchronously returns one result, committing the thunk
+   only while the deployment admits new work.
    The optional `:execution-log` receives enqueue, claim and outcome failures
    as run ID, stage and failure subtype."
   [max-workflows]
@@ -174,6 +187,7 @@
    [:store-write-ready? fn?]
    [:ownership-ready? fn?]
    [:confirm-control-target! {:optional true} fn?]
+   [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]

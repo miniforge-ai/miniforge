@@ -52,7 +52,7 @@
    still requires the store's exact revision and a valid execution transition."
   [svc run-id admitted-revision]
   (loop [revision admitted-revision remaining outcome-write-attempts]
-    (let [answer (or (write/require-ready svc) (append! svc run-id revision :running))]
+    (let [answer (or (write/require-ready svc) (write/commit! svc #(append! svc run-id revision :running)))]
       (if (and (> remaining 1) (= :anomalies.job-store/stale-revision (anomaly/subtype answer)))
         (let [fresh (control-history-revision svc run-id revision answer)]
           (if (integer? fresh) (recur fresh (dec remaining)) fresh))
