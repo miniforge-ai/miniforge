@@ -1322,6 +1322,7 @@ tbody td {
 }
 
 .fleet-table .train-name {
+  font-size: 14px;
   font-weight: 500;
   color: var(--text-primary);
 }

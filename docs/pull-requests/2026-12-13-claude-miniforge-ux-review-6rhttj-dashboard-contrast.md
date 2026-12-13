@@ -54,7 +54,9 @@ There was no test of any of this; earlier checks were by hand.
   | `--accent-color`, `--error-color` | only in dead rules, removed |
 
 - Removed, with no reference in any view, script or class builder:
-  - the train-card section (`.train-list` through `.train-stats .stat-value`);
+  - the train-card section (`.train-list` through `.train-stats .stat-value`).
+    Its `.train-name` rule also set the fleet table's train name to 14px, so
+    that size moves to `.fleet-table .train-name` and the cell is unchanged;
   - `.kanban-filter-bar`, `.pane-filter-section`, `.pane-filter-label`;
   - `.workflow-timeline`, `.pane-label`, `.filter-count`;
   - `.clear-filters-btn` and its hover.
