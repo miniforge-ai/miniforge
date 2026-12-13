@@ -43,6 +43,12 @@
 (defn- ^{:stratum 0} capture-fatal [operation]
   (try+ (operation) (catch Error fatal fatal)))
 
+(defn- ^{:stratum 0} release-after-exchange! [handle await! & args]
+  (let [reply (apply await! args)]
+    (is (= :created (:record/status reply)))
+    (is (= :qualified-root-released (durability/release-qualified-root! handle)))
+    reply))
+
 (defn- ^{:stratum 0} probe-filesystem! [_profile path identity peer lock-limits probe-limits]
   (anchored/check! path identity peer lock-limits probe-limits))
 
@@ -119,6 +125,14 @@
                      descriptor/release! (partial release-with-refusal! descriptor/release! refusal)]
          (is (identical? refusal (durability/operate-record! handle (record/request :read) fixture/budget))))
        (is (false? (.isAlive ^Process @child)))))))
+
+(deftest ^{:stratum 1 :integration true} test-released-root-refuses-confirmed-worker-reply
+  (support/with-root
+   (fn [root]
+     (let [handle (qualification/qualify! root)]
+       (with-redefs [exchange/await! (partial release-after-exchange! handle exchange/await!)]
+         (let [result (durability/operate-record! handle (record/request :reserve) fixture/budget)]
+           (is (= :anomalies.file-durability/released-root (:anomaly/subtype result)))))))))
 
 (deftest ^{:stratum 1 :integration true} test-expired-exchange-confirms-owned-worker-death
   (support/with-root
