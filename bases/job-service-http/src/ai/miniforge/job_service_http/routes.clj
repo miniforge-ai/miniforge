@@ -37,6 +37,7 @@
    {:method :get  :path ["v1" "jobs" :run-id "controls" :control-id] :op :inspect-control}
    {:method :get  :path ["v1" "jobs" :run-id "artifacts"] :op :artifacts}
    {:method :get  :path ["v1" "jobs" :run-id "artifacts" :artifact-id] :op :artifact}
+   {:method :get  :path ["v1" "jobs" :run-id "artifacts" :artifact-id "content"] :op :artifact-content}
    {:method :get  :path ["v1" "jobs" :run-id "receipts"] :op :receipts}
    {:method :get  :path ["v1" "health" "live"]           :op :live :public? true}
    {:method :get  :path ["v1" "health" "ready"]          :op :ready :public? true}])

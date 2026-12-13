@@ -52,6 +52,14 @@
                          contract/ControlStatus control))
       (response/error :invalid-request))))
 
+(defn- ^{:stratum 0} artifact-content [svc material run-id path-id]
+  (if-let [id (parse-uuid path-id)]
+    (let [answer (service/artifact-content svc material run-id id)]
+      (if (= :anomalies.job-service/artifact-content-unavailable (anomaly/subtype answer))
+        (response/error :unsupported :error/artifact-download-unavailable (:unsupported response/statuses))
+        (anomaly/let-ok [bytes answer] (response/attachment bytes))))
+    (response/error :invalid-request)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} submit [svc material view]
@@ -71,6 +79,7 @@
       :artifact (if-let [id (parse-uuid (:artifact-id params))]
                   (encode response/ok contract/ArtifactRef (service/artifact svc material run-id id))
                   (response/error :invalid-request))
+      :artifact-content (artifact-content svc material run-id (:artifact-id params))
       :receipts (encode response/ok contract/Receipts (service/receipts svc material run-id)))
     (response/error :invalid-request)))
 
@@ -87,7 +96,7 @@
                               (response/record response/ok contract/Workflows {:workflows items}))
                  :submit (submit svc material view)
                  :queue-control (queue-control svc material (:run-id params) view)
-                 (:inspect :events :inspect-control :artifacts :artifact :receipts)
+                 (:inspect :events :inspect-control :artifacts :artifact :artifact-content :receipts)
                  (job-read svc material op params query))]
     (if (anomaly/anomaly? answer)
       (response/error (response/code answer))

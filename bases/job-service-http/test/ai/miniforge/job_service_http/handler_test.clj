@@ -162,7 +162,12 @@
         (is (= [[path run-id "{}"] [target run-id control-id]] @seen))
         (is (= [queued queued] (mapv #(contract/read-value contract/ControlStatus (:body %)) [sent read])))
         (is (= 400 (:status (handler (request :get (str path "/wrong-id"))))))
-        (is (= 2 (count @seen)))))))
+        (is (= 2 (count @seen))))
+      (with-redefs [service/queue-control! (constantly (anomaly/anomaly :conflict "old revision"
+                                                                     {:job-service/error :stale}))]
+        (let [stale (handler (request :post path {:body (stream "{}")}))]
+          (is (= 409 (:status stale)))
+          (is (= :stale (error-code stale))))))))
 
 (deftest ^{:stratum 1} test-evidence-routes-return-scoped-refusals-and-metadata
   (let [handler (http/handler {} {:max-body-bytes 256})
@@ -185,6 +190,17 @@
         (is (= {:artifacts [artifact]} (contract/read-value contract/Artifacts (:body listing))))
         (is (= artifact (contract/read-value contract/ArtifactRef (:body entry))))
         (is (= :not-found (error-code refused)))))))
+
+(deftest ^{:stratum 1} test-artifact-content-is-served-as-an-attachment
+  (let [handler (http/handler {} {:max-body-bytes 256})
+        path (str "/v1/jobs/" run-id "/artifacts/" run-id "/content")]
+    (with-redefs [service/artifact-content (constantly (byte-array [102 111 111]))]
+      (let [{:keys [status headers body]} (handler (request :get path))]
+        (is (= 200 status))
+        (is (= [102 111 111] (vec body)))
+        (is (= {"Content-Type" "application/octet-stream" "Content-Disposition" "attachment"
+                "X-Content-Type-Options" "nosniff" "Cache-Control" "no-store"}
+               headers))))))
 
 (comment
   (test-health-routes))
