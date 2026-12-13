@@ -67,8 +67,8 @@
    :metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}})
 
 (def ^{:stratum 0} ^:private dag-tasks
-  {:left  {:task/deps #{}}
-   :right {:task/deps #{:left}}})
+  {:left  {:task/deps []}
+   :right {:task/deps [:left]}})
 
 (def ^{:stratum 0} ^:private task-error "Exceeded 5 redirects")
 

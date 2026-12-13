@@ -56,12 +56,16 @@
                   :env-id                (:env-id input)}}))
 
 (defn- ^{:stratum 0} conflicted-paths-via-file-walk
-  "Fallback when git grep can't run (non-git worktree, etc.). Walks
-   the worktree and streams each file looking for markers. Slower
-   than git grep on large trees but correct."
-  [worktree-path]
-  (let [root (fs/canonicalize worktree-path)]
-    (->> (fs/glob root "**" {:hidden false})
+  "Fallback when git grep can't run (non-git worktree, etc.). Streams
+   each of `paths` (worktree-relative) looking for markers, or walks
+   the whole worktree when `paths` is empty. Slower than git grep on
+   large trees but correct."
+  [worktree-path paths]
+  (let [root (fs/canonicalize worktree-path)
+        files (if (seq paths)
+                (map #(fs/path root %) paths)
+                (fs/glob root "**" {:hidden false}))]
+    (->> files
          (filter evidence/file-has-conflict-markers?)
          (map (fn rel-path [p] (str (fs/relativize root p))))
          set)))
@@ -78,14 +82,15 @@
 
 (defn- ^{:stratum 1} scan-conflicted-paths
   "Return the set of relative paths in `worktree-path` whose contents
-   contain a git conflict marker. Returns nil when `worktree-path` is
-   not an existing directory — the caller (`:merge-resolution`
-   curator) treats nil as a fault and surfaces a typed error rather
-   than silently reporting 'no markers'."
-  [worktree-path]
+   contain a git conflict marker, checking only `paths` when it is
+   non-empty. Returns nil when `worktree-path` is not an existing
+   directory — the caller (`:merge-resolution` curator) treats nil as
+   a fault and surfaces a typed error rather than silently reporting
+   'no markers'."
+  [worktree-path paths]
   (when (and (some? worktree-path) (fs/directory? worktree-path))
-    (or (evidence/conflicted-paths-via-git-grep worktree-path)
-        (conflicted-paths-via-file-walk worktree-path))))
+    (or (evidence/conflicted-paths-via-git-grep worktree-path paths)
+        (conflicted-paths-via-file-walk worktree-path paths))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -118,8 +123,8 @@
          {:metrics (evidence/artifact-metrics files deviations tests-added? source)})))))
 
 (defmethod ^{:stratum 2} curate :merge-resolution
-  [{:keys [worktree-path prior-conflicted-paths]}]
-  (let [current-paths (scan-conflicted-paths worktree-path)
+  [{:keys [worktree-path scan-paths prior-conflicted-paths]}]
+  (let [current-paths (scan-conflicted-paths worktree-path scan-paths)
         ;; Coerce prior-conflicted-paths to a set so callers can feed
         ;; the previous iteration's :conflicted-paths (a sorted vector
         ;; in our error data) back in directly without a type

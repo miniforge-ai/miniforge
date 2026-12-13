@@ -22,7 +22,7 @@
   (:require
    [ai.miniforge.agent-environment.file-ledger-processes :as processes]
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0

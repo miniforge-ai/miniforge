@@ -114,6 +114,17 @@
        "Ran 7 tests containing 16 assertions.\n1 failures, 0 errors.\n\n"
        "\u001b[31mTest results: 15 passes, 1 failures, 0 errors.\u001b[0m\n"))
 
+(def ^{:stratum 0} ^:private untested-bricks-report
+  "What `bb test` prints before exiting 1 when no project runs a brick's
+   tests: `scripts/test-since-stable.bb` prints
+   `bb-test-runner/untested-bricks-report` with `println`; this is its text."
+  (str "No project under projects/ runs the tests of these bricks:\n"
+       "  components/trace-context\n"
+       "Add each to the :deps of a project that should test it, and remove it "
+       "from that project's :test :exclude in workspace.edn if it is listed "
+       "there. Its deps.edn must also list \"test\" under :aliases :test "
+       ":extra-paths, where Polylith finds its tests.\n"))
+
 (def ^{:stratum 0} ^:private clean-counts
   "Per-namespace counts with nothing failing: all a run prints when it is
    killed after its last finished namespace."
@@ -175,7 +186,48 @@
    signal number, so it names no signal."
   255)
 
+(defn- ^{:stratum 0} poly-compile-error
+  "The line `poly test` prints for a test namespace that did not compile at
+   `location`: the statement it could not run, then its exception: the
+   message, the compiler's error and its `cause`, and the exception's data,
+   the statement again."
+  [location cause]
+  (str "\u001b[31mCouldn't run test statement\u001b[0m for the miniforge project: "
+       "(do (clojure.core/require (quote demo.broken-test))) \u001b[31m"
+       "clojure.lang.ExceptionInfo: Error while evaluating form "
+       "(do (clojure.core/require (quote demo.broken-test))) in class-loader. "
+       "Cause: java.lang.reflect.InvocationTargetException; "
+       "Syntax error compiling at (" location ").; " cause
+       " {:form (do (clojure.core/require (quote demo.broken-test)))}\u001b[0m\n"))
+
+(def ^{:stratum 0} ^:private unresolved-thrown
+  "The compiler's cause for `thrown?` used outside an `is` form."
+  "java.lang.RuntimeException: Unable to resolve symbol: thrown? in this context")
+
+(def ^{:stratum 0} ^:private compile-error-stack-trace
+  "The same error as a stack trace prints it: the location, no cause."
+  (str "clojure.lang.Compiler$CompilerException: "
+       "Syntax error compiling at (demo/broken_test.clj:196:14).\n"
+       "\tat clojure.lang.Compiler.analyze(Compiler.java:7340)\n"))
+
+(def ^{:stratum 0} ^:private poly-compile-error-cause
+  "What the implementer needs from poly's line for `unresolved-thrown`: file,
+   line and cause."
+  (str "Syntax error compiling at (demo/broken_test.clj:196:14). "
+       "java.lang.RuntimeException: Unable to resolve symbol: thrown? in this context"))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private uncompiled-namespace-run
+  "A poly run with one clean namespace and one that did not compile. Poly
+   prints the error twice, plus a stack trace of it, and counts it only in
+   its roll-up line, which the per-namespace summary pattern skips, so no
+   test is counted as failed."
+  (str clean-counts
+       compile-error-stack-trace
+       (poly-compile-error "demo/broken_test.clj:196:14" unresolved-thrown)
+       "\u001b[31mTest results: 0 passes, 0 failures, 1 errors.\u001b[0m\n"
+       (poly-compile-error "demo/broken_test.clj:196:14" unresolved-thrown)))
 
 (def ^{:stratum 1} ^:private killed-after-printed-header
   "A run stopped in its next namespace after a namespace that printed a
@@ -518,6 +570,75 @@
       (is (= 1 (get-in result [:metrics :fail-count])))
       (is (= ["cut-off-test"] (map :test (get-in result [:metrics :failures])))))))
 
+(deftest ^{:stratum 2} verify-names-the-compile-error-of-an-uncounted-run-test
+  (testing "given a test namespace that did not compile → the summary names its file, line and cause once"
+    (is (= (str (messages/t :verify/exited-without-failure {:exit-code 1}) "\n"
+                (messages/t :verify/compile-errors) "\n"
+                poly-compile-error-cause)
+           (:summary (entered-result (verify/parse-test-output uncompiled-namespace-run 1)))))))
+
+(deftest ^{:stratum 2} verify-lists-each-compile-error-with-its-whole-cause-test
+  (let [exited (str (messages/t :verify/exited-without-failure {:exit-code 1}) "\n"
+                    (messages/t :verify/compile-errors) "\n")
+        summary #(:summary (entered-result (verify/parse-test-output (str clean-counts %) 1)))]
+    (testing "given text that names no compiler location → no compile error is listed"
+      (is (= (messages/t :verify/exited-without-failure {:exit-code 1})
+             (summary "Syntax error in documentation (see example).\n"))))
+    (testing "given a cause holding braces and semicolons → it is kept to the line's end"
+      (is (= (str exited "Syntax error macroexpanding at (demo/config.clj:3:1). "
+                  "clojure.lang.ExceptionInfo: Invalid configuration {:mode :bad}; see docs")
+             (summary (str "Syntax error macroexpanding at (demo/config.clj:3:1).; "
+                           "clojure.lang.ExceptionInfo: Invalid configuration {:mode :bad}; see docs\n")))))
+    (testing "given a :form map in a cause → it stays, with or without poly's trailing form"
+      (doseq [cause ["Invalid expansion {:form (demo/call)}; expected a binding vector"
+                     "Invalid expansion {:form (do (demo/call))}"]]
+        (let [listed (str exited "Syntax error compiling at (demo/a_test.clj:3:1). " cause)]
+          (is (= listed (summary (poly-compile-error "demo/a_test.clj:3:1" cause))))
+          (is (= listed (summary (str "Syntax error compiling at (demo/a_test.clj:3:1).; " cause "\n"))))
+          (testing "and poly's stack trace heading its own line, its form longer than the preview limit"
+            (let [form (str/join " " (repeat 200 "(clojure.core/require (quote demo.a-long-test))"))]
+              (is (= listed (summary (str "clojure.lang.ExceptionInfo: Error while evaluating form (do " form
+                                          ") in class-loader. Cause: java.lang.reflect.InvocationTargetException; "
+                                          "Syntax error compiling at (demo/a_test.clj:3:1).; " cause
+                                          " {:form (do " form ")}\n"
+                                          "\tat polylith.clj.core.test_runner_orchestrator.core$eval_in_project.invoke(core.clj:110)\n")))))))))
+    (testing "given a long line that repeats the error's opening with no location → nothing is listed"
+      (is (= (messages/t :verify/exited-without-failure {:exit-code 1})
+             (summary (str (str/join (repeat 4000 "Syntax error here ")) "\n")))))
+    (testing "given two causes at one location, one a prefix of the other → both are listed"
+      (is (= (str exited "Syntax error compiling at (demo/a_test.clj:3:1). No such var: demo/foo\n"
+                  "Syntax error compiling at (demo/a_test.clj:3:1). No such var: demo/foo-bar")
+             (summary (str (poly-compile-error "demo/a_test.clj:3:1" "No such var: demo/foo")
+                           (poly-compile-error "demo/a_test.clj:3:1" "No such var: demo/foo-bar"))))))
+    (testing "given a cause longer than the preview limit → the list is cut at the limit"
+      (let [cause (str/join (repeat (* 2 output-config/verify-error-preview-limit) "x"))]
+        (is (= (str exited (subs (str "Syntax error compiling at (demo/a_test.clj:3:1). " cause)
+                                 0 output-config/verify-error-preview-limit)
+                    output-config/truncated-output-suffix)
+               (summary (poly-compile-error "demo/a_test.clj:3:1" cause))))))))
+
+(deftest ^{:stratum 2} a-compile-error-is-never-read-as-a-rate-limit-or-timeout-test
+  ;; The compile errors an uncounted run's summary lists are test output: a
+  ;; line 429 or a cause that says "timed out" is neither a provider's reply
+  ;; nor the runner's deadline, and ending the workflow on it strands a fix.
+  (doseq [[given location cause] [["an error at line 429" "demo/a_test.clj:429:3" unresolved-thrown]
+                                  ["a cause that says timed out" "demo/a_test.clj:3:1"
+                                   "clojure.lang.ExceptionInfo: Connection timed out"]]]
+    (testing (str "given " given " → the run redirects to implement")
+      (let [entered (entered-result (verify/parse-test-output
+                                     (str clean-counts (poly-compile-error location cause)) 1))
+            left    (verify/leave-verify (make-leave-ctx entered :implement))]
+        (is (str/includes? (get-in entered [:error :message]) location))
+        (is (= :repair-requested (get-in left [:phase :verdict]))))))
+  (testing "given a run that timed out with a compile error in its output → still a timeout"
+    (let [parsed  (verify/parse-test-output
+                   (str clean-counts (poly-compile-error "demo/a_test.clj:3:1" unresolved-thrown)) 1)
+          entered (entered-result (assoc parsed :passed? false :timed-out? true
+                                         :output (messages/t :verify/timed-out
+                                                             {:timeout-ms 1 :test-cmd "bb test"})))]
+      (is (= :verify/timeout
+             (get-in (verify/leave-verify (make-leave-ctx entered :implement)) [:phase :verdict]))))))
+
 (deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
   ;; A counted failure's summary holds test names and counts, never a
   ;; provider's reply, so matching them against the rate-limit pattern ends
@@ -530,6 +651,22 @@
         (is (re-find #"429|rate-limit" (get-in entered [:error :message]))
             "the summary holds text the rate-limit pattern matches")
         (is (= :repair-requested (get-in left [:phase :verdict])))))))
+
+(deftest ^{:stratum 2} verify-leads-a-failed-run-with-no-summary-with-its-exit-test
+  (testing "given a non-zero exit and no test summary → the summary names the exit, then the output"
+    (let [result (entered-result (verify/parse-test-output untested-bricks-report 1))]
+      (is (= (str (messages/t :verify/exited-unsummarized {:exit-code 1}) "\n"
+                  (str/trim untested-bricks-report))
+             (:summary result)))
+      (is (true? (get-in result [:metrics :parse-error?]))
+          "the summary quotes the output, so it is never read as a rate limit or timeout")))
+  (testing "given exit 0 and no test summary → the output could not be parsed"
+    (is (str/starts-with? (:summary (entered-result (verify/parse-test-output untested-bricks-report 0)))
+                          (messages/t :verify/output-unparseable))))
+  (testing "given a non-zero exit and output that mentions 429 → the run redirects to implement"
+    (let [entered (entered-result (verify/parse-test-output (str untested-bricks-report "HTTP 429\n") 1))
+          left    (verify/leave-verify (make-leave-ctx entered :implement))]
+      (is (= :repair-requested (get-in left [:phase :verdict]))))))
 
 (use-fixtures :each
   (fn [f]

@@ -4,15 +4,18 @@
 (ns ai.miniforge.file-durability.boundary.linux-store
   "Check that a supported mount resolves to a non-virtual block device."
   (:require [ai.miniforge.file-durability.boundary.linux-mountinfo :as mountinfo]
+            [ai.miniforge.file-durability.boundary.linux-mount-table :as table]
             [ai.miniforge.file-durability.boundary.linux-block-device :as block]
             [ai.miniforge.file-durability.boundary.linux-device-number :as device]
-            [ai.miniforge.file-durability.boundary.root-identity :as identity]))
+            [ai.miniforge.file-durability.boundary.root-identity :as identity]
+            [babashka.fs :as fs])
+  (:import [java.nio.file Path]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0 :private true} mount-table
-  "Use the calling process's mount namespace rather than a host-wide table."
-  "/proc/self/mountinfo")
+(def ^{:stratum 0 :private true} retained-cwd
+  "Kernel cwd resolution avoids the JVM's cached absolute startup pathname."
+  "/proc/self/cwd")
 
 (defn- ^{:stratum 0} bound-mount? [root entry]
   (let [actual (:storage/device-number (identity/read-identity root))
@@ -22,8 +25,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} observe [root]
-  (let [entry (mountinfo/matching-mount root (slurp mount-table))
+(defn- ^{:stratum 1} mount-path [^Path root]
+  (if (.isAbsolute root) root
+      (fs/real-path (.resolve (fs/path retained-cwd) root))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} observe [root]
+  (let [entry (mountinfo/matching-mount (mount-path root) (table/read!))
         backing (some-> entry :mount/device block/observe)]
     (when (and backing (bound-mount? root entry))
       (assoc entry :storage/backend :linux-block-posix :storage/device-path backing))))

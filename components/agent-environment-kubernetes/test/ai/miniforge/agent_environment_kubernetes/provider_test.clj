@@ -114,6 +114,15 @@
 
 (defn- ^{:stratum 0} verbs [calls] (set (map (comp first :args) @calls)))
 
+(defn- ^{:stratum 0} created-kinds
+  "The kind of each manifest the recorded `calls` created, in order."
+  [calls]
+  (keep #(when (= "create" (first (:args %))) (get (json/parse-string (:stdin %)) "kind")) calls))
+
+(defn- ^{:stratum 0} binding-create?
+  [args stdin]
+  (and (= "create" (first args)) (str/includes? (str stdin) "\"kind\":\"RoleBinding\"")))
+
 (defn- ^{:stratum 0} pod-create?
   "True for the call creating the workload pod; the namespace create sends
    the same arguments, so only the manifest body tells them apart."
@@ -123,6 +132,18 @@
 (deftest ^{:stratum 0} test-create-provider-refuses-invalid-settings
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
+
+;; A kubeconfig may dial a local port-forward or tunnel as its server and
+;; name the API server certificate's hostname in tls-server-name.
+(def ^{:stratum 0} tunnel "https://127.0.0.1:9443")
+
+(def ^{:stratum 0} certificate-name "sandbox.example.invalid")
+
+(def ^{:stratum 0} certificate-mismatch
+  "What kubectl prints when it checks the certificate against the dialled
+   address instead of the hostname the certificate names."
+  (fx/failed-with (str "Unable to connect to the server: tls: failed to verify certificate: "
+                       "x509: certificate is valid for sandbox.example.invalid, not 127.0.0.1")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -147,6 +168,24 @@
         (when (= ["get" "namespace"] (take 2 args))
           (reset! current [fx/other-server "b.cluster.example"]))
         (if config? (fx/result 0 configured) (answered-at reached args))))))
+
+(defn- ^{:stratum 1} tunneled-runner
+  "kubectl whose context dials `server` and, when `tls-name` is given,
+   verifies the certificate against that hostname. A cluster call answers
+   like `healthy` only when pinned to both; otherwise the certificate
+   check fails. Records each cluster call's server, TLS hostname and first
+   two arguments in `calls`."
+  [calls server tls-name]
+  (let [run  (fx/provider-runner (atom []) healthy)
+        view (cond-> server tls-name (str "\n" tls-name))]
+    (fn [settings args stdin]
+      (let [config? (= ["config" "view"] (take 2 args))
+            pinned  [(:kubernetes/server settings) (:kubernetes/tls-server-name settings)]]
+        (when-not config? (swap! calls conj (conj pinned (vec (take 2 args)))))
+        (cond
+          config?                      (fx/result 0 view)
+          (= pinned [server tls-name]) (run settings args stdin)
+          :else                        certificate-mismatch)))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
@@ -325,7 +364,35 @@
     (operation provider)
     {:calls @calls :earliest earliest :latest (kubectl/deadline-in budget-ms)}))
 
+(deftest ^{:stratum 1} test-pod-access-is-bound-before-the-pod
+  (testing "given a healthy cluster → the namespace, then the provider's pod access in it, then the pod"
+    (let [calls (atom [])]
+      (protocol/provision! (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy)) fx/target fx/request)
+      (is (= ["Namespace" "RoleBinding" "Pod"] (created-kinds @calls)))))
+  (testing "given the binding refused, or its answer lost → that step failed or uncertain, and no pod created"
+    (doseq [[answer outcome] [[(fx/refusal "Forbidden") :outcome/failed] [fx/policy-refusal :outcome/failed] [lost :outcome/uncertain]]]
+      (let [calls (atom [])
+            run (fx/provider-runner calls healthy)
+            runner (fn [settings args stdin] (if (binding-create? args stdin) answer (run settings args stdin)))
+            provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) runner) fx/target fx/request)]
+        (is (= [:outcome/applied outcome] (outcomes (:provision/steps provisioned))))
+        (is (= ["Namespace"] (created-kinds @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-preflight-through-a-tunnel-reaches-the-runtime-and-node-checks
+  (let [checks [["get" "--raw"] ["get" "runtimeclass"] ["get" "nodes"]]
+        probe (fn [calls server tls-name]
+                (protocol/probe (kubernetes/create-provider (fx/settings) (tunneled-runner calls server tls-name))
+                                fx/request))]
+    (testing "given a context that dials a tunnel and names the certificate's hostname → every check is pinned to both and passes"
+      (let [calls (atom [])]
+        (is (= [] (probe calls tunnel certificate-name)))
+        (is (= (mapv #(vector tunnel certificate-name %) checks) @calls))))
+    (testing "given a context with no separate hostname → the checks are pinned to the server alone and pass"
+      (let [calls (atom [])]
+        (is (= [] (probe calls fx/server nil)))
+        (is (= (mapv #(vector fx/server nil %) checks) @calls))))))
 
 (deftest ^{:stratum 2} test-calls-run-only-on-the-handles-cluster-and-profile
   (testing "given the read reaching another cluster, even one showing the same namespace UID → refused, nothing runs"
@@ -354,10 +421,10 @@
 
 (deftest ^{:stratum 2} test-provision-step-outcomes
   (let [steps #(outcomes (:provision/steps (protocol/provision! (provider (atom []) (into % healthy)) fx/target fx/request)))]
-    (testing "given the namespace and pod created and the pod ready → every step applied"
-      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied] (steps []))))
+    (testing "given the namespace, pod access and pod created and the pod ready → every step applied"
+      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/applied] (steps []))))
     (testing "given the pod refused, as admission would → a partial provision"
-      (is (= [:outcome/applied :outcome/failed]
+      (is (= [:outcome/applied :outcome/applied :outcome/failed]
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
     (testing "given a refused namespace create, or one that never started → failed"
       (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]])))
@@ -373,7 +440,7 @@
 
 (deftest ^{:stratum 2} test-a-lost-pod-create-is-uncertain-not-failed
   (let [result (protocol/provision! (pod-create-answered healthy lost) fx/target fx/request)]
-    (is (= [:outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
+    (is (= [:outcome/applied :outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
 
 (deftest ^{:stratum 2} test-a-call-whose-end-kubectl-did-not-see-may-still-run
   (testing "given the dispatched call timing out, interrupted or overflowing → each failure marked"
@@ -412,7 +479,7 @@
     (let [calls (atom [])
           provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
       (is (= (:target/uid fx/target) (:provision/uid provisioned)))
-      (is (= (mapv #(vector fx/server "a.cluster.example" %) ["get" "create" "create" "wait" "get"])
+      (is (= (mapv #(vector fx/server "a.cluster.example" %) ["get" "create" "create" "create" "wait" "get"])
              @calls))))
   (testing "given a kubeconfig naming no server → refused before any cluster call"
     (let [calls (atom [])
@@ -426,19 +493,19 @@
         applied :outcome/applied
         failed :outcome/failed]
     (testing "given the workload and both services ready → a step per service, every step applied"
-      (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/db :service-ready/cache :step/pod-ready]
+      (is (= [:step/namespace :step/pod-access :step/workload :step/workload-ready :service-ready/db :service-ready/cache :step/pod-ready]
              (mapv :step/name (:provision/steps (provisioned (serviced-pod "True" {"workload" true "db" true "cache" true}))))))
-      (is (= [applied applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
+      (is (= [applied applied applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
     (testing "given a service that never passes its probe → its step and the pod's failed, the others applied"
-      (is (= [applied applied applied applied failed failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
+      (is (= [applied applied applied applied applied failed failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
     (testing "given every container ready but a readiness gate holding the pod not Ready → the pod step failed"
-      (is (= [applied applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" true})))))
+      (is (= [applied applied applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" true})))))
     (testing "given every container ready but the pod off the mapped RuntimeClass → the workload step failed"
-      (is (= [applied applied failed applied applied applied]
+      (is (= [applied applied applied failed applied applied applied]
              (steps (fx/result 0 (fx/pod-json "dedicated-kernel" nil "True" {"workload" true "db" true "cache" true}))))))
     (testing "given a Running pod whose containers report no status, or a pod that cannot be read → every readiness step failed"
-      (is (= [applied applied failed failed failed failed] (steps (serviced-pod "False" {}))))
-      (is (= [applied applied failed failed failed failed] (steps fx/unreachable))))))
+      (is (= [applied applied applied failed failed failed failed] (steps (serviced-pod "False" {}))))
+      (is (= [applied applied applied failed failed failed failed] (steps fx/unreachable))))))
 
 (deftest ^{:stratum 2} test-an-acquire-and-a-release-each-end-within-one-deadline
   (let [{:kubernetes/keys [ready-timeout-seconds delete-timeout-seconds command-timeout-ms]} (fx/settings)

@@ -1,0 +1,10 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; Bounds on what a caller of the job store names. A scope is a vector of
+;; visible-ASCII strings, outermost first, such as a tenant id then a caller id.
+{:job-store/limits
+ {:scope/max-depth 4
+  :scope/max-element-chars 128
+  :submission/max-idempotency-key-chars 256}}

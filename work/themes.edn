@@ -334,7 +334,7 @@
   :theme/completion-criteria
   ["Every enabled pack rule resolves to an executable check-fn of shape [artifacts context] -> {:passed? :violations} per N4 §3.1 — zero enabled rules with no enforcement mechanism"
    "verify and review execute the pack-derived gate set bound per N4 §5.4; a :critical or :high violation blocks phase completion per N4 §2.3.1"
-   "lint and format are modeled as policy capabilities bound to clj-kondo / cljfmt, not standalone bb tasks outside the governed pipeline"
+   "lint and format are modeled as policy capabilities, not standalone bb tasks outside the governed pipeline: :lint runs the linters the repository declares in .miniforge/config.edn (no linter is hard-coded), and :format is bound to cljfmt"
    "a DRY / dead-code / unwired-command violation fails a dogfood run before the PR opens (regression guard for PR #979)"
    "every run emits per-rule-id applied/passed/failed evidence; a human can see which policies gated a given workflow"]
   :theme/status :planned

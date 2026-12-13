@@ -20,6 +20,7 @@
    exec, copy, stop, remove and inspect."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [env-inspect-format parse-inspected-env prepare-runtime-env! proxy-env-names
@@ -28,8 +29,8 @@
     :refer [git-config-count]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
-            default-stop-timeout run-runtime run-runtime-process run-runtime-process-timed
-            run-runtime-timed shell-quote]]
+            default-stop-timeout exec-deadline run-runtime run-runtime-process run-runtime-process-timed
+            run-runtime-process-until run-runtime-timed shell-quote]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
@@ -155,24 +156,30 @@
     result))
 
 (defn ^{:stratum 0} exec-in-container
-  "Execute a command in a running container."
-  [descriptor container-id command opts]
-  (let [cmd-args (if (string? command)
-                   ["sh" "-c" command]
-                   command)
+  "Execute a command in a running container. With a deadline (`:timeout-ms`,
+   else `default-exec-timeout-ms`), the command runs under the in-container
+   supervisor (`env-deadline/supervised-argv`), which stops it and its
+   children at the deadline: stopping the runtime CLI on the host would
+   leave them running. The deadline runs from `started` (System/nanoTime
+   units), so time the caller spent first comes out of the command's
+   budget; the runtime CLI's stdin closes then. The host bounds the CLI a
+   little later."
+  [descriptor container-id command opts started]
+  (let [close-at (exec-deadline started opts)
+        timeout-ms (some-> close-at env-deadline/budget-ms)
+        cmd-args (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command))
         workdir-args (when (:workdir opts) ["-w" (:workdir opts)])
         env (prepare-runtime-env! (:env opts))
         full-args (concat ["exec"]
+                          (env-deadline/stdin-args timeout-ms)
                           workdir-args
                           (:args env)
                           [container-id]
                           cmd-args)
-        timeout-ms (if (contains? opts :timeout-ms)
-                     (:timeout-ms opts)
-                     default-exec-timeout-ms)
+        host-timeout-ms (env-deadline/host-timeout-ms timeout-ms)
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
-                env #(run-runtime-process-timed timeout-ms descriptor full-args))]
+                env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
     (result/ok {:exit-code (:exit result)
                 :stdout (:out result)
                 :stderr (:err result)
@@ -227,11 +234,12 @@
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
    capsule can change. Each entry is read whole (`parse-inspected-env`), so
-   a multi-line value cannot fake a count. 0 when none is set or inspect
-   fails."
-  [descriptor container-id]
-  (let [r (run-runtime-timed default-exec-timeout-ms descriptor "inspect" "--format"
-                             env-inspect-format container-id)]
+   a multi-line value cannot fake a count. The inspect ends at `until`
+   (System/nanoTime units; nil for `default-exec-timeout-ms`). 0 when none
+   is set or inspect fails."
+  [descriptor container-id until]
+  (let [r (run-runtime-timed (if until (env-deadline/budget-ms until) default-exec-timeout-ms)
+                             descriptor "inspect" "--format" env-inspect-format container-id)]
     (try+
       (if (zero? (:exit r)) (git-config-count (parse-inspected-env (:out r))) 0)
       (catch Exception _ 0))))
@@ -285,7 +293,8 @@
     ([cmd] (exec! cmd nil))
     ([cmd env]
      (let [r (exec-in-container descriptor container-id cmd
-                                (cond-> {:workdir workdir} (seq env) (assoc :env env)))]
+                                (cond-> {:workdir workdir} (seq env) (assoc :env env))
+                                (System/nanoTime))]
        (if (and error-on-failure?
                 (not (zero? (get-in r [:data :exit-code] 1))))
          (let [safe-cmd (if sanitize? (sanitize-token (str cmd)) (str cmd))

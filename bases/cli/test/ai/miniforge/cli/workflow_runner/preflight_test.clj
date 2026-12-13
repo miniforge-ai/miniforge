@@ -98,7 +98,7 @@
                                                 (swap! seen conj env)
                                                 {:out "{\"ok\":true}" :err "" :exit 0})]
           (#'probe/read-cli-version "/opt/homebrew/bin/claude")
-          (#'probe/run-claude-backend-preflight "/opt/homebrew/bin/claude" "/tmp/runtime-worktree"))
+          (#'probe/run-claude-backend-preflight nil "/opt/homebrew/bin/claude" "/tmp/runtime-worktree"))
         (is (= [agent agent] @seen))))))
 
 (deftest ^{:stratum 0} backend-preflight-attempts-clamps-to-at-least-one-test
@@ -144,7 +144,7 @@
           output (with-out-str
                    (with-redefs-fn {#'paths/resolve-cli-command-path (fn [_] "/Users/chris/.local/bin/claude")
                                     #'probe/read-cli-version (fn [_] {:success true :version "2.1.126"})
-                                    #'probe/run-claude-backend-preflight (fn [cmd-path workdir]
+                                    #'probe/run-claude-backend-preflight (fn [_llm-client cmd-path workdir]
                                                                          (is (= "/Users/chris/.local/bin/claude" cmd-path))
                                                                          (is (= "/tmp/runtime-worktree" workdir))
                                                                          {:success true :content "{\"ok\":true}" :exit-code 0})
@@ -291,7 +291,7 @@
       (with-redefs-fn {#'process/run-cli-command (fn [cmd _timeout-ms & _]
                                                    (swap! cmds conj cmd)
                                                    ok-claude-process-result)}
-        (fn [] (#'probe/run-claude-backend-preflight "/opt/homebrew/bin/claude" "/tmp/runtime-worktree")))
+        (fn [] (#'probe/run-claude-backend-preflight nil "/opt/homebrew/bin/claude" "/tmp/runtime-worktree")))
       (is (= ["--tools" "" "--setting-sources" "" "--disable-slash-commands" "--strict-mcp-config"]
              (->> (first @cmds) (drop-while #(not= "--tools" %)) (take 6)))))))
 

@@ -36,17 +36,28 @@
 
 (defn- ^{:stratum 1} resolve-rule
   "The registered rule for a descriptor, or the descriptor unchanged when the
-   registry cannot resolve it."
+   registry cannot resolve it or it is not a map. A list entry would
+   otherwise be destructured as a map: an odd-length one throws, and an
+   even-length one hydrates into a rule preflight then accepts. Left as
+   given, preflight refuses it as an unresolved rule."
   [rule-registry descriptor]
-  (or (lookup-rule rule-registry descriptor) descriptor))
+  (if (map? descriptor)
+    (or (lookup-rule rule-registry descriptor) descriptor)
+    descriptor))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} resolve-quality-pack
-  "Hydrate a quality pack's rule descriptors into live rule functions."
+  "Hydrate a quality pack's rule descriptors into live rule functions. A
+   pack that is not a map, or whose :pack/rules is not sequential (nil, a
+   map, a set, a scalar), is returned as it is, so preflight refuses it as
+   empty or malformed: hydration neither throws on it nor turns a set into
+   the vector preflight accepts."
   [rule-registry pack]
-  (update pack :pack/rules
-          (fn [rules] (mapv #(resolve-rule rule-registry %) rules))))
+  (if (and (map? pack) (sequential? (:pack/rules pack)))
+    (update pack :pack/rules
+            (fn [rules] (mapv #(resolve-rule rule-registry %) rules)))
+    pack))
 
 (comment
   (resolve-quality-pack {} {:pack/id :p :pack/rules [{:rule/type :custom :rule/id :missing}]}))

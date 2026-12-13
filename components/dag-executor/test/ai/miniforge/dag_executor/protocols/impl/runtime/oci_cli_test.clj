@@ -128,7 +128,7 @@
   (testing "persist-workspace! returns {:persisted? false} when no dirty files"
     (let [executor (oci-cli/create-docker-executor {:image "test:latest"})]
       (with-redefs [oci-ctr/exec-in-container
-                    (fn [_descriptor _env-id cmd _opts]
+                    (fn [_descriptor _env-id cmd _opts _started]
                       (if (= cmd "git status --porcelain")
                         {:data {:exit-code 0 :stdout ""}}
                         {:data {:exit-code 0 :stdout "" :stderr ""}}))]
@@ -559,8 +559,8 @@
             caller's env; without it the command gets only the caller's env"
     (let [seen (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts] (swap! seen conj opts)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
           (proto/execute! executor "c1" ["git" "push"] {:git-credentials? true
@@ -577,8 +577,8 @@
             caller's settings win, rather than overwritten"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts] (reset! seen opts)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                 (result/ok {:exit-code 0}))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"]
                         {:git-credentials? true
@@ -602,7 +602,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts] (swap! seen conj opts)
+                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
           (proto/execute! executor "c1" ["git" "push"] {:git-credentials? true :env env})
@@ -620,8 +620,8 @@
             the Authorization header"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token    (fn [_url _opts] fake-token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
-                    oci-ctr/exec-in-container    (fn [_d _id _cmd opts] (reset! seen opts)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container    (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                    (result/ok {:exit-code 0}))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"] {:git-credentials? true})
         (is (= "1" (get-in @seen [:env "GIT_TRACE_REDACT"])))
@@ -635,8 +635,8 @@
             GIT_TRACE_REDACT=0 beside the forced ones"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token    (fn [_url _opts] fake-token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
-                    oci-ctr/exec-in-container    (fn [_d _id _cmd opts] (reset! seen opts)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container    (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                    (result/ok {:exit-code 0}))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"]
                         {:git-credentials? true
@@ -656,7 +656,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts] (swap! seen conj opts)
+                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
           (doseq [opts [{:git-credentials? true :env env} {:env env}]]
@@ -679,7 +679,7 @@
                                                   (inspect-env-result "PATH=/bin" "GIT_CONFIG_COUNT=1"
                                                                       "GIT_CONFIG_KEY_0=http.proxy"
                                                                       "GIT_CONFIG_VALUE_0=http://proxy:3128")))
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts] (reset! seen opts)
+                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                 (result/ok {:exit-code 0}))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"] {:git-credentials? true})
         (let [env (:env @seen)
@@ -698,7 +698,7 @@
             ls-remote that checks for a held commit needs the credential."
     (let [lookups (atom 0)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd _opts]
+                    oci-ctr/exec-in-container (fn [_d _id _cmd _opts _started]
                                                 {:data {:exit-code 0 :stdout ""}})]
         (is (true? (get-in (proto/persist-workspace! (recorded-remote-executor) "c1"
                                                      {:branch "task/x" :push? false})
@@ -810,7 +810,7 @@
             keyword-keyed GIT_CONFIG_* entries still reach the command"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts] (reset! seen opts)
+                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                 (result/ok {:exit-code 0}))]
         (proto/execute! (oci-cli/create-docker-executor {:image "test:latest"}) "c1" ["git" "push"]
                         {:git-credentials? true
@@ -831,7 +831,7 @@
             calls    (atom [])]
         (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
                       oci-ctr/exec-in-container
-                      (fn [_d _id cmd opts]
+                      (fn [_d _id cmd opts _started]
                         (swap! calls conj [cmd opts])
                         (result/ok {:exit-code 0
                                     :stdout (if (= cmd "git status --porcelain") " M f" "sha")}))]
@@ -870,8 +870,8 @@
     (doseq [[token expected] [[fake-token "https://github.com/o/r.git"]
                               [nil "git@github.com:o/r.git"]]]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _c cmd _opts]
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
                                                 (result/ok {:exit-code 0
                                                             :stdout (if (= ["git" "--version"] cmd)
                                                                       "git version 2.43.0\n"
@@ -1066,7 +1066,7 @@
     (let [commands (atom [])
           executor (oci-cli/create-docker-executor {:image "test:latest"})]
       (with-redefs [oci-ctr/exec-in-container
-                    (fn [_descriptor _env-id cmd _opts]
+                    (fn [_descriptor _env-id cmd _opts _started]
                       (swap! commands conj cmd)
                       (cond
                         (= cmd "git status --porcelain")
@@ -1096,7 +1096,7 @@
     (let [commands (atom [])
           executor (oci-cli/create-docker-executor {:image "test:latest"})]
       (with-redefs [oci-ctr/exec-in-container
-                    (fn [_descriptor _env-id cmd _opts]
+                    (fn [_descriptor _env-id cmd _opts _started]
                       (swap! commands conj cmd)
                       (if (= cmd "git rev-parse HEAD")
                         {:data {:exit-code 0 :stdout "def456\n"}}
@@ -1135,7 +1135,7 @@
           exec-results (atom [{:data {:exit-code 1
                                       :stderr "fatal: could not read password\n"}}])]
       (with-redefs [oci-ctr/exec-in-container
-                    (fn [_descriptor _container-id _cmd _opts]
+                    (fn [_descriptor _container-id _cmd _opts _started]
                       (let [r (first @exec-results)]
                         (swap! exec-results rest)
                         r))]
@@ -1156,8 +1156,8 @@
             still authenticates the clone"
     (let [envs (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _c cmd opts]
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container (fn [_d _c cmd opts _started]
                                                 (swap! envs conj [cmd (:env opts)])
                                                 (result/ok {:exit-code 0 :stdout ""}))]
         ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
@@ -1171,7 +1171,7 @@
             error before any clone"
     (let [cmds (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] "tok")
-                    oci-ctr/exec-in-container (fn [_d _c cmd _opts]
+                    oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
                                                 (swap! cmds conj cmd)
                                                 (result/ok {:exit-code 0 :stdout "git version 2.30.2\n"}))]
         (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
@@ -1188,11 +1188,11 @@
     (let [executor (recorded-remote-executor)
           calls    (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
                     oci-ctr/stop-container    (fn [& _] {:exit 0})
                     oci-ctr/remove-container  (fn [& _] (result/ok {:released? true}))
                     oci-ctr/exec-in-container
-                    (fn [_d _id cmd opts]
+                    (fn [_d _id cmd opts _started]
                       (swap! calls conj [cmd opts])
                       {:data {:exit-code 0
                               :stdout (if (= cmd "git status --porcelain") " M f" "sha")}})]
@@ -1216,9 +1216,9 @@
             origin's tracking ref, with the credential on the fetch alone"
     (let [calls (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
-                    oci-ctr/container-git-count  (fn [_ _] 0)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
                     oci-ctr/exec-in-container
-                    (fn [_d _id cmd opts]
+                    (fn [_d _id cmd opts _started]
                       (swap! calls conj [cmd opts])
                       {:data {:exit-code 0 :stdout "sha"}})]
         (is (true? (get-in (proto/restore-workspace! (recorded-remote-executor) "c1"
@@ -1239,7 +1239,7 @@
                                           "GIT_CONFIG_KEY_0=http.extraHeader"
                                           "GIT_CONFIG_VALUE_0=a\nb"
                                           "BANNER=hi\nGIT_CONFIG_COUNT=7"))]
-        (is (= 1 ((private-fn 'container-git-count) (docker-descriptor) "c1")))
+        (is (= 1 ((private-fn 'container-git-count) (docker-descriptor) "c1" nil)))
         (is (= ["inspect" "--format" "{{range .Config.Env}}{{json .}}{{println}}{{end}}" "c1"] @args))))))
 
 ;------------------------------------------------------------------------------ Layer 2

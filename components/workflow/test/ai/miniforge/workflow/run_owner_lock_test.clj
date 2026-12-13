@@ -169,6 +169,38 @@
         (is (some? (:opts @seen)))
         (is (nil? (:snapshot @seen)))))))
 
+(deftest ^{:stratum 0} run-pipeline-calls-on-run-owned-only-as-the-owner-test
+  (fs/with-temp-dir [root {:prefix "run-owner-pipeline-"}]
+    (let [workflow {:workflow/id :owner-test :workflow/pipeline []}]
+      (testing "the owner: called once with the run id, the lock held, before anything is acquired"
+        (let [id (random-uuid)
+              calls (atom [])
+              record-owner (fn [run-id]
+                             (swap! calls conj [run-id (:owner/run-id (owner/owner root run-id))]))]
+          (with-redefs-fn {#'ai.miniforge.workflow.runner/acquire-environment
+                           (fn [& _] (swap! calls conj :acquired) (throw (ex-info "stop here" {})))}
+            #(try (runner/run-pipeline workflow {}
+                                       {:workflow-id id
+                                        :checkpoint/root (str root)
+                                        :on-run-owned record-owner})
+                  (catch clojure.lang.ExceptionInfo _ nil)))
+          (is (= [[id (str id)] :acquired] @calls))))
+      (testing "a start refused because the run is live: never called"
+        (let [id (random-uuid)
+              held (owner/acquire! root id)
+              called (atom false)
+              record-call (fn [_] (reset! called true))]
+          (try
+            (is (= :conflict
+                   (try+ (runner/run-pipeline workflow {}
+                                              {:workflow-id id
+                                               :checkpoint/root (str root)
+                                               :on-run-owned record-call})
+                         :started
+                         (catch [:anomaly/type :conflict] _ :conflict))))
+            (is (false? @called))
+            (finally (owner/release! held))))))))
+
 (deftest ^{:stratum 0} a-root-the-lock-creates-is-private-test
   ;; Made as checkpoint directories are, whatever the umask, so the
   ;; checkpoint writes' directory check accepts it.

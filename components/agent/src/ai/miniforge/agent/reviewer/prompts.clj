@@ -29,7 +29,8 @@
    - The artifact formatter that turns a `CodeArtifact` into the
      markdown the LLM sees (`format-artifact-for-review`).
    - The user-prompt builder, including the scope-bound `## Scope`
-     section (`build-review-prompt`).
+     section and the warnings implement's gates passed the change with
+     (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
      without enumerating blockers (`enumeration-retry-prompt`).
 
@@ -38,7 +39,8 @@
    Localization rule 050 applies to UI/log text, not LLM prompts. The
    system prompt lives in `resources/prompts/reviewer.edn`; this namespace
    only orchestrates loading + per-call template substitution."
-  (:require [ai.miniforge.agent.prompts :as prompts]
+  (:require [ai.miniforge.agent.gate-findings :as gate-findings]
+            [ai.miniforge.agent.prompts :as prompts]
             [ai.miniforge.agent.reviewer.scope :as scope]
             [clojure.string :as str]))
 
@@ -142,6 +144,7 @@
          constraints (or (:task/constraints input) "")
          tests (:task/tests input)
          codex-landings (:task/codex-landings input)
+         gate-warnings (:task/gate-warnings input)
          review-scope (scope/effective-review-scope input)
          artifact-text (artifact-fmt artifact)]
      (prompts/render-template
@@ -159,7 +162,9 @@
        "has_tests" (some? tests)
        "tests" (when (some? tests) (format-test-results tests))
        "has_codex" (not (str/blank? (str codex-landings)))
-       "codex_landings" (str codex-landings)}))))
+       "codex_landings" (str codex-landings)
+       "has_gate_warnings" (boolean (seq gate-warnings))
+       "gate_warnings" (gate-findings/results->text gate-warnings)}))))
 
 ;; Enumeration retry
 (defn ^{:stratum 1} enumeration-retry-prompt

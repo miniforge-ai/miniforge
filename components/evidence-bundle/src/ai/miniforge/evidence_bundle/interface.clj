@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.evidence-bundle.interface
-  "Public API for the evidence-bundle component.
+  "API surface class 1: in-process evidence operations using EDN values.
    Handles evidence collection, storage, and provenance tracing per N6 spec."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -32,6 +32,8 @@
    [ai.miniforge.evidence-bundle.extraction-bulk :as extraction-bulk]
    [ai.miniforge.evidence-bundle.opsv-assembly :as opsv-assembly]
    [ai.miniforge.evidence-bundle.opsv-finalization :as opsv-finalization]
+   [ai.miniforge.evidence-bundle.opsv-finalization-references :as opsv-references]
+   [ai.miniforge.evidence-bundle.opsv-policy-view :as opsv-policy-view]
    [ai.miniforge.evidence-bundle.opsv-sealed-validation :as opsv-sealed-validation]
    [ai.miniforge.evidence-bundle.opsv-sealed-restoration :as opsv-sealed-restoration]
    [ai.miniforge.evidence-bundle.publication-validation :as publication-validation]
@@ -213,6 +215,19 @@
   "Validate canonical domain values and a required complete N6 seal. No authenticity claim."
   [bundle]
   (publication-validation/validate bundle))
+
+(defn ^{:stratum 0} opsv-policy-state
+  "Project a sealed N6 OPSV bundle into a run-scoped read model, or nil when
+   evidence is absent, invalid, or missing declared artifact links. Candidate
+   rows preserve the N6 proposal and add :policy-candidate/status. Only a sole
+   candidate inherits the run verdict. :policy-state/current is :unknown:
+   this query does not observe deployment, establish authenticity, or grant authority."
+  [bundle]
+  (let [evidence (:evidence/opsv bundle)]
+    (when (and evidence
+               (:valid? (publication-validation/validate bundle))
+               (opsv-references/linked-artifacts? evidence))
+      (opsv-policy-view/project bundle evidence))))
 
 (defn ^{:stratum 0} export-bundle
   "Export a valid, sealed evidence bundle to canonical EDN.
@@ -586,6 +601,7 @@
 
   ;; Query bundles
   (query-bundles evidence-mgr {:intent-type :import})
+  (opsv-policy-state nil)
 
   ;; Trace provenance
   (def example-artifact-id #uuid "00000000-0000-0000-0000-000000000000")

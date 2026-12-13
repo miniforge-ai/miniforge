@@ -41,7 +41,7 @@
         ctx (initial-context workflow (preparation/admit-input pipeline input opts) opts recurse)
         stream (:event-stream opts)
         skip? (:skip-lifecycle-events opts)
-        started (start/admit! stream ctx skip?)
+        started (start/admit! stream ctx skip? (:resume-from opts))
         final (execution/execute-with-exception-handling
                 pipeline started (:session/callbacks session) control
                 max-phases (:session/exception session))

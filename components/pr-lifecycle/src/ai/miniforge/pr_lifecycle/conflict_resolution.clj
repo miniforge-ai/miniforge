@@ -16,30 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.conflict-resolution
-  "Spec §6.4 hook: when a PR transitions MERGEABLE→NON_MERGEABLE
-   (CONFLICTING with its base branch), invoke the multi-parent merge
-   resolution sub-workflow to produce a clean two-parent merge, push
-   the resolution commit to the PR branch, and let GitHub re-evaluate
-   mergeability.
-
-   The resolution sub-workflow itself lives in
-   workflow.merge-resolution; calling it directly from here would
-   create a workflow → pr-lifecycle → workflow dependency cycle.
-   Stage 3's later slice exposes a public entry point that takes the
-   resolver as an injected fn so the workflow-side caller passes
-   workflow.merge-resolution/resolve-conflict! at the call site.
-
-   Stage 3 slice 3a (this file): pure-data classifiers and the
-   conflict-input builder. Slice 3b adds the git-plumbing helpers
-   (extract-conflict-paths, push-resolution!). Slice 3c adds the
-   resolve-pr-conflicts! orchestrator that ties them together. Slice
-   3d wires the orchestrator into the attempt-merge path so the
-   lifecycle automatically engages on a CONFLICTING state."
+  "Spec §6.4 hook: when a PR turns CONFLICTING with its base branch, run the
+   merge-resolution sub-workflow on it and push the resolution commit to the
+   PR branch. The resolver is injected: calling workflow.merge-resolution
+   directly would make a workflow → pr-lifecycle → workflow dependency cycle.
+   Git plumbing lives in `conflict-resolution.git`."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.conflict-resolution.git :as git]
    [ai.miniforge.pr-lifecycle.messages :as messages]
-   [babashka.process :as process]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -55,20 +41,6 @@
    into :unknown so the caller chooses what to do (the safe default
    is don't auto-resolve)."
   #"(?i)CONFLICTING|\"mergeStateStatus\"\s*:\s*\"DIRTY\"")
-
-;; Worktree probes (Stage 3b)
-(defn- ^{:stratum 0} run-cmd
-  [cwd args]
-  (try
-    (let [r (apply process/shell
-                   {:dir cwd :out :string :err :string :continue true}
-                   args)]
-      (if (zero? (:exit r))
-        (dag/ok {:output (str/trim (:out r ""))})
-        (dag/err :command-failed (str/trim (:err r ""))
-                 {:exit-code (:exit r) :args args})))
-    (catch Exception e
-      (dag/err :command-exception (.getMessage e) {:args args}))))
 
 ;; conflict-input shape
 (defn ^{:stratum 0} build-pr-conflict-input
@@ -122,69 +94,8 @@
     (re-find #"(?i)\"mergeable\"\s*:\s*\"MERGEABLE\"" gh-output) :mergeable
     :else :unknown))
 
-(defn ^{:stratum 1} extract-conflict-paths
-  "Run `git diff --name-only --diff-filter=U` in `worktree-path` to
-   list paths the index has marked unmerged. Returns a vector of
-   relative path strings (possibly empty), or a dag/err if git
-   itself failed.
-
-   Spec §6.1 conflict-input requires this list — the resolution
-   agent reads each path's content (via build-resolution-task in
-   workflow.merge-resolution) so the LLM can see what to fix."
-  [worktree-path]
-  (let [r (run-cmd worktree-path
-                   ["git" "diff" "--name-only" "--diff-filter=U"])]
-    (if (dag/ok? r)
-      (let [out (:output (:data r))]
-        (dag/ok (if (str/blank? out)
-                  []
-                  (vec (str/split-lines out)))))
-      r)))
-
-(defn ^{:stratum 1} rev-parse
-  "Resolve a ref to a full SHA in `worktree-path`. Wraps `git
-   rev-parse <ref>` and returns the trimmed SHA via dag/ok or a
-   dag/err on failure."
-  [worktree-path ref]
-  (let [r (run-cmd worktree-path ["git" "rev-parse" ref])]
-    (if (dag/ok? r)
-      (dag/ok {:sha (:output (:data r))})
-      r)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} push-resolution!
-  "Push the worktree's current HEAD to origin/<pr-branch> via plain
-   `git push`. The resolution commit is a merge commit on top of
-   the PR branch's existing HEAD (parents = [PR-HEAD base-HEAD]),
-   so the push is a fast-forward update of the PR branch — no
-   force-push needed.
-
-   Plain push rejects non-fast-forwards by default, which is the
-   right safety: if upstream moved out from under us between merge
-   attempt and push, the conflict-input we resolved against is
-   stale and we'd want to re-evaluate rather than overwrite the
-   new state.
-
-   Returns dag/ok `{:pushed-sha <sha>}` on success, or the dag/err
-   from the underlying git push on failure."
-  [worktree-path pr-branch]
-  (let [push-r (run-cmd worktree-path
-                        ["git" "push" "origin"
-                         (str "HEAD:" pr-branch)])]
-    (if (dag/ok? push-r)
-      (let [sha-r (rev-parse worktree-path "HEAD")]
-        (if (dag/ok? sha-r)
-          (dag/ok {:pushed?    true
-                   :pushed-sha (:sha (:data sha-r))
-                   :pr-branch  pr-branch})
-          sha-r))
-      push-r)))
-
-;------------------------------------------------------------------------------ Layer 3
-
 ;; Public entry — orchestrate the §6.4 hook (Stage 3c)
-(defn ^{:stratum 3} resolve-pr-conflicts!
+(defn ^{:stratum 1} resolve-pr-conflicts!
   "Spec §6.4 entry point. Run the merge-resolution sub-workflow on
    a PR that's CONFLICTING with its base, then push the resolution
    commit to the PR branch.
@@ -214,7 +125,7 @@
      push-resolution!)."
   [{:keys [worktree-path pr resolve-fn context]}]
   (let [logger (:logger context)
-        paths-r (extract-conflict-paths worktree-path)]
+        paths-r (git/extract-conflict-paths worktree-path)]
     (when logger
       (log/info logger :pr-lifecycle :conflict-resolution/starting
                 {:message (messages/t :conflict-resolution/starting)
@@ -249,7 +160,7 @@
                                  :worktree-path  worktree-path
                                  :task-id        (:task/id conflict-input)})]
         (if (dag/ok? outcome)
-          (let [push-r (push-resolution! worktree-path (:pr/branch pr))]
+          (let [push-r (git/push-resolution! worktree-path (:pr/branch pr))]
             (if (dag/ok? push-r)
               (dag/ok (merge (:data push-r)
                              {:resolved?  true

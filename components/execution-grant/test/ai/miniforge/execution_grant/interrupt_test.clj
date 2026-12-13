@@ -54,7 +54,7 @@
     (spit target "{}")
     (with-redefs [slurp interrupted!]
       (is (= [:interrupted true]
-             (outcome-and-flag #(reader/read-record target (random-uuid) :any on-error)))))))
+             (outcome-and-flag #(reader/read-record target :grant/id (random-uuid) :any on-error)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

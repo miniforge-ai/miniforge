@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.kubernetes-replica-provider-fixtures
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.effect-transaction.provider-dispatch-fixtures :as dispatch]
+            [ai.miniforge.execution-grant.opsv-commit-fixtures :as commit]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as scope]
             [ai.miniforge.phase-opsv.boundary.http-transport :as http]
             [ai.miniforge.phase-opsv.boundary.bounded-io :as io]
@@ -55,8 +56,7 @@
 
 (defn- ^{:stratum 0} run-current! [directory proposal operation]
   (let [issued (scope/issued :effect/deploy proposal)
-        options {:effect-id (:effect/id proposal) :effect-class :effect/deploy
-                 :grant-id (:grant/id issued) :envelope-id (random-uuid) :proposal proposal}
+        options (assoc (commit/proposal issued proposal) :proposal proposal)
         proposed (effect/propose! (str directory) options scope/now)]
     (effect/commit-current! (str directory) (:effect/id proposed) (constantly issued)
                             (constantly scope/now) operation)))

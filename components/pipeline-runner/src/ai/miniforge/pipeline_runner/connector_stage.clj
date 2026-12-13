@@ -97,7 +97,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} execute-ingest-stage
-  "Execute an ingest stage using the connector's extract method."
+  "Execute an ingest stage using the connector's extract method. Extracted
+   records are realized before the connection closes, inside the catch, so
+   lazy records that throw when read fail this stage."
   [{:stage/keys [id name connector-ref config]} connectors context]
   (let [connector (get connectors connector-ref)]
     (if (nil? connector)
@@ -126,7 +128,7 @@
                     (stage-result id name :completed
                                   (merge (timestamps (get context :started-at))
                                          {:schema-name schema
-                                          :records (:records result)
+                                          :records (doall (:records result))
                                           :cursor (:extract/cursor result)})))))))
           (catch Exception e
             (stage-result id name :failed (exception-context e)))

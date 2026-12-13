@@ -18,22 +18,41 @@
 (ns ai.miniforge.lsp-mcp-bridge.config-file
   "Reading and writing the JSON config files MCP clients keep."
   (:require
-   [babashka.fs :as fs]
-   [cheshire.core :as json]))
+   [ai.miniforge.lsp-mcp-bridge.config-io :as config-io]
+   [ai.miniforge.lsp-mcp-bridge.messages :as messages]
+   [cheshire.core :as json]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} read-json-file
-  "Read and parse a JSON file. Returns {} if missing or invalid."
-  [path]
-  (if (fs/exists? path)
-    (try (json/parse-string (slurp path))
-         (catch Exception _ {}))
-    {}))
+(defn- ^{:stratum 0} parse-single-json-object
+  "The one JSON object in text, {} for blank text (nothing to lose), else
+   throws. Consumes every root value, because cheshire's parse-string would
+   silently ignore content after the first."
+  [text]
+  (if (str/blank? text)
+    {}
+    (let [values (vec (json/parsed-seq (java.io.StringReader. text)))]
+      (if (and (= 1 (count values)) (map? (first values)))
+        (first values)
+        (throw (ex-info (messages/t :config/not-one-object) {:values (count values)}))))))
 
 (defn ^{:stratum 0} write-json-file
   "Write data as formatted JSON to a file."
   [path data]
-  (fs/create-dirs (fs/parent path))
-  (spit path (json/generate-string data {:pretty true}))
+  (config-io/write-file-atomically! path (json/generate-string data {:pretty true}))
   (println (str "  Wrote: " path)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read-json-file
+  "Read and parse a JSON config file. Returns {} for a missing or blank file.
+   A file that is unreadable, or is not exactly one JSON object, throws, so a
+   caller that merges into it never rewrites a config it could not fully read."
+  [path]
+  (if-let [text (config-io/read-config-text path)]
+    (try (parse-single-json-object text)
+         (catch Exception e
+           (throw (ex-info (messages/t :config/unparseable {:path (str path)})
+                           {:path (str path)} e))))
+    {}))

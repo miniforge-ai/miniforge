@@ -28,6 +28,15 @@
 (deftest ^{:stratum 0} acknowledged-start-allows-phase-entry
   (journal/with-stream support/verify-accepted))
 
+(deftest ^{:stratum 0} a-resume-publishes-resumed-and-never-started
+  (journal/with-stream support/verify-resumed))
+
+(deftest ^{:stratum 0} a-resume-naming-no-phase-stops-before-any-phase-and-persists-failure
+  (journal/with-stream support/verify-resume-invalid))
+
+(deftest ^{:stratum 0} a-resume-on-a-closed-journal-stops-before-any-phase-and-persists-failure
+  (journal/with-stream support/verify-resume-closed))
+
 (deftest ^{:stratum 0} explicitly-skipped-start-does-not-demand-intent
   (journal/with-stream support/verify-skipped))
 

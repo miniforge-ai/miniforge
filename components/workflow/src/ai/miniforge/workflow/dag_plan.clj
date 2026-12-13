@@ -131,9 +131,10 @@
 
 ;; Plan to DAG Conversion
 (defn ^{:stratum 0} validate-deps
-  "Filter deps to only those referencing actual task IDs. Warns on phantoms."
+  "The deps that name a task in the plan, as a vector in their given
+   order without repeats. Warns on the dropped phantoms."
   [task-id raw-deps valid-task-ids logger]
-  (let [valid (set (filter valid-task-ids raw-deps))
+  (let [valid (vec (distinct (filter valid-task-ids raw-deps)))
         invalid (remove valid-task-ids raw-deps)]
     (when (seq invalid)
       (log/warn logger :dag-orchestrator :dag/phantom-deps-dropped
@@ -143,17 +144,17 @@
 
 (defn ^{:stratum 0} wire-stratum-deps
   "Auto-wire dependencies from :task/stratum when explicit deps are absent.
-   All tasks at stratum N depend on all tasks at stratum N-1.
-   No-op when no tasks have :task/stratum set."
+   All tasks at stratum N depend on all tasks at stratum N-1, in the
+   order the plan lists them. No-op when no tasks have :task/stratum set."
   [dag-tasks]
   (if-not (some :task/stratum dag-tasks)
     dag-tasks
     (let [by-stratum (group-by #(:task/stratum % 0) dag-tasks)]
       (mapv (fn [task]
               (let [s (:task/stratum task 0)]
-                (if (and (empty? (:task/deps task #{}))
+                (if (and (empty? (:task/deps task []))
                          (pos? s))
-                  (let [prev-ids (set (map :task/id (get by-stratum (dec s) [])))]
+                  (let [prev-ids (mapv :task/id (get by-stratum (dec s) []))]
                     (assoc task :task/deps prev-ids))
                   task)))
             dag-tasks))))
@@ -188,19 +189,13 @@
                         :file-count (count all-files)}}))))
 
 (defn- ^{:stratum 0} task-defs->forest-shape
-  "Adapt post-wiring task-defs (`:task/deps` set) to the shape
+  "Adapt post-wiring task-defs (`:task/deps` vec) to the shape
    `dag-fan-in-tasks` reads (`:task/dependencies` vec), for the
-   informational `:dag/multi-parent-detected` log.
-
-   Sorts deps before vectorizing so logged payloads are deterministic
-   across runs — sets have no iteration order."
+   informational `:dag/multi-parent-detected` log."
   [task-defs]
   (mapv (fn [t]
           {:task/id (:task/id t)
-           ;; sort-by str so heterogeneous task-id types (UUID/keyword/
-           ;; string) still produce a total order — `sort` would throw
-           ;; on a mixed set.
-           :task/dependencies (vec (sort-by str (:task/deps t #{})))})
+           :task/dependencies (:task/deps t [])})
         task-defs))
 
 (defn ^{:stratum 0} brick-exists-at
@@ -235,13 +230,18 @@
    :metrics (or metrics zero-metrics)})
 
 (defn ^{:stratum 1} plan-task->dag-task
-  "Convert a single plan task to a DAG task with validated deps."
+  "Convert a single plan task to a DAG task with validated deps.
+   `:task/deps` is a vector in the order a multi-parent merge hands the
+   parents to git (spec §3.1): a vector of dependencies keeps the plan's
+   declaration order; a set has none, so its normalized ids are sorted
+   by `str`."
   [t valid-task-ids plan-id workflow-id context]
-  (let [task-id (normalize-task-id (:task/id t))]
+  (let [task-id (normalize-task-id (:task/id t))
+        declared (:task/dependencies t [])
+        dep-ids (cond->> (map normalize-task-id declared)
+                  (set? declared) (sort-by str))]
     (cond-> {:task/id task-id
-             :task/deps (validate-deps task-id
-                                       (map normalize-task-id (:task/dependencies t []))
-                                       valid-task-ids
+             :task/deps (validate-deps task-id dep-ids valid-task-ids
                                        (:logger context))
              :task/description (:task/description t)
              :task/type (:task/type t :implement)
@@ -251,7 +251,8 @@
                                   (select-keys context [:llm-backend :artifact-store]))}
       (:task/component t)      (assoc :task/component (:task/component t))
       (:task/exclusive-files t) (assoc :task/exclusive-files (:task/exclusive-files t))
-      (:task/stratum t)         (assoc :task/stratum (:task/stratum t)))))
+      (:task/stratum t)         (assoc :task/stratum (:task/stratum t))
+      (:task/merge-strategy t)  (assoc :task/merge-strategy (:task/merge-strategy t)))))
 
 (defn ^{:stratum 1} compute-max-level-width
   "Widest ready-batch across the plan's dependency graph, or the

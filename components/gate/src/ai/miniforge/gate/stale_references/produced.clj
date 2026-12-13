@@ -46,6 +46,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} names
+  "The keywords CONTENT names (`named-keywords`), as written and as each
+   platform reads it (`platform/platform-forms`), so a `:keys` vector a
+   reader conditional chooses or fills names its keys; none when edamame
+   cannot read CONTENT."
+  [content]
+  (let [forms (platform/read-forms content)]
+    (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
+
 (defn ^{:stratum 1} tokens
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
    keywords and def'd names found in it), and each keyword
@@ -60,15 +69,6 @@
           produced (remove #(str/starts-with? % "::") keywords)]
       (into (set produced) (remove #(str/starts-with? % ":")) candidates))
     candidates))
-
-(defn ^{:stratum 1} names
-  "The keywords CONTENT names (`named-keywords`), as written and as each
-   platform reads it (`platform/platform-forms`), so a `:keys` vector a
-   reader conditional chooses or fills names its keys; none when edamame
-   cannot read CONTENT."
-  [content]
-  (let [forms (platform/read-forms content)]
-    (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -22,14 +22,17 @@
             [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
-            [ai.miniforge.gate.stale-references.produced :as produced]))
+            [ai.miniforge.gate.stale-references.produced :as produced]
+            [ai.miniforge.gate.stale-references.unevaluated :as unevaluated]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} produced-in
-  "The tokens of SRC that SRC produces."
+  "The tokens of SRC that SRC produces, of those found in its code,
+   read without the forms it never evaluates
+   (`unevaluated/evaluated-text`), as `stale/removed-tokens` reads them."
   [src]
-  (produced/tokens src (stale/content-tokens src)))
+  (produced/tokens (unevaluated/evaluated-text src) (stale/content-tokens (stale/code-text src))))
 
 (def ^{:stratum 0} unreadable-tails
   "Text edamame cannot read after a readable form: an unclosed form, a bad
@@ -80,6 +83,27 @@
 (def ^{:stratum 0} caller-src
   "A file importing the producer's family that passes `:status` to it."
   "(ns cli.run (:require [workflow.sub :as sub]))\n(defn run [] (sub/check {:status 1}))")
+
+(def ^{:stratum 0} rich-comment-path
+  "A producer with a rich comment, as finding 55b's phase interface.clj."
+  "components/phase/src/phase/api.clj")
+
+(def ^{:stratum 0} rich-comment-src
+  "`rich-comment-path`'s content at the base: a rich comment whose example
+   call writes keywords and defs a name, beside one fn."
+  (str "(ns phase.api)\n(defn interceptor [m] {:phase m})\n"
+       "(comment\n  (interceptor {:gates [:syntax :lint :no-secrets] :budget {:tokens 50000}})\n"
+       "  (def workflow {:workflow/id :test}))"))
+
+(def ^{:stratum 0} rich-comment-removed
+  "`rich-comment-src` with its rich comment deleted."
+  "(ns phase.api)\n(defn interceptor [m] {:phase m})")
+
+(def ^{:stratum 0} gates-caller-src
+  "A file importing the producer's family that writes `:gates`, `:budget`,
+   `:tokens` and `:syntax` in its own data, and defs a `workflow` of its
+   own."
+  "(ns cli.gates (:require [phase.api :as api]))\n(def workflow {:gates [:syntax] :budget {:tokens 1}})")
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -164,6 +188,22 @@
     (is (= #{"check"} (produced-in "(defn check {:private true} [x] x)")))
     (is (= #{"check"} (produced-in "(defn check [x] {:pre [(some? x)]} x)")))))
 
+(deftest ^{:stratum 1} rich-comment-produces-nothing
+  (testing "given keywords written and a name def'd only in a rich comment → none is produced"
+    (is (= #{":phase" "interceptor"} (produced-in rich-comment-src))))
+  (testing "given a keyword and a def both in the code and in a rich comment → each is produced"
+    (is (= #{":kind" "limits"} (produced-in "(def limits {:kind 1})\n(comment (def limits {:kind 2}))"))))
+  (testing "given a rich comment deleted → no token is removed"
+    (is (= [] (stale/removed-tokens [rich-comment-src] [rich-comment-removed]))))
+  (testing "given a rich comment holding a discarded def deleted → its name is not removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n(defn run [] 1)\n(comment #_(def workflow {}))"]
+                                    ["(ns a)\n(defn run [] 1)"]))))
+  (testing "given rich comments deleted, one holding a char outside the BMP → no token is removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n(comment \"\uD83D\uDE00\")\n(comment (def workflow {}))"] ["(ns a)"]))))
+  (testing "given a key the code stops writing beside a deleted rich comment → that key is removed"
+    (is (= [":phase"] (stale/removed-tokens [rich-comment-src]
+                                            ["(ns phase.api)\n(defn interceptor [m] {:stage m})"])))))
+
 (deftest ^{:stratum 1} unreadable-content-keeps-every-token
   (testing "given content edamame cannot read → every token counts"
     (is (= #{":kind" ":data"} (produced-in "(defn g [r] (:kind (:data r)"))))
@@ -199,8 +239,18 @@
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content sub-workflow-after :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (true? (:passed? result)))
-      (is (empty? (:errors result))))))
+      (is (= {:passed? true} result)))))
+
+(deftest ^{:stratum 1} check-passes-a-deleted-rich-comment
+  (testing "given finding 55b's shape, a deleted rich comment whose keywords and
+            def an importer also writes → the gate passes"
+    (let [dir    (temp-git-repo {rich-comment-path rich-comment-src
+                                 "components/cli/src/cli/gates.clj" gates-caller-src})
+          _      (spit (str dir "/" rich-comment-path) rich-comment-removed)
+          result (check/check-stale-references
+                  {:code/files [{:path rich-comment-path :content rich-comment-removed :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (= {:passed? true} result)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -218,15 +268,15 @@
                                     ["(defn render [opts] (let [{:keys [class]} opts] class))"])))))
 
 (deftest ^{:stratum 2} check-reads-destructured-keys
-  (testing "given a renamed destructured key an importer still passes → the gate fails on it"
+  (testing "given a renamed destructured key an importer still passes → the gate warns on it"
     (let [dir    (temp-git-repo {sub-workflow-path check-src
                                  "components/cli/src/cli/run.clj" caller-src})
           _      (spit (str dir "/" sub-workflow-path) check-renamed)
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content check-renamed :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [":status"] (mapv :token (:errors result))))))
+      (is (true? (:passed? result)))
+      (is (= [":status"] (mapv :token (:warnings result))))))
   (testing "given a fn added beside an unchanged destructured key, in a file whose blanked strings repeat → the gate passes"
     (let [dir    (temp-git-repo {sub-workflow-path check-src
                                  "components/cli/src/cli/run.clj" caller-src})
@@ -234,4 +284,4 @@
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content check-extended :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (true? (:passed? result))))))
+      (is (= {:passed? true} result)))))

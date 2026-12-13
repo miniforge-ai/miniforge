@@ -6,7 +6,8 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.verification-protection :as protection]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
-            [ai.miniforge.phase-opsv.protected-material :as protected]))
+            [ai.miniforge.phase-opsv.protected-material :as protected]
+            [ai.miniforge.phase-opsv.verification-lineage :as lineage]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -71,7 +72,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} records [ctx phase-key output]
-  (mapv (partial record ctx output) (materials phase-key output)))
+  (let [prepared (mapv (partial record ctx output) (materials phase-key output))]
+    (if (= :opsv/verify phase-key)
+      (lineage/append-report ctx (:opsv/policy-hash output) prepared)
+      prepared)))
 
 (defn ^{:stratum 2} confirmed-output [output]
   (if (contains? output :opsv/metric-snapshot-artifact-refs)

@@ -130,6 +130,11 @@ contract for anyone embedding the runtime:
 - `:policy-packs` is the vector of packs the pack gates evaluate. Without it,
   `:policy-verify` and `:policy-review` evaluate the shipped standards pack,
   and `:policy-pack` blocks.
+- `:resume-from` marks a resume: `{:from-state :from-phase :skipping}`, where
+  `:skipping` is a vector. The run's start event is then `:workflow/resumed`
+  with these facts and the run fields, never `:workflow/started` (N3 §3.21).
+  A refused publication fails the run before any phase, as a refused
+  `:workflow/started` does.
 - `:checkpoint/root` is where checkpoints are written. The default is the
   configured root, which defaults under `MINIFORGE_HOME` (otherwise `~/.miniforge`).
   Tests and embedders that must not touch it pass an explicit root.
@@ -138,6 +143,11 @@ contract for anyone embedding the runtime:
   Writes require trusted directory ownership and protection against entry replacement throughout the resolved ancestry.
   Group/world-writable checkpoint directories are rejected; sticky ancestors such as `/tmp` remain supported.
   New files are private (`0600`); replacements preserve existing POSIX permission bits.
+- `:on-run-owned` is a function of the run id. `run-pipeline` calls it once
+  the run's owner lock is held, before it acquires anything. A start refused
+  because another process runs the run never calls it. A caller that may
+  publish only as the run's owner, such as a resume announcing itself,
+  publishes there.
   A rejected checkpoint is reported through the runner's existing failure handling.
 
 Options copied onto the context are listed in

@@ -1,0 +1,124 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.ledger-store.interface-test
+  "Each store through the interface: compare-and-set, read-back, listing,
+   and for the durable stores a reopen; boundary validation; and export and
+   restore deciding placement by the check their caller passes."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as sut]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute FileAttribute]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} k [:tenant :run :task])
+
+(defn- ^{:stratum 0} temp-dir
+  []
+  (str (.toFile (Files/createTempDirectory "ledger-store-test" (into-array FileAttribute [])))))
+
+(defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+(defn- ^{:stratum 0} detail [result] (get-in result [:anomaly/data :ledger-export/detail]))
+
+(def ^{:stratum 0} never (constantly false))
+
+(def ^{:stratum 0} always (constantly true))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} durable-stores
+  "Each durable store's name and a fn opening it over one fresh directory."
+  []
+  [[:file (partial sut/file-ledger (temp-dir))]
+   [:journal (partial sut/journal-ledger (temp-dir))]])
+
+(defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "export.edn")))
+
+(defn- ^{:stratum 1} holding
+  "A memory store holding `entry` under `k`."
+  [entry]
+  (doto (sut/memory-ledger) (store/write-entry! k nil entry)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-each-store-compares-and-sets
+  (doseq [[kind open] (into [[:memory sut/memory-ledger]] (durable-stores))]
+    (testing (str kind)
+      (let [s (open)]
+        (is (= store/absent (store/read-entry s k)))
+        (is (= {:ledger/revision 1} (store/write-entry! s k nil {:n 1})))
+        (is (= :anomalies.agent-environment/ledger-conflict (reason (store/write-entry! s k nil {:n 2}))))
+        (is (= {:ledger/revision 2} (store/write-entry! s k 1 {:n 2})))
+        (is (= :anomalies.agent-environment/ledger-conflict (reason (store/write-entry! s k 1 {:n 3}))))
+        (is (= {:ledger/entry {:n 2} :ledger/revision 2} (store/read-entry s k)))
+        (is (= [{:ledger/key k :ledger/entry {:n 2} :ledger/revision 2}] (store/entries s)))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-reopened-reads-what-was-acknowledged
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind)
+      (store/write-entry! (open) k nil {:n 1})
+      (store/write-entry! (open) k 1 {:n 2})
+      (let [reopened (open)]
+        (is (= {:ledger/entry {:n 2} :ledger/revision 2} (store/read-entry reopened k)))
+        (is (= {:ledger/revision 3} (store/write-entry! reopened k 2 {:n 3})))))))
+
+(deftest ^{:stratum 2} test-invalid-inputs-are-refused-as-data
+  (doseq [result [(sut/file-ledger "")
+                  (sut/journal-ledger " ")
+                  (sut/ledger-history nil k)
+                  (sut/export-ledger! :not-a-store (export-path) never)
+                  (sut/export-ledger! (sut/memory-ledger) (export-path) :not-a-fn)
+                  (sut/restore-ledger! (sut/memory-ledger) "" never)
+                  (sut/export-ledger-history! (temp-dir) 7)
+                  (sut/restore-ledger-history! (temp-dir) (export-path) nil)]]
+    (is (= [:invalid-input :anomalies.agent-environment/invalid-input]
+           ((juxt :anomaly/type reason) result)))))
+
+(deftest ^{:stratum 2} test-export-and-restore-place-entries-by-the-callers-check
+  (let [file (export-path)]
+    (testing "given a check that places every entry → it exports and restores"
+      (is (= 1 (:ledger-export/count (sut/export-ledger! (holding {:n 1}) file never))))
+      (is (= {:ledger-restore/written [k] :ledger-restore/unchanged []}
+             (sut/restore-ledger! (sut/memory-ledger) file never))))
+    (testing "given a restore whose check misplaces it → refused, nothing written"
+      (let [target (sut/memory-ledger)]
+        (is (= [:anomalies.agent-environment/ledger-export-invalid :ledger-export/misplaced-entry]
+               ((juxt reason detail) (sut/restore-ledger! target file always))))
+        (is (empty? (store/entries target)))))
+    (testing "given an export whose check misplaces it → refused, no file"
+      (let [refused (export-path)
+            result (sut/export-ledger! (holding {:n 1}) refused always)]
+        (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/misplaced-entry]
+               [(reason result) (get-in result [:anomaly/data :ledger/detail])]))
+        (is (not (.exists (io/file refused))))))))
+
+(deftest ^{:stratum 2} test-history-restore-places-entries-by-the-callers-check
+  (let [source (temp-dir)
+        file (export-path)]
+    (store/write-entry! (sut/journal-ledger source) k nil {:n 1})
+    (sut/export-ledger-history! source file)
+    (is (= [:anomalies.agent-environment/ledger-export-invalid :ledger-export/misplaced-entry]
+           ((juxt reason detail) (sut/restore-ledger-history! (temp-dir) file always))))
+    (is (= {:ledger-history/written [k] :ledger-history/unchanged []}
+           (sut/restore-ledger-history! (temp-dir) file never)))))

@@ -87,25 +87,14 @@
   "Bricks with tests that no project under projects/ tests: no project
    contains them, or their deps.edn does not declare their test
    directory. Neither `bb test` nor `poly test :all` runs their tests.
-   Each needs a project that tests it, or a decision that it should have
-   none; the PR doc
-   docs/pull-requests/2026-12-06-claude-test-registration-1796543697.md
-   records the gap. Remove an entry once a project tests it; the check
-   fails while a listed brick is tested. Never add a brick here to pass
-   the check."
-  ["components/adapter-miniforge"
-   "components/buzzword-bingo"
+   An entry needs a comment saying why no project can test the brick
+   yet. Remove it once a project does; the check fails while a listed
+   brick is tested. Never add a brick here to pass the check."
+  [;; datalevin pins datalevin/datalevin 0.10.18; artifact pins and ships
+   ;; 0.9.16. Testing these in data-foundry would run all its tests on
+   ;; 0.10.18. Test them once the two pins agree.
    "components/datalevin"
-   "components/dataset"
-   "components/dataset-schema"
-   "components/gate-classification"
-   "components/metric-registry"
-   "components/pipeline-pack"
-   "components/pipeline-pack-store"
-   "components/policy-calibration"
-   "components/pr-scoring"
-   "components/release-executor"
-   "components/workflow-security-compliance"])
+   "components/pipeline-pack-store"])
 
 (def ^:private known-untested-location
   "Where `known-untested-bricks` lives, for the stale-entry hint."

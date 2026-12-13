@@ -3,8 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.runner-start-terminal-checkpoint-test
   "The start and terminal checkpoints report a failed write like any
-   other, and the start checkpoint is announced after :workflow/started,
-   so a run that dies in its first phase still names its checkpoint root."
+   other, and the start checkpoint is announced after the start event
+   (:workflow/started, or :workflow/resumed for a resume), so a run that
+   dies in its first phase still names its checkpoint root."
   (:require [ai.miniforge.event-stream.interface :as es]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.checkpoint-test-support :as fixture]
@@ -44,19 +45,31 @@
       (let [root (str (fs/create-dirs (fs/path dir "checkpoints")))
             [logger _] (log/collecting-logger {})
             ctx (start-context root stream logger)
-            admitted (runner-start/admit! stream ctx false)
+            admitted (runner-start/admit! stream ctx false nil)
             types (mapv :event/type (es/get-events stream))]
         (is (= :running (:execution/status admitted)))
         (is (= [:workflow/started :workflow/machine-snapshot-written] types))
         (is (= (:snapshot (fixture/recorded-paths root (:execution/id ctx)))
                (:snapshot/path (second (es/get-events stream)))))))))
 
+(deftest ^{:stratum 1} a-resume-announces-its-checkpoint-after-resumed
+  (with-journal
+    (fn [dir stream]
+      (let [root (str (fs/create-dirs (fs/path dir "checkpoints")))
+            [logger _] (log/collecting-logger {})
+            ctx (start-context root stream logger)
+            resume-from {:from-state :checkpointed :from-phase :plan :skipping []}
+            admitted (runner-start/admit! stream ctx false resume-from)]
+        (is (= :running (:execution/status admitted)))
+        (is (= [:workflow/resumed :workflow/machine-snapshot-written]
+               (mapv :event/type (es/get-events stream))))))))
+
 (deftest ^{:stratum 1} a-failed-start-checkpoint-warns-and-the-run-starts
   (with-journal
     (fn [dir stream]
       (let [[logger entries] (log/collecting-logger {})
             ctx (start-context (fixture/unwritable-checkpoint-root (str dir)) stream logger)
-            admitted (runner-start/admit! stream ctx false)]
+            admitted (runner-start/admit! stream ctx false nil)]
         (testing "the run is admitted"
           (is (= :running (:execution/status admitted)))
           (is (= :workflow/started (:event/type (first (es/get-events stream))))))

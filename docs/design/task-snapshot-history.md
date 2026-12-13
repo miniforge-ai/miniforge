@@ -168,8 +168,8 @@ error in place of the release result, which would drop snapshot data reported fr
    `(:workflow/id workflow)` to `acquire-execution-environment!`, while the run id sits in its opts as `:workflow-id`
    (`run-pipeline` sets it to the run's id). PR 4 passes that run id to `acquire-execution-environment!` as a separate
    argument and puts it in env-config. The definition id keeps its current uses. The worktree executor's scratch
-   registry also reads env-config `:workflow-id`, but only to record an in-memory entry. `task-executor/runner.clj` also
-   acquires environments, but nothing in production calls it, so it is left as is. With no run id there is no store, and
+   registry also reads env-config `:workflow-id`, but only to record an in-memory entry. The task-executor runner also
+   acquired environments; #2739 removed it, as nothing in production called it. With no run id there is no store, and
    the snapshot reports `:no-workflow-id`. On a resume in place, env-config carries `:snapshot-dir`, the store dir the
    run's last snapshot event names. The wrapper reopens that store rather than creating one under the new task id. On a
    new attempt, env-config carries `:snapshot-import` instead: the source run's store and the tags the attempt inherits.

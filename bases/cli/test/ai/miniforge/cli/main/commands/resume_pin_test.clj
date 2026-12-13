@@ -33,7 +33,7 @@
                                      :workflow-spec {:name "canonical-sdlc" :version "1.0.0"}})
                           workflow/pin-checkpoint! (fn [id] (reset! pinned id) pin-result)
                           context/create-llm-client (fn [_ _ _] :llm-client)
-                          es/create-event-stream (fn [] :event-stream)
+                          es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                           supervisory/attach! (fn [_] nil)
                           correlator/attach! (fn [_] nil)
                           control/register-workflow-control! (fn [_ _ _] nil)

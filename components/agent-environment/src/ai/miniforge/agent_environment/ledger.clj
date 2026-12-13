@@ -19,9 +19,9 @@
   "The controller's access to its ledger store: read an entry, change one by
    compare-and-set (retrying a lost race), list them all."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as store]
-   [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,40 +41,25 @@
                    _ (when (not= before after) (store/write-entry! ledger k (:ledger/revision stored) after))]
     {:ledger/before before :ledger/after after}))
 
-(def ^{:stratum 0} ledger-reasons
-  "The only reasons a ledger failure carries; any other is unavailability."
-  #{:anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/ledger-unavailable})
-
 (defn- ^{:stratum 0} lost-race?
   [result]
   (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} store-failure
-  "A store anomaly carrying a ledger reason, unchanged; any other becomes
-   the ledger being unavailable, with the store's anomaly kept as data."
-  [result k]
-  (if (contains? ledger-reasons (anomaly/subtype result))
-    result
-    (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
-                            {:ledger/key k :ledger/store-anomaly result})))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} entry
+(defn ^{:stratum 0} entry
   "`k`'s entry, nil when it has none, or the ledger's anomaly."
   [ledger k]
   (let [stored (store/read-entry ledger k)]
-    (if (anomaly/anomaly? stored) (store-failure stored k) (:ledger/entry stored))))
+    (if (anomaly/anomaly? stored) (ledger-store/store-failure stored k) (:ledger/entry stored))))
 
-(defn ^{:stratum 2} all-entries
+(defn ^{:stratum 0} all-entries
   "Every entry in the ledger, or the ledger's anomaly."
   [ledger]
   (let [listed (store/entries ledger)]
-    (if (anomaly/anomaly? listed) (store-failure listed nil) (mapv :ledger/entry listed))))
+    (if (anomaly/anomaly? listed) (ledger-store/store-failure listed nil) (mapv :ledger/entry listed))))
 
-(defn ^{:stratum 2} change!
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} change!
   "Apply `f` to `k`'s entry by compare-and-set, retrying a lost race against
    the winner. Returns `{:ledger/before :ledger/after}` or the ledger's anomaly."
   [ledger k f]
@@ -83,4 +68,4 @@
       (cond
         (not (anomaly/anomaly? result)) result
         (and (lost-race? result) (< attempt write-attempts)) (recur (inc attempt))
-        :else (store-failure result k)))))
+        :else (ledger-store/store-failure result k)))))

@@ -31,9 +31,9 @@
 (def ^{:stratum 0} ^:private tasks-map
   "Task :failed ran and failed; :dependent depends on it and never ran;
    :rate-limited ran, hit a rate limit, and was left undone."
-  {:failed       {:task/deps #{}}
-   :dependent    {:task/deps #{:failed}}
-   :rate-limited {:task/deps #{}}})
+  {:failed       {:task/deps []}
+   :dependent    {:task/deps [:failed]}
+   :rate-limited {:task/deps []}})
 
 (def ^{:stratum 0} ^:private all-results
   {:failed       (dag/err :task-execution-failed "Exceeded 5 redirects" {})

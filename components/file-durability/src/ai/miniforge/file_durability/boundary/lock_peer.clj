@@ -8,6 +8,7 @@
             [ai.miniforge.file-durability.boundary.retained-runtime :as runtime]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.lock-spec :as spec]
+            [ai.miniforge.file-durability.wire-text :as wire]
             [clojure.edn :as edn]
             [malli.core :as m]
             [slingshot.slingshot :refer [try+]]
@@ -37,11 +38,6 @@
       (when (m/validate spec/Limits limits) limits))
     (catch Exception _ nil)))
 
-(defn- ^{:stratum 0} encoded-limits [limits]
-  (binding [*print-length* nil *print-level* nil *print-dup* false
-            *print-readably* true *print-meta* false *print-namespace-maps* false]
-    (pr-str limits)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} complete-arguments? [arguments]
@@ -52,7 +48,7 @@
 (defn ^{:stratum 1} launch! [root {:peer/keys [^File executable classpath]} limits]
   (let [kind (other-runtime (protocol/runtime-kind))
         expected (identity/read-identity root)
-        payload [(name kind) retained-directory (encoded-limits limits)]
+        payload [(name kind) retained-directory (wire/encode limits)]
         arguments (runtime/arguments root expected kind (.getAbsolutePath executable) classpath peer-main payload)]
     (process/process arguments {:env (runtime/environment) :in proceed-token :out :discard
                                 :err :discard})))

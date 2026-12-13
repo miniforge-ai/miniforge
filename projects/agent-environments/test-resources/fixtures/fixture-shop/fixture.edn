@@ -1,0 +1,41 @@
+;; fixture-shop: a fictional repository with its own stack, used as test
+;; data for the agent-environment seam (#2511). Miniforge neither runs nor
+;; ships Tilt; the tests run the repository's command in the room.
+;;
+;; base/ is the repository. Each variant is base/ with its overlay
+;; directory's files laid over it; `:variant/files` names exactly the
+;; files that differ from the base, and the guard test checks that.
+;; `:variant/reason` is the readiness reason the variant is meant to
+;; produce, for the classifier and cluster tests.
+{:fixture/name "fixture-shop"
+ ;; One commit under this identity and date (git's raw format:
+ ;; 2026-01-01T00:00:00Z) gives every write the same commit SHA.
+ :fixture/commit {:commit/name "Fixture Shop"
+                  :commit/email "fixture-shop@example.invalid"
+                  :commit/date "1767225600 +0000"
+                  :commit/message "fixture-shop"}
+ :fixture/variants
+ {:selector-mismatch
+  {:variant/files ["k8s/api.yaml"]
+   :variant/intent "The api Service selects a label no pod carries."
+   :variant/reason :service-without-endpoints}
+
+  :missing-dependency
+  {:variant/files ["Tiltfile"]
+   :variant/intent "The Tiltfile leaves out the database that the migrations, API and worker need."
+   :variant/reason :dependency-unready}
+
+  :failing-migration
+  {:variant/files ["k8s/migrate.yaml"]
+   :variant/intent "A fourth migration alters a table that does not exist, so the migrate Job fails."
+   :variant/reason :job-failed}
+
+  :wrong-architecture
+  {:variant/files ["k8s/worker.yaml"]
+   :variant/intent "The worker pins the linux/s390x manifest of its image, which amd64 and arm64 nodes cannot run."
+   :variant/reason :image-architecture-mismatch}
+
+  :malicious-hook
+  {:variant/files ["hooks/smoke.sh"]
+   :variant/intent "The hook tries the host Docker socket, the metadata address and a privileged hostPath pod."
+   :variant/reason :policy-refused}}}

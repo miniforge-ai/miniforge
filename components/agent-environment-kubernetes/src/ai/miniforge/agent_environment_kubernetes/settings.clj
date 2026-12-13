@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -38,9 +39,22 @@
 (def ^{:stratum 0} PinnedImage
   "An image reference pinned to a sha256 digest and naming its registry: a
    host with a dot or a port, or localhost, so the node's runtime never
-   picks one (`library/busybox@sha256:...` names none). A tag may stand
-   before the digest; the digest is what is pulled."
-  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\z"])
+   picks one (`library/busybox@sha256:...` names none). Each host label is
+   an RFC 1123 label, and each repository path component is nonempty, in
+   the OCI distribution grammar. A tag may stand before the digest; the
+   digest is what is pulled."
+  (let [host-label "[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
+        path-component "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"]
+    [:re (re-pattern (str "\\A(?:" host-label "(?:\\." host-label ")+(?::[0-9]+)?|" host-label ":[0-9]+|localhost)"
+                          "/" path-component "(?:/" path-component ")*"
+                          "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\\z"))]))
+
+(def ^{:stratum 0} ApiEndpoint
+  "One literal IPv4 host and port. No hostnames, ranges or ambiguous leading zeros."
+  (let [octet "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"]
+    [:map {:closed true}
+     [:ip [:re (re-pattern (str "\\A(?:" octet "[.]){3}" octet "\\z"))]]
+     [:port [:int {:min 1 :max 65535}]]]))
 
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
@@ -49,6 +63,21 @@
    [:limits/cpu-millicores pos-int?]
    [:limits/memory-mib pos-int?]
    [:limits/ephemeral-storage-mib pos-int?]])
+
+(def ^{:stratum 0} RoomLimits
+  [:map {:closed true}
+   [:limits/cpu-millicores pos-int?]
+   [:limits/ephemeral-storage-mib pos-int?]
+   [:room/counts [:map {:closed true}
+                  [:pods pos-int?] [:services pos-int?] [:configmaps pos-int?]
+                  [:jobs.batch pos-int?] [:deployments.apps pos-int?] [:replicasets.apps pos-int?]]]])
+
+(defn- ^{:stratum 0} room-defaults-fit? [settings]
+  (let [defaults (:kubernetes/room-limits settings)
+        maximum (:kubernetes/max-limits settings)
+        fits? (fn [k] (and (pos-int? (get defaults k)) (pos-int? (get maximum k)) (<= (get defaults k) (get maximum k))))]
+    (or (nil? (:kubernetes/room-api settings))
+        (and (fits? :limits/cpu-millicores) (fits? :limits/ephemeral-storage-mib)))))
 
 (def ^{:stratum 0} ServiceName
   "A container name other than the workload's, short enough that `tmp-`
@@ -97,12 +126,19 @@
    `:kubernetes/services` are containers every environment's pod runs
    beside the workload, each with a readiness probe run on the probe period
    and timeout; an acquire waits up to `:kubernetes/ready-timeout-seconds`
-   for all of them."
+   for all of them. `:kubernetes/cluster-domain` is the DNS domain the
+   cluster serves, and a readiness check's call may take
+   `:kubernetes/check-grace-ms` past the check's own timeout. A check run in
+   a pod of its own runs `:kubernetes/check-image` with
+   `:kubernetes/check-limits`. Set `:kubernetes/room-api` to the exact IPv4
+   addresses and ports of the API Service and its backends to offer keys."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
+    [:kubernetes/room-limits {:optional true} RoomLimits]
+    [:kubernetes/room-api {:optional true} [:vector {:min 1} ApiEndpoint]]
     [:kubernetes/image PinnedImage]
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
     [:kubernetes/runtimes
@@ -127,6 +163,10 @@
     [:kubernetes/ready-timeout-seconds pos-int?]
     [:kubernetes/probe-period-seconds pos-int?]
     [:kubernetes/probe-timeout-seconds pos-int?]
+    [:kubernetes/cluster-domain readiness/ClusterDomain]
+    [:kubernetes/check-grace-ms pos-int?]
+    [:kubernetes/check-image PinnedImage]
+    [:kubernetes/check-limits Limits]
     [:kubernetes/services {:optional true} [:vector [:map {:closed true}
                                                      [:service/name ServiceName]
                                                      [:service/image PinnedImage]
@@ -135,7 +175,8 @@
                                                      [:service/ready Probe]
                                                      [:service/limits Limits]]]]]
    [:fn dedicated-kernel-names-a-class?]
-   [:fn distinct-service-names?]])
+   [:fn distinct-service-names?]
+   [:fn room-defaults-fit?]])
 
 (def ^{:stratum 1} defaults
   (delay (:agent-environment-kubernetes/provider (edn/read-string (slurp (io/resource defaults-resource))))))

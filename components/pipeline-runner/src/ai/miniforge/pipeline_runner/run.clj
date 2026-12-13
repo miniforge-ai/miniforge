@@ -73,7 +73,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-preflighted-pipeline
-  "Execute a pipeline that passed validation and preflight."
+  "Execute a pipeline that passed validation and preflight. A run whose
+   stage was cancelled ends :cancelled; a run with any other unfinished
+   stage ends :failed."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-result   (core/create-pipeline-run
@@ -87,16 +89,19 @@
                        (dag/create-dag-from-tasks (random-uuid) task-defs))
         {:keys [stage-runs cursors failed?]}
         (run-pipeline-dag run-atom stage-map connectors context)
+        stopped      (first (remove #(= :completed (:status %)) stage-runs))
+        cancelled?   (= :cancelled (:status stopped))
+        status       (cond cancelled? :cancelled failed? :failed :else :completed)
+        message-key  (if cancelled? :run/stage-cancelled :run/stage-failed)
         final-run    (assoc pipeline-run
-                            :pipeline-run/status (if failed? :failed :completed)
+                            :pipeline-run/status status
                             :pipeline-run/stage-runs stage-runs
                             :pipeline-run/connector-cursors cursors
                             :pipeline-run/started-at (:pipeline-run/created-at pipeline-run)
                             :pipeline-run/completed-at (Instant/now))]
     (if failed?
       (schema/failure :pipeline-run
-                      (msg/t :run/stage-failed
-                             {:name (:stage/name (first (filter #(= :failed (:status %)) stage-runs)))})
+                      (msg/t message-key {:name (:stage/name stopped)})
                       {:pipeline-run final-run})
       (schema/success :pipeline-run final-run))))
 

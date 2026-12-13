@@ -65,6 +65,7 @@
         ids (:opsv/phase-artifact-ids retained)]
     (is (anomaly/any-anomaly? result))
     (is (= (mapv ids [:policy :verification]) (produced retained)))
+    (is (not (contains? ids :verification-lineage)))
     (is (not (some #{(:metric-snapshot ids)} (produced retained))))))
 
 (deftest ^{:stratum 1} skipped-publication-does-not-reuse-prior-attempt-receipts

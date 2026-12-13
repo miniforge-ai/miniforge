@@ -72,6 +72,15 @@
    guidelines."
   #"Where an\s+entry and the Guidelines above disagree, the entry wins")
 
+(def ^{:stratum 0} uncited-exemption-ban
+  "Implementer text forbidding a claim in the source that a rule or
+   policy does not apply unless a repository file grants it."
+  #"unless a rule or a file in the repository grants that exemption;\s+then cite the file")
+
+(def ^{:stratum 0} uncited-exemption-blocks
+  "Reviewer text making an uncited exemption claim a blocking issue."
+  #"is a\s+blocking issue unless it cites a rule or a repository file that grants\s+the exemption")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -152,3 +161,11 @@
     (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
       (is (str/includes? system policy-rules-heading))
       (is (re-find policy-rules-precedence system)))))
+
+(deftest ^{:stratum 1} test-prompts-require-a-source-for-any-exemption
+  (testing "given the implementer prompt → it forbids claiming an exemption no repository file grants"
+    (is (re-find uncited-exemption-ban
+                 (:prompt/system (prompts/load-prompt-data :implementer)))))
+  (testing "given the reviewer prompt → an uncited exemption claim is a blocking issue"
+    (is (re-find uncited-exemption-blocks
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))

@@ -27,6 +27,7 @@
    [cheshire.core :as json]
    [clojure.string :as str]
    [ai.miniforge.cli.resource-config :as resource-config]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -93,6 +94,31 @@
         (when-let [delta (:delta parsed)]
           (swap! content str delta))))
     (some-> @content str/trim not-empty)))
+
+(defn ^{:stratum 0} preflight-usage
+  "The usage a preflight probe's `out` reports, as an LLM response map for
+   a usage ledger, from the last line the backend's stream parser reads
+   usage from (Codex's `turn.completed`, Claude's JSON `result`). `:usage`
+   keeps the numeric counts, cache counts included. The cost is the one
+   reported, else the cost-table estimate for `model` when it can be known.
+   Usage without both an input and an output count, or none at all (blank
+   output, a timeout), is `:usage-unavailable? true`: the probe ran, and its
+   consumption is unknown or the count a lower bound."
+  [backend-config out model]
+  (let [parse (:stream-parser backend-config)
+        parsed (when parse (keep parse (str/split-lines (or out ""))))
+        usage (some->> (keep :usage parsed)
+                       last
+                       (into {} (filter (comp number? val)))
+                       not-empty)
+        complete? (and (number? (:input-tokens usage)) (number? (:output-tokens usage)))
+        cost (or (last (filter number? (keep :cost-usd parsed)))
+                 (when complete? (llm/known-cost-estimate usage model)))]
+    (cond-> {}
+      usage (assoc :usage usage
+                   :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
+      (number? cost) (assoc :cost-usd cost)
+      (not complete?) (assoc :usage-unavailable? true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

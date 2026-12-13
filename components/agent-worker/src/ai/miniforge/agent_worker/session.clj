@@ -31,14 +31,13 @@
   [binding]
   [(:worker/tenant-id binding) (:worker/run-id binding) (:worker/task-id binding) (:worker/attempt binding)])
 
-(defn ^{:stratum 0} submission-decision
-  "`:new` for an unseen attempt, `:duplicate` for the identical submission
-   (reconcile with its session, never relaunch), else refused."
-  [existing submission]
-  (cond
-    (nil? existing) {:decision/kind :new}
-    (= submission (:record/submission existing)) {:decision/kind :duplicate}
-    :else {:decision/kind :refuse :decision/reason :anomalies.agent-worker/conflicting-submission}))
+(defn ^{:stratum 0} submission-identity
+  "What the ledger keeps of a submission: its binding and config, with the
+   prompt's digest in place of the prompt."
+  [submission]
+  (-> submission
+      (dissoc :submission/prompt)
+      (assoc :submission/prompt-digest (content-hash/content-hash (:submission/prompt submission)))))
 
 (defn ^{:stratum 0} usage-status
   [present]
@@ -48,6 +47,16 @@
     :else :usage/partial))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} submission-decision
+  "`:new` for an unseen attempt, `:duplicate` for the identical submission
+   (reconcile with its session, never relaunch), else refused. The record
+   holds the submission's identity, not its prompt."
+  [existing submission]
+  (cond
+    (nil? existing) {:decision/kind :new}
+    (= (submission-identity submission) (:record/submission existing)) {:decision/kind :duplicate}
+    :else {:decision/kind :refuse :decision/reason :anomalies.agent-worker/conflicting-submission}))
 
 (defn ^{:stratum 1} bind
   "The binding for one attempt of `config` in the leased environment under
