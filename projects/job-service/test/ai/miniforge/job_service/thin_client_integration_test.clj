@@ -54,13 +54,17 @@
         private-permissions (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
         key (str (Files/createFile (.resolve root "fixture.key") (into-array FileAttribute [private-permissions])))
         request (str (.resolve root "submit.json"))
-        calls (atom [])]
+        calls (atom [])
+        started (promise)]
+    (add-watch calls ::worker-started (fn [_ _ _ entries] (deliver started (ffirst entries))))
     (try
       (spit key (http/fixture-keys "app-a"))
       (spit request (http/submit-body "thin-client"))
       (with-redefs [http/fixture-time (Instant/now)]
-        (http/with-service ledger calls (fn [port _]
-                                          (is (= 0 (:exit (run-client port principal key request))))))
+        (http/with-service ledger calls
+          (fn [port _]
+            (is (= 0 (:exit (run-client port principal key request))))
+            (is (uuid? (deref started (.toMillis http/timeout) nil)))))
         (http/with-service ledger calls
           (fn [port _]
             (let [{:keys [out exit]} (run-client port principal key request)
