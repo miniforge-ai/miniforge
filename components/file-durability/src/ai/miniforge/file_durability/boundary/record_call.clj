@@ -16,14 +16,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} call! [observation request budget]
-  (let [result (volatile! nil)
-        until (deadline/after-ms (:record/timeout-ms budget))
+  (let [until (deadline/after-ms (:record/timeout-ms budget))
         child (process/start! observation budget)
         path (:storage/root observation)
-        operation (comp (partial vreset! result)
-                        (partial exchange/await! until observation request budget child))
+        operation (partial exchange/await! until observation request budget child)
         release (partial descriptor/release! path (:record/exit-timeout-ms budget) child)]
-    (anomaly/let-ok [_ (cleanup/finish! path operation release)] @result)))
+    (cleanup/finish! path operation release)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -27,8 +27,9 @@ Validate the opaque request and explicit byte and time bounds.
 Admit the native identity before sending the request to a ready worker.
 Bound each frame and check reply content, checksum, exit status, and clean EOF.
 Keep cleanup failures distinct from confirmed operation outcomes.
-If both exchange and cleanup fail, report unconfirmed worker termination with
-the exchange failure as context. Fatal errors and interrupts keep precedence.
+Report unconfirmed worker termination with the exchange failure as context,
+whether the exchange throws or returns a failure. Fatal errors and interrupts
+keep precedence.
 Refuse released handles and check the handle remains live after the exchange.
 
 ## Testing Plan

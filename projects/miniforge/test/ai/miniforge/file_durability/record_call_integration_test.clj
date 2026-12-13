@@ -97,13 +97,13 @@
       #(durability/qualify-local-root! (fs/file prepared) qualification/profile
                                       (runtime/require-peer!) qualification/limits))))
 
-(defn- ^{:stratum 1} exchange-with-unconfirmed-release! [root failure]
+(defn- ^{:stratum 1} exchange-with-unconfirmed-release! [root operation]
   (let [handle (qualification/qualify! root)
         child (volatile! nil)
         refusal (boundary/unreaped-peer root)]
     (try+
       (with-redefs [process/start! (partial capture! child process/start!)
-                    exchange/await! (partial throw-exchange! failure)
+                    exchange/await! operation
                     descriptor/release! (partial release-with-refusal! descriptor/release! refusal)]
         (let [result (capture-fatal #(durability/operate-record! handle (record/request :read) fixture/budget))]
           {:exchange/result result :exchange/interrupted? (Thread/interrupted)}))
@@ -148,21 +148,29 @@
 (deftest ^{:stratum 2 :integration true} test-exchange-failure-does-not-hide-unconfirmed-cleanup
   (support/with-root
    (fn [root]
-     (let [result (:exchange/result (exchange-with-unconfirmed-release! root (IOException.)))]
+     (let [result (:exchange/result (exchange-with-unconfirmed-release! root (partial throw-exchange! (IOException.))))]
        (is (= :anomalies.file-durability/unreaped-peer (:anomaly/subtype result)))
        (is (= :unresolved (get-in result [:anomaly/data :durability/cleanup])))
        (is (= :fault (get-in result [:anomaly/data :durability/exchange-failure :anomaly/type])))))))
+
+(deftest ^{:stratum 2 :integration true} test-returned-exchange-failure-survives-unconfirmed-cleanup
+  (support/with-root
+   (fn [root]
+     (let [failure (boundary/io-failure :record-operation root)
+           result (:exchange/result (exchange-with-unconfirmed-release! root (constantly failure)))]
+       (is (= :unresolved (get-in result [:anomaly/data :durability/cleanup])))
+       (is (identical? failure (get-in result [:anomaly/data :durability/exchange-failure])))))))
 
 (deftest ^{:stratum 2 :integration true} test-unconfirmed-cleanup-does-not-mask-fatal-or-interrupted-exchange
   (support/with-root
    (fn [root]
      (let [fatal (Error.)
-           result (:exchange/result (exchange-with-unconfirmed-release! root fatal))]
+           result (:exchange/result (exchange-with-unconfirmed-release! root (partial throw-exchange! fatal)))]
        (is (identical? fatal result)))))
   (support/with-root
    (fn [root]
      (let [{:exchange/keys [result interrupted?]}
-           (exchange-with-unconfirmed-release! root (InterruptedException.))]
+           (exchange-with-unconfirmed-release! root (partial throw-exchange! (InterruptedException.)))]
        (is (= :fault (:anomaly/type result)))
        (is interrupted?)))))
 
