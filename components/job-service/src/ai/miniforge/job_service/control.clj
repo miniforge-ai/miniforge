@@ -45,7 +45,8 @@
   (let [{:keys [control-id kind payload]} (:intent/request intent)]
     (cond-> {:event/dimension :control :event/to :queued :event/at at
              :event/control-id control-id :event/kind kind :event/control-intent intent}
-      (:decision payload) (assoc :event/decision (:decision payload)))))
+      (:decision payload) (assoc :event/decision (:decision payload))
+      (= :acceptance-decision kind) (assoc :event/acceptance-protocol :receipt-v1))))
 
 (defn ^{:stratum 0} status [run control-id]
   (anomaly/let-ok [job (job-run/job run)]
@@ -66,6 +67,15 @@
       (when-not (true? confirmed)
         (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
     (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))
+
+(defn- ^{:stratum 0} replay-stale [answer control-id reauthorize! replay!]
+  (if (= :anomalies.job-service/stale-control (anomaly/subtype answer))
+    (anomaly/let-ok [{:keys [stored decision]} (reauthorize!)]
+      (let [run (:job-store/run stored)]
+        (if-let [winner (get-in run [:run/controls control-id])]
+          (replay! run (:intent winner) (:decision/policy-revision decision))
+          answer)))
+    answer))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -112,15 +122,10 @@
           intent (intention acting policy-revision request)]
       (if existing
         (replay run control-id (:intent existing) intent)
-        (let [answer (record! svc acting run intent)]
-          (if (= :anomalies.job-service/stale-control (anomaly/subtype answer))
-            (anomaly/let-ok [{:keys [stored decision]} (authorize-request svc acting run-id request)]
-              (let [fresh (:job-store/run stored)]
-                (if-let [winner (get-in fresh [:run/controls control-id])]
-                  (replay fresh control-id (:intent winner)
-                          (intention acting (:decision/policy-revision decision) request))
-                  answer)))
-            answer))))))
+        (replay-stale (record! svc acting run intent) control-id
+                      #(authorize-request svc acting run-id request)
+                      (fn [fresh saved current-policy]
+                        (replay fresh control-id saved (intention acting current-policy request))))))))
 
 (comment
   (queue! {} {} (random-uuid) "{}"))
