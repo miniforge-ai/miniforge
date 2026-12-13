@@ -114,6 +114,16 @@
                (mapv ledger-detail [(store/read-entry s k) (store/write-entry! s k 1 {:n 2}) (store/entries s)])))
         (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry (open) k)))))))
 
+(deftest ^{:stratum 2} test-a-durable-store-answers-again-after-writes-that-placed-nothing
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given no file can be written, as on a full disk → the write is refused with nothing to undo, then the store answers")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            failed (with-redefs [durability/publish-bytes! (constantly forcing-failed)] (store/write-entry! s k 1 {:n 2}))]
+        (is (= [:anomalies.agent-environment/ledger-unavailable nil] [(reason failed) (get-in failed [:anomaly/data :ledger/undo])]))
+        (is (= [{:ledger/key k :ledger/entry {:n 1} :ledger/revision 1}] (store/entries s)))
+        (is (= {:ledger/revision 2} (store/write-entry! s k 1 {:n 2})))))))
+
 (deftest ^{:stratum 2} test-a-durable-store-refuses-callers-queued-behind-a-failed-undo
   (doseq [[kind open] (durable-stores)]
     (testing (str kind ": given a read, a write and a listing queued behind a write whose undo fails → each is refused")

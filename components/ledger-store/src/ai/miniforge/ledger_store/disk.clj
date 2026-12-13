@@ -226,6 +226,14 @@
     (catch Exception e
       (unavailable operation file (ex-message e)))))
 
+(defn- ^{:stratum 1} moved-noting!
+  "`move-into-place!` of `tmp` as `target`, setting `moving?` first: a move
+   that throws may still have replaced `target`, but one never attempted
+   has not."
+  ^File [moving? ^File tmp ^File target]
+  (vreset! moving? true)
+  (move-into-place! tmp target))
+
 (defn- ^{:stratum 1} linked-noting!
   "`link-into-place!` of `tmp` as `target`, setting `placed?` once the link
    holds: from then on a failed publish has left `target` behind."
@@ -327,16 +335,18 @@
   "Write `record` as `target` in place of `previous`, forced to stable
    storage with its directory entry before `record` is returned. A record
    that cannot be encoded losslessly is refused before anything is
-   written. A write that fails may already have put `record` in place, so
-   `previous` is written back first, or `target` removed when `previous`
-   is the absent record: under the key's lock, no read sees the failed
-   write. When that fails too, the refusal says so (`refusal-after-undo`)."
+   written. A write that fails once it has tried to put `record` in place
+   writes `previous` back first, or removes `target` when `previous` is
+   the absent record: under the key's lock, no read sees the failed write.
+   When that fails too, the refusal says so (`refusal-after-undo`). A write
+   that fails earlier, as on a full disk, has nothing to undo."
   [^File dir ^File target record previous]
-  (let [write (fn [value] (with-io-failure :write target #(written-via-temp! dir target (codec/encode value) value move-into-place!)))
-        published (write record)]
+  (let [moving? (volatile! false)
+        write (fn [value place!] (with-io-failure :write target #(written-via-temp! dir target (codec/encode value) value place!)))
+        published (write record (partial moved-noting! moving?))]
     (cond
-      (not (anomaly/anomaly? published)) published
-      (:ledger/revision previous) (refusal-after-undo published (write previous))
+      (not (and (anomaly/anomaly? published) @moving?)) published
+      (:ledger/revision previous) (refusal-after-undo published (write previous move-into-place!))
       :else (refusal-after-undo published (with-io-failure :withdraw target (partial withdrawn! target))))))
 
 (defn ^{:stratum 2} write-document!

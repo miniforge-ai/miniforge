@@ -32,8 +32,9 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
 ## Changes in Detail
 
 1. `disk.clj`:
-   1. `publish!` takes the record it replaces. When the write fails, `publish!` writes that record back, or
-      removes the file when the key had no record.
+   1. `publish!` takes the record it replaces. When the write fails once the move has been tried
+      (`moved-noting!`), `publish!` writes that record back, or removes the file when the key had no record.
+      A write that fails earlier, as on a full disk, changed nothing, so nothing is undone.
    2. `refusal-after-undo`: the write's refusal, with the undo's anomaly data as `:ledger/undo` when the undo
       failed too.
    3. `withdrawn!`: removes a file that was not acknowledged, then forces its directory.
@@ -53,6 +54,9 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       is gone by the time it holds the lock, as when a first write was undone.
    2. `written` passes the stored record to `publish!`.
    3. `FileLedger` gains an `unsettled-keys` field, the set the `disk.clj` helpers use.
+   4. The job service's readiness probe (#2876) writes to the file ledger on a schedule. Undoing only after
+      the move matters there. On a full disk the undo would fail as well, and the store would refuse the
+      probe's key, and every listing, until reopened.
 3. `journal.clj`:
    1. `read-entry`, `entries` and `history` read and verify each chain under its key's lock.
    2. `history` now verifies inside the lock. The chain listing reads later records lazily, so verifying
@@ -87,9 +91,9 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
 1. If the undo fails as well, the store that saw it refuses the key until it is reopened. A store opened
    later, in this process or another, reads whatever the disk holds, as after a crash. `ledger-history` reads
    the disk directly too.
-2. In the file ledger, a write that fails before its record is placed also runs the undo. That writes the
-   stored record again, or removes nothing and forces the directory. The journal removes a file only when
-   its own link succeeded.
+2. The file ledger notes the move before trying it, since a move that throws may still have replaced the
+   record. A move that changed nothing therefore also runs the undo, which writes the stored record again.
+   The journal removes a file only when its own link succeeded.
 3. A writer that crashes between placing its record and forcing it may leave the record visible after a
    restart. No caller received an acknowledgement, so the write's outcome was unknown either way.
 4. Journal `entries` and history export find keys by reading each chain's first record, without the lock.
@@ -106,7 +110,10 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
    1. `test-a-replaced-record-not-forced-is-undone`: the earlier record is read at its revision.
       `test-a-first-record-not-forced-is-undone`: the key reads as absent and is not listed.
       `test-an-undo-not-forced-either-is-named`: the refusal carries `:ledger/undo`.
-   2. `test-a-read-waits-for-a-write-to-finish-or-undo`: a write pauses after placing its record. A read
+   2. `test-a-move-that-throws-after-replacing-the-record-is-undone`: the earlier record is read.
+   3. `test-a-probe-answers-again-once-files-can-be-written`: a probe is refused while no file can be
+      written. The same open store then answers the probe and lists its keys.
+   4. `test-a-read-waits-for-a-write-to-finish-or-undo`: a write pauses after placing its record. A read
       and a listing do not return while it is paused, and afterwards they return the earlier record.
 2. `journal_ledger_test`:
    1. `test-a-record-linked-but-not-forced-is-removed`: the new chain file is gone, the head is unchanged,
@@ -125,9 +132,11 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       store and a reopened one read the earlier entry.
    2. `test-a-durable-store-whose-undo-failed-refuses-the-key-until-reopened`: when the undo fails too,
       reads, writes and listings return `:ledger/undo-failed`, and a reopened store reads the earlier entry.
-   3. `test-a-durable-store-refuses-callers-queued-behind-a-failed-undo`: a read, a write and a listing
+   3. `test-a-durable-store-answers-again-after-writes-that-placed-nothing`: a write that placed nothing is
+      refused with no `:ledger/undo`. The same open store then lists and writes.
+   4. `test-a-durable-store-refuses-callers-queued-behind-a-failed-undo`: a read, a write and a listing
       wait behind a write whose undo fails. Each returns `:ledger/undo-failed`.
-   4. `test-a-durable-store-never-lists-a-first-write-that-failed`: a listing waits behind a key's first
+   5. `test-a-durable-store-never-lists-a-first-write-that-failed`: a listing waits behind a key's first
       write, which fails. The listing is empty.
 
 Each failure is simulated by replacing `durability/publish-bytes!` with one that places and forces the
@@ -138,24 +147,31 @@ that a journal write refused before anything is written carries no `:ledger/undo
 
 ### Results
 
-One JVM run of `ledger-store`'s five test namespaces and `agent-environment`'s six ledger namespaces
-(`file-ledger-controller`, `journal-ledger-controller`, `history-transfer-controller`, `ledger-transfer`,
-`ledger-seam`, `judge`): 100 tests, 569 assertions, 0 failures, 0 errors. Timed one by one after a warm-up
+One JVM run of three groups: 122 tests, 700 assertions, 0 failures, 0 errors.
+
+1. `ledger-store`'s six test namespaces.
+2. `agent-environment`'s six ledger namespaces: `file-ledger-controller`, `journal-ledger-controller`,
+   `history-transfer-controller`, `ledger-transfer`, `ledger-seam` and `judge`.
+3. `job-store`'s `ledger`, `conformance` and `interface` namespaces.
+
+ Timed one by one after a warm-up
 run, each test this PR adds or changes takes 33 to 74 ms, under the 100 ms limit for component tests.
 
 ### Mutants
 
-26 mutants of the source, each run against `ledger-store`'s tests. All 26 are caught:
+29 mutants of the source, each run against `ledger-store`'s tests. All 29 are caught:
 
 1. Reads without the lock: file `read-entry` and `entries`; journal `read-entry`, `entries` and
    `history`; history export.
 2. Undo removed or weakened: no undo, an undo that always removes the file, a failed undo not reported, a
    removal that deletes nothing, a removal that ignores a failed directory force.
-3. `publish-new!` removal: never removing, removing a file it did not link, never noting the link.
-4. Unsettled keys: never noted, never refused, a listing that never checks. In each store, a read or write
+3. When `publish!` undoes: also after a write that never reached the move, never noting the move, or noting
+   it only once the move returns.
+4. `publish-new!` removal: never removing, removing a file it did not link, never noting the link.
+5. Unsettled keys: never noted, never refused, a listing that never checks. In each store, a read or write
    that checks before taking the lock and notes after releasing it, and a listing that checks only before it
    starts.
-5. Absent rows and empty chains kept: file and journal listings, history export.
+6. Absent rows and empty chains kept: file and journal listings, history export.
 
 ## Deployment Plan
 
@@ -167,11 +183,12 @@ creates one.
 1. #2799: the audit sink's directory adapter, whose Copilot review found this.
 2. #2808 and #2814: the job store, which uses these stores.
 3. #2804: moved the stores into `ledger-store`.
+4. #2876: added `WriteProbe` to the file and in-memory ledgers.
 
 ## Checklist
 
 - [x] Reads hold the key's lock in both stores and in history export
 - [x] A write that fails after placement is undone before the lock is released
 - [x] An undo that fails is reported
-- [x] Copilot review of 41504f9af addressed
-- [ ] Copilot review of the next head addressed
+- [x] Copilot reviews of 41504f9af and f52a419f0 addressed; its review of f6f019032 had no findings
+- [ ] Copilot review of the head that merges #2876 addressed
