@@ -110,6 +110,8 @@
          (= queued? (contains? event :event/kind))
          (= (and queued? (contract/decision-kind? kind)) (contains? event :event/decision))
          (or (not (contains? event :event/control-intent)) (and queued? (intent-fits-the-event? event)))
+         (or (not (contains? event :event/acceptance-protocol))
+             (and queued? (= :acceptance-decision kind) (contains? event :event/control-intent)))
          (or (not (contains? event :event/acceptance-proof)) (and control? (#{:applied :verified} to)))
          (= candidate? (contains? event :event/candidate-hash)))))
 
@@ -129,6 +131,7 @@
                                         (conj (instance (:control contract/run-states))
                                               [:kind contract/ControlKind]
                                               [:intent {:optional true} ControlIntent]
+                                              [:acceptance-protocol {:optional true} [:= :receipt-v1]]
                                               [:acceptance-proof {:optional true} AcceptanceProof]
                                               [:decision {:optional true} contract/Decision])
                                         [:map [:entered-at [:map [:queued contract/Timestamp]]]]
@@ -172,6 +175,7 @@
     [:event/kind {:optional true} contract/ControlKind]
     [:event/decision {:optional true} contract/Decision]
     [:event/control-intent {:optional true} ControlIntent]
+    [:event/acceptance-protocol {:optional true} [:= :receipt-v1]]
     [:event/acceptance-proof {:optional true} AcceptanceProof]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])

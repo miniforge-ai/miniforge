@@ -20,8 +20,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} bound-decision? [{:keys [kind intent]}]
-  (and (= :acceptance-decision kind) (some? intent)))
+(defn ^{:stratum 0} bound-decision? [{:keys [kind acceptance-protocol]}]
+  (and (= :acceptance-decision kind) (= :receipt-v1 acceptance-protocol)))
 
 (defn ^{:stratum 0} matches?
   [{:run/keys [id candidate-hash]} {:keys [intent decision]} proof]

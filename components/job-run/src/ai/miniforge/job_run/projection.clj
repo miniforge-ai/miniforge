@@ -47,7 +47,7 @@
 (defn ^{:stratum 0} event
   "`event` as an `Event` record, omitting private intent and proof."
   [event]
-  (update-keys (dissoc event :event/control-intent :event/acceptance-proof) (comp keyword name)))
+  (update-keys (dissoc event :event/control-intent :event/acceptance-protocol :event/acceptance-proof) (comp keyword name)))
 
 (defn- ^{:stratum 0} dimension-state
   [run dimension]

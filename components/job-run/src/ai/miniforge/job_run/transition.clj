@@ -85,7 +85,7 @@
 (defn- ^{:stratum 1} moved
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
-  [model run {:event/keys [dimension to at kind decision control-intent acceptance-proof] :as event}]
+  [model run {:event/keys [dimension to at kind decision control-intent acceptance-protocol acceptance-proof] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
@@ -99,7 +99,8 @@
       queues? (assoc-in run path
                         (enter (cond-> {:kind kind}
                                  decision (assoc :decision decision)
-                                 control-intent (assoc :intent control-intent))
+                                 control-intent (assoc :intent control-intent)
+                                 acceptance-protocol (assoc :acceptance-protocol acceptance-protocol))
                                to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
