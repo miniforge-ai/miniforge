@@ -266,7 +266,7 @@
     [:run-id {:optional true} fn?]
     [:refusal-log {:optional true} fn?]
     [:execution-log {:optional true} fn?]]
-   [:fn {:error/message "Provider control callbacks must be supplied together"}
+   [:fn {:error/message (refusal/t :schema/provider-control-pair)}
     (fn [ports]
       (= (contains? ports :read-control-proof!)
          (contains? ports :apply-provider-control!)))]])
