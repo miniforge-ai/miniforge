@@ -36,6 +36,23 @@
   (into [] (comp (filter #(= :execution (:event/dimension %))) (map :event/to))
         (:job-store/events (store/run-history store run-id))))
 
+(deftest ^{:stratum 0} test-legacy-admission-without-a-request-is-not-recovered
+  (let [store (store/memory-store)
+        run-id (random-uuid)
+        scope [(str (fixtures/id "tenant-a")) (str (fixtures/id "alice"))]
+        _ (store/create-run! store {:submission/scope scope
+                                    :submission/idempotency-key "legacy"
+                                    :submission/request-digest (apply str (repeat 64 "a"))
+                                    :submission/admission {:run/id run-id :run/created-at fixtures/t0
+                                                          :run/workflow {:id "implement" :version "1.0.0"}
+                                                          :run/policy-revision "legacy-policy"}})
+        calls (atom [])
+        svc (service/service (fixtures/ports {:store store :runner (fixtures/recording-runner #(swap! calls conj %))}))]
+    (is (= [{:recovery/run-id run-id :recovery/result :missing-request}]
+           (service/recover-admitted! svc scope #(swap! calls conj %))))
+    (is (empty? @calls))
+    (is (= :admitted (get-in (store/read-run store run-id) [:job-store/run :run/dimensions :execution :state])))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} capture-launch [store failures queued]
