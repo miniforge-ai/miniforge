@@ -2,6 +2,8 @@
  * Theme switching, WebSocket management, and real-time updates
  */
 
+import { filters } from './filters/index.js';
+
 // Theme management. 'auto' follows the OS (prefers-color-scheme) and is the
 // state when nothing is stored; any other stored value, such as a retired
 // palette id, falls back to it.
@@ -41,14 +43,16 @@ function syncThemeControls(theme) {
   }
 }
 
-(function initTheme() {
+function initTheme() {
   const savedTheme = normalizeTheme(readStoredTheme());
   document.documentElement.setAttribute('data-theme', savedTheme);
   // Rewrites a retired value as the default so it is not read again.
   writeStoredTheme(savedTheme);
   syncThemeControls(savedTheme);
   document.addEventListener('DOMContentLoaded', () => syncThemeControls(savedTheme), { once: true });
-})();
+}
+
+initTheme();
 
 function switchTheme(theme) {
   const normalized = normalizeTheme(theme);
@@ -312,21 +316,16 @@ function followRowLink(el, event) {
   el.querySelector('a[href]')?.click();
 }
 
-// filters/init.js installs the filter API after this script has run.
-function filterApi() {
-  return window.miniforge.filters;
-}
-
 function saveView() {
   const name = window.prompt(window.miniforge.t('prompt/save-view-name'));
   if (name) {
-    filterApi().saveView(name);
+    filters.saveView(name);
   }
 }
 
 const clickActions = {
-  'add-filter': (el) => filterApi().addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
-  'clear-filters': () => filterApi().clearFilters('global'),
+  'add-filter': (el) => filters.addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
+  'clear-filters': () => filters.clearFilters('global'),
   'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
   'fleet-add-repo': fleetAddRepo,
   'fleet-discover-and-sync': fleetDiscoverAndSync,
@@ -335,17 +334,17 @@ const clickActions = {
   'follow-row-link': followRowLink,
   'reload-page': () => window.location.reload(),
   'save-view': saveView,
-  'share-view': () => filterApi().shareCurrentView(),
-  'toggle-cloud-filter': (el) => filterApi().toggleCloudFilter(el),
+  'share-view': () => filters.shareCurrentView(),
+  'toggle-cloud-filter': (el) => filters.toggleCloudFilter(el),
   'train-action': trainAction,
   'workflow-command': workflowCommand
 };
 
 const changeActions = {
-  'set-text-filter': (el) => filterApi().setTextFilter(el.dataset.filterId, el.dataset.scope, el.value, el.dataset.filterOp),
+  'set-text-filter': (el) => filters.setTextFilter(el.dataset.filterId, el.dataset.scope, el.value, el.dataset.filterOp),
   'switch-theme': (el) => switchTheme(el.value),
   // A checkbox without a value attribute is a yes/no filter: its value is true.
-  'toggle-filter': (el) => filterApi().toggleFilter(el.dataset.filterId, el.hasAttribute('value') ? el.value : true, el.dataset.scope, el.checked)
+  'toggle-filter': (el) => filters.toggleFilter(el.dataset.filterId, el.hasAttribute('value') ? el.value : true, el.dataset.scope, el.checked)
 };
 
 function dispatchAction(actions, event) {
@@ -618,12 +617,9 @@ function handleWorkflowEvent(event) {
   scheduleWorkflowRefresh(workflowId, 75);
 }
 
-// Initialize WebSocket on page load
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', connectWebSocket);
-} else {
-  connectWebSocket();
-}
+// Open the socket once htmx has wired its refresh triggers on
+// DOMContentLoaded, so the refresh that follows the connection reaches them.
+document.addEventListener('DOMContentLoaded', connectWebSocket);
 
 // Clean up on page unload
 window.addEventListener('beforeunload', () => {

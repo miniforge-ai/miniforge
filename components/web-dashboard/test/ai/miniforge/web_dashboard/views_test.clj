@@ -27,6 +27,19 @@
   [form]
   (str form))
 
+(defn- ^{:stratum 0} script-tags
+  "The opening `<script>` tags in `html`."
+  [html]
+  (re-seq #"<script[^>]*>" html))
+
+(defn- ^{:stratum 0} module-script?
+  [tag]
+  (str/includes? tag "type=\"module\""))
+
+(defn- ^{:stratum 0} script-src
+  [tag]
+  (second (re-find #"src=\"([^\"]+)\"" tag)))
+
 (deftest ^{:stratum 0} title->pane-maps-known-titles
   (testing "known dashboard titles map to stable pane ids"
     (is (= :dashboard (sut/title->pane "Dashboard")))
@@ -58,6 +71,14 @@
     (is (not (str/includes? result "AI Risk")))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} module-script-srcs
+  [html]
+  (keep script-src (filter module-script? (script-tags html))))
+
+(defn- ^{:stratum 1} classic-script-srcs
+  [html]
+  (keep script-src (remove module-script? (script-tags html))))
 
 (deftest ^{:stratum 1} layout-renders-page-shell
   (let [result (render-str (sut/layout "Dashboard" [:div "Inner body"]))]
@@ -99,12 +120,6 @@
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))
     (is (not (str/includes? result "href=\"/\" class=\"active\"")))))
 
-(deftest ^{:stratum 1} layout-renders-shared-script-paths
-  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
-    (is (str/includes? result "/js/app.js"))
-    (is (str/includes? result "/js/filters/runtime.js"))
-    (is (str/includes? result "/js/filters/init.js"))))
-
 (deftest ^{:stratum 1} layout-banner-carries-no-tagline-or-emoji-labels
   (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
     (testing "the logo stands alone, without a slogan"
@@ -122,3 +137,12 @@
     (is (str/includes? result "No Evidence Bundles Yet"))
     (is (not (str/includes? result "empty-icon")))
     (is (not (str/includes? result ">§<")))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} layout-loads-app-js-as-the-module-entry
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+    (testing "app.js is the one module script; it imports the filter modules"
+      (is (= ["/js/app.js"] (module-script-srcs result))))
+    (testing "no filter module loads as a classic script"
+      (is (not-any? #(str/starts-with? % "/js/filters/") (classic-script-srcs result))))))

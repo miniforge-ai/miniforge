@@ -48,14 +48,6 @@
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
 
-(def ^{:stratum 0} ^:private filter-script-paths
-  ["/js/filters/runtime.js"
-   "/js/filters/state.js"
-   "/js/filters/persistence.js"
-   "/js/filters/apply.js"
-   "/js/filters/ui.js"
-   "/js/filters/init.js"])
-
 (defn- ^{:stratum 0} messages-hydration-script
   "Serialize the loaded message catalog into an inline <script> block so
    the browser-side translator has the same strings the server uses.
@@ -234,9 +226,9 @@
          (mapv #(nav-item current-pane %) sidebar-nav-items))])
 
 (defn- ^{:stratum 1} footer-scripts
+  "app.js is the one ES module entry; it imports the filter modules."
   []
-  (into [[:script {:src app-script-path}]]
-        (mapv (fn [path] [:script {:src path}]) filter-script-paths)))
+  [[:script {:type "module" :src app-script-path}]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

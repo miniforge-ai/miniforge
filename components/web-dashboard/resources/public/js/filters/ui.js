@@ -1,11 +1,6 @@
 /* Miniforge Web Dashboard - Filter UI */
 
-(function registerFilterUI(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
-
+export function registerFilterUI(runtime) {
   const filterState = runtime.filterState;
 
   function syncCloudOptionButtons() {
@@ -122,25 +117,25 @@
     if (scope === 'local') {
       const pinBtn = document.createElement('button');
       pinBtn.textContent = window.miniforge.t('filter/menu-pin-global');
-      pinBtn.addEventListener('click', () => window.miniforge.filters.promoteToGlobal(filterId));
+      pinBtn.addEventListener('click', () => runtime.callApi('promoteToGlobal', filterId));
       items.appendChild(pinBtn);
     }
 
     if (scope === 'global') {
       const makeLocalBtn = document.createElement('button');
       makeLocalBtn.textContent = window.miniforge.t('filter/menu-make-local');
-      makeLocalBtn.addEventListener('click', () => window.miniforge.filters.demoteToLocal(filterId));
+      makeLocalBtn.addEventListener('click', () => runtime.callApi('demoteToLocal', filterId));
       items.appendChild(makeLocalBtn);
     }
 
     const copyBtn = document.createElement('button');
     copyBtn.textContent = window.miniforge.t('filter/menu-copy');
-    copyBtn.addEventListener('click', () => window.miniforge.filters.showCopyMenu(filterId));
+    copyBtn.addEventListener('click', () => runtime.callApi('showCopyMenu', filterId));
     items.appendChild(copyBtn);
 
     const removeMenuBtn = document.createElement('button');
     removeMenuBtn.textContent = window.miniforge.t('filter/menu-remove');
-    removeMenuBtn.addEventListener('click', () => window.miniforge.filters.removeFilter(filterId, scope, filterValue));
+    removeMenuBtn.addEventListener('click', () => runtime.callApi('removeFilter', filterId, scope, filterValue));
     items.appendChild(removeMenuBtn);
 
     menu.appendChild(toggleBtn);
@@ -206,4 +201,4 @@
     renderFilterChips,
     showCopyMenu
   });
-})(window);
+}

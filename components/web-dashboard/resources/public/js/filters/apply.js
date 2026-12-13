@@ -1,11 +1,6 @@
 /* Miniforge Web Dashboard - Filter Application */
 
-(function registerFilterApply(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
-
+export function registerFilterApply(runtime) {
   const filterState = runtime.filterState;
 
   function applyFilters() {
@@ -45,4 +40,4 @@
   }
 
   runtime.api.applyFilters = applyFilters;
-})(window);
+}

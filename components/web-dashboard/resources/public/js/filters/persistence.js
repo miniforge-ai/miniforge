@@ -1,11 +1,6 @@
 /* Miniforge Web Dashboard - Filters Persistence */
 
-(function registerFilterPersistence(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
-
+export function registerFilterPersistence(runtime) {
   const filterState = runtime.filterState;
 
   function persistState() {
@@ -105,21 +100,21 @@
       || window.location.hostname === '';
 
     if (isLocalhost) {
-      alert(global.miniforge.t('share/saved-to-url'));
+      alert(window.miniforge.t('share/saved-to-url'));
       return;
     }
 
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).then(() => {
-        alert(global.miniforge.t('share/link-copied'));
+        alert(window.miniforge.t('share/link-copied'));
       }).catch((error) => {
         console.error('Failed to copy link:', error);
-        prompt(global.miniforge.t('share/copy-link-prompt'), url);
+        prompt(window.miniforge.t('share/copy-link-prompt'), url);
       });
       return;
     }
 
-    prompt(global.miniforge.t('share/copy-link-prompt'), url);
+    prompt(window.miniforge.t('share/copy-link-prompt'), url);
   }
 
   Object.assign(runtime.api, {
@@ -130,4 +125,4 @@
     updateURL,
     shareCurrentView
   });
-})(window);
+}
