@@ -38,6 +38,34 @@
       :artifacts {:artifacts [artifact]}
       :receipts {:receipts [{:receipt-id artifact-id :kind "environment-release" :recorded-at f/t0 :sha256 digest}]})))
 
+(deftest ^{:stratum 1} test-artifact-content-matches-the-authorized-reference
+  (let [body (byte-array [102 111 111])
+        released {:artifact-id artifact-id :size-bytes 3 :media-type "text/plain"
+                  :sha256 "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"}
+        called (atom [])
+        read! (fn [query]
+                (swap! called conj (:evidence/operation query))
+                (assoc query :evidence/body
+                       (case (:evidence/operation query)
+                         :artifact released
+                         :artifact-content {:artifact-id artifact-id :bytes body})))
+        svc (service/service (f/ports {:evidence-reader read! :artifact-content-limit 4}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "key" (f/body "fictional")) [:job-service/job :run-id])]
+    (is (= :anomalies.job-service/not-found
+           (anomaly/subtype (service/artifact-content svc (f/as "bob") run-id artifact-id))))
+    (is (empty? @called))
+    (is (= :anomalies.job-service/artifact-content-unavailable
+           (anomaly/subtype (service/artifact-content (assoc svc :artifact-content-limit 2)
+                                                        owner run-id artifact-id))))
+    (is (= [:artifact] @called))
+    (let [released (service/artifact-content svc owner run-id artifact-id)]
+      (is (= [102 111 111] (vec released)))
+      (aset-byte body 0 (byte 120))
+      (is (= [102 111 111] (vec released)))
+      (is (= :anomalies.job-service/invalid-evidence
+             (anomaly/subtype (service/artifact-content svc owner run-id artifact-id)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-evidence-reads-bind-authorization-and-reference
