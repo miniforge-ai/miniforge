@@ -27,6 +27,7 @@
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-runner.interface.protocol :as runner]
+   [ai.miniforge.job-service.artifact-content :as artifact-content]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.control :as control]
@@ -238,7 +239,10 @@
    as run ID, stage and failure subtype. The optional `:evidence-reader`
    receives the authorized run ID, stored scope, operation and an artifact
    ID when requested. It returns the same run ID, scope and operation with
-   `:evidence/body` containing the projected record, or an anomaly."
+   `:evidence/body` containing the projected record, or an anomaly.
+   A deployment enabling `:artifact-content-limit` also handles the
+   `:artifact-content` operation. It receives the authorized artifact size
+   and returns `{:artifact-id id :bytes byte-array}` in `:evidence/body`."
   [max-workflows]
   [:and
    [:map {:closed true}
@@ -253,6 +257,7 @@
     [:write-fence! {:optional true} fn?]
     [:runner [:fn job-runner?]]
     [:evidence-reader {:optional true} fn?]
+    [:artifact-content-limit {:optional true} [:int {:min 1 :max Integer/MAX_VALUE}]]
     [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
     [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
     [:ceilings {:optional true} ceiling/Ceilings]
@@ -265,6 +270,12 @@
     (fn [ports]
       (= (contains? ports :read-control-proof!)
          (contains? ports :apply-provider-control!)))]])
+
+(defn ^{:stratum 1} artifact-content
+  "Read the bytes of a run's artifact after confirming its scope and digest."
+  [svc material run-id artifact-id]
+  (anomaly/let-ok [reference (artifact svc material run-id artifact-id)]
+    (artifact-content/read-bytes svc material run-id reference)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
