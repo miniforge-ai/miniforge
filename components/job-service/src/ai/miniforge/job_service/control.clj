@@ -70,6 +70,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} supervisor-run [svc run-id]
+  (let [answer (injected/called :store store/read-run (:store svc) run-id)]
+    (if (= :anomalies.job-store/run-not-found (anomaly/subtype answer))
+      (refusal/error :not-found :anomalies.job-service/unknown-control :not-found {})
+      (write-refusal answer))))
+
 (defn- ^{:stratum 1} authorize-request [svc acting run-id request]
   (service/authorized svc (write-refusal (injected/called :store store/read-run (:store svc) run-id))
                       acting run-id (contract/control-action (:kind request))))

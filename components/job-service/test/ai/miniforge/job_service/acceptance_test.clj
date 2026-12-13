@@ -52,6 +52,13 @@
   {:api-version "1.0" :control-id control-id :kind :acceptance-decision :payload {:decision :approve}
    :expected {:job-revision revision :policy-revision policy-revision :candidate-hash (:candidate-hash domain)}})
 
+(deftest ^{:stratum 1} test-acceptance-classifies-unavailable-and-absent-store-reads
+  (let [svc (service/service (f/ports {}))
+        reconcile! #(service/reconcile-acceptance! svc [] (random-uuid) (random-uuid))]
+    (is (= :not-found (code (reconcile!))))
+    (with-redefs [store/read-run (constantly f/down)]
+      (is (= :not-write-ready (code (reconcile!)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-acceptance-resumes-from-the-applications-exact-receipt

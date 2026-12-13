@@ -69,7 +69,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} advance! [svc scope run-id control-id]
-  (anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) run-id)]
+  (anomaly/let-ok [stored (control/supervisor-run svc run-id)]
     (let [run (:job-store/run stored)
           entry (get-in run [:run/controls control-id])]
       (cond
