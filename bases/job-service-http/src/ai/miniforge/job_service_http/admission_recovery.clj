@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-service-http.admission-recovery
-  "Retry admission in scopes confirmed by the deployment's trusted supervisor."
+  "Retry one page of durable admissions at a time using a trusted candidate source."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service-http.response :as response]
@@ -30,7 +30,9 @@
 (def ^{:stratum 0} Settings
   [:map {:closed true}
    [:interval-ms [:int {:min 1}]]
-   [:list-scopes! fn?]
+   [:page-size [:int {:min 1 :max 256}]]
+   [:shutdown-wait-ms [:int {:min 1}]]
+   [:read-page! fn?]
    [:authorize! fn?]
    [:report! {:optional true} fn?]])
 
@@ -39,32 +41,49 @@
    1 (reify ThreadFactory
        (newThread [_ task] (doto (Thread. ^Runnable task "job-admission-recovery") (.setDaemon true))))))
 
-(defn- ^{:stratum 0} recovery-pass! [svc {:keys [list-scopes! authorize! report!]}]
+(def ^{:stratum 0} Page
+  [:map {:closed true}
+   [:candidates [:vector [:map {:closed true} [:scope [:vector {:min 1} :string]] [:run-id :uuid]]]]
+   [:next-cursor [:maybe :string]]])
+
+(defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]
+  (.shutdownNow pool)
+  (try
+    (.awaitTermination pool wait-ms TimeUnit/MILLISECONDS)
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      false)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! authorize! report! page-size]}]
   (try
     (when (:readiness/write? (service/readiness svc))
-      (let [scopes (list-scopes!)]
-        (when (sequential? scopes)
-          (doseq [scope scopes
+      (let [{:keys [candidates next-cursor] :as page} (read-page! @cursor page-size)]
+        (when (and (vector? candidates) (<= (count candidates) page-size) (m/validate Page page))
+          (doseq [{:keys [scope run-id]} candidates
                   :while (not (.isInterrupted (Thread/currentThread)))]
-            (let [answer (service/recover-admitted! svc scope authorize!)]
-              (when report! (report! answer)))))))
+            (let [answer (service/recover-admitted-run! svc scope run-id authorize!)]
+              (when report! (report! answer))))
+          (reset! cursor next-cursor))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e
       (binding [*out* *err*]
         (println "Job admission recovery could not complete a pass" (.getName (class e)))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} invalid [settings]
   (when-not (m/validate Settings settings)
     (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
                          (response/t :config/invalid-recovery) {})))
 
-(defn ^{:stratum 1} start! [svc settings]
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} start! [svc settings]
   (let [pool (scheduler)
+        cursor (atom nil)
         interval (long (:interval-ms settings))]
-    (.scheduleWithFixedDelay pool ^Runnable #(recovery-pass! svc settings) interval interval TimeUnit/MILLISECONDS)
-    #(.shutdownNow pool)))
+    (.scheduleWithFixedDelay pool ^Runnable #(recovery-pass! svc cursor settings) interval interval TimeUnit/MILLISECONDS)
+    #(stop! pool (:shutdown-wait-ms settings))))
 
 (comment
   (invalid {}))

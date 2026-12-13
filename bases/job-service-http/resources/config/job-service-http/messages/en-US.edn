@@ -31,7 +31,7 @@
   :error/internal "The service failed to answer this request"
   :error/not-write-ready "The service cannot take writes now; retrying the same request with the same Idempotency-Key is safe"
   :config/invalid-body-limit "The HTTP handler needs a positive request body limit that fits in an integer"
-  :config/invalid-recovery "The deployed service needs a recovery interval, trusted scope source and admission authority"
+  :config/invalid-recovery "The deployed service needs a recovery interval, page size, shutdown deadline, candidate source and admission authority"
   :config/invalid-listener "The job service listener settings failed validation"
   :config/unreadable-listener "The job service listener settings could not be read as EDN"
   :config/listen-failed "The job service could not start its HTTP listener"}}

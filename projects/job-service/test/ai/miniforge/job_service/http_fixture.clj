@@ -105,7 +105,8 @@
         store (require-success (job-store/ledger-backed-store ledger))
         running (require-success
                  (hosted/start! {:ledger ledger
-                                 :recovery {:interval-ms 60000 :list-scopes! (constantly [])
+                                 :recovery {:interval-ms 60000 :page-size 16 :shutdown-wait-ms 5000
+                                            :read-page! (constantly {:candidates [] :next-cursor nil})
                                             :authorize! (constantly false)}
                                  :listener-settings (StringReader. (pr-str transport))
                                  :service-ports {:authenticator adapter :authorizer adapter

@@ -28,19 +28,28 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} fenced-ports [ports gate accepting?]
-  (let [ownership-ready? (:ownership-ready? ports)]
-    (cond-> (assoc ports :write-fence! (fn [commit! refused]
-                                       (locking gate (if @accepting? (commit!) refused))))
-      (fn? ownership-ready?) (assoc :ownership-ready? #(and @accepting? (ownership-ready?))))))
+  (let [ownership-ready? (:ownership-ready? ports)
+        deployment-fence! (:write-fence! ports)
+        lifecycle! (fn [commit! refused]
+                     (locking gate (if @accepting? (commit!) refused)))
+        fence! (if (fn? deployment-fence!)
+                 (fn [commit! refused] (deployment-fence! #(lifecycle! commit! refused) refused))
+                 lifecycle!)]
+    (if (and (contains? ports :write-fence!) (not (fn? deployment-fence!)))
+      ports
+      (cond-> (assoc ports :write-fence! fence!)
+        (fn? ownership-ready?) (assoc :ownership-ready? #(and @accepting? (ownership-ready?)))))))
 
 (defn- ^{:stratum 0} stop! [listener job-runner stop-recovery! gate accepting?]
   (locking gate (reset! accepting? false))
-  (stop-recovery!)
-  (let [runner-answer (volatile! nil)
+  (let [recovery-stopped? (stop-recovery!)
+        runner-answer (volatile! nil)
         listener-stopped? (try
                             ((:stop! listener))
                             (finally (vreset! runner-answer (runner/shutdown! job-runner))))]
-    {:listener/stopped? listener-stopped? :runner/shutdown @runner-answer}))
+    {:listener/stopped? listener-stopped?
+     :recovery/stopped? recovery-stopped?
+     :runner/shutdown @runner-answer}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -61,8 +70,8 @@
    `:runner-settings` and `:listener-settings` are optional EDN sources.
    The service ports supply identity, policy, readiness, and the published
    catalog. The runner ports supply the trusted workflow implementation.
-   The required :recovery settings supply an interval, a trusted scope source
-   and an authority for retrying stored admissions while the service is ready.
+   The required :recovery settings supply a bounded candidate page source,
+   reauthorization, polling interval and shutdown deadline.
    A successful handle includes the bound address and a repeatable stop."
   [{:keys [ledger service-ports runner-ports runner-settings listener-settings recovery]}]
   (anomaly/let-ok [_ (recovery/invalid recovery)
