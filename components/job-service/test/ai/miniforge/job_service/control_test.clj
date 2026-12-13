@@ -17,6 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.control-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
@@ -73,6 +75,98 @@
         (is (= cancellation (get-in saved [:job-store/run :run/controls control-id :intent :intent/request])))
         (is (= :admitted (get-in saved [:job-store/run :run/dimensions :execution :state])))
         (is (= [[0 :cancel] [0 :cancel]] @targets))))))
+
+(deftest ^{:stratum 2} test-queued-input-does-not-invalidate-a-worker-claim
+  (let [ledger (store/memory-store)
+        launch (atom nil)
+        runner (f/recording-runner (fn [request]
+                                    (reset! launch request)
+                                    {:job-runner/run-id (:launch/run-id request)}))
+        svc (service/service (f/ports {:store ledger :runner runner
+                                       :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "queued-input" (f/body "fixture")) [:job-service/job :run-id])
+        request (assoc cancellation :kind :input :payload {:value 2})]
+    (is (= :queued (:state (queue! svc "alice" run-id request))))
+    (is (= :queued (:state (queue! svc "alice" run-id (assoc request :payload {:value 2.0M})))))
+    (is (true? ((:launch/claim! @launch))))
+    (is (= [:queued :running] (mapv :event/to (:job-store/events (store/run-history ledger run-id)))))
+    (is (= :anomalies.job-store/stale-revision (anomaly/subtype ((:launch/claim! @launch)))))))
+
+(deftest ^{:stratum 2} test-overlapping-control-retries-return-the-winning-intent
+  (let [ledger (store/memory-store)
+        first? (atom true)
+        retry! (atom nil)
+        winner (promise)
+        svc (service/service (f/ports {:store ledger
+                                       :confirm-control-target!
+                                       (fn [_ _ _]
+                                         (when (compare-and-set! first? true false)
+                                           (deliver winner (@retry!)))
+                                         true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "overlap" (f/body "fixture")) [:job-service/job :run-id])]
+    (reset! retry! #(queue! svc "alice" run-id cancellation))
+    (let [answer (@retry!)]
+      (is (= :queued (:state answer)))
+      (is (= answer (deref winner 1000 nil)))
+      (is (= 1 (count (:job-store/events (store/run-history ledger run-id))))))))
+
+(deftest ^{:stratum 2} test-claim-rechecks-ownership-after-a-stale-control-write
+  (let [ledger (store/memory-store)
+        launch (atom nil)
+        owned? (atom true)
+        runner (f/recording-runner (fn [request]
+                                    (reset! launch request)
+                                    {:job-runner/run-id (:launch/run-id request)}))
+        svc (service/service (f/ports {:store ledger :runner runner :ownership-ready? #(deref owned?)
+                                       :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "claim-fence" (f/body "fixture")) [:job-service/job :run-id])
+        history store/run-history]
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (with-redefs [store/run-history (fn [& args]
+                                    (reset! owned? false)
+                                    (apply history args))]
+      (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @launch))))))
+    (is (= [:queued] (mapv :event/to (:job-store/events (history ledger run-id)))))))
+
+(deftest ^{:stratum 2} test-decision-controls-require-their-own-action
+  (doseq [[kind action binding] [[:approval-decision :run/approve {:approval-id (random-uuid)}]
+                                [:acceptance-decision :run/accept {:candidate-hash (apply str (repeat 64 "a"))}]]]
+    (let [ledger (store/memory-store)
+          targets (atom [])
+          denied (reify identity/Authorizer
+                   (authorize [_ acting asked resource]
+                     (cond-> (identity/authorize f/allowing acting asked resource)
+                       (= action asked) (assoc :decision/allowed? false :decision/reason :denied/not-granted))))
+          svc (service/service (f/ports {:store ledger :authorizer f/allowing
+                                         :confirm-control-target! (fn [_ _ request] (swap! targets conj request) true)}))
+          run-id (get-in (service/submit! svc (f/as "alice") "decision" (f/body "fixture")) [:job-service/job :run-id])
+          request (assoc cancellation :kind kind :payload {:decision :approve}
+                         :expected (assoc binding :job-revision 4 :policy-revision "r1"))]
+      (f/walked ledger run-id 0 4)
+      (let [before (store/run-history ledger run-id)]
+        (is (= :not-found (code (queue! (assoc svc :authorizer denied) "alice" run-id request))))
+        (is (= before (store/run-history ledger run-id)))
+        (is (empty? @targets)))
+      (is (= :queued (:state (queue! svc "alice" run-id request))))
+      (is (= [request] @targets)))))
+
+(deftest ^{:stratum 2} test-a-control-rechecks-readiness-after-target-confirmation
+  (doseq [probe [:store-write-ready? :ownership-ready?]]
+    (let [ledger (store/memory-store)
+          ready? (atom true)
+          target! (fn [& _] (reset! ready? false) true)
+          svc (service/service (f/ports {:store ledger probe #(deref ready?) :confirm-control-target! target!}))
+          run-id (get-in (service/submit! svc (f/as "alice") "current" (f/body "fixture")) [:job-service/job :run-id])]
+      (is (= :not-write-ready (code (queue! svc "alice" run-id cancellation))))
+      (is (= [] (:job-store/events (store/run-history ledger run-id)))))))
+
+(deftest ^{:stratum 2} test-control-store-read-outage-is-retryable
+  (let [svc (service/service (f/ports {}))]
+    (with-redefs [store/read-run (constantly f/down)]
+      (is (= :not-write-ready (code (queue! svc "alice" (random-uuid) cancellation)))))))
 
 (comment
   (test-controls-need-current-authority-before-queuing))
