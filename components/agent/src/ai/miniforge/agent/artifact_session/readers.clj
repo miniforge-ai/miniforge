@@ -276,6 +276,14 @@
     {:answers    answers
      :answer-log (parsing/answer-log-state present? answers)}))
 
+(defn ^{:stratum 0} allowlist-refused?
+  "True when `response` is `cursor-allowlist-refusal`'s, or an agent result
+   built from it (`result-boundary/error-response` keeps the error's `:type`
+   under `:data`)."
+  [response]
+  (boolean (some #{"cursor-allowlist-refused"}
+                 [(get-in response [:error :type]) (get-in response [:error :data :type])])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} read-worktree-artifact

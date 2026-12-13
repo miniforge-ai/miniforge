@@ -19,6 +19,7 @@
   "Curator collection and dispatch over evidence primitives."
   (:require [ai.miniforge.response.interface :as response]
             [babashka.fs :as fs]
+            [ai.miniforge.agent.artifact-session :as artifact-session]
             [ai.miniforge.agent.curator.evidence :as evidence]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -98,11 +99,17 @@
   "Dispatch implementation and merge-resolution checks on :curator/kind."
   (fn [input] (or (:curator/kind input) :implement)))
 
+;; An implementer result that is a Cursor allowlist refusal is returned as
+;; is, before any collection: Cursor never ran, so the working tree holds
+;; no work of that turn.
 (defmethod ^{:stratum 2} curate :implement
-  [{:keys [intent-scope spec-description llm-client] :as input}]
-  (let [{:keys [files diagnostic]} (collect-files+diagnostic input)]
-    (if (empty? files)
-      (evidence/empty-diff-error input diagnostic)
+  [{:keys [intent-scope spec-description llm-client implementer-result] :as input}]
+  (let [refused? (artifact-session/allowlist-refused? implementer-result)
+        {:keys [files diagnostic]} (when-not refused? (collect-files+diagnostic input))]
+    (cond
+      refused? implementer-result
+      (empty? files) (evidence/empty-diff-error input diagnostic)
+      :else
       (let [tests-added? (evidence/detect-tests-added files)
             deviations (evidence/detect-scope-deviations files intent-scope)
             language (evidence/detect-language files)

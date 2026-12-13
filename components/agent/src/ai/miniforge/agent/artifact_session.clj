@@ -220,17 +220,24 @@
    files). A nil `:artifact` combined with an empty `:worktree-artifacts`
    is the machine-readable signal that no artifact was produced. Callers
    that key on phase output MUST treat this combination as a workflow fault
-   - no artifact means the implementing agent did not deliver work product."
+   - no artifact means the implementing agent did not deliver work product.
+
+   A Cursor allowlist refusal (`readers/allowlist-refused?`) is terminal: Cursor
+   never ran, so nothing is read from the session or the worktree, and an
+   artifact already there, such as an old `.miniforge/plan.edn`, is never
+   returned with the refusal."
   [session body-fn read-outputs-fn cleanup-fn mode]
   (try
     (let [result              (body-fn session)
+          refused?            (readers/allowlist-refused? result)
+          collect?            (and (:explicit-workdir? session) (not refused?))
           workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          worktree-artifacts  (if (:explicit-workdir? session)
+          worktree-artifacts  (if collect?
                                 (readers/collect-worktree-artifacts read-role-artifact workdir)
                                 {})
           {:keys [artifact context-misses context-reads codex-answers
-                  codex-answer-log]} (read-outputs-fn session)
+                  codex-answer-log]} (when-not refused? (read-outputs-fn session))
           ;; Track whether any .miniforge/<role>.edn files existed on disk,
           ;; independent of parse success. A file that exists but contains
           ;; malformed EDN returns nil from read-role-artifact (and emits
@@ -240,7 +247,7 @@
           ;; :warn/no-artifact-found fires on top of the parse WARN.
           ;; Host-mode only: capsule mode defers existence probing to a future
           ;; iteration to avoid extra executor round-trips per role.
-          any-file-existed?   (and (:explicit-workdir? session)
+          any-file-existed?   (and collect?
                                    (= mode :host)
                                    (readers/any-worktree-files-exist? workdir))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
@@ -266,7 +273,7 @@
       ;; Accepted trade-off for now; future work can either lift existence
       ;; probing into capsule mode or thread parse-failure signals back out
       ;; of `read-capsule-worktree-artifact`.
-      (when (and (:explicit-workdir? session)
+      (when (and collect?
                  (nil? artifact)
                  (empty? worktree-artifacts)
                  (not any-file-existed?))
@@ -310,10 +317,9 @@
   [session]
   (not= (:config-root-id session) (readers/path-identity (:config-root session))))
 
-(defn ^{:stratum 0} allowlist-refused?
-  "True when `response` is `cursor-allowlist-refusal`'s."
-  [response]
-  (= "cursor-allowlist-refused" (get-in response [:error :type])))
+(def ^{:stratum 0} allowlist-refused?
+  "Alias of `readers/allowlist-refused?`."
+  readers/allowlist-refused?)
 
 (defn ^{:stratum 0} launch-dir
   "The directory an agent CLI started with LLM `opts` runs in: their
