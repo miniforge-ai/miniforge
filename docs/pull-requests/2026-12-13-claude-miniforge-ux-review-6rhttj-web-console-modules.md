@@ -97,8 +97,13 @@ could not focus or activate it.
 - Pause and Merge Next on the train page carry `data-train-id` and
   `data-train-action`. `app.js` posts with `URLSearchParams`, then shows a
   catalog toast and refreshes.
-- `en-US.edn` adds `:toast/train-action-requested` and
+- `en-US.edn` adds `:toast/train-action-applied` and
   `:fleet/error-train-action`.
+- `server/handlers.clj`: `handle-api-train-action` answered
+  `{:success true}` whatever happened. `train-action!` returns nil without
+  a manager, for an unknown train or action, with no PR ready to merge, or
+  on a manager error. `:success` now follows that result, so the new toast
+  cannot report a change that did not happen.
 - `views/evidence.clj`: both View bundle controls are anchors.
 - `components/primitives.clj`: `stat-card` with `:href` renders as an
   anchor.
@@ -122,8 +127,8 @@ All values use existing tokens or `inherit`. No colour value changes.
   by status. It looks the same as the old heading until it has focus.
 - The train row link lets a keyboard user open a train with Tab and
   Enter.
-- The train action toasts tell the user whether Pause or Merge Next was
-  accepted. Before, these buttons gave no feedback at all.
+- The train action toasts tell the user whether Pause or Merge Next
+  changed the train. Before, these buttons gave no feedback at all.
 - The cancel confirm dialog lets the user back out of cancelling a run.
 
 ### Behaviour changes
@@ -131,6 +136,8 @@ All values use existing tokens or `inherit`. No colour value changes.
 - Cancel now asks for confirmation. Pause and Resume do not.
 - Train Pause and Merge Next now show a success or failure toast and
   refresh the view. Before, they posted silently.
+- `/api/train/action` answers `{"success": false}` when the train did not
+  change. It always answered `true` before; nothing read the answer.
 - The share alerts are reworded and lose the check-mark glyph.
 - The train row shows a pointer cursor. Middle-click and
   "open in new tab" now work on the train name, Run workflow, View bundle

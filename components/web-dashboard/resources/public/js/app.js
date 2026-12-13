@@ -439,6 +439,8 @@ function workflowCommand(el) {
   postWorkflowCommand(workflowId, command);
 }
 
+// The server answers success only when the train changed, so the toast
+// names the button the operator pressed.
 function trainAction(el) {
   const { trainId, trainAction: action } = el.dataset;
   const query = new URLSearchParams({ 'train-id': trainId, action });
@@ -447,7 +449,7 @@ function trainAction(el) {
       if (!res.success) {
         throw new Error(apiErrorMessage(res, window.miniforge.t('fleet/error-train-action')));
       }
-      showToast(window.miniforge.t('toast/train-action-requested', { action }), 'success');
+      showToast(window.miniforge.t('toast/train-action-applied', { action: el.textContent.trim() }), 'success');
       dispatchRefresh();
     })
     .catch((err) => toastError(err.message));
