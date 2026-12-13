@@ -22,6 +22,9 @@ control twice.
 The fixture persists the provider receipt separately, forces the job
 history append to fail, and starts a new service over the original
 ledger path. It verifies the queued, applied and verified event order.
+A second fixture revokes the actor, advances the policy, and confirms
+that both prevent the effect. It then reconciles one exact receipt
+after a lost reply and a worker claim.
 
 ## Testing Plan
 
