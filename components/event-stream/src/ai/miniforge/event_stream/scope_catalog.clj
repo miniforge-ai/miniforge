@@ -61,6 +61,9 @@
 (defn ^{:stratum 1} field [scope-type]
   (get scope-fields scope-type))
 
+(defn ^{:stratum 1} historical-edge-type? [event-type]
+  (and (contains? (:chain scope-families) event-type) (= "chain.edge" (namespace event-type))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} discriminator-required? [event-type]

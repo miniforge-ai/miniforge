@@ -3,7 +3,7 @@
 (ns ai.miniforge.evidence-bundle.opsv-plan-replay
   "Select planned targets only from a coherent, retained N3 replay."
   (:require [ai.miniforge.evidence-bundle.schema.phase-linkage :as linkage]
-            [ai.miniforge.event-stream.interface.stream :as stream]))
+            [ai.miniforge.event-stream.interface.retained-scope :as retained]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -20,12 +20,11 @@
   (first (filter (partial linkage/workflow-link? (:evidence-bundle/workflow-id bundle))
                  (:evidence/event-links bundle))))
 
-(defn- ^{:stratum 0} in-workflow? [workflow-id link {:event/keys [type sequence-number] :as record}]
+(defn- ^{:stratum 0} in-workflow? [workflow-id link {:event/keys [sequence-number] :as record}]
   (and (some? link)
-       (keyword? type)
        (nat-int? sequence-number)
        (<= (:event-links/from-sequence link) sequence-number (:event-links/to-sequence link))
-       (= [:workflow workflow-id] (stream/current-event-scope record))))
+       (= workflow-id (retained/workflow-id record))))
 
 (defn- ^{:stratum 0} remember-position [positions {:event/keys [id sequence-number]}]
   (if-let [occupant (get positions sequence-number)]

@@ -131,4 +131,16 @@
     (is (some? (view [event (assoc unrecognized :workflow/id (random-uuid))])))
     (is (some? (view [event (assoc unrecognized :scope/type :repo)])))))
 
+(deftest ^{:stratum 2} test-retained-chain-edge-position-is-not-reinterpreted-as-chain-scoped
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)
+        stream (events/create-event-stream {:sinks []})
+        legacy (events/create-envelope stream :chain.edge/completed fixture/workflow-id (:message event))
+        current (assoc legacy :event/version "2.0.0" :scope/type :chain :chain/run-id (random-uuid))
+        view #(evidence/opsv-service-policy-state service bundle [event %])]
+    (is (nil? (view legacy)))
+    (is (nil? (view (assoc legacy :scope/type :workflow))))
+    (is (some? (view (assoc legacy :event/sequence-number 1))))
+    (is (some? (view current)))))
+
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.opsv-service-policy-view-test))
