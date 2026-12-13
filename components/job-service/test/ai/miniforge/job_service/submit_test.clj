@@ -270,6 +270,7 @@
                  [:map ["value" [:enum "ready" "ready"]]]
                  [:map ["value" [:re #"^[a-z&&[^aeiou]]$"]]]
                  [:map ["value" [:re #"^\s$"]]]
+                 [:map ["value" [:re #"^a|b$"]]]
                  [:map ["value" :uuid]]
                  [:map {:registry {"inner" [:map [:task {:optional true} :string]]}}
                   ["value" [:ref "inner"]]]
