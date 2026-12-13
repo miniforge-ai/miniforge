@@ -68,6 +68,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-control-intent-cannot-change-the-event-decision
+  (let [event (f/queue :approve)
+        intent {:intent/request {:api-version "1.0" :control-id (:event/control-id event)
+                                 :kind :acceptance-decision :payload {:decision :approve}
+                                 :expected {:job-revision 0 :policy-revision "policy-r1"
+                                            :candidate-hash (apply str (repeat 64 "a"))}}
+                :intent/tenant-id (first ids) :intent/principal-id (second ids)
+                :intent/policy-revision "policy-r1"}
+        queued (assoc event :event/control-intent intent)]
+    (is (= (job-run/event-record event) (job-run/event-record queued)))
+    (is (= :invalid-input
+           (:anomaly/type (job-run/event-record (assoc queued :event/decision :reject)))))))
+
 (deftest ^{:stratum 1} test-control-intent-is-retained-privately
   (let [control (f/queue :cancel)
         id (:event/control-id control)
