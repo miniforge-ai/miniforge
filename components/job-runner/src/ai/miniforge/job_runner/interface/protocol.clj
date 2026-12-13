@@ -46,3 +46,7 @@
     "`{:job-runner/dropped ids :job-runner/unfinished ids}`, sets of run
      ids: the queued launches dropped without a claim, and the launches
      taken but not finished when the wait ended."))
+
+(defprotocol ^{:stratum 0} ResourceLimits
+  (resource-limits? [runner]
+    "Return true when launches with explicit resource limits will enforce them."))

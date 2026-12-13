@@ -66,6 +66,24 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-explicit-limits-require-the-adapter-capability
+  (let [limits {:cpu-millicores 600 :memory-mib 256}
+        request (assoc launch :launch/resources limits)
+        observed (atom [])
+        limited-adapter (fn [capable?]
+                          (reify protocol/JobRunner
+                            (start! [_ l] (swap! observed conj l) {:job-runner/run-id run-id})
+                            (shutdown! [_] nil)
+                            protocol/ResourceLimits
+                            (resource-limits? [_] capable?)))
+        legacy (answering observed (constantly {:job-runner/run-id run-id}) (constantly nil))]
+    (doseq [adapter [legacy (limited-adapter false)]]
+      (is (= :anomalies.job-runner/unsupported-resource-limits
+             (anomaly/subtype (job-runner/start! adapter request)))))
+    (is (empty? @observed))
+    (is (= {:job-runner/run-id run-id} (job-runner/start! (limited-adapter true) request)))
+    (is (= [request] @observed))))
+
 (deftest ^{:stratum 2} test-interrupt-propagates-with-its-flag
   (testing "given an adapter whose start! is interrupted → the port rethrows it, and the thread's flag stays set"
     ;; Read the flag before any `is`: clojure.test's report counter runs an

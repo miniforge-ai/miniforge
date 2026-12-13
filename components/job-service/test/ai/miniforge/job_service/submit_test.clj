@@ -247,7 +247,71 @@
               [:run/submit deploy] [:run/read deploy] [:run/read deploy]]
              @asked)))))
 
+(deftest ^{:stratum 0} test-workflow-discovery-uses-json-input-semantics
+  (let [workflow {:id "implement" :version "1.0.0"}
+        shape [:map ["task" [:re #"^[a-z]+$"]] ["pair" [:tuple :int :double]]]
+        options {:input-shapes {workflow shape}}
+        svc (job-service/service (f/ports options))
+        owner (f/as "alice")
+        pattern (get-in (first (job-service/workflows svc owner)) [:input-schema "properties"])
+        body (fn [task pair]
+               (contract/write-value contract/SubmitRequest
+                                     {:api-version "1.0" :workflow workflow :inputs {"task" task "pair" pair}}))
+        initial (job-service/submit! svc owner "typed" (body "valid" [2 0.125M]))
+        replay (job-service/submit! svc owner "typed" (body "valid" [2.0M 0.125M]))]
+    (is (= "^[a-z]+$" (get-in pattern ["task" "pattern"])))
+    (is (= 2 (get-in pattern ["pair" "minItems"])))
+    (is (= false (get-in pattern ["pair" "additionalItems"])))
+    (is (:job-service/created? initial))
+    (is (uuid? (get-in initial [:job-service/job :run-id])))
+    (is (= (get-in initial [:job-service/job :run-id]) (get-in replay [:job-service/job :run-id])))
+    (is (false? (:job-service/created? replay)))
+    (doseq [[task pair] [["invalid1" [2 0.125M]] ["valid\n" [2 0.125M]] ["valid" []] ["valid" [2]] ["valid" [2.1M 0.125M]]]]
+      (is (= :anomalies.job-service/invalid-workflow-inputs
+             (anomaly/subtype (job-service/submit! svc owner "invalid" (body task pair))))))
+    (doseq [bad [(m/schema [:map ["value" :double]])
+                 [:map ["value" (m/schema :double)]]
+                 [:map ["value" [:enum "ready" "ready"]]]
+                 [:map ["value" [:re #"^[a-z&&[^aeiou]]$"]]]
+                 [:map ["value" [:re #"^\s$"]]]
+                 [:map ["value" [:re #"^a|b$"]]]
+                 [:map ["value" [:re #"^(a?)+$"]]]
+                 [:map ["value" [:re #"^([a-z]?)+$"]]]
+                 [:map ["value" [:re #"^a*a*b$"]]]
+                 [:map ["value" :uuid]]
+                 [:map {:registry {"inner" [:map [:task {:optional true} :string]]}}
+                  ["value" [:ref "inner"]]]
+                 [:map ["value" [:string {:json-schema {:type "boolean"}}]]]]]
+      (is (= :anomalies.job-service/invalid-input-schema
+             (anomaly/subtype (job-service/service (f/ports {:input-shapes {workflow bad}}))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-published-input-shape-is-enforced-before-admission
+  (let [store (job-store/memory-store)
+        workflow {:id "implement" :version "1.0.0"}
+        launches (atom [])
+        options {:store store :input-shapes {workflow [:map {:closed true} ["task" [:string {:min 2}]]]}
+                 :runner (f/recording-runner (fn [request] (swap! launches conj request)
+                                             {:job-runner/run-id (:launch/run-id request)}))}
+        svc (job-service/service (f/ports options))
+        owner (f/as "alice")
+        doc (:input-schema (first (job-service/workflows svc owner)))]
+    (is (= {:type "object" :required ["task"] :additional false :min-length 2}
+           {:type (get doc "type") :required (get doc "required")
+            :additional (get doc "additionalProperties")
+            :min-length (get-in doc ["properties" "task" "minLength"])}))
+    (is (= :anomalies.job-service/invalid-workflow-inputs
+           (anomaly/subtype (job-service/submit! svc owner "ready" (f/body "x")))))
+    (is (empty? (tenant-runs store)))
+    (is (empty? @launches))
+    (is (uuid? (get-in (job-service/submit! svc owner "ready" (f/body "valid")) [:job-service/job :run-id])))
+    (is (= [{"task" "valid"}] (mapv :launch/inputs @launches)))
+    (doseq [input-shapes [{workflow [:map [:task :string]]}
+                          {workflow :string}
+                          {(assoc workflow :version "2.0.0") [:map ["task" :string]]}]]
+      (is (= :anomalies.job-service/invalid-input-schema
+             (anomaly/subtype (job-service/service (f/ports (assoc options :input-shapes input-shapes)))))))))
 
 (deftest ^{:stratum 1} store-fault-test
   (let [store (job-store/memory-store)
