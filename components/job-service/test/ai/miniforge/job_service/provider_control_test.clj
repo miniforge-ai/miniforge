@@ -109,6 +109,8 @@
                :read-control-proof! (fn [_]
                                       (when (.isFile receipt-file) (edn/read-string (slurp receipt-file))))
                :apply-provider-control! (fn [binding]
+                                          (when (.exists receipt-file)
+                                            (throw (AssertionError. "Duplicate effect before reopening")))
                                           (let [receipt (proof binding)]
                                             (spit receipt-file (pr-str receipt))
                                             receipt))}
