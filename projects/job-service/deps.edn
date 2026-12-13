@@ -18,4 +18,6 @@
         ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
-        ai.miniforge/tenancy {:local/root "../../components/tenancy"}}}
+        ai.miniforge/tenancy {:local/root "../../components/tenancy"}}
+
+ :aliases {:integration {:extra-paths ["test"]}}}

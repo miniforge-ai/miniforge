@@ -15,10 +15,9 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.job-runner.conformance-test
+(ns ai.miniforge.job-runner.conformance-integration-test
   "The conformance suite passes a runner that keeps every guarantee, in
-   FIFO or LIFO order, and fails each runner that breaks one. `within`
-   waits on a watch, not a poll."
+   FIFO or LIFO order, and fails each runner that breaks one."
   (:require
    [ai.miniforge.job-runner.conformance-scenario :as sc]
    [ai.miniforge.job-runner.fake-runner :as fake]
@@ -61,18 +60,6 @@
         checks (job-runner/check-adapter (assoc shape :build build))]
     [(set (map :check/id checks)) (set (map :check/id (remove :check/passed? checks)))
      (every? #(realized? (get-in % [:workflows "blocks" :blocks])) @scripts)]))
-
-(deftest ^{:stratum 0} test-within-wakes-on-a-change
-  (testing "given a predicate that holds now, that a later change makes hold, or that never holds → true, true, false"
-    (let [changed (atom 0) checks (atom 0)
-          ;; The first check never holds and makes the change, so only the
-          ;; watch can see it.
-          later #(let [n (swap! checks inc)]
-                   (when (= 1 n) (future (swap! changed inc)))
-                   (and (< 1 n) (pos? @changed)))]
-      (is (= [true true false {}]
-             [(sc/within (atom 0) (constantly true) 0) (sc/within changed later sc/patience-ms)
-              (sc/within (atom 0) (constantly false) 0) (.getWatches ^clojure.lang.IRef changed)])))))
 
 (deftest ^{:stratum 0} test-aborted-groups-cancel-start-and-close-the-runner
   (testing "given starts that block on the adapter's own promise → calls end and each adapter closes"

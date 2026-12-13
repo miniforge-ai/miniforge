@@ -149,15 +149,16 @@ changes. The component joins the opt-in `job-service` project. Base branch: `mai
    4. An interrupted `start!` propagates its InterruptedException, and the thread's interrupt flag is set afterwards,
       including for an interrupt with an ex-info cause. The test reads the flag before any assertion, because
       clojure.test's report counter runs an STM transaction that clears a pending interrupt.
-2. `conformance_test`:
+2. `conformance_integration_test` in the `job-service` project:
    1. The fake and its LIFO copy pass all thirteen checks. Each of the nine broken copies fails the check for the
       guarantee it breaks, the two that hang `start!` within the suite's patience.
    2. Once `check-adapter` returns, every gate the suite made has been delivered, so no workflow is left blocked.
-   3. `within` answers true when its predicate already holds, true when only a later change makes it hold, and false
-      when it never holds, and leaves no watch on the atom.
-3. The suite passed 6 tests and 23 assertions. The new checks catch an adapter that loses a middle launch or
+3. `conformance_scenario_test` in the component checks that `within` answers true when its predicate already holds,
+   true when only a later change makes it hold, and false when it never holds, and leaves no watch on the atom.
+4. The suite passed 6 tests and 23 assertions. The new checks catch an adapter that loses a middle launch or
    accepts duplicates while room remains, and verify that aborted scenarios interrupt starts and close each runner.
-4. Mutants: `run_mutants_b1.py` (kept outside the repo) applied 18 mutants, one guard each, ran `port_test` and
+5. Before the integration test move, `run_mutants_b1.py` (kept outside the repo) applied 18 mutants, one guard each, ran
+  `port_test` and
    `conformance_test`, and restored each file byte-identically (checked by SHA-256). All 18 were caught. The suite's
    own checks are shown to fail by the seven broken fakes rather than by mutants.
 
