@@ -45,18 +45,19 @@
 
 (defn- ^{:stratum 1} recover-one!
   [svc scope authorize! {:run/keys [id]}]
-  (anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) id)]
-    (let [{:job-store/keys [run request]} stored]
-      (cond
-        (not (and (= id (:run/id run)) (within? scope (:job-store/scope stored))))
-        (refusal/refusal :fault :anomalies.job-service/recovery-scope-mismatch {:run/id id})
-        (not (admitted? run)) (outcome id :already-advanced)
-        (nil? request) (outcome id :missing-request)
-        :else
-        (anomaly/let-ok [allowed (injected/called :recovery-authorizer authorize! (authority-context stored))]
-          (if (true? allowed)
-            (outcome id (execution/enqueue! svc run request))
-            (outcome id :unconfirmed-authorization)))))))
+  (outcome id
+           (anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) id)]
+             (let [{:job-store/keys [run request]} stored]
+               (cond
+                 (not (and (= id (:run/id run)) (within? scope (:job-store/scope stored))))
+                 (refusal/refusal :fault :anomalies.job-service/recovery-scope-mismatch {})
+                 (not (admitted? run)) :already-advanced
+                 (nil? request) :missing-request
+                 :else
+                 (anomaly/let-ok [allowed (injected/called :recovery-authorizer authorize! (authority-context stored))]
+                   (if (true? allowed)
+                     (execution/enqueue! svc run request)
+                     :unconfirmed-authorization)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -169,5 +169,26 @@
       (is (= [] (service/recover-admitted! recovered scope approve!)))
       (is (= 1 (count @launches))))))
 
+(deftest ^{:stratum 2} test-recovery-identifies-failed-admissions
+  (let [store (store/memory-store)
+        calls (atom [])
+        runner (fixtures/recording-runner #(swap! calls conj %))
+        svc (service/service (fixtures/ports {:store store :runner runner}))
+        run-id (get-in (submit svc "original") [:job-service/job :run-id])
+        {scope :job-store/scope :as stored} (store/read-run store run-id)
+        approve! (fn [context] (swap! calls conj context) true)]
+    (reset! calls [])
+    (doseq [[answer subtype] [[(assoc stored :job-store/scope ["wrong-tenant"])
+                               :anomalies.job-service/recovery-scope-mismatch]
+                              [fixtures/down :anomalies.job-store/store-unavailable]]]
+      (with-redefs [store/read-run (constantly answer)]
+        (let [[failure] (service/recover-admitted! svc scope approve!)]
+          (is (= run-id (:recovery/run-id failure)))
+          (is (= subtype (anomaly/subtype (:recovery/result failure)))))))
+    (let [[failure] (service/recover-admitted! svc scope (constantly fixtures/down))]
+      (is (= run-id (:recovery/run-id failure)))
+      (is (= fixtures/down (:recovery/result failure))))
+    (is (empty? @calls))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))
