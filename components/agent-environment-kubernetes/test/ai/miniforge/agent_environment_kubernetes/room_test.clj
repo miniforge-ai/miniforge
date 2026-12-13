@@ -1,0 +1,96 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.room-test
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kube]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [cheshire.core :as json]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} api [{:ip "192.0.2.1" :port 6443}])
+(def ^{:stratum 0} offered (assoc (fx/settings) :kubernetes/room-api api))
+(def ^{:stratum 0} keyed (assoc fx/request :environment/isolation :isolation/shared-kernel :environment/namespace-key? true))
+
+(defn- ^{:stratum 0} attempt [settings request refuse]
+  (let [objects (atom [])
+        answers [[["config"] (fx/result 0 fx/server)] [["get" "namespace"] (fx/namespace-read fx/uid)]]
+        run (fx/provider-runner (atom []) answers)
+        runner (fn [opts args input]
+                 (if (= "create" (first args))
+                   (let [seen (swap! objects conj (json/parse-string input true))]
+                     (if (= refuse (count seen)) fx/unsent (fx/created fx/uid)))
+                   (run opts args input)))
+        provider (kube/create-provider settings runner)
+        result (protocol/provision! provider (fx/target-with nil) request)]
+    {:objects @objects :last-step (peek (:provision/steps result))}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-operator-must-offer-a-safe-room
+  (testing "given a CIDR, malformed IP or invalid port → refuse the settings"
+    (doseq [entry [{:ip "0.0.0.0/0" :port 443} {:ip "256.0.0.1" :port 443}
+                   {:ip "192.0.2.1" :port 0} {:ip "192.0.2.1" :port 65536}]]
+      (is (some? (kube/settings-failure (assoc offered :kubernetes/room-api [entry]))))))
+  (testing "given no endpoints, sidecars or special placement → no key capability or provision"
+    (doseq [settings [(fx/settings) (assoc offered :kubernetes/services fx/services)
+                      (assoc-in offered [:kubernetes/runtimes :isolation/shared-kernel :runtime/node-selector] fx/kata-nodes)]]
+      (is (not (:capabilities/namespace-key? (protocol/capabilities (kube/create-provider settings)))))
+      (is (empty? (:objects (attempt settings keyed nil))))))
+  (is (empty? (:objects (attempt offered (assoc fx/request :environment/namespace-key? true) nil)))))
+
+(deftest ^{:stratum 1} test-the-workload-follows-the-room-controls
+  (testing "given an ordinary request → neither label nor key nor projected volume"
+    (let [objects (:objects (attempt offered (assoc keyed :environment/namespace-key? false) nil))]
+      (is (= ["Namespace" "RoleBinding" "Pod"] (mapv :kind objects)))
+      (is (nil? (get-in (first objects) [:metadata :labels (keyword room/label)])))
+      (is (not-any? :projected (get-in (peek objects) [:spec :volumes])))))
+  (testing "given a keyed request → quota and network precede binding and projection"
+    (let [objects (:objects (attempt offered keyed nil))
+          pod (peek objects)
+          spec (:spec pod)
+          config (json/parse-string (get-in pod [:metadata :annotations (keyword room/config-annotation)]) true)]
+      (is (= ["Namespace" "RoleBinding" "ResourceQuota" "NetworkPolicy" "NetworkPolicy"
+              "LimitRange" "ServiceAccount" "RoleBinding" "Pod"] (mapv :kind objects)))
+      (is (= "192.0.2.1/32" (get-in objects [4 :spec :egress 0 :to 0 :ipBlock :cidr])))
+      (is (= "room-key-ns-uid-1" (get-in objects [7 :metadata :name])))
+      (is (= "miniforge-room" (:serviceAccountName spec)))
+      (is (= "room" (:current-context config)))
+      (is (= fx/namespace-name (get-in config [:contexts 0 :context :namespace])))
+      (is (= {:tokenFile (str room/mount-path "/token")} (get-in config [:users 0 :user])))
+      (is (= [{:name "KUBECONFIG" :value (str room/mount-path "/config")}] (get-in spec [:containers 0 :env])))
+      (is (= "4000m" (get-in objects [2 :spec :hard :requests.cpu])))
+      (is (= "4000m" (get-in objects [2 :spec :hard :limits.cpu])))
+      (is (= "20480Mi" (get-in objects [2 :spec :hard :limits.ephemeral-storage])))
+      (is (= {:cpu "500m" :ephemeral-storage "256Mi"} (get-in objects [5 :spec :limits 0 :default])))
+      (is (= [{:from [{:podSelector {}}]}] (get-in objects [3 :spec :ingress])))
+      (is (= {(keyword room/label) "true"} (get-in objects [4 :spec :podSelector :matchLabels])))
+      (is (false? (:automountServiceAccountToken spec)))
+      (is (= 3600 (get-in (peek (:volumes spec)) [:projected :sources 0 :serviceAccountToken :expirationSeconds])))))
+  (testing "given any failed setup step → no workload or later creation"
+    (doseq [n (range 2 9)]
+      (let [{:keys [objects last-step]} (attempt offered keyed n)]
+        (is (= n (count objects)))
+        (is (not= :outcome/applied (:step/outcome last-step)))))))
+
+(comment
+  (attempt offered keyed nil)
+  :rcf)
