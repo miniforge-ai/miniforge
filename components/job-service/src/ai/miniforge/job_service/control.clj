@@ -73,6 +73,11 @@
                     (= :running (get-in run [:run/dimensions :execution :state])))))
       (assoc :event/provider-control? true))))
 
+(defn- ^{:stratum 0} require-input-attempt [svc run kind]
+  (when (and (= :input kind) (:read-control-proof! svc) (:apply-provider-control! svc)
+             (= :admitted (get-in run [:run/dimensions :execution :state])))
+    (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
+
 (defn- ^{:stratum 0} replay-stale [answer control-id reauthorize! replay!]
   (if (= :anomalies.job-service/stale-control (anomaly/subtype answer))
     (anomaly/let-ok [{:keys [stored decision]} (reauthorize!)]
@@ -108,8 +113,9 @@
     (status (:job-store/run stored) control-id)))
 
 (defn- ^{:stratum 1} record! [svc acting run intent]
-  (let [{:keys [control-id expected] :as request} (:intent/request intent)]
+  (let [{:keys [control-id expected kind] :as request} (:intent/request intent)]
     (anomaly/let-ok [_ (write/require-ready svc)
+                     _ (require-input-attempt svc run kind)
                      at (injected/now svc)
                      queued (queued-event svc run intent at)
                      _ (write-refusal (job-run/transition run queued))
