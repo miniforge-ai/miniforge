@@ -71,10 +71,16 @@
       (is (= id (:approval/run-id binding)))
       (is (= (:revision answer) (:approval/job-revision binding)))
       (is (= (:job-store/scope (job-store/read-run store id)) (:approval/scope binding)))
-      (is (= (:material/principal-id (f/as "alice")) (:approval/principal-id binding))))
-    (doseq [edit [#(assoc-in % [:approval/binding :approval/scope] ["other-tenant"])
-                  #(assoc-in % [:approval/binding :approval/job-revision] 1000)
-                  #(assoc-in % [:approval/pending 0 :policy-revision] "obsolete")
+      (is (= (:material/principal-id (f/as "alice")) (:approval/principal-id binding)))
+      (is (= (:policy-revision answer) (:approval/policy-revision binding))))
+    (doseq [[field value] [[:approval/scope ["other-tenant"]]
+                           [:approval/job-revision 1000]
+                           [:approval/principal-id (:material/principal-id (f/as "bob"))]
+                           [:approval/run-id (UUID. 9 9)]
+                           [:approval/policy-revision "obsolete"]]]
+      (reset! change #(assoc-in % [:approval/binding field] value))
+      (is (= refused (anomaly/subtype (read-job svc "alice"))) (str field)))
+    (doseq [edit [#(assoc-in % [:approval/pending 0 :policy-revision] "obsolete")
                   #(assoc-in % [:approval/pending 0 :candidate-hash] (apply str (repeat 64 "a")))
                   #(assoc-in % [:approval/pending 0 :expires-at] f/t0)
                   #(assoc-in % [:approval/pending 0 :accepted] true)
