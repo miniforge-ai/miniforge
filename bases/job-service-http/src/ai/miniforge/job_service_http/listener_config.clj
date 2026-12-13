@@ -69,9 +69,10 @@
   [source]
   (try+
    (let [settings (one-form (or source (io/resource resource)))]
-     (if (m/validate Settings settings)
-       settings
-       (fault :anomalies.job-service-http/invalid-listener :config/invalid-listener)))
+     (if-let [explanation (m/explain Settings settings)]
+       (assoc (fault :anomalies.job-service-http/invalid-listener :config/invalid-listener)
+              :anomaly/data {:invalid-fields (into [] (distinct) (map :in (:errors explanation)))})
+       settings))
    (catch Error _ (throw+))
    (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
    (catch Object _
