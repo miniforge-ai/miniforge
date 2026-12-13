@@ -61,24 +61,37 @@
                 endpoint endpoints ip (:addresses endpoint) port ports]
             {:ip ip :port (:port port)}))))
 
+(defn- ^{:stratum 1} check-binding [admin settings space]
+  (let [binding {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
+                 :metadata {:name (str "room-key-" (random-uuid)) :namespace space}
+                 :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole"
+                           :name "miniforge-agent-environment-room"}
+                 :subjects [{:kind "ServiceAccount" :name "miniforge-room" :namespace space}]}
+        submit (fn [manifest] (as-provider admin settings ["create" "-f" "-" "--dry-run=server"]
+                                           (json/generate-string manifest)))]
+    (testing "given another subject, namespace or binding name → refused by provider admission"
+      (doseq [object [(assoc-in binding [:subjects 0 :name] "default")
+                      (assoc-in binding [:subjects 0 :namespace] "default")
+                      (assoc-in binding [:metadata :name] "another-binding")]]
+        (let [result (submit object)]
+          (is (= 1 (:kubectl/exit result)))
+          (is (str/includes? (:kubectl/err result) "miniforge-agent-environment-provider-rolebindings")))))))
+
 (defn- in-pod [provider run leased expected]
   (let [space (:target/namespace leased)
         path "/tmp/kubectl"
         pod (str "workload-" (last (str/split (:target/uid leased) #"/")))
         command (fn [args] (protocol/exec! provider leased {:exec/argv args :exec/timeout-ms 20000}))]
     (when (= expected "yes")
-      (let [policy {:apiVersion "cilium.io/v2" :kind "CiliumNetworkPolicy"
-                    :metadata {:namespace space :name "key-api"}
-                    :spec {:endpointSelector {:matchLabels {"miniforge.ai/namespace-key" "true"}}
-                           :egress [{:toEntities ["kube-apiserver"] :toPorts [{:ports [{:port "6443" :protocol "TCP"}]}]}]}}]
-        (is (= 0 (:kubectl/exit (run ["create" "-f" "-"] (json/generate-string policy))))))
       (let [binary (str/trim (:out (clojure.java.shell/sh "which" "kubectl")))
             copy (run ["-n" space "cp" binary (str pod ":" path)] nil)]
         (is (= 0 (:kubectl/exit copy)))
         (is (= 0 (:exec/exit (command ["chmod" "700" path]))))))
+    (println "In-pod metadata" (:exec/stdout (command ["sh" "-c" "cd /var/run/secrets/kubernetes.io/serviceaccount && test -r token && test -r ca.crt && echo readable $KUBERNETES_SERVICE_HOST $KUBERNETES_SERVICE_PORT"])))
+    (println "In-pod targets" (:kubernetes/room-api (:settings provider)))
     (doseq [[namespace answer] [[space expected] ["default" "no"]]]
       (let [result (command [path "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps" "-n" namespace])]
-        (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "error" (re-find #"(?i)context deadline exceeded|i/o timeout|timed out|connection refused|no such host|certificate|unauthorized|forbidden|not found|permission denied" (str (:exec/stderr result))) "reply" (str/trim (str (:exec/stdout result))))
+        (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "destination" (re-find #"(?:localhost|[0-9.]+):[0-9]+" (str (:exec/stderr result))) "error" (re-find #"(?i)context deadline exceeded|i/o timeout|timed out|connection refused|no such host|certificate|unauthorized|forbidden|not found|permission denied" (str (:exec/stderr result))) "reply" (str/trim (str (:exec/stdout result))))
         (is (= answer (str/trim (str (:exec/stdout result)))))))))
 (defn- ^{:stratum 1} verify-key [provider run leased]
   (let [space (:target/namespace leased)
@@ -110,6 +123,7 @@
           (try+
             (when (is (= [:step/pod-ready :outcome/applied]
                          ((juxt :step/name :step/outcome) (peek (:provision/steps provisioned)))))
+              (check-binding admin settings (:target/namespace leased))
               (verify-key provider run leased))
             (finally
               (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased)))))))))))))

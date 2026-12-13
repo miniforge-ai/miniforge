@@ -49,6 +49,13 @@
                           "/" path-component "(?:/" path-component ")*"
                           "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\\z"))]))
 
+(def ^{:stratum 0} ApiEndpoint
+  "One literal IPv4 host and port. No hostnames, ranges or ambiguous leading zeros."
+  (let [octet "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"]
+    [:map {:closed true}
+     [:ip [:re (re-pattern (str "\\A(?:" octet "[.]){3}" octet "\\z"))]]
+     [:port [:int {:min 1 :max 65535}]]]))
+
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
 (def ^{:stratum 0} Limits
@@ -115,11 +122,7 @@
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
-    [:kubernetes/room-api {:optional true}
-     [:vector {:min 1} [:map {:closed true}
-                        [:ip [:and [:re #"^(?:[0-9]{1,3}[.]){3}[0-9]{1,3}$"]
-                              [:fn #(every? (fn [octet] (<= (parse-long octet) 255)) (str/split % #"[.]"))]]]
-                        [:port [:int {:min 1 :max 65535}]]]]]
+    [:kubernetes/room-api {:optional true} [:vector {:min 1} ApiEndpoint]]
     [:kubernetes/image PinnedImage]
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
     [:kubernetes/runtimes

@@ -262,8 +262,8 @@ spec:
 # lines, absent fields empty, and node selectors as `key=value` lines;
 # neither a label key nor a value can hold `|`, `=` or a newline. The API
 # server defaults schedulerName, so only the default scheduler is allowed.
-# A pod mounts no service account token and runs as the namespace's
-# default account, the only one in a namespace the provider made.
+# Ordinary pods and all checks keep the default account without a token.
+# Only a single-container workload in a keyed room can project a key.
 #
 # The first validation refuses any pod labelled miniforge.ai/parameter-probe,
 # which no provider pod carries, and names the parameter's digest key in its
@@ -301,6 +301,9 @@ spec:
         namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
         object.metadata.name.matches('^workload-[a-z0-9-]+$') &&
         has(object.metadata.labels) && !('miniforge.ai/readiness-check' in object.metadata.labels) &&
+        'miniforge.ai/namespace-key' in object.metadata.labels &&
+        object.metadata.labels['miniforge.ai/namespace-key'] == 'true' && 'miniforge.ai/isolation' in object.metadata.labels &&
+        object.metadata.labels['miniforge.ai/isolation'] == 'shared-kernel' &&
         size(object.spec.containers) == 1 && object.spec.containers[0].name == 'workload' &&
         has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'miniforge-room'
     - name: level
@@ -546,7 +549,7 @@ spec:
           'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
           namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
           object.metadata.name.matches('^room-key-[a-z0-9-]+$')))
-      message: "the provider may bind only its pod access role or a UID-bound room role"
+      message: "the provider may bind only its pod access role or a named room role"
     - expression: >-
         has(object.subjects) && size(object.subjects) == 1 &&
         object.subjects[0].kind == 'ServiceAccount' &&
