@@ -56,6 +56,16 @@
   [index state]
   (f/event :environment state :event/at (f/at (inc index))))
 
+(deftest ^{:stratum 0} test-events-are-event-records
+  (testing "given every event of a published run and a queued decision → an Event the contract writes"
+    (doseq [e (conj (:published f/paths) (f/queue :reject) (f/control :approve :applied))]
+      (let [record (job-run/event-record e)]
+        (is (= (update-keys e (comp keyword name)) record))
+        (is (string? (contract/write-value contract/Event record)) (pr-str e)))))
+  (testing "given an event of another shape → invalid, not a record"
+    (doseq [bad [(dissoc f/candidate :event/candidate-hash) (assoc (f/event :execution :running) :tenant "a")]]
+      (is (= :invalid-input (:anomaly/type (job-run/event-record bad))) (pr-str bad)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-projections-are-job-records

@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.enforcement :as enforcement]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -42,7 +43,33 @@
   (let [left (atom answers)]
     (fn [] (let [answer (first @left)] (swap! left rest) answer))))
 
+(def ^{:stratum 0} found
+  "The class read when the dedicated kernel's RuntimeClass is installed with no scheduling of its own."
+  {fx/kata {:nodeSelector {} :tolerations []}})
+
+(defn- ^{:stratum 0} check-pod-probe
+  "The check-pod policy's probe for `settings`, given the class read `by-class`."
+  [settings by-class]
+  (:probe/manifest (first (filter #(= "miniforge-agent-environment-check-pods" (:probe/policy %))
+                                  (enforcement/requests "ns" settings by-class)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-check-pod-probe-is-a-check-pod-the-provider-could-make
+  (let [probe (check-pod-probe (fx/settings) found)]
+    (testing "labelled as a readiness check at the first isolation level offered, placed for it, with no owner"
+      (is (= ["true" "dedicated-kernel" fx/kata fx/kata-nodes nil "ns"]
+             [(get-in probe [:metadata :labels manifests/check-label]) (get-in probe [:metadata :labels "miniforge.ai/isolation"])
+              (get-in probe [:spec :runtimeClassName]) (get-in probe [:spec :nodeSelector])
+              (get-in probe [:metadata :ownerReferences]) (get-in probe [:metadata :namespace])])))
+    (is (= (:kubernetes/check-image (fx/settings)) (get-in probe [:spec :containers 0 :image]))))
+  (testing "given the dedicated kernel's RuntimeClass missing → the shared kernel on the node default, which admission can place"
+    (let [probe (check-pod-probe (fx/settings) {fx/kata nil})]
+      (is (= ["shared-kernel" nil] [(get-in probe [:metadata :labels "miniforge.ai/isolation"]) (get-in probe [:spec :runtimeClassName])]))))
+  (testing "given no level that can be placed → the first, so the class's refusal fails the check"
+    (let [only-dedicated (update (fx/settings) :kubernetes/runtimes select-keys [:isolation/dedicated-kernel])
+          probe (check-pod-probe only-dedicated {fx/kata nil})]
+      (is (= ["dedicated-kernel" fx/kata] [(get-in probe [:metadata :labels "miniforge.ai/isolation"]) (get-in probe [:spec :runtimeClassName])])))))
 
 (defn- ^{:stratum 1} checked
   "The check's outcome through a runner answering `answers` first, the
@@ -51,10 +78,10 @@
    calls and pauses it made are kept in `calls` and `pauses`."
   [calls pauses answers & [frozen]]
   (let [run (fx/enforcing-runner calls (conj (vec answers) [["create" "-f" "-" "-o" "json"] made]) frozen)]
-    (enforcement/failure (partial run nil) (fx/settings) fx/applied-digest #(swap! pauses conj %))))
+    (enforcement/failure (partial run nil) (fx/settings) found fx/applied-digest #(swap! pauses conj %))))
 
 (deftest ^{:stratum 1} test-only-a-refusal-by-the-policy-counts
-  (let [[ns-request] (enforcement/requests "ns" (fx/settings))
+  (let [[ns-request] (enforcement/requests "ns" (fx/settings) found)
         policy (:probe/policy ns-request)
         message (:probe/message ns-request)]
     (testing "given the policy's own refusal → refused"
@@ -75,7 +102,7 @@
                                                              "' denied request: failed to configure binding: no params found"))))))))
 
 (deftest ^{:stratum 1} test-the-parameter-probe-counts-only-the-digest-applied
-  (let [{:probe/keys [policy message]} (peek (enforcement/with-parameter-probe (enforcement/requests "ns" (fx/settings)) "digest-new"))]
+  (let [{:probe/keys [policy message]} (peek (enforcement/with-parameter-probe (enforcement/requests "ns" (fx/settings) found) "digest-new"))]
     (testing "given the pod policy naming the digest applied → refused"
       (is (enforcement/refused-by? policy message (fx/probe-refusal "digest-new"))))
     (testing "given it naming another digest, or none → not refused, and read as a stale parameter"
@@ -115,7 +142,7 @@
     (let [calls (atom [])
           run (fx/enforcing-runner calls [[["create" "-f" "-" "-o" "json"] made]])]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"pause failed"
-                            (enforcement/failure (partial run nil) (fx/settings) fx/applied-digest
+                            (enforcement/failure (partial run nil) (fx/settings) found fx/applied-digest
                                                  (fn [_] (throw (ex-info "pause failed" {}))))))
       (is (= "delete" (first (:args (peek @calls))))))))
 
@@ -127,9 +154,9 @@
         failure (checked calls pauses [])
         [namespace-create binding-create] (take 2 @calls)
         dry-runs (filter dry-run? @calls)]
-    (testing "given every request refused by its policy → passed after three rounds of four"
+    (testing "given every request refused by its policy → passed after three rounds of five"
       (is (nil? failure))
-      (is (= 12 (count dry-runs)))
+      (is (= 15 (count dry-runs)))
       (is (= "true" (get-in (json/parse-string (:stdin (last dry-runs))) ["metadata" "labels" "miniforge.ai/parameter-probe"])))
       (is (= [1000 1000] @pauses)))
     (testing "the namespace labelled as the provider's and the check's, then the probe's pod access there"
@@ -164,7 +191,7 @@
                        (if (= ["create" "-f" "-" "-o" "json"] args)
                          (ffirst (swap-vals! creates rest))
                          result)))]
-      (is (= (fx/refusal "Forbidden") (enforcement/failure answered (fx/settings) fx/applied-digest (constantly nil))))
+      (is (= (fx/refusal "Forbidden") (enforcement/failure answered (fx/settings) found fx/applied-digest (constantly nil))))
       (is (not-any? dry-run? @calls))
       (is (= "delete" (first (:args (peek @calls)))))))
   (testing "given the check's namespace not made → that failure, and no dry run"

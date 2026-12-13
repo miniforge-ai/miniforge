@@ -9,10 +9,22 @@
    Complete writes force file contents; publication needs a subsequent confirm!."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.core :as core]
+            [ai.miniforge.file-durability.record-call-spec :as record-call]
             [ai.miniforge.file-durability.spec :as spec]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} operate-record!
+  "Perform one fixed opaque record operation through a live qualified root.
+   Supply explicit byte, operation-time and cleanup-time bounds. Returns a closed
+   record reply (including busy/refused), or an anomaly. Protocol failure or timeout
+   never proves that no write happened; do not blindly retry uncertain effects.
+   The host owns the root lifetime and must not release it during an operation."
+  [root request budget]
+  (if (m/validate record-call/Arguments [root request budget])
+    (core/operate-record! root request budget)
+    (boundary/invalid-input :record-operation)))
 
 (defn ^{:stratum 0} prepare-protected-directory!
   "Return a resolved Path or anomaly. New POSIX directories are 0700; refuse

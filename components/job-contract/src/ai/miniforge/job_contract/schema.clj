@@ -51,6 +51,13 @@
 
 (def ^{:stratum 0} Revision [:int {:min 0}])
 
+(def ^{:stratum 0} Cursor
+  "Where a reader is in a run's event history, as the service spells it:
+   the number of events read, a dot, then the run's history hash after
+   them. A client passes it back as given. At most 18 digits, so every
+   position it can hold fits a long."
+  [:re #"\A(?:0|[1-9][0-9]{0,17})\.[0-9a-f]{64}\z"])
+
 (def ^{:stratum 0} Resources
   "Limits a job asks for. The server refuses one above its own ceiling
    and applies its default for one left out. CPU in thousandths of a core
@@ -70,14 +77,16 @@
    digit is lost. A number beyond a double's range is refused, since a
    client reading numbers as doubles would get infinity. So is a ratio:
    the reader never makes one, and Cheshire writes one as a double,
-   dropping digits."
-  [:schema {:registry {::json [:or :nil :boolean
-                               [:and number? [:fn {:error/message (msg/t :schema/ratio)} (complement ratio?)]
-                                [:> ##-Inf] [:< ##Inf]]
-                               :string
-                               [:vector [:ref ::json]]
-                               [:map-of :string [:ref ::json]]]}}
-   ::json])
+   dropping digits. Its JSON Schema document says only `number`, since
+   JSON cannot write an infinite bound."
+  [:schema {:registry {"json-value" [:or :nil :boolean
+                                     [:and {:json-schema {:type "number"}}
+                                      number? [:fn {:error/message (msg/t :schema/ratio)} (complement ratio?)]
+                                      [:> ##-Inf] [:< ##Inf]]
+                                     :string
+                                     [:vector [:ref "json-value"]]
+                                     [:map-of :string [:ref "json-value"]]]}}
+   "json-value"])
 
 (def ^{:stratum 0} control-rules
   "Per control kind: the run action it takes, one of the `caller-identity`
@@ -174,3 +183,7 @@
     [:expected Expected]
     [:payload ControlPayload]]
    [:fn {:error/message (msg/t :schema/control-inconsistent)} control-consistent?]])
+
+(comment
+  (control-action :approval-decision)
+  (decision-kind? :cancel))

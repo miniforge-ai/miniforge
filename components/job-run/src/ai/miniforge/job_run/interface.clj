@@ -71,6 +71,14 @@
       (refusal/invalid schema/Event event)
       (transition/transition model/model run event)))
 
+(defn ^{:stratum 0} event-record
+  "`event` as job-contract's `Event` record. An :invalid-input anomaly for
+   an event job-run's `Event` schema refuses; whether the state belongs to
+   its dimension, the contract checks when it writes the record."
+  [event]
+  (or (refusal/invalid schema/Event event)
+      (projection/event event)))
+
 (defn ^{:stratum 0} job
   "`run` as job-contract's `Job` record. Pending approvals are not part of
    the run model yet, so that list is empty. An :invalid-input anomaly for
@@ -78,3 +86,9 @@
   [run]
   (or (refusal/invalid schema/Run run)
       (projection/job run)))
+
+(comment
+  (let [at (java.time.Instant/now)
+        admission {:run/id (random-uuid) :run/workflow {:id "implement" :version "1.0.0"}
+                   :run/created-at at :run/policy-revision "bundle-42"}]
+    [(job (admit admission)) (event-record {:event/dimension :execution :event/to :running :event/at at})]))

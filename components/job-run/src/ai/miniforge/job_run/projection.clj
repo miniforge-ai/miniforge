@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.job-run.projection
-  "Projects a run onto job-contract's `Job` record. Times come from when
-   each machine instance first entered a state.")
+  "Projects a run onto job-contract's `Job` record, and an event onto its
+   `Event` record. Times come from when each machine instance first
+   entered a state.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +43,11 @@
   "Controls in the order they were queued, ties broken by control id."
   [controls]
   (sort-by (juxt (comp :queued :entered-at val) key) controls))
+
+(defn ^{:stratum 0} event
+  "`event` as an `Event` record: the same fields without their namespace."
+  [event]
+  (update-keys event (comp keyword name)))
 
 (defn- ^{:stratum 0} dimension-state
   [run dimension]
@@ -106,3 +112,7 @@
      :cleanup           (cleanup run)
      :pending-approvals []
      :controls          statuses}))
+
+(comment
+  (event {:event/dimension :execution :event/to :running :event/at (java.time.Instant/now)})
+  (timeline nil nil nil :uncertain))

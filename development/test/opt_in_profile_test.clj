@@ -39,7 +39,7 @@
   #{"components/agent-environment" "components/agent-environment-kubernetes"
     "components/agent-environment-readiness" "components/agent-worker" "components/caller-identity"
     "components/job-contract" "components/job-run" "components/job-service" "components/job-store"
-    "components/ledger-store"})
+    "components/ledger-store" "bases/job-service-http"})
 
 (defn- ^{:stratum 0} local-roots
   "Repo-relative directories `dir`'s deps.edn names as `:local/root`."

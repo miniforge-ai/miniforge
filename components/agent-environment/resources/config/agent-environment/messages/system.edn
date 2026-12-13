@@ -19,6 +19,8 @@
   :anomalies.agent-environment/environment-expired "The environment has expired; only cleanup and audit calls run"
   :anomalies.agent-environment/isolation-unavailable "The provider does not offer the requested isolation"
   :anomalies.agent-environment/limits-exceeded "The requested limits exceed the provider's ceiling"
+  :anomalies.agent-environment/namespace-key-unavailable "The provider does not offer a namespace key"
+  :anomalies.agent-environment/namespace-key-ungranted "The provision grant does not allow a namespace key"
   :anomalies.agent-environment/preflight-failed "The provider cannot supply this environment"
   :anomalies.agent-environment/readiness-unsupported "The provider cannot judge readiness"
   :anomalies.agent-environment/observe-timeout

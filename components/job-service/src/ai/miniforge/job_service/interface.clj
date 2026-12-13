@@ -45,6 +45,22 @@
 
 (defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
 
+(defn ^{:stratum 0} describe
+  "The `ServiceDescriptor` `GET /v1` answers, for any principal `material`
+   authenticates to; else `not-authenticated`."
+  [svc material]
+  (ops/describe svc material))
+
+(defn ^{:stratum 0} schema
+  "The JSON Schema document of the /v1 body named `schema-name`, as the JSON
+   text `GET /v1/schemas/{name}` answers, for any principal `material`
+   authenticates to. An unknown name is `not-found`; else
+   `not-authenticated`. A document leaves open what its schema checks with
+   a function, such as which payload fields a control kind takes; the
+   service checks those."
+  [svc material schema-name]
+  (ops/schema svc material schema-name))
+
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
    run: each catalog entry the Authorizer lets it submit a run of, in
@@ -58,12 +74,15 @@
   "`{:job-service/job j :job-service/created? b}`: the `Job` record of the
    run that `body`, SubmitRequest JSON text, admits under `idempotency-key`
    for the principal `material` authenticates to. In order: authenticate,
-   read the body against the /v1 contract, check that it names a published
-   workflow, ask the Authorizer for `:run/submit` on a run of that workflow
-   the principal would own, check that it asks for no resource above its
-   ceiling, and admit through the store. The tenant and principal come
-   from the authenticated answer; the contract refuses a body naming
-   either. The answer comes only once the store holds the run.
+   read the body against the /v1 contract, ask the Authorizer for
+   `:run/submit` on a run of the workflow it names that the principal would
+   own, check that the catalog publishes that workflow, check that it asks
+   for no resource above its ceiling, and admit through the store. A
+   workflow the Authorizer refuses answers `unknown-workflow` exactly as an
+   unpublished one does, so no caller learns that a workflow it may not
+   run exists. The tenant and principal come from the authenticated
+   answer; the contract refuses a body naming either. The answer comes
+   only once the store holds the run.
 
    A retry with the same key and body replays: `created?` is false, and
    the Job is the run as it is now when the Authorizer lets the principal
@@ -72,9 +91,8 @@
    key with another body is `key-conflict` and admits nothing.
    The key is required; one the store does not take is `invalid-request`.
    Else a refusal: `not-authenticated`, `unsupported-version`,
-   `invalid-request`, `unknown-workflow`, `forbidden` with the decision's
-   reason, `above-ceiling`, or `not-write-ready` when the store does not
-   take the write."
+   `invalid-request`, `unknown-workflow`, `above-ceiling`, or
+   `not-write-ready` when the store does not take the write."
   [svc material idempotency-key body]
   (ops/submit! svc material idempotency-key body))
 
@@ -89,15 +107,15 @@
   (ops/inspect svc material run-id))
 
 (defn ^{:stratum 0} events
-  "`{:job-service/events [e] :job-service/cursor c}`: run `run-id`'s
-   events after `cursor`, oldest first, at most the page size, as
-   `job-run` Events, and the cursor to pass next. A nil `cursor` reads
-   from the start; an empty page means none are newer. Access answers as
-   `inspect` does. A cursor past the end is `cursor-ahead`. One whose
-   history hash is not the run's at its position is `cursor-diverged`,
-   and the reader reads again from nil. A malformed cursor is
-   `invalid-request`. `cursor-expired` cannot occur until the store drops
-   old events."
+  "The `EventsPage` of run `run-id` after `cursor`, the wire cursor text a
+   page answered: its events oldest first, at most the page size, and the
+   cursor to pass next. A nil `cursor` reads from the start; an empty page
+   means none are newer. Access answers as `inspect` does. A cursor past
+   the end is `cursor-ahead`. One whose history hash is not the run's at
+   its position is `cursor-diverged`, and the reader reads again from nil.
+   A malformed cursor is `invalid-request`. `cursor-expired` cannot occur
+   until the store drops old events. Each page reads and hashes the whole
+   history, so reading n events in pages of p costs O(n²/p)."
   [svc material run-id cursor]
   (ops/events svc material run-id cursor))
 
@@ -118,8 +136,14 @@
    `inputs` is checked only as a JSON object. `:ceilings` caps each
    resource limit a submit asks for, and `:paging` sizes a page of
    events. `:now` returns the current `Instant` and `:run-id` a new run
-   id. Left out, they are the shipped ceilings and paging, the system
-   clock and a random UUID."
+   id. `:refusal-log` is called with the record of each request the
+   Authorizer refuses, a submit, inspect or events call: `:refusal/action`,
+   `:refusal/acting`, `:refusal/resource` and `:refusal/decision`, which
+   holds the reason no caller is told; its answer is ignored. Discovery's
+   filter and a replay's read check log nothing, since neither refuses
+   what the caller asked for. Left out,
+   they are the shipped ceilings and paging, the system clock, a random
+   UUID and a log that keeps nothing."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -129,7 +153,8 @@
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
-   [:run-id {:optional true} fn?]])
+   [:run-id {:optional true} fn?]
+   [:refusal-log {:optional true} fn?]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
