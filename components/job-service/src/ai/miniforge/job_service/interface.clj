@@ -138,6 +138,11 @@
   [svc material run-id body]
   (control/queue! svc material run-id body))
 
+(defn ^{:stratum 0} inspect-control
+  "Read the status of a control when the caller can read its run."
+  [svc material run-id control-id]
+  (control/inspect svc material run-id control-id))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema

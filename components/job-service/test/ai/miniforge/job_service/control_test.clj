@@ -66,6 +66,8 @@
       (let [queued (queue! svc "alice" run-id cancellation)
             saved (store/read-run ledger run-id)]
         (is (= :queued (:state queued)))
+        (is (= queued (service/inspect-control svc (f/as "alice") run-id control-id)))
+        (is (= :not-found (code (service/inspect-control svc (f/as "bob") run-id control-id))))
         (is (= queued (queue! svc "alice" run-id cancellation)))
         (is (= :key-conflict (code (queue! svc "alice" run-id (assoc cancellation :payload {})))))
         (is (= cancellation (get-in saved [:job-store/run :run/controls control-id :intent :intent/request])))

@@ -85,6 +85,11 @@
                                                           (:run/id run) (:job-revision expected) queued))]
       (status (:job-store/run saved) control-id))))
 
+(defn ^{:stratum 1} inspect [svc material run-id control-id]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   stored (service/readable svc acting run-id)]
+    (status (:job-store/run stored) control-id)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} queue! [svc material run-id body]
