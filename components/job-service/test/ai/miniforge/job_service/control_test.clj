@@ -172,5 +172,21 @@
       (is (= answer (deref winner 1000 nil)))
       (is (= 1 (count (:job-store/events (store/run-history ledger run-id))))))))
 
+(deftest ^{:stratum 2} test-cancel-apply-and-verification-wait-for-confirmed-write-readiness
+  (let [ledger (store/memory-store)
+        svc (service/service (f/ports {:store ledger :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "when-ready" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (doseq [[before after] [[:queued :applied] [:applied :verified]]]
+      (let [history (store/run-history ledger run-id)]
+        (doseq [probe [:store-write-ready? :ownership-ready?] unconfirmed [false :unknown]]
+          (let [degraded (assoc svc probe (constantly unconfirmed))]
+            (is (= :not-write-ready (code (service/reconcile-prestart-cancel! degraded scope run-id control-id))))
+            (is (= before (:state (service/inspect-control degraded owner run-id control-id))))
+            (is (= history (store/run-history ledger run-id))))))
+      (is (= after (:state (service/reconcile-prestart-cancel! svc scope run-id control-id)))))))
+
 (comment
   (test-controls-need-current-authority-before-queuing))
