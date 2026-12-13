@@ -107,10 +107,14 @@
   (let [captured (promise)
         stopped-listener (promise)
         startup (ex-info "Fixture scheduler startup failed" {})
+        commit (promise)
         opts (ports (constantly true) (constantly nil) (constantly :completed) {})]
     (with-redefs [listener/start! (capture-listener captured stopped-listener)
-                  recovery/start! (fn [& _] (throw startup))]
+                  recovery/start! (fn [svc _]
+                                    (deliver commit ((:write-fence! svc) (constantly :committed) :closed))
+                                    (throw startup))]
       (is (identical? startup (try (composition/start! opts) (catch Exception cause cause))))
+      (is (= :closed (deref commit 0 nil)))
       (is (true? (deref stopped-listener wait-ms false)))
       (let [svc (deref captured 0 nil)]
         (is (some? svc))

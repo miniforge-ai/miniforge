@@ -21,8 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.injected :as injected]
-   [ai.miniforge.job-service.outcome :as outcome]
-   [ai.miniforge.job-service.write :as write]))
+   [ai.miniforge.job-service.outcome :as outcome]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,8 +41,7 @@
      :launch/workflow workflow
      :launch/inputs inputs
      :launch/claim! (fn []
-                      (let [answer (or (write/require-ready svc)
-                                       (write/commit! svc #(outcome/append! svc id revision :running)))]
+                      (let [answer (outcome/claim! svc id revision)]
                         (if (anomaly/anomaly? answer)
                           (report-failure! svc id :claim answer)
                           (when-some [saved (get-in answer [:job-store/run :run/attempt])]
