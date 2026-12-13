@@ -197,6 +197,7 @@
   [overrides]
   (merge {:authenticator adapter :authorizer adapter :store (job-store/memory-store) :workflows catalog
           :ceilings ceilings
+          :store-write-ready? (constantly true) :ownership-ready? (constantly true)
           :runner (recording-runner #(hash-map :job-runner/run-id (:launch/run-id %)))}
          overrides))
 

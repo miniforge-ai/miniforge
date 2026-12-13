@@ -140,5 +140,26 @@
                :execution/failure :anomalies.job-store/store-unavailable}]
              @failures)))))
 
+(deftest ^{:stratum 2} test-ownership-loss-blocks-new-admissions-and-queued-claims
+  (testing "given unresolved ownership → admissions and claims stop while persisted state stays readable"
+    (let [store (store/memory-store)
+          queued (atom nil)
+          ownership (atom true)
+          svc (service/service
+               (fixtures/ports {:store store :ownership-ready? #(deref ownership)
+                                :runner (fixtures/recording-runner
+                                         #(do (reset! queued %) (queued-answer %)))}))
+          run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
+      (reset! ownership :unknown)
+      (is (= {:readiness/write? false} (service/readiness svc)))
+      (is (= :anomalies.job-service/not-write-ready
+             (anomaly/subtype (service/submit! svc material "other-key" (fixtures/body "initial")))))
+      (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @queued)))))
+      (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
+      (is (= [] (execution-states store run-id)))
+      (reset! ownership true)
+      (is (= {:readiness/write? true} (service/readiness svc)))
+      (is (true? ((:launch/claim! @queued)))))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))
