@@ -47,7 +47,7 @@
 (defn ^{:stratum 0} event
   "`event` as an `Event` record, omitting private reconciliation data."
   [event]
-  (update-keys (dissoc event :event/control-intent :event/cancel-before-start?
+  (update-keys (dissoc event :event/control-intent :event/cancel-before-start? :event/provider-control? :event/control-proof
                        :event/acceptance-protocol :event/acceptance-proof)
                (comp keyword name)))
 
