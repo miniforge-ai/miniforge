@@ -17,7 +17,11 @@ catalog is a `<script type="application/json">` data block, not an inline
 script that sets `window.MINIFORGE_MESSAGES`.
 
 The vendored `htmx.min.js` and `htmx-ws.js` stay classic scripts in the
-page head.
+page head. A small `theme-boot.js` module in the head applies the stored
+theme before first paint.
+
+Two filter bugs are fixed on the way: panel refreshes now carry the active
+filters to the server.
 
 This PR builds on the delegated-actions PR
 (`2026-12-13-claude-miniforge-ux-review-6rhttj-web-console-modules.md`),
@@ -96,6 +100,31 @@ reassigned. JS-003 allows no `var`.
 The catalog test compares the whole data block with the catalog. A blank
 line at the end of `i18n.js` is removed.
 
+### Commit 8: filters reach the panel refreshes
+
+`filters/apply.js` rewrote each refresh panel's `hx-get` to add the
+filters. htmx reads `hx-get` when it processes an element, so the next
+refresh still used the old URL. The server never saw the filters.
+
+The rewritten URL was also built as `pathname + '?' + url.search`, and
+`url.search` already starts with `?`. It is now `pathname + url.search`,
+and `apply.js` calls `htmx.process` on the element so htmx reads the new
+URL.
+
+### Commit 9: the stored theme before first paint
+
+Commit 2 made `app.js` wait for its whole module graph, so a stored theme
+applied later than before. In two of three loads in the browser check,
+the first frame showed the default theme.
+
+`theme-boot.js` is a module with no imports. `page-head` loads it before
+the stylesheet as `async` with `blocking="render"`. It sets the stored
+`data-theme` as soon as it arrives. Browsers that support render blocking
+hold the first paint for it; others run it without waiting for parsing or
+the other modules. `app.js` still checks the value against its theme list
+and owns switching and storage. A value it does not know renders as the
+default until then, as the CSS styles only the known themes.
+
 ### Load order
 
 Module scripts are deferred. They run after parsing ends and before
@@ -108,7 +137,8 @@ the WebSocket connect each send a refresh. Both now wait for
 `DOMContentLoaded`. htmx added its listener from the head, so it runs
 first.
 
-Theme init still runs at once, when `app.js` runs.
+`theme-boot.js` applies the stored theme from the head. `app.js`
+normalizes it when it runs.
 
 ### CSS added
 
@@ -123,9 +153,12 @@ None.
 - `DOMContentLoaded` listeners run in a new order: htmx, filter init, the
   filter modal observer, theme sync, then the WebSocket connect. Before,
   filter init ran last. The browser checks found no visible effect.
-- The stored theme applies when the whole module graph has loaded. Before,
-  it applied once `app.js` alone had loaded. A page can paint before
-  either.
+- The stored theme applies from the head, before first paint where the
+  browser supports render blocking. Before, it applied once `app.js` had
+  loaded at the end of the body.
+- Panel refreshes now send the active filters, so a filtered panel shows
+  only matching rows. Before, filters changed the chips and the page URL
+  but not the panels.
 - One failing module now stops all first-party JavaScript. Before, each
   script failed on its own.
 - These globals are gone: `window.miniforge`, `window.miniforgeFilterRuntime`
@@ -146,29 +179,33 @@ one test in `views_test.clj` to higher layers.
 ### Automated
 
 - Web-dashboard suite, 27 namespaces through the shared runner. Base: 357
-  tests, 1195 assertions. This branch: 359 tests, 1197 assertions,
+  tests, 1195 assertions. This branch: 360 tests, 1200 assertions,
   0 failures.
 - The full suite passed after commits 1 and 2, and on the final head.
   The views tests passed after commits 3, 4 and 6.
 - `bb pre-commit` passed before each commit. Commit budgets were 138, 183,
-  50, 164, 30, 4 and 0 lines.
+  50, 164, 30, 4, 0, 3 and 29 lines.
 - Pre-commit smoke: 395 tests, 1551 assertions. GraalVM: 17 tests, 881
   assertions.
-- `bb pr-budget`: 521 of 600 lines.
-- `node --input-type=module --check` passes for `app.js`, `i18n.js` and
-  each `filters/*.js` file.
+- `bb pr-budget` against the delegated-actions PR: 549 of 600 lines.
+- `node --input-type=module --check` passes for `app.js`, `i18n.js`,
+  `theme-boot.js` and each `filters/*.js` file.
 
-`views_test.clj` gains three tests:
+`views_test.clj` gains four tests:
 
-- `layout-loads-app-js-as-the-module-entry` checks that `app.js` is the one
-  module script. The only classic scripts are the two vendored htmx files.
+- `layout-loads-app-js-as-the-module-entry` checks that the module scripts
+  are `app.js` and `theme-boot.js`. The only classic scripts are the two
+  vendored htmx files.
+- `layout-applies-the-stored-theme-before-the-body` checks that
+  `theme-boot.js` is an async, render-blocking module in the head, before
+  the stylesheet.
 - `layout-carries-the-catalog-as-a-json-data-block` parses the data block
   and compares it with the catalog. It also checks that no
   `MINIFORGE_MESSAGES` script remains.
 - `layout-escapes-a-closing-tag-inside-the-catalog` renders a hostile
   catalog value. The block must still parse to that value.
 
-On the base commit, all three tests fail, with 5 failures. With the `</`
+On the base commit, the first three of these fail, with 5 failures. With the `</`
 escape removed, the escape test fails.
 
 ### Browser
@@ -197,6 +234,19 @@ A second script adds 17 checks, and they all pass:
 
 A mutant that ran filter init at once failed the stored-filter check.
 
+A third script checks commits 8 and 9:
+
+- With a stored dark theme, `<html>` has `data-theme="dark"` at the first
+  rendered frame. It passed in 3 of 3 loads. Without `theme-boot.js` it
+  failed in 2 of 3, with no theme set.
+- With a stored filter, every `/api/trains` refresh after init carries
+  it as a `filters` parameter the server can parse. No refresh URL has
+  `??`. Without commit 8 the refreshes carried no parameters.
+
+On the final head, the 48 original checks and the 17 added ones pass 62
+of 65. The failures are the two layout checks above and the known
+"WebSocket error" race.
+
 The known "WebSocket error" race appeared on some runs, on base and on this
 branch. Its source code is unchanged.
 
@@ -213,12 +263,8 @@ release. Browsers load the module graph on the next page load.
 
 ## What remains
 
-- `filters/apply.js` rewrites `hx-get` after htmx has read it, without
-  `htmx.process`. Panel refreshes therefore ignore filters.
-- `filters/apply.js` joins `url.pathname`, `?` and `url.search`. The
-  search part already starts with `?`, so the path gets `??`.
-- The data block escapes `</` but not `<!--`. The catalog is trusted
-  configuration.
+- The data block escapes `</` but not an HTML comment opener. The catalog
+  is trusted configuration.
 - `htmx-ws.js` is loaded, but no markup uses `ws-connect`.
 - Carried over from the previous PR: JS-006, JS-007 and BSEC-004, the
   `hx-trigger` expression, and UI-013.
