@@ -100,7 +100,7 @@
                 focus (tests! "Room" project env
                               ["clojure" "-M:kind" "-e"
                                "(require 'ai.miniforge.agent-environment-kubernetes.room-key-test) (System/exit (if (clojure.test/successful? (clojure.test/run-tests 'ai.miniforge.agent-environment-kubernetes.room-key-test)) 0 1))"])
-                full 0
+                full (tests! "Full" source env ["bb" "test:native"])
                 _ (Thread/sleep 12000)
                 ns-list (checked "." ["kubectl" "--kubeconfig" config "--context" "default" "get" "ns" "-o" "name"])
                 left (count (filter (fn [n] (re-find (re-pattern "^namespace/mf-(env|http)") n)) (str/split-lines ns-list)))]

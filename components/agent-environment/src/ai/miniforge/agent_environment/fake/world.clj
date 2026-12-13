@@ -91,7 +91,7 @@
   "`world` after an outside actor recreates `namespace` under its own UID,
    without this controller's generation."
   [world namespace]
-  (update world namespace assoc :uid (str (random-uuid)) :generation nil))
+  (update world namespace assoc :uid (str (random-uuid)) :generation nil :key-revoked? false))
 
 (defn ^{:stratum 0} interrupted
   "A readiness call cut short by an interrupt, as `reason` with `data`; the

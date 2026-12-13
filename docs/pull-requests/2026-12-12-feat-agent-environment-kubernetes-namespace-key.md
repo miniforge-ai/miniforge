@@ -63,6 +63,30 @@ deployment rights, reject a stale handle, withdraw twice and verify teardown.
 4. To roll back, stop new keyed acquires, release existing rooms, remove the API
    settings and reinstall the previous provider policies and roles.
 
+### Cilium
+
+On the disposable K3s node with Cilium 1.20.5, the IP rules alone left the client
+waiting for the API. An operator added the following CiliumNetworkPolicy **in the
+new room namespace** before running the client. Use the actual API backend port.
+The provider and room account do not have permission to create this rule.
+
+```yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: key-api
+spec:
+  endpointSelector:
+    matchLabels:
+      miniforge.ai/namespace-key: "true"
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+```
+
 ## Related Issues/PRs
 
 Part of #2511. Follows #2838, #2856 and #2858. The concurrent two-tenant Tilt
@@ -71,4 +95,10 @@ acceptance gate is separate.
 ## Checklist
 
 - [x] Test bootstrap and default-off behavior.
-- [ ] Verify issuance, revocation and cleanup on a disposable native cluster.
+- [x] Verify issuance, revocation and cleanup on disposable K3s v1.37.3+k3s1.
+  Extra hosted probes copied the Linux kubectl client into the workload.
+  [Flannel](https://github.com/miniforge-ai/miniforge/actions/runs/49062352615/job/150916663837)
+  passed all 24 assertions and
+  [Cilium with the rule above](https://github.com/miniforge-ai/miniforge/actions/runs/49062820471/job/150918169258)
+  passed all 25. The client could deploy locally, could not deploy in default and
+  lost local access after withdrawal. Both runs left zero fixture namespaces.

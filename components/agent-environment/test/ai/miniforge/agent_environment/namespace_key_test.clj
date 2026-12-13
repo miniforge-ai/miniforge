@@ -244,6 +244,12 @@
         (env/release! c a lease)))))
 
 (deftest ^{:stratum 2} test-revocation-does-not-touch-a-recreated-namespace
+  (let [{:keys [c a lease provider room]} (revoked-world true)]
+    (testing "given withdrawal before name reuse → a fresh UID inherits no withdrawal"
+      (is (= :anomalies.agent-environment/grant-inactive (reason (env/exec! c a lease fx/probe-command))))
+      (is (fake/key-revoked? provider room))
+      (fake/replace-uid! provider room)
+      (is (false? (fake/key-revoked? provider room)))))
   (let [{:keys [c a lease provider room] :as w} (revoked-world true)]
     (fake/replace-uid! provider room)
     (testing "given another UID under the same name → no confirmation and no change to the replacement"
