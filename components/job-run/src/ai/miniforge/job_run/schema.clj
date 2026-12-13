@@ -51,6 +51,17 @@
    [:intent/principal-id :uuid]
    [:intent/policy-revision caller-identity/PolicyRevision]])
 
+(def ^{:stratum 0} AcceptanceProof
+  "Opaque receipt reference and the binding the trusted application confirmed."
+  [:map {:closed true}
+   [:proof/receipt-id :uuid]
+   [:proof/run-id :uuid]
+   [:proof/control-id :uuid]
+   [:proof/sha256 contract/Sha256Hex]
+   [:proof/candidate-hash contract/Sha256Hex]
+   [:proof/policy-revision caller-identity/PolicyRevision]
+   [:proof/decision contract/Decision]])
+
 (defn- ^{:stratum 0} instance
   "A machine instance in one of `states`, with the first time it entered each."
   [states]
@@ -99,6 +110,9 @@
          (= queued? (contains? event :event/kind))
          (= (and queued? (contract/decision-kind? kind)) (contains? event :event/decision))
          (or (not (contains? event :event/control-intent)) (and queued? (intent-fits-the-event? event)))
+         (or (not (contains? event :event/acceptance-protocol))
+             (and queued? (= :acceptance-decision kind) (contains? event :event/control-intent)))
+         (or (not (contains? event :event/acceptance-proof)) (and control? (#{:applied :verified} to)))
          (or (not (contains? event :event/cancel-before-start?)) (= [:control :applied] [dimension to]))
          (= candidate? (contains? event :event/candidate-hash)))))
 
@@ -118,6 +132,8 @@
                                         (conj (instance (:control contract/run-states))
                                               [:kind contract/ControlKind]
                                               [:intent {:optional true} ControlIntent]
+                                              [:acceptance-protocol {:optional true} [:= :receipt-v1]]
+                                              [:acceptance-proof {:optional true} AcceptanceProof]
                                               [:decision {:optional true} contract/Decision])
                                         [:map [:entered-at [:map [:queued contract/Timestamp]]]]
                                         StateEntered
@@ -160,6 +176,8 @@
     [:event/kind {:optional true} contract/ControlKind]
     [:event/decision {:optional true} contract/Decision]
     [:event/control-intent {:optional true} ControlIntent]
+    [:event/acceptance-protocol {:optional true} [:= :receipt-v1]]
+    [:event/acceptance-proof {:optional true} AcceptanceProof]
     [:event/cancel-before-start? {:optional true} [:= true]]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])

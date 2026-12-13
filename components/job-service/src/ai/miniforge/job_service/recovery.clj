@@ -74,12 +74,7 @@
   "Try one candidate by ID, using its full stored scope. No scope listing is
    needed to reconfirm and enqueue an already admitted run."
   [svc scope run-id authorize!]
-  (cond
-    (not (fn? authorize!))
-    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
-    (not (and (vector? scope) (seq scope) (uuid? run-id)))
-    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
-    :else (recover-one! svc (partial = scope) authorize! run-id)))
+  (recover-one! svc (partial = scope) authorize! run-id))
 
 (comment
   (admitted! {} [] nil))

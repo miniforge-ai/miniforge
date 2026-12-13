@@ -29,6 +29,7 @@
    [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.evidence :as evidence]
    [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.recovery :as recovery]
@@ -132,6 +133,24 @@
   [svc]
   (ops/readiness svc))
 
+(defn ^{:stratum 0} artifacts
+  "Artifact references for a readable run, from the trusted evidence reader."
+  [svc material run-id]
+  (evidence/read-record svc material run-id {:evidence/operation :artifacts} contract/Artifacts))
+
+(defn ^{:stratum 0} artifact
+  "One reference from a readable run's artifact collection."
+  [svc material run-id artifact-id]
+  (if (uuid? artifact-id)
+    (evidence/read-record svc material run-id {:evidence/operation :artifact :evidence/artifact-id artifact-id}
+                          contract/ArtifactRef)
+    (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request {})))
+
+(defn ^{:stratum 0} receipts
+  "Receipt references for a readable run, from the trusted evidence reader."
+  [svc material run-id]
+  (evidence/read-record svc material run-id {:evidence/operation :receipts} contract/Receipts))
+
 (defn ^{:stratum 0} recover-admitted!
   "Retry durable admissions in the trusted supervisor's `scope`, oldest
    first. `authorize!` must affirm the stored scope, workflow, run ID and
@@ -145,7 +164,12 @@
   "Try a supervisor's candidate using its full scope and run ID. Re-read
    the stored admission and obtain current authority before enqueue."
   [svc scope run-id authorize!]
-  (recovery/admitted-run! svc scope run-id authorize!))
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recovery/admitted-run! svc scope run-id authorize!)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -175,7 +199,10 @@
    typed refusal. It synchronously returns one result, committing the thunk
    only while the deployment admits new work.
    The optional `:execution-log` receives enqueue, claim and outcome failures
-   as run ID, stage and failure subtype."
+   as run ID, stage and failure subtype. The optional `:evidence-reader`
+   receives the authorized run ID, stored scope, operation and an artifact
+   ID when requested. It returns the same run ID, scope and operation with
+   `:evidence/body` containing the projected record, or an anomaly."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
@@ -185,6 +212,7 @@
    [:ownership-ready? fn?]
    [:write-fence! {:optional true} fn?]
    [:runner [:fn job-runner?]]
+   [:evidence-reader {:optional true} fn?]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
    [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
    [:ceilings {:optional true} ceiling/Ceilings]
