@@ -9,6 +9,7 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
@@ -145,7 +146,16 @@
           {:keys [response starts]} (run-recorded (capsule-client executed :claude :stream-exec-fn) :stream)]
       (is (refused? response))
       (is (empty? @executed))
-      (is (empty? starts)))))
+      (is (empty? starts))))
+  (testing "and with the retry off → still refused: the call places its system prompt by the capture function's mark, in a host file the capsule does not have"
+    (let [executed (atom [])
+          client (capsule-client executed :claude :stream-exec-fn)
+          request {:prompt "p" :system "s" :empty-stream-fallback? false}
+          {:keys [response starts]} (run-recorded client :stream request)]
+      (is (refused? response))
+      (is (empty? @executed))
+      (is (empty? starts))
+      (is (string? (llm-client/call-with-system-prompt client request :system-prompt-file))))))
 
 (deftest ^{:stratum 2} test-a-refused-call-delivers-no-system-prompt
   (testing "given a governed client and a request with a system prompt → refused before the system prompt is delivered"
