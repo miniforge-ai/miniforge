@@ -475,7 +475,7 @@ function handleWebSocketMessage(data) {
       // Unwrap envelope — prefer the inner event, fall back to envelope itself.
       // Overlay envelope's pre-resolved metadata since Cheshire strips namespaces
       // from inner keyword map keys (e.g. :event/type → "type" not "event/type").
-      var innerEvent = data.data || data.event || data;
+      const innerEvent = data.data || data.event || data;
       if (data.event_type) {
         innerEvent.event_type = innerEvent.event_type || data.event_type;
       }
@@ -529,28 +529,28 @@ function showToast(message, type = 'info', duration = 5000) {
 // Event type normalization — handles all envelope key variants and strips
 // leading colons from Clojure keyword serialization
 function normalizeEventType(event) {
-  var raw = event['event/type'] || event.event_type || event['event-type'] || event.eventType || '';
+  let raw = event['event/type'] || event.event_type || event['event-type'] || event.eventType || '';
   raw = String(raw);
   return raw.charAt(0) === ':' ? raw.substring(1) : raw;
 }
 
 // Stream buffers for accumulating agent chunks per workflow
-var streamBuffers = {};
+const streamBuffers = {};
 
 // Update streaming preview panel with latest agent chunk
 function updateStreamingPreview(workflowId, chunk) {
   if (!workflowId || !chunk) return;
 
-  var key = String(workflowId);
+  const key = String(workflowId);
   if (!streamBuffers[key]) {
     streamBuffers[key] = '';
   }
   // Accept both namespaced (from serialize-for-json) and legacy key forms
-  var text = chunk['chunk/delta'] || chunk['chunk/text'] || chunk.delta || chunk.text || chunk.content || '';
+  const text = chunk['chunk/delta'] || chunk['chunk/text'] || chunk.delta || chunk.text || chunk.content || '';
   streamBuffers[key] = (streamBuffers[key] + text).slice(-500);
 
-  var selector = '#wf-streaming-' + escapeSelectorValue(key);
-  var el = document.querySelector(selector);
+  const selector = '#wf-streaming-' + escapeSelectorValue(key);
+  const el = document.querySelector(selector);
   if (el) {
     el.textContent = streamBuffers[key];
   }
@@ -560,26 +560,26 @@ function updateStreamingPreview(workflowId, chunk) {
 function handleWorkflowEvent(event) {
   if (!event) return;
 
-  var eventType = normalizeEventType(event);
-  var workflowId = normalizeWorkflowId(event);
+  const eventType = normalizeEventType(event);
+  const workflowId = normalizeWorkflowId(event);
 
   switch (eventType) {
     case 'workflow/started': {
-      var startedName = event['workflow/spec']?.name || t('value/unknown');
+      const startedName = event['workflow/spec']?.name || t('value/unknown');
       showToast(t('toast/workflow-started', { name: startedName }), 'info');
       break;
     }
 
     case 'workflow/phase-started': {
-      var startedPhase = event['workflow/phase'] || t('value/unknown');
+      const startedPhase = event['workflow/phase'] || t('value/unknown');
       showToast(t('toast/phase-started', { phase: startedPhase }), 'info');
       break;
     }
 
     case 'workflow/phase-completed': {
-      var outcome = event['phase/outcome'] || 'completed';
-      var toastType = outcome === 'success' ? 'success' : 'warning';
-      var completedPhase = event['workflow/phase'] || t('value/unknown');
+      const outcome = event['phase/outcome'] || 'completed';
+      const toastType = outcome === 'success' ? 'success' : 'warning';
+      const completedPhase = event['workflow/phase'] || t('value/unknown');
       showToast(t('toast/phase-completed', { phase: completedPhase }), toastType);
       break;
     }
@@ -589,7 +589,7 @@ function handleWorkflowEvent(event) {
       break;
 
     case 'workflow/failed': {
-      var failureReason = event['workflow/failure-reason'] || t('value/unknown-error');
+      const failureReason = event['workflow/failure-reason'] || t('value/unknown-error');
       showToast(t('toast/workflow-failed', { reason: failureReason }), 'error', 8000);
       break;
     }
