@@ -37,7 +37,25 @@
   (and (= attempt (:run/attempt run))
        (= :running (get-in run [:run/dimensions :execution :state]))))
 
+(defn- ^{:stratum 0} control-history-revision [svc run-id revision failure]
+  (anomaly/let-ok [{:job-store/keys [events]} (injected/called :store store/run-history (:store svc) run-id)]
+    (if (and (< revision (count events))
+             (every? #(= :control (:event/dimension %)) (subvec events revision)))
+      (count events)
+      failure)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} claim!
+  "Refresh a launch revision across control-only changes. The new append
+   still requires the store's exact revision and a valid execution transition."
+  [svc run-id admitted-revision]
+  (loop [revision admitted-revision remaining outcome-write-attempts]
+    (let [answer (append! svc run-id revision :running)]
+      (if (and (> remaining 1) (= :anomalies.job-store/stale-revision (anomaly/subtype answer)))
+        (let [fresh (control-history-revision svc run-id revision answer)]
+          (if (integer? fresh) (recur fresh (dec remaining)) fresh))
+        answer))))
 
 (defn ^{:stratum 1} record!
   "Record a terminal outcome only while this execution attempt is still running."

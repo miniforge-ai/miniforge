@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.control-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
@@ -73,6 +74,42 @@
         (is (= cancellation (get-in saved [:job-store/run :run/controls control-id :intent :intent/request])))
         (is (= :admitted (get-in saved [:job-store/run :run/dimensions :execution :state])))
         (is (= [[0 :cancel] [0 :cancel]] @targets))))))
+
+(deftest ^{:stratum 2} test-queued-input-does-not-invalidate-a-worker-claim
+  (let [ledger (store/memory-store)
+        launch (atom nil)
+        runner (f/recording-runner (fn [request]
+                                    (reset! launch request)
+                                    {:job-runner/run-id (:launch/run-id request)}))
+        svc (service/service (f/ports {:store ledger :runner runner
+                                       :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "queued-input" (f/body "fixture")) [:job-service/job :run-id])
+        request (assoc cancellation :kind :input :payload {:value 2})]
+    (is (= :queued (:state (queue! svc "alice" run-id request))))
+    (is (= :queued (:state (queue! svc "alice" run-id (assoc request :payload {:value 2.0M})))))
+    (is (true? ((:launch/claim! @launch))))
+    (is (= [:queued :running] (mapv :event/to (:job-store/events (store/run-history ledger run-id)))))
+    (is (= :anomalies.job-store/stale-revision (anomaly/subtype ((:launch/claim! @launch)))))))
+
+(deftest ^{:stratum 2} test-overlapping-control-retries-return-the-winning-intent
+  (let [ledger (store/memory-store)
+        first? (atom true)
+        retry! (atom nil)
+        winner (promise)
+        svc (service/service (f/ports {:store ledger
+                                       :confirm-control-target!
+                                       (fn [_ _ _]
+                                         (when (compare-and-set! first? true false)
+                                           (deliver winner (@retry!)))
+                                         true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "overlap" (f/body "fixture")) [:job-service/job :run-id])]
+    (reset! retry! #(queue! svc "alice" run-id cancellation))
+    (let [answer (@retry!)]
+      (is (= :queued (:state answer)))
+      (is (= answer (deref winner 1000 nil)))
+      (is (= 1 (count (:job-store/events (store/run-history ledger run-id))))))))
 
 (comment
   (test-controls-need-current-authority-before-queuing))

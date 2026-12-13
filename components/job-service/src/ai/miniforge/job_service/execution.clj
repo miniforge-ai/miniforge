@@ -43,7 +43,7 @@
      :launch/inputs inputs
      :launch/claim! (fn []
                       (let [answer (or (write/require-ready svc)
-                                       (outcome/append! svc id revision :running))]
+                                       (outcome/claim! svc id revision))]
                         (if (anomaly/anomaly? answer)
                           (report-failure! svc id :claim answer)
                           (when-some [saved (get-in answer [:job-store/run :run/attempt])]
