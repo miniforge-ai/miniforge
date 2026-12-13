@@ -30,6 +30,7 @@
    [:rule/title    :string]
    [:file          :string]
    [:line          :int]
+   [:column        {:optional true} :int]
    [:current       :string]
    [:suggested     [:maybe :string]]
    [:auto-fixable? :boolean]

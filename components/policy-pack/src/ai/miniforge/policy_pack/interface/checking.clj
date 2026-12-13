@@ -21,7 +21,8 @@
    [ai.miniforge.policy-pack.applicability :as applicability]
    [ai.miniforge.policy-pack.compiler :as compiler]
    [ai.miniforge.policy-pack.core :as core]
-   [ai.miniforge.policy-pack.detection :as detection]))
+   [ai.miniforge.policy-pack.detection :as detection]
+   [ai.miniforge.policy-pack.detection.matching :as matching]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,6 +41,13 @@
    judge throws, or nil when clean or when the semantic wiring is absent from
    context."
   detection/detect-semantic)
+
+(def ^{:stratum 0} any-pattern-matches-multiline?
+  "Match each pattern against the whole content, for a rule with
+   `:rule/detection :multiline?`. (any-pattern-matches-multiline? patterns
+   content) returns a one-element vec of {:match :line :column :context} for
+   the first hit, or nil."
+  matching/any-pattern-matches-multiline?)
 
 (def ^{:stratum 0} check-rules
   "Check multiple rules against one artifact.
