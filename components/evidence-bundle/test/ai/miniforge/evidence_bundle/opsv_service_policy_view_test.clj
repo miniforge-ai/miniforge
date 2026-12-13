@@ -140,6 +140,7 @@
         view #(evidence/opsv-service-policy-state service bundle [event %])]
     (is (nil? (view legacy)))
     (is (nil? (view (assoc legacy :scope/type :workflow))))
+    (is (nil? (view (assoc legacy :agent/id nil :event/parent-id nil))))
     (is (some? (view (assoc legacy :event/sequence-number 1))))
     (is (some? (view current)))))
 
