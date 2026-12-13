@@ -37,7 +37,7 @@ jobs:
         if: success()
         run: |
           npm install --global markdownlint-cli@0.50.0
-          markdownlint docs/pull-requests/2026-12-12-feat-agent-environment-key-revocation.md
+          markdownlint docs/pull-requests/2026-12-12-feat-agent-environment-kubernetes-namespace-key.md
           bb poly:check
           bb lint:kondo-files components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/interface.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/manifests.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/provider.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/room.clj components/agent-environment-kubernetes/src/ai/miniforge/agent_environment_kubernetes/settings.clj components/agent-environment-kubernetes/test/ai/miniforge/agent_environment_kubernetes/room_test.clj projects/agent-environments/kind/ai/miniforge/agent_environment_kubernetes/room_key_test.clj
           bb test:precommit

@@ -54,7 +54,7 @@
   {:to [{:ipBlock {:cidr (str ip "/32")}}] :ports [{:protocol "TCP" :port port}]})
 
 (defn- ^{:stratum 0} quota [limits]
-  {"limits.cpu" (str (:limits/cpu-millicores limits) "m")
+  {"requests.cpu" (str (:limits/cpu-millicores limits) "m")
    "limits.memory" (str (:limits/memory-mib limits) "Mi")
    "count/pods" "48" "count/services" "24" "count/configmaps" "48"
    "count/jobs.batch" "24" "count/deployments.apps" "24" "count/replicasets.apps" "48"})

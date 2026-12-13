@@ -82,8 +82,8 @@
       (println "Starting" label)
       (let [r (command dir env args)
             lines (str/split-lines (str (:out r) "\n" (:err r)))]
-        (doseq [s lines :when (re-find (re-pattern "^(expected: |  actual: |Ran [0-9]+ tests|[0-9]+ failures,|HTTP readiness fixture|FAIL in |ERROR in |(?:junk |blank |cut )?[0-9]+ ms$|Lifecycle |Timing ms |Refusal |Testing ai.miniforge|Execution error |Syntax error |Error building classpath)") s)]
-          (println (subs s 0 (min 190 (count s)))))
+        (doseq [s lines :when (re-find (re-pattern "^(:install |:failed |In-pod permission|expected: |  actual: |Ran [0-9]+ tests|[0-9]+ failures,|HTTP readiness fixture|FAIL in |ERROR in |(?:junk |blank |cut )?[0-9]+ ms$|Lifecycle |Timing ms |Refusal |Testing ai.miniforge|Execution error |Syntax error |Error building classpath)") s)]
+          (println (subs s 0 (min 800 (count s)))))
         (println label "exit" (:exit r))
         (:exit r)))
     (defn qualify! []

@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.room-key-test
   "Issue and withdraw a key as the confined provider on a disposable cluster."
-  (:require
+  (:require [clojure.java.shell]
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -61,18 +61,32 @@
                 endpoint endpoints ip (:addresses endpoint) port ports]
             {:ip ip :port (:port port)}))))
 
+(defn- in-pod [provider run leased expected]
+  (let [space (:target/namespace leased)
+        path "/tmp/kubectl"
+        pod (str "workload-" (last (str/split (:target/uid leased) #"/")))
+        command (fn [args] (protocol/exec! provider leased {:exec/argv args :exec/timeout-ms 20000}))]
+    (when (= expected "yes")
+      (let [binary (str/trim (:out (clojure.java.shell/sh "which" "kubectl")))
+            copy (run ["-n" space "cp" binary (str pod ":" path)] nil)]
+        (is (= 0 (:kubectl/exit copy)))
+        (is (= 0 (:exec/exit (command ["chmod" "700" path]))))))
+    (doseq [[namespace answer] [[space expected] ["default" "no"]]]
+      (let [result (command [path "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps" "-n" namespace])]
+        (println "In-pod permission" (= namespace space) "expected" answer "exit" (:exec/exit result) "reply" (str/trim (str (:exec/stdout result))))
+        (is (= answer (str/trim (str (:exec/stdout result)))))))))
 (defn- ^{:stratum 1} verify-key [provider run leased]
   (let [space (:target/namespace leased)
         command {:exec/argv ["sh" "-c" check-files "sh" space] :exec/timeout-ms 10000}]
     (testing "given a live key → projected files and local deployment authority"
       (is (= 0 (:exec/exit (protocol/exec! provider leased command))))
       (is (may-deploy? run space "yes")))
-    (testing "given a stale handle → no withdrawal"
+    (in-pod provider run leased "yes") (testing "given a stale handle → no withdrawal"
       (is (not= :outcome/applied (protocol/revoke-key! provider (update leased :target/uid str "-old"))))
       (is (may-deploy? run space "yes")))
     (testing "given two withdrawals → idempotent and no more deployment authority"
       (dotimes [_ 2] (is (= :outcome/applied (protocol/revoke-key! provider leased))))
-      (is (may-deploy? run space "no")))))
+      (in-pod provider run leased "no") (is (may-deploy? run space "no")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
