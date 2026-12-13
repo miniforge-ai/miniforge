@@ -36,12 +36,31 @@
     (response/error :not-write-ready)))
 
 (defn- ^{:stratum 0} submitted [answer]
-  (anomaly/let-ok [answer answer]
-    (let [{:job-service/keys [job run-id created?]} answer
-          status (if created? response/created response/ok)]
-      (if job
-        (response/record status contract/Job job)
-        (response/record status contract/JobRef {:run-id run-id})))))
+  (if (= :anomalies.job-service/unsupported-resource-limits (anomaly/subtype answer))
+    (response/error :unsupported :error/resource-limits-unsupported (:unsupported response/statuses))
+    (anomaly/let-ok [answer answer]
+      (let [{:job-service/keys [job run-id created?]} answer
+            status (if created? response/created response/ok)]
+        (if job
+          (response/record status contract/Job job)
+          (response/record status contract/JobRef {:run-id run-id}))))))
+
+(defn- ^{:stratum 0} queue-control [svc material path-id view]
+  (let [run-id (parse-uuid path-id)
+        text (request/utf8 (:http/body view))]
+    (if (and run-id text)
+      (anomaly/let-ok [control (service/queue-control! svc material run-id text)]
+        (response/record (if (= :queued (:state control)) response/accepted response/ok)
+                         contract/ControlStatus control))
+      (response/error :invalid-request))))
+
+(defn- ^{:stratum 0} artifact-content [svc material run-id path-id]
+  (if-let [id (parse-uuid path-id)]
+    (let [answer (service/artifact-content svc material run-id id)]
+      (if (= :anomalies.job-service/artifact-content-unavailable (anomaly/subtype answer))
+        (response/error :unsupported :error/artifact-download-unavailable (:unsupported response/statuses))
+        (anomaly/let-ok [bytes answer] (response/attachment bytes))))
+    (response/error :invalid-request)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -50,11 +69,20 @@
     (submitted (service/submit! svc material (get-in view [:http/headers "idempotency-key"]) text))
     (response/error :invalid-request)))
 
-(defn- ^{:stratum 1} job-read [svc material op path-id query]
-  (if-let [run-id (parse-uuid path-id)]
+(defn- ^{:stratum 1} job-read [svc material op params query]
+  (if-let [run-id (parse-uuid (:run-id params))]
     (case op
       :inspect (encode response/ok contract/Job (service/inspect svc material run-id))
-      :events (encode response/ok contract/EventsPage (service/events svc material run-id (get query "cursor"))))
+      :events (encode response/ok contract/EventsPage (service/events svc material run-id (get query "cursor")))
+      :inspect-control (if-let [id (parse-uuid (:control-id params))]
+                         (encode response/ok contract/ControlStatus (service/inspect-control svc material run-id id))
+                         (response/error :invalid-request))
+      :artifacts (encode response/ok contract/Artifacts (service/artifacts svc material run-id))
+      :artifact (if-let [id (parse-uuid (:artifact-id params))]
+                  (encode response/ok contract/ArtifactRef (service/artifact svc material run-id id))
+                  (response/error :invalid-request))
+      :artifact-content (artifact-content svc material run-id (:artifact-id params))
+      :receipts (encode response/ok contract/Receipts (service/receipts svc material run-id)))
     (response/error :invalid-request)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -69,7 +97,9 @@
                  :workflows (anomaly/let-ok [items (service/workflows svc material)]
                               (response/record response/ok contract/Workflows {:workflows items}))
                  :submit (submit svc material view)
-                 (:inspect :events) (job-read svc material op (:run-id params) query))]
+                 :queue-control (queue-control svc material (:run-id params) view)
+                 (:inspect :events :inspect-control :artifacts :artifact :artifact-content :receipts)
+                 (job-read svc material op params query))]
     (if (anomaly/anomaly? answer)
       (response/error (response/code answer))
       answer)))
