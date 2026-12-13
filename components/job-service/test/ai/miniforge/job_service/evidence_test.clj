@@ -30,10 +30,13 @@
 
 (def ^{:stratum 0} digest (apply str (repeat 64 "a")))
 
+(defn- ^{:stratum 0} artifact-reference [id sha256 size-bytes]
+  {:artifact-id id :sha256 sha256 :size-bytes size-bytes :media-type "text/plain"})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} projected [operation]
-  (let [artifact {:artifact-id artifact-id :sha256 digest :size-bytes 1 :media-type "text/plain"}]
+  (let [artifact (artifact-reference artifact-id digest 1)]
     (case operation
       :artifact artifact
       :artifacts {:artifacts [artifact]}
@@ -41,8 +44,7 @@
 
 (deftest ^{:stratum 1} test-artifact-content-matches-the-authorized-reference
   (let [body (byte-array [102 111 111])
-        released {:artifact-id artifact-id :size-bytes 3 :media-type "text/plain"
-                  :sha256 "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"}
+        released (artifact-reference artifact-id "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae" 3)
         called (atom [])
         reference (atom released)
         revoked? (atom false)

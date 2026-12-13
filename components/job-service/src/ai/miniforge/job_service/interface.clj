@@ -178,7 +178,12 @@
   "Try a supervisor's candidate using its full scope and run ID. Re-read
    the stored admission and obtain current authority before enqueue."
   [svc scope run-id authorize!]
-  (recovery/admitted-run! svc scope run-id authorize!))
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recovery/admitted-run! svc scope run-id authorize!)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
