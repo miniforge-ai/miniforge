@@ -388,9 +388,11 @@ spec:
            v.projected.sources[1].configMap.items[0].key == 'ca.crt' &&
            v.projected.sources[1].configMap.items[0].path == 'ca.crt' &&
            has(v.projected.sources[2].downwardAPI) &&
-           size(v.projected.sources[2].downwardAPI.items) == 1 &&
+           size(v.projected.sources[2].downwardAPI.items) == 2 &&
            v.projected.sources[2].downwardAPI.items[0].path == 'namespace' &&
-           v.projected.sources[2].downwardAPI.items[0].fieldRef.fieldPath == 'metadata.namespace'))) &&
+           v.projected.sources[2].downwardAPI.items[0].fieldRef.fieldPath == 'metadata.namespace' &&
+           v.projected.sources[2].downwardAPI.items[1].path == 'config' &&
+           v.projected.sources[2].downwardAPI.items[1].fieldRef.fieldPath == "metadata.annotations['miniforge.ai/room-config']"))) &&
         (!has(object.metadata.annotations) ||
          !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
       message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes or the authorized key projection"

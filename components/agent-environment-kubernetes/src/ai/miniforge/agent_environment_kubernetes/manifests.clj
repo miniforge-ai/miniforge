@@ -253,10 +253,12 @@
         spec (cond-> (merge base (placement runtime)) (room/requested? request) room/project)]
     {:apiVersion "v1"
      :kind "Pod"
-     :metadata {:name (pod-name (:target/uid target))
-                :namespace (:target/namespace target)
-                :labels owner
-                :ownerReferences [owned-by]}
+     :metadata (cond-> {:name (pod-name (:target/uid target))
+                        :namespace (:target/namespace target)
+                        :labels owner
+                        :ownerReferences [owned-by]}
+                 (room/requested? request)
+                 (assoc :annotations {room/config-annotation (room/client-config (:target/namespace target))}))
      :spec spec}))
 
 (defn ^{:stratum 2} check-pod-manifest

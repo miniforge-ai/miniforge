@@ -171,7 +171,7 @@
         {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
     (cond
       forged (controller/refuse! c subject operation forged [])
-      (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
+      (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
       :else (let [result (support/answered call (controller/target entry))]
               (support/uninterruptible

@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.room
   "Bootstrap a keyed namespace before its workload exists. Only the kubelet
-   handles the projected token. Withdrawal removes its UID-specific binding.")
+   handles the projected token. Withdrawal removes its UID-specific binding."
+  (:require
+   [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,11 +29,25 @@
 (def ^{:stratum 0} mount-path "/var/run/secrets/kubernetes.io/serviceaccount")
 (def ^{:stratum 0} volume-name "room-key")
 
+(def ^{:stratum 0} config-annotation "miniforge.ai/room-config")
+
+(defn ^{:stratum 0} client-config
+  "A namespace-local context. The client re-reads the projected file on rotation."
+  [space]
+  (json/generate-string
+   {:apiVersion "v1" :kind "Config" :current-context "room"
+    :clusters [{:name "local" :cluster {:server "https://kubernetes.default.svc"
+                                       :certificate-authority (str mount-path "/ca.crt")}}]
+    :contexts [{:name "room" :context {:cluster "local" :user account :namespace space}}]
+    :users [{:name account :user {:tokenFile (str mount-path "/token")}}]}))
+
 (def ^{:stratum 0} projection
   {:name volume-name
    :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 3600}}
                          {:configMap {:name "kube-root-ca.crt" :items [{:key "ca.crt" :path "ca.crt"}]}}
-                         {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}]}}]}})
+                         {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}
+                                               {:path "config" :fieldRef {:apiVersion "v1"
+                                                                          :fieldPath (str "metadata.annotations['" config-annotation "']")}}]}}]}})
 
 (def ^{:stratum 0} local-peer {:podSelector {}})
 (def ^{:stratum 0} dns
@@ -65,6 +81,7 @@
   (-> spec
       (assoc :serviceAccountName account)
       (update :volumes conj projection)
+      (assoc-in [:containers 0 :env] [{:name "KUBECONFIG" :value (str mount-path "/config")}])
       (update-in [:containers 0 :volumeMounts] conj {:name volume-name :mountPath mount-path :readOnly true})))
 
 ;------------------------------------------------------------------------------ Layer 1
