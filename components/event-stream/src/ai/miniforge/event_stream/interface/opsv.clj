@@ -42,6 +42,10 @@
   "Reader schema for the compatible retained planning profile, not for writes."
   replay/ExperimentPlanned)
 
+(def ^{:stratum 0} normalize-retained-plan
+  "Canonicalize optional nil envelope fields when comparing retained planning records."
+  replay/normalize-plan)
+
 (def ^{:stratum 0} ExperimentStarted
   "Schema for :opsv.experiment/started."
   schema/ExperimentStarted)

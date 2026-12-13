@@ -61,6 +61,11 @@
 (defn ^{:stratum 1} field [scope-type]
   (get scope-fields scope-type))
 
+(defn ^{:stratum 1} cross-reference-fields
+  "Scope keys other than the required key for this event's scope."
+  [scope-type]
+  (vals (dissoc scope-fields scope-type)))
+
 (defn ^{:stratum 1} historical-edge-type? [event-type]
   (and (contains? (:chain scope-families) event-type) (= "chain.edge" (namespace event-type))))
 

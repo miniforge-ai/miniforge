@@ -102,8 +102,21 @@
         event (planned (first fixture/event-ids) service)]
     (doseq [conflicting [(assoc event :opsv/experiment-pack-hash "sha256:other-pack")
                          (dissoc event :event/sequence-number)
+                         (assoc event :event/sequence-number nil)
+                         (assoc event :org/id (random-uuid))
+                         (assoc event :opsv/unrecognized-field nil)
+                         (assoc-in event [:opsv/targets :optional-metadata] nil)
                          (assoc event :event/type :future/other)]]
       (is (nil? (evidence/opsv-service-policy-state service bundle [event conflicting])) (pr-str conflicting)))))
+
+(deftest ^{:stratum 2} test-optional-envelope-nil-does-not-create-a-conflicting-replay-copy
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (dissoc (planned (first fixture/event-ids) service) :scope/type)
+        copy (assoc event :org/id nil :agent/id nil :auth/context nil :pr/id nil :scope/type nil)
+        view (evidence/opsv-service-policy-state service bundle [event])]
+    (is (some? view))
+    (is (= view (evidence/opsv-service-policy-state service bundle [event copy])))
+    (is (= view (evidence/opsv-service-policy-state service bundle [copy event])))))
 
 (deftest ^{:stratum 2} test-a-distinct-earlier-pack-does-not-supply-the-final-targets
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)

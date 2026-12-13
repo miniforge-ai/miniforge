@@ -10,6 +10,17 @@
   (let [value-schema (if (:optional properties) [:maybe child] child)]
     (conj (cond-> [key] (seq properties) (conj properties)) value-schema)))
 
+(defn ^{:stratum 0} optional-keys
+  "Return only the schema's explicitly optional top-level keys."
+  [schema]
+  (keep (fn [[key properties]] (when (:optional properties) key)) (m/children schema)))
+
+(defn ^{:stratum 0} omit-optional-nils
+  "Canonicalize permitted top-level nils without changing the rest of a record."
+  [keys record]
+  (reduce (fn [record key] (if (nil? (get record key)) (dissoc record key) record))
+          record keys))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} allow-optional-nil

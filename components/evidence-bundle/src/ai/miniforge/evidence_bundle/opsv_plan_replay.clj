@@ -3,6 +3,7 @@
 (ns ai.miniforge.evidence-bundle.opsv-plan-replay
   "Select planned targets only from a coherent, retained N3 replay."
   (:require [ai.miniforge.evidence-bundle.schema.phase-linkage :as linkage]
+            [ai.miniforge.event-stream.interface.opsv :as events]
             [ai.miniforge.event-stream.interface.retained-scope :as retained]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -13,7 +14,7 @@
   (select-keys (:opsv/targets plan) [:services :environments]))
 
 (defn- ^{:stratum 0} one-record [copies]
-  (let [[record conflicting] (take 2 (distinct copies))]
+  (let [[record conflicting] (into [] (comp (map events/normalize-retained-plan) (distinct) (take 2)) copies)]
     (when-not conflicting record)))
 
 (defn- ^{:stratum 0} workflow-link [bundle]
