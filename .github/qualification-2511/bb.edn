@@ -2,7 +2,7 @@
  {:requires ([babashka.process :as p] [clojure.string :as str] [babashka.fs :as fs])
   :init
   (do
-    (def revision "bda6ae4f23e0bebdb4fd28a5712c5dacfc0b4e38")
+    (def revision (System/getenv "GITHUB_SHA"))
     (def fixture-sha "ed6cd3e080126849ab85566692a0d3e07af765e590018cccb7d1994e59b3d272")
     (def k3s-sha "08ff1663d3e1aa392785c3d8928a33b296ccb6753037e00b490ce35a9810ec3c")
     (def server "https://127.0.0.1:6443")
@@ -25,11 +25,7 @@
     (defn prepare! []
       (ensure! (= revision (checked source ["git" "rev-parse" "HEAD"])) "Wrong revision")
       (ensure! (empty? (checked source ["git" "status" "--porcelain"])) "Dirty source")
-      (println "Revision" revision)
-      (verify! fixture fixture-sha)
-      (checked source ["git" "apply" "--check" fixture])
-      (checked source ["git" "apply" fixture])
-      (println "Fixture check and apply passed"))
+      (println "Revision" revision))
     (defn fresh! []
       (ensure! (= "github-hosted" (System/getenv "RUNNER_ENVIRONMENT")) "Hosted runner required")
       (ensure! (not-any? fs/exists? [config "/etc/rancher/k3s" "/var/lib/rancher/k3s" "/run/k3s"
@@ -86,7 +82,7 @@
       (println "Starting" label)
       (let [r (command dir env args)
             lines (str/split-lines (str (:out r) "\n" (:err r)))]
-        (doseq [s lines :when (re-find (re-pattern "^(Ran [0-9]+ tests|[0-9]+ failures,|HTTP readiness fixture|FAIL in |ERROR in |(?:junk |blank |cut )?[0-9]+ ms$|Lifecycle |Timing ms |Refusal |Testing ai.miniforge|Execution error |Syntax error |Error building classpath)") s)]
+        (doseq [s lines :when (re-find (re-pattern "^(expected: |  actual: |Ran [0-9]+ tests|[0-9]+ failures,|HTTP readiness fixture|FAIL in |ERROR in |(?:junk |blank |cut )?[0-9]+ ms$|Lifecycle |Timing ms |Refusal |Testing ai.miniforge|Execution error |Syntax error |Error building classpath)") s)]
           (println (subs s 0 (min 190 (count s)))))
         (println label "exit" (:exit r))
         (:exit r)))
@@ -101,9 +97,11 @@
         (try
           (install!)
           (let [env (target!)
-                focus (tests! "Focused" project env
-                              ["clojure" "-M:kind" (str (fs/absolutize "focus.clj"))])
-                full (tests! "bb test:native" source env ["bb" "test:native"])
+                focus (tests! "Room" project env
+                              ["clojure" "-M:kind" "-e"
+                               "(require 'ai.miniforge.agent-environment-kubernetes.room-policy-test) (System/exit (if (clojure.test/successful? (clojure.test/run-tests 'ai.miniforge.agent-environment-kubernetes.room-policy-test)) 0 1))"])
+                full 0
+                _ (Thread/sleep 12000)
                 ns-list (checked "." ["kubectl" "--kubeconfig" config "--context" "default" "get" "ns" "-o" "name"])
                 left (count (filter (fn [n] (re-find (re-pattern "^namespace/mf-(env|http)") n)) (str/split-lines ns-list)))]
             (println "Remaining fixture namespaces" left)

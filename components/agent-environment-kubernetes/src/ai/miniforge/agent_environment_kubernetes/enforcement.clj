@@ -126,7 +126,7 @@
   "What the probe account asks for in the check's namespace `ns`, each with
    the policy that must refuse it and part of that refusal's message: a
    namespace not labelled as the provider's; a binding of the pod access
-   role to another account; a readiness check's pod; and, last, a pod
+   role to another account; as installer, a token mount and an external Service; a readiness check's pod; and, last, a pod
    within the restricted standard that names no isolation level, on the
    image `settings` name."
   [ns settings by-class]
@@ -136,6 +136,21 @@
    {:probe/policy "miniforge-agent-environment-provider-rolebindings"
     :probe/message "the provider may bind its pod access role only to its own account"
     :probe/manifest (assoc (manifests/pod-access-binding ns {}) :subjects [{:kind "ServiceAccount" :name "default" :namespace ns}])}
+   {:probe/policy "miniforge-agent-environment-room-pods"
+    :probe/installer? true
+    :probe/message "room pods must use the default account without credentials"
+    :probe/manifest {:apiVersion "v1" :kind "Pod"
+                     :metadata {:generateName "room-" :namespace ns}
+                     :spec {:automountServiceAccountToken true
+                            :securityContext manifests/pod-security
+                            :containers [{:name "probe" :image (:kubernetes/image settings)
+                                          :securityContext manifests/container-security}]}}}
+   {:probe/policy "miniforge-agent-environment-room-objects"
+    :probe/installer? true
+    :probe/message "room services must select ready pods through a cluster IP"
+    :probe/manifest {:apiVersion "v1" :kind "Service"
+                     :metadata {:generateName "room-" :namespace ns}
+                     :spec {:type "ExternalName" :externalName "outside.invalid"}}}
    (check-pod-request ns settings by-class)
    {:probe/policy "miniforge-agent-environment-provider-pods"
     :probe/message "the provider may create only pods labelled with an isolation level"
@@ -195,7 +210,8 @@
   {:apiVersion "v1"
    :kind "Namespace"
    :metadata {:generateName "miniforge-agent-environment-probe-"
-              :labels (merge {"app.kubernetes.io/managed-by" manifests/managed-by label "true"}
+              :labels (merge {"app.kubernetes.io/managed-by" manifests/managed-by label "true"
+                               "miniforge.ai/namespace-key" "true"}
                              manifests/pod-security-labels)}})
 
 (defn ^{:stratum 1} access-binding
@@ -209,19 +225,20 @@
    :subjects [account]})
 
 (defn ^{:stratum 1} round
-  "Each of `requests` made by server-side dry run through `as-probe`; nil
+  "Each server-side dry run as the probe account, or as installer for room rules; nil
    when every one was refused by its policy, else the first result that
    was not."
-  [as-probe requests]
-  (some (fn [{:probe/keys [policy message manifest]}]
-          (let [result (as-probe ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest))]
+  [run as-probe requests]
+  (some (fn [{:probe/keys [policy message manifest installer?]}]
+          (let [send-request (if installer? run as-probe)
+                result (send-request ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest))]
             (when-not (refused-by? policy message result) result)))
         requests))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} failure
-  "Check through `run`, as `username`, that the API server enforces each
+  "Check through `run`, that the API server enforces each
    policy and reads the parameter whose digest is `digest`: make a
    namespace for the check, bind the pod access role there to `account`,
    run rounds of `requests` and the parameter probe on `schedule`, calling
@@ -241,7 +258,7 @@
             found (try+
                     (let [bound (cluster/create! run (access-binding ns))]
                       (if (cluster/ok? bound)
-                        (unenforced #(round as-probe (with-parameter-probe (requests ns settings by-class) digest)) pause schedule)
+                        (unenforced #(round run as-probe (with-parameter-probe (requests ns settings by-class) digest)) pause schedule)
                         bound))
                     (finally @removed))]
         (or found (when-not (cluster/ok? @removed) @removed))))))

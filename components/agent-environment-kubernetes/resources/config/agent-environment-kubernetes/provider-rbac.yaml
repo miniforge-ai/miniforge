@@ -589,3 +589,139 @@ rules:
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
     verbs: ["list"]
+---
+# Installed without a binding. A room key may drive the fixture's controllers
+# and inspect their progress. It cannot create pods directly, read Secrets,
+# request a token, choose another identity or modify the namespace boundary.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-room
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "events", "endpoints"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+---
+# Check the resulting pods, including those submitted by a controller under
+# its own identity. The namespace enforces restricted Pod Security as well.
+# Keyed rooms use the shared kernel with node-default placement only.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-room-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: miniforge-agent-environment
+        miniforge.ai/namespace-key: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: not-a-provider-account
+      expression: >-
+        !(request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
+                                        'system:serviceaccount:miniforge-agent-environment:provider-probe'])
+  validations:
+    - expression: >-
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        object.spec.serviceAccountName == 'default' && !has(object.spec.imagePullSecrets)
+      message: "room pods must use the default account without credentials"
+    - expression: >-
+        !has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir) || has(v.configMap))
+      message: "room pods may mount only emptyDir and ConfigMap volumes"
+    - expression: >-
+        !has(object.spec.nodeName) && !has(object.spec.nodeSelector) && !has(object.spec.affinity) &&
+        !has(object.spec.runtimeClassName) && !has(object.spec.topologySpreadConstraints) &&
+        (!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler') &&
+        (!has(object.spec.priority) || object.spec.priority <= 0) &&
+        (!has(object.spec.tolerations) || object.spec.tolerations.all(t,
+          has(t.key) && t.key in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&
+          t.operator == 'Exists' && t.effect == 'NoExecute' && has(t.tolerationSeconds) && t.tolerationSeconds <= 300))
+      message: "room pods must use default placement"
+    - expression: >-
+        !has(object.spec.initContainers) && object.spec.containers.all(c,
+          c.image.matches('@sha256:[a-f0-9]{64}$') && !has(c.lifecycle) &&
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))) &&
+          (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef))) &&
+          (!has(c.readinessProbe) || ((!has(c.readinessProbe.httpGet) || !has(c.readinessProbe.httpGet.host)) &&
+                                     (!has(c.readinessProbe.tcpSocket) || !has(c.readinessProbe.tcpSocket.host)))) &&
+          (!has(c.livenessProbe) || ((!has(c.livenessProbe.httpGet) || !has(c.livenessProbe.httpGet.host)) &&
+                                    (!has(c.livenessProbe.tcpSocket) || !has(c.livenessProbe.tcpSocket.host)))) &&
+          (!has(c.startupProbe) || ((!has(c.startupProbe.httpGet) || !has(c.startupProbe.httpGet.host)) &&
+                                   (!has(c.startupProbe.tcpSocket) || !has(c.startupProbe.tcpSocket.host)))))
+      message: "room containers require pinned images, no secret inputs or lifecycle hooks and local probes"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-room-pods
+spec:
+  policyName: miniforge-agent-environment-room-pods
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-room-objects
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: miniforge-agent-environment
+        miniforge.ai/namespace-key: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["services", "configmaps"]
+  matchConditions:
+    - name: services-or-key-holder
+      expression: "request.resource.resource == 'services' || request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':miniforge-room'"
+  validations:
+    - expression: "request.resource.resource != 'configmaps' || request.name != 'kube-root-ca.crt'"
+      message: "the room key cannot change the cluster trust bundle"
+    - expression: >-
+        request.resource.resource != 'services' || request.operation == 'DELETE' ||
+        (object.spec.type == 'ClusterIP' && !has(object.spec.externalIPs) &&
+         !has(object.spec.externalName) && has(object.spec.selector) && size(object.spec.selector) > 0 &&
+         (!has(object.spec.publishNotReadyAddresses) || !object.spec.publishNotReadyAddresses))
+      message: "room services must select ready pods through a cluster IP"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-room-objects
+spec:
+  policyName: miniforge-agent-environment-room-objects
+  validationActions: ["Deny"]
