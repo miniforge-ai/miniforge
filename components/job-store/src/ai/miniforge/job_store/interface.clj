@@ -118,6 +118,15 @@
       (request-refusal submission)
       (protocol/create-run! store submission)))
 
+(defn ^{:stratum 2} admitted-run
+  "A committed compatible claim as a create replay. Read without completing an
+   interrupted admission. Adapters without this optional lookup return nil."
+  [store scope idempotency-key request-digest]
+  (or (refusal-for (juxt :scope :idempotency-key (constantly contract/Sha256Hex))
+                   [store scope idempotency-key request-digest])
+      (when (satisfies? protocol/AdmissionLookup store)
+        (protocol/admitted-run store scope idempotency-key request-digest))))
+
 (defn ^{:stratum 2} read-run
   "`{:job-store/run r :job-store/scope s}` for `run-id`, plus
    `:job-store/request` when the winning claim supplied it, or `run-not-found`."
