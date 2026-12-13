@@ -72,8 +72,8 @@
    step of `provider-rbac.yaml` and the placement parameter derived from
    `settings` and the scheduling of each RuntimeClass they name, look up
    every policy, binding and the parameter, check that the API server
-   enforces each policy by asking, as a probe account the policies match,
-   for what each must refuse, bind the provider's pod access in each
+   enforces each policy by dry run as the installer for room rules and
+   as a probe account for provider rules, bind the provider's pod access in each
    namespace already labelled as its own, then apply the grant step,
    stopping at the first that fails. Run it as an account that may
    create cluster roles and admission policies, with the settings the
