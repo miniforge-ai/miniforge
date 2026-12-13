@@ -186,7 +186,7 @@
         (for [train trains]
           (let [readiness-summary (:train/readiness-summary train)
                 blocked-details (:train/blocking-details train)]
-            [:tr.train-row
+            [:tr.train-row {:data-action "follow-row-link"}
              [:td.train-name
               [:a.train-row-link {:href (str "/train/" (:train/id train))} (:train/name train)]]
              [:td (c/badge (name (:train/status train))

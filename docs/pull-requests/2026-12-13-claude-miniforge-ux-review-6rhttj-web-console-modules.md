@@ -84,8 +84,13 @@ could not focus or activate it.
 
 ### Commit 3: fleet controls and navigation
 
-- `views/fleet.clj`: the train name is a link. Its `::after` covers the
-  row, so a click anywhere on the row still opens the train.
+- `views/fleet.clj`: the train name is a link. The row carries
+  `data-action="follow-row-link"`, so a click anywhere on the row still
+  opens the train. The handler clicks the row's link, and leaves a click
+  on the link or another control to that element. A CSS stretched link
+  was tried first and dropped: it needs `position: relative` on a `<tr>`,
+  which not every engine honours. There the overlay spans the nearest
+  positioned ancestor instead of the row.
 - Run workflow (header and empty state) is an anchor.
 - `fleet-action-onclick` becomes `fleet-data-action`. It returns the name
   `app.js` binds, or nil for an unknown action.
@@ -108,8 +113,8 @@ All values use existing tokens or `inherit`. No colour value changes.
 - `a.btn`: `display: inline-block`, `line-height: normal`,
   `text-decoration: none`. Link buttons keep the button box.
 - `.stat-card`: `color: inherit`, `text-decoration: none`.
-- `.train-row { position: relative }`, `.train-row-link` (inherit colour,
-  no underline) and `.train-row-link::after` (absolute, `inset: 0`).
+- `.train-row { cursor: pointer }` and `.train-row-link` (inherit
+  colour, no underline).
 
 ### New UI elements (UI-030)
 
@@ -127,9 +132,9 @@ All values use existing tokens or `inherit`. No colour value changes.
 - Train Pause and Merge Next now show a success or failure toast and
   refresh the view. Before, they posted silently.
 - The share alerts are reworded and lose the check-mark glyph.
-- Row click now follows a stretched link. Middle-click and
-  "open in new tab" now work on train rows, Run workflow, View bundle and
-  stat cards.
+- The train row shows a pointer cursor. Middle-click and
+  "open in new tab" now work on the train name, Run workflow, View bundle
+  and stat cards.
 - `window.miniforge.switchTheme`, `.postWorkflowCommand` and `.fleet` are
   removed. Only the removed inline handlers called them.
 

@@ -453,6 +453,15 @@ function trainAction(el) {
     .catch((err) => toastError(err.message));
 }
 
+// A click on a row follows the row's own link. The link itself and any
+// other control in the row handle their own clicks.
+function followRowLink(el, event) {
+  if (event.target.closest('a, button, input, select, textarea')) {
+    return;
+  }
+  el.querySelector('a[href]')?.click();
+}
+
 // filters/init.js installs the filter API after this script has run.
 function filterApi() {
   return window.miniforge.filters;
@@ -473,6 +482,7 @@ const clickActions = {
   'fleet-discover-and-sync': fleetDiscoverAndSync,
   'fleet-discover-repos': fleetDiscoverRepos,
   'fleet-sync-prs': fleetSyncPrs,
+  'follow-row-link': followRowLink,
   'reload-page': () => window.location.reload(),
   'save-view': saveView,
   'share-view': () => filterApi().shareCurrentView(),

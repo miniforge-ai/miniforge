@@ -1336,21 +1336,14 @@ a.btn {
   color: var(--text-primary);
 }
 
-/* The train name links to the train; its ::after covers the row, so a
- * click anywhere on the row follows the link. */
+/* A click anywhere on a train row follows its name link (app.js). */
 .train-row {
-  position: relative;
+  cursor: pointer;
 }
 
 .train-row-link {
   color: inherit;
   text-decoration: none;
-}
-
-.train-row-link::after {
-  content: "";
-  position: absolute;
-  inset: 0;
 }
 
 .fleet-table .train-stat {

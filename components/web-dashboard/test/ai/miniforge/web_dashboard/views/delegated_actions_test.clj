@@ -116,6 +116,7 @@
         :fleet        "fleet-add-repo"          "<button"
         :fleet        "fleet-discover-repos"    "<button"
         :fleet        "fleet-sync-prs"          "<button"
+        :fleet        "follow-row-link"         "<tr class=\"train-row\""
         :fleet-empty  "fleet-discover-and-sync" "<button"
         :train-detail "train-action"            "data-train-action=\"merge-next\""
         :train-detail "train-action"            "data-train-id=\"train-1\""
