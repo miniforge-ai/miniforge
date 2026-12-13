@@ -126,6 +126,13 @@
   [result]
   (or (anomaly/subtype result) (:anomaly/type result)))
 
+(defn- ^{:stratum 0} withdrawal-steps [result]
+  "Only the authority check adds this metadata. Ignore provider anomaly data."
+  (let [outcome (::withdrawal (meta result))]
+    (if (#{:outcome/applied :outcome/uncertain} outcome)
+      [(receipt/step :step/namespace-key-withdrawn outcome)]
+      [])))
+
 (defn ^{:stratum 0} claim-for
   [controller now]
   (lease/claim (:controller/id controller)
@@ -146,9 +153,9 @@
     (refusal/reason-anomaly reason {:receipt/id (:receipt/id refused)})))
 
 (defn ^{:stratum 1} refuse-anomaly!
-  "Receipt ledger anomaly `result` as a refusal; return it with the receipt id."
+  "Receipt a refusal, including any key withdrawal, and return it with the receipt id."
   [controller subject operation result]
-  (let [refused (record! controller subject operation :outcome/refused [] (anomaly/subtype result))]
+  (let [refused (record! controller subject operation :outcome/refused (withdrawal-steps result) (anomaly/subtype result))]
     (assoc-in result [:anomaly/data :receipt/id] (:receipt/id refused))))
 
 (defn ^{:stratum 1} finish!
@@ -158,8 +165,10 @@
    says what applied and why the ledger does not show it."
   [controller subject operation result]
   (if (anomaly/anomaly? result)
-    (do (record! controller subject operation (refusal/result-outcome result) [] (failure-reason result))
-        result)
+    (let [steps (withdrawal-steps result)
+          outcome (if (seq steps) :outcome/refused (refusal/result-outcome result))]
+      (record! controller subject operation outcome steps (failure-reason result))
+      result)
     (do (record! controller subject operation (receipt/steps-outcome (:call/steps result)) (:call/steps result)
                  (:call/reason result))
         (:call/value result))))
