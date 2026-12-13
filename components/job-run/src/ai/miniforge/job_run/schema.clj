@@ -113,6 +113,7 @@
          (or (not (contains? event :event/acceptance-protocol))
              (and queued? (= :acceptance-decision kind) (contains? event :event/control-intent)))
          (or (not (contains? event :event/acceptance-proof)) (and control? (#{:applied :verified} to)))
+         (or (not (contains? event :event/cancel-before-start?)) (= [:control :applied] [dimension to]))
          (= candidate? (contains? event :event/candidate-hash)))))
 
 (def ^{:stratum 1} Run
@@ -177,6 +178,7 @@
     [:event/control-intent {:optional true} ControlIntent]
     [:event/acceptance-protocol {:optional true} [:= :receipt-v1]]
     [:event/acceptance-proof {:optional true} AcceptanceProof]
+    [:event/cancel-before-start? {:optional true} [:= true]]
     [:event/candidate-hash {:optional true} contract/Sha256Hex]]
    [:fn fields-fit-the-event?]])
 
