@@ -29,13 +29,22 @@
   (and (true? (injected/called :store-write-ready store-write-ready?))
        (true? (injected/called :ownership-ready ownership-ready?))))
 
+(defn- ^{:stratum 0} refused []
+  (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} require-ready
   "Return a sanitized refusal while either probe cannot confirm readiness."
   [svc]
-  (when-not (ready? svc)
-    (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))
+  (when-not (ready? svc) (refused)))
+
+(defn ^{:stratum 1} commit!
+  "Run one admission or claim write inside an optional deployment fence."
+  [svc commit!]
+  (if-let [fence (:write-fence! svc)]
+    (injected/called :write-fence fence commit! (refused))
+    (commit!)))
 
 (comment
   (ready? {:store-write-ready? (constantly true) :ownership-ready? (constantly false)}))

@@ -108,4 +108,13 @@
       (history/verified run events)
       (history/not-found run-id)))
   (uncommitted-events [_ run-id]
-    (if (get-in @state [:runs run-id]) [] (history/not-found run-id))))
+    (if (get-in @state [:runs run-id]) [] (history/not-found run-id)))
+  protocol/AdmissionLookup
+  (admitted-run [_ scope idempotency-key request-digest]
+    (let [snapshot @state
+          k [scope idempotency-key]
+          claim (get-in snapshot [:claims k])
+          row (get-in snapshot [:runs (get-in claim [:submission/admission :run/id])])]
+      (when (= k (:job-store/claim row))
+        (or (history/claim-refusal claim request-digest)
+            {:job-store/run (:job-store/run row) :job-store/created? false})))))
