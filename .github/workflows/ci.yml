@@ -25,6 +25,12 @@ on:
 permissions:
   contents: read
 
+env:
+  CLJ_CONFIG: ${{ github.workspace }}/.github/clojure
+  # tools.deps uses the classpath builder JVM's processor count for workers.
+  # Serialize dependency expansion while Maven's model validator is shared.
+  CLJ_JVM_OPTS: -XX:ActiveProcessorCount=1
+
 jobs:
   structure:
     name: Structure

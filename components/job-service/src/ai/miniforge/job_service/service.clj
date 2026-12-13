@@ -128,27 +128,23 @@
     (or (injected/called :store job-store/admitted-run (:store svc) (access/scope acting) idempotency-key digest)
         (refusal/error :unsupported :anomalies.job-service/unsupported-resource-limits :unsupported {}))))
 
-(defn ^{:stratum 0} visible
-  "`stored` when its run is in `acting`'s tenant and the Authorizer lets
-   `acting` read it. An unknown id, a run in another tenant and a run the
-   Authorizer does not let `acting` read all answer the same `not-found`,
-   carrying only the id asked for, so no caller learns that a run it may
-   not read exists. Another tenant's run never reaches the Authorizer.
-   An Authorizer fault passes through."
-  [svc stored acting run-id]
+(defn ^{:stratum 0} authorized
+  "Return the stored run and its authorization decision for the action.
+   Unknown and inaccessible runs both answer the same not-found."
+  [svc stored acting run-id action]
   (let [unseen (refusal/error :not-found :anomalies.job-service/not-found :not-found {:run/id run-id})
         in-tenant? (and (not (anomaly/anomaly? stored))
                         (= (str (:acting/tenant-id acting)) (first (:job-store/scope stored))))
-        may-read (when in-tenant? (access/allowed svc acting :run/read (access/run-in stored)))]
+        decision (when in-tenant? (access/allowed svc acting action (access/run-in stored)))]
     (cond
       (= :anomalies.job-store/run-not-found (anomaly/subtype stored)) unseen
       (= :anomalies.job-store/invalid-input (anomaly/subtype stored))
       (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request (:anomaly/data stored))
       (anomaly/anomaly? stored) stored
       (not in-tenant?) unseen
-      (= :anomalies.job-service/forbidden (anomaly/subtype may-read)) unseen
-      (anomaly/anomaly? may-read) may-read
-      :else stored)))
+      (= :anomalies.job-service/forbidden (anomaly/subtype decision)) unseen
+      (anomaly/anomaly? decision) decision
+      :else {:stored stored :decision decision})))
 
 (defn ^{:stratum 0} usable
   "`found` with `descriptor` when the Authorizer lets `acting` submit a run
@@ -194,10 +190,11 @@
     (receipt svc acting admitted)))
 
 (defn ^{:stratum 1} readable
-  "The stored run `run-id` names, when `acting` may read it; else
-   `not-found`, as `visible` answers."
+  "The stored run when the caller may read it."
   [svc acting run-id]
-  (visible svc (injected/called :store job-store/read-run (:store svc) run-id) acting run-id))
+  (anomaly/let-ok [answer (authorized svc (injected/called :store job-store/read-run (:store svc) run-id)
+                                       acting run-id :run/read)]
+    (:stored answer)))
 
 (defn ^{:stratum 1} workflows
   [svc material]
