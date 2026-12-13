@@ -43,7 +43,10 @@
   [[launch] output]
   (and (m/validate schema/Queued output) (= (:launch/run-id launch) (:job-runner/run-id output))))
 
-(defn- ^{:stratum 0} stopped? [_ output] (m/validate schema/Stopped output))
+(defn- ^{:stratum 0} stopped?
+  [_ output]
+  (and (m/validate schema/Stopped output)
+       (not-any? (:job-runner/dropped output) (:job-runner/unfinished output))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -23,7 +23,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.conformance-scenario :as sc]
    [ai.miniforge.job-runner.port :as port]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -55,6 +55,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} release-after-failure!
+  [{:keys [gate] :as scenario} ^Throwable failure]
+  (deliver gate true)
+  (try+ (stopped scenario)
+        (catch Object _
+          (let [cleanup-failure (:throwable &throw-context)]
+            (when-not (identical? failure cleanup-failure)
+              (.addSuppressed failure cleanup-failure))))))
+
 (defn- ^{:stratum 1} run-checks [_ {:keys [runner log observed] :as scenario}]
   (let [workflows (zipmap (range 1 6) ["completes" "fails" "cancels" "throws" "unknown"])
         answers (in-turn runner log 2 #(sc/launch log % (workflows %) :holds) (range 1 6))]
@@ -82,13 +91,16 @@
   (let [launch #(sc/launch log % "blocks" :holds)
         start #(sc/answered (fn [] (port/start! runner (launch %))))
         ids (range 1 (inc capacity))
+        first-queued (inc concurrency)
         [first-answer] (in-turn runner log 1 launch [1])
         early-duplicate (start 1)
-        taken (in-turn runner log 1 launch (range 2 (inc concurrency)))
-        queued (mapv start (range (inc concurrency) (inc capacity)))
-        held (into [first-answer] (concat taken queued))
+        taken (in-turn runner log 1 launch (range 2 first-queued))
+        queued-answer (start first-queued)
+        queued-duplicate (start first-queued)
+        queued (mapv start (range (inc first-queued) (inc capacity)))
+        held (concat [first-answer] taken [queued-answer] queued)
         over (start (inc capacity))
-        duplicates [early-duplicate (start 1) (start capacity)]
+        duplicates [early-duplicate queued-duplicate (start 1) (start capacity)]
         _ (deliver gate true)
         _ (sc/eventually log #(finished log ids))
         shutdown (stopped scenario)]
@@ -96,7 +108,7 @@
                [(repeat capacity false) :anomalies.job-runner/queue-full nil]
                [(map anomaly/anomaly? held) (anomaly/subtype over) (get @log (inc capacity))])
      (sc/check :start/a-queued-or-running-run-is-refused-and-runs-once
-               [(repeat 3 :anomalies.job-runner/already-started) (repeat capacity [:claim :completed]) sc/nothing-left]
+               [(repeat 4 :anomalies.job-runner/already-started) (repeat capacity [:claim :completed]) sc/nothing-left]
                [(map anomaly/subtype duplicates) (mapv @log ids) shutdown])]))
 
 (defn- ^{:stratum 1} shutdown-checks
@@ -134,6 +146,9 @@
                                   (deliver (:gate scenario) true)
                                   (stopped scenario)
                                   {:silent group-id})
+                                (catch Object _
+                                  (release-after-failure! scenario (:throwable &throw-context))
+                                  (throw+))
                                 (finally (deliver (:gate scenario) true)))))
                       groups)]
     (into [(sc/check :start/answers-at-once [] (into [] (keep :silent) results))] (mapcat :checks) results)))

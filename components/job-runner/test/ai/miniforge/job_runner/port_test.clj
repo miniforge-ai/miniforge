@@ -57,10 +57,11 @@
                 [(constantly {:job-runner/dropped #{run-id} :job-runner/unfinished #{}})
                  #(throw (ex-info "pool gone" {}))
                  (constantly {:job-runner/dropped [run-id] :job-runner/unfinished #{}})])))
-    (is (= (repeat 4 :anomalies.job-runner/invalid-adapter-output)
+    (is (= (repeat 5 :anomalies.job-runner/invalid-adapter-output)
            (map #(anomaly/subtype (job-runner/shutdown! (answering (atom []) identity (constantly %))))
                 [{:job-runner/dropped #{"1"} :job-runner/unfinished #{}} {:job-runner/dropped #{}}
                  {:job-runner/dropped #{} :job-runner/unfinished [run-id]}
+                 {:job-runner/dropped #{run-id} :job-runner/unfinished #{run-id}}
                  {:job-runner/dropped #{} :job-runner/unfinished #{} :job-runner/extra 1}])))))
 
 ;------------------------------------------------------------------------------ Layer 2

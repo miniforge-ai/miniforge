@@ -62,13 +62,15 @@
 (defn ^{:stratum 0} admitted
   "`state` with `launch` running or queued, or with why it is refused."
   [breaks {:keys [running queued room shut?] :as state} {:launch/keys [run-id] :as launch}]
-  (cond (and shut? (not (breaks :accepts-after-shutdown))) (assoc state :refused :anomalies.job-runner/shut-down)
-        (and (or (not (breaks :starts-twice)) (>= (count queued) room))
-             (some #(= run-id (:launch/run-id %)) (cons running queued)))
-        (assoc state :refused :anomalies.job-runner/already-started)
-        (nil? running) (assoc state :running launch :refused nil)
-        (or (< (count queued) room) (breaks :unbounded)) (assoc state :queued (conj queued launch) :refused nil)
-        :else (assoc state :refused :anomalies.job-runner/queue-full)))
+  (let [running-duplicate? (= run-id (:launch/run-id running))
+        duplicate? (or running-duplicate? (some #(= run-id (:launch/run-id %)) queued))
+        repeats? (or (breaks :starts-twice) (and (not running-duplicate?) (breaks :starts-queued-twice)))]
+    (cond (and shut? (not (breaks :accepts-after-shutdown))) (assoc state :refused :anomalies.job-runner/shut-down)
+          (and duplicate? (or (not repeats?) (>= (count queued) room)))
+          (assoc state :refused :anomalies.job-runner/already-started)
+          (nil? running) (assoc state :running launch :refused nil)
+          (or (< (count queued) room) (breaks :unbounded)) (assoc state :queued (conj queued launch) :refused nil)
+          :else (assoc state :refused :anomalies.job-runner/queue-full))))
 
 (defn ^{:stratum 0} advanced
   "`state` once its running launch ends: a queued one, if any, runs next,

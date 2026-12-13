@@ -23,7 +23,8 @@
    [ai.miniforge.job-runner.fake-runner :as fake]
    [ai.miniforge.job-runner.interface :as job-runner]
    [ai.miniforge.job-runner.interface.protocol :as protocol]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,6 +41,7 @@
   {:ignores-claims :claim/unheld-claim-runs-nothing-and-ends
    :runs-on-nil :claim/unheld-claim-runs-nothing-and-ends
    :starts-twice :start/a-queued-or-running-run-is-refused-and-runs-once
+   :starts-queued-twice :start/a-queued-or-running-run-is-refused-and-runs-once
    :drops-accepted :start/a-queued-or-running-run-is-refused-and-runs-once
    :unbounded :start/past-capacity-is-refused-and-never-claimed
    :keeps-queued :shutdown/drops-queued-and-names-unfinished
@@ -54,7 +56,8 @@
    gate the suite made was delivered, for the fake runner with the
    guarantees `breaks` names broken."
   [breaks]
-  (let [shape (cond-> fake/shape (some breaks [:lifo :drops-accepted]) (assoc :capacity fake/lifo-capacity))
+  (let [shape (cond-> fake/shape
+                (some breaks [:lifo :drops-accepted :starts-queued-twice]) (assoc :capacity fake/lifo-capacity))
         scripts (atom [])
         build #(do (swap! scripts conj %) (fake/runner % breaks (:capacity shape)))
         checks (job-runner/check-adapter (assoc shape :build build))]
@@ -78,6 +81,23 @@
       (is (= [[:start/answers-at-once false]] (mapv (juxt :check/id :check/passed?) checks)))
       (is (= 4 @closed))
       (is (sc/within interrupted #(= 4 @interrupted) sc/patience-ms)))))
+
+(deftest ^{:stratum 0} test-fatal-start-releases-gate-and-preserves-failure
+  (testing "given a fatal start and a fatal shutdown → the original failure survives cleanup"
+    (let [start-failure (AssertionError. "start failed")
+          cleanup-failure (AssertionError. "shutdown failed")
+          released (atom nil)
+          build (fn [script]
+                  (reify protocol/JobRunner
+                    (start! [_ _] (throw start-failure))
+                    (shutdown! [_]
+                      (reset! released (realized? (get-in script [:workflows "blocks" :blocks])))
+                      (throw cleanup-failure))))
+          failure (try+ (job-runner/check-adapter (assoc fake/shape :build build))
+                        (catch Object _ (:throwable &throw-context)))]
+      (is (true? @released))
+      (is (identical? start-failure (ex-cause failure)))
+      (is (identical? cleanup-failure (some-> failure .getSuppressed first ex-cause))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
