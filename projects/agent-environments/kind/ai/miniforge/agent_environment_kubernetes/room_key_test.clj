@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -61,14 +62,23 @@
                 endpoint endpoints ip (:addresses endpoint) port ports]
             {:ip ip :port (:port port)}))))
 
-(defn- ^{:stratum 1} check-binding [admin settings space]
-  (let [binding {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
-                 :metadata {:name (str "room-key-" (random-uuid)) :namespace space}
+(defn- ^{:stratum 1} check-binding [admin settings leased]
+  (let [space (:target/namespace leased)
+        uid (last (str/split (:target/uid leased) #"/"))
+        stale (str (random-uuid))
+        runtime (get-in settings [:kubernetes/runtimes :isolation/shared-kernel])
+        delayed (manifests/pod-manifest settings runtime (assoc leased :target/uid stale) (request))
+        binding {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
+                 :metadata {:name (str "room-key-" uid) :namespace space}
                  :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole"
                            :name "miniforge-agent-environment-room"}
                  :subjects [{:kind "ServiceAccount" :name "miniforge-room" :namespace space}]}
         submit (fn [manifest] (as-provider admin settings ["create" "-f" "-" "--dry-run=server"]
                                            (json/generate-string manifest)))]
+    (testing "given delayed creates from a prior room → neither workload nor binding can use this room"
+      (is (str/includes? (:kubectl/err (submit delayed)) "miniforge-agent-environment-provider-pods"))
+      (let [old (assoc-in binding [:metadata :name] (str "room-key-" stale))]
+        (is (str/includes? (:kubectl/err (submit old)) "miniforge-agent-environment-provider-rolebindings"))))
     (testing "given another subject, namespace or binding name → refused by provider admission"
       (doseq [object [(assoc-in binding [:subjects 0 :name] "default")
                       (assoc-in binding [:subjects 0 :namespace] "default")
@@ -107,8 +117,8 @@
           (try+
             (when (is (= [:step/pod-ready :outcome/applied]
                          ((juxt :step/name :step/outcome) (peek (:provision/steps provisioned)))))
-              (check-binding admin settings (:target/namespace leased))
-              (verify-key provider run leased))
+              (verify-key provider run leased)
+              (check-binding admin settings leased))
             (finally
               (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased)))))))))))))
 

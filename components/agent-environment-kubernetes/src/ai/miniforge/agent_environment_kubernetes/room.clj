@@ -71,6 +71,8 @@
 
 (defn- ^{:stratum 0} quota [limits]
   {"requests.cpu" (str (:limits/cpu-millicores limits) "m")
+   "limits.cpu" (str (:limits/cpu-millicores limits) "m")
+   "limits.ephemeral-storage" (str (:limits/ephemeral-storage-mib limits) "Mi")
    "limits.memory" (str (:limits/memory-mib limits) "Mi")
    "count/pods" "48" "count/services" "24" "count/configmaps" "48"
    "count/jobs.batch" "24" "count/deployments.apps" "24" "count/replicasets.apps" "48"})
@@ -103,6 +105,8 @@
      [:step/room-api (assoc network :metadata (assoc metadata :name "miniforge-api")
                             :spec {:podSelector {:matchLabels {label "true"}} :policyTypes ["Egress"]
                                    :egress (mapv endpoint (:kubernetes/room-api settings))})]
+     [:step/room-defaults {:apiVersion "v1" :kind "LimitRange" :metadata metadata
+                           :spec {:limits [{:type "Container" :default {:cpu "500m" :ephemeral-storage "256Mi"}}]}}]
      [:step/room-account {:apiVersion "v1" :kind "ServiceAccount" :metadata metadata :automountServiceAccountToken false}]
      [:step/room-key {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
                       :metadata (assoc metadata :name (binding-name target))

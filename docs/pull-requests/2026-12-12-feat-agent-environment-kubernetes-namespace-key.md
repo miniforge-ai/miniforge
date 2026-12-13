@@ -26,7 +26,7 @@ account, an external kubeconfig or credentials in the environment request.
 - Require shared-kernel default placement, no sidecars and explicit API endpoints.
   Bind the local account only after quota, local traffic, DNS and API egress policies
   have been created. Stop on any failed step. Ordinary requests retain the old pod.
-- Name the binding after the namespace UID. Use a one-hour projection with the
+- Check the workload and binding names against the live namespace UID at admission. Use a one-hour projection with the
   service account's default audience, CA and namespace. Project a kubeconfig with
   the local context, namespace and token file path. Never request token data
   from the controller. Readiness check pods have no projection.
@@ -56,7 +56,9 @@ deployment rights, reject a stale handle, withdraw twice and verify teardown.
 2. Run `install-access!` as installer before using the confined provider. Supply a
    pinned workload image containing the repository's tool. Set CPU requests and memory limits
    on its Deployments and Jobs. The room's aggregate limits include the workload and
-   checks and use the provider's configured CPU request and memory ceilings.
+   checks. CPU, memory and ephemeral storage share the configured ceilings.
+   A LimitRange supplies 500m CPU and 256Mi of ephemeral storage per container
+   when the repository omits those limits. The ResourceQuota bounds the totals.
 3. Request `:environment/namespace-key? true` on both the request and authoritative
    grant scope. The provider sets `KUBECONFIG` to the mounted config file. Verify
    access and isolation on the target CNI before accepting a tenant stack.

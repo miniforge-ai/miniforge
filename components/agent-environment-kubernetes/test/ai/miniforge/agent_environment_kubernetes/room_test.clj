@@ -69,22 +69,24 @@
           spec (:spec pod)
           config (json/parse-string (get-in pod [:metadata :annotations (keyword room/config-annotation)]) true)]
       (is (= ["Namespace" "RoleBinding" "ResourceQuota" "NetworkPolicy" "NetworkPolicy"
-              "ServiceAccount" "RoleBinding" "Pod"] (mapv :kind objects)))
+              "LimitRange" "ServiceAccount" "RoleBinding" "Pod"] (mapv :kind objects)))
       (is (= "192.0.2.1/32" (get-in objects [4 :spec :egress 0 :to 0 :ipBlock :cidr])))
-      (is (= "room-key-ns-uid-1" (get-in objects [6 :metadata :name])))
+      (is (= "room-key-ns-uid-1" (get-in objects [7 :metadata :name])))
       (is (= "miniforge-room" (:serviceAccountName spec)))
       (is (= "room" (:current-context config)))
       (is (= fx/namespace-name (get-in config [:contexts 0 :context :namespace])))
       (is (= {:tokenFile (str room/mount-path "/token")} (get-in config [:users 0 :user])))
       (is (= [{:name "KUBECONFIG" :value (str room/mount-path "/config")}] (get-in spec [:containers 0 :env])))
       (is (= "4000m" (get-in objects [2 :spec :hard :requests.cpu])))
-      (is (nil? (get-in objects [2 :spec :hard :limits.cpu])))
+      (is (= "4000m" (get-in objects [2 :spec :hard :limits.cpu])))
+      (is (= "20480Mi" (get-in objects [2 :spec :hard :limits.ephemeral-storage])))
+      (is (= {:cpu "500m" :ephemeral-storage "256Mi"} (get-in objects [5 :spec :limits 0 :default])))
       (is (= [{:from [{:podSelector {}}]}] (get-in objects [3 :spec :ingress])))
       (is (= {(keyword room/label) "true"} (get-in objects [4 :spec :podSelector :matchLabels])))
       (is (false? (:automountServiceAccountToken spec)))
       (is (= 3600 (get-in (peek (:volumes spec)) [:projected :sources 0 :serviceAccountToken :expirationSeconds])))))
   (testing "given any failed setup step → no workload or later creation"
-    (doseq [n (range 2 8)]
+    (doseq [n (range 2 9)]
       (let [{:keys [objects last-step]} (attempt offered keyed n)]
         (is (= n (count objects)))
         (is (not= :outcome/applied (:step/outcome last-step)))))))

@@ -156,7 +156,7 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE"]
-        resources: ["serviceaccounts", "resourcequotas"]
+        resources: ["serviceaccounts", "resourcequotas", "limitranges"]
       - apiGroups: ["networking.k8s.io"]
         apiVersions: ["v1"]
         operations: ["CREATE"]
@@ -180,14 +180,14 @@ spec:
                                       'system:serviceaccount:miniforge-agent-environment:provider-probe']
   validations:
     - expression: >-
-        !(request.resource.resource in ['serviceaccounts', 'resourcequotas', 'networkpolicies', 'rolebindings']) ||
+        !(request.resource.resource in ['serviceaccounts', 'resourcequotas', 'limitranges', 'networkpolicies', 'rolebindings']) ||
         (has(namespaceObject.metadata.labels) &&
          'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
          'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
          (request.operation == 'DELETE' ?
-          request.name.matches('^room-key-[a-z0-9-]+$') :
+          request.name == 'room-key-' + dyn(namespaceObject.metadata)['uid'] :
           (object.metadata.name == 'miniforge-room' ||
            (request.resource.resource == 'networkpolicies' && object.metadata.name == 'miniforge-api'))))
       message: "the provider may bootstrap and revoke only its keyed room"
@@ -294,12 +294,14 @@ spec:
         request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
                                       'system:serviceaccount:miniforge-agent-environment:provider-probe']
   variables:
+    # The namespace type declares UID while its JSON key is uid.
+    # Read that key dynamically and fail closed if absent.
     - name: keyed
       expression: >-
         has(namespaceObject.metadata.labels) &&
         'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
         namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
-        object.metadata.name.matches('^workload-[a-z0-9-]+$') &&
+        object.metadata.name == 'workload-' + dyn(namespaceObject.metadata)['uid'] &&
         has(object.metadata.labels) && !('miniforge.ai/readiness-check' in object.metadata.labels) &&
         'miniforge.ai/namespace-key' in object.metadata.labels &&
         object.metadata.labels['miniforge.ai/namespace-key'] == 'true' && 'miniforge.ai/isolation' in object.metadata.labels &&
@@ -550,7 +552,7 @@ spec:
           !has(object.metadata.finalizers) &&
           'miniforge.ai/namespace-key' in namespaceObject.metadata.labels &&
           namespaceObject.metadata.labels['miniforge.ai/namespace-key'] == 'true' &&
-          object.metadata.name.matches('^room-key-[a-z0-9-]+$')))
+          object.metadata.name == 'room-key-' + dyn(namespaceObject.metadata)['uid']))
       message: "the provider may bind only its pod access role or a named room role"
     - expression: >-
         has(object.subjects) && size(object.subjects) == 1 &&
@@ -628,7 +630,7 @@ metadata:
 rules:
   # Bootstrap and revoke only through the binding in an owned namespace.
   - apiGroups: [""]
-    resources: ["serviceaccounts", "resourcequotas"]
+    resources: ["serviceaccounts", "resourcequotas", "limitranges"]
     verbs: ["create"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
