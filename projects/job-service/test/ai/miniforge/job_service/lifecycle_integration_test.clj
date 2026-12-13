@@ -20,6 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-service-http.admission-recovery :as recovery]
    [ai.miniforge.job-service-http.composition :as composition]
    [ai.miniforge.job-service-http.diagnostics :as diagnostics]
    [ai.miniforge.job-service-http.listener :as listener]
@@ -63,10 +64,12 @@
         unfinished (-> healthy
                        (assoc :recovery/stopped? false)
                        (assoc-in [:runner/shutdown :job-runner/unfinished] #{(random-uuid)}))
+        runner-error (assoc healthy :runner/shutdown (anomaly/sub-anomaly :fault :fixture/drain "Fixture drain" {}))
         output (fn [answer]
                       (with-out-str (binding [*err* *out*] (diagnostics/report-shutdown! answer))))]
     (is (= "" (output healthy)))
-    (is (re-find #"recovery stopped: false, unfinished workflows: 1" (output unfinished)))))
+    (is (re-find #"recovery stopped: false, unfinished workflows: 1" (output unfinished)))
+    (is (re-find #"runner failure: :fixture/drain" (output runner-error)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -275,6 +278,19 @@
                          (catch Exception cause cause))]
             (is (identical? expected result))
             (is (= 1 @stops))))))))
+
+(deftest ^{:stratum 1} test-recovery-start-failure-rolls-back-listener-and-admission
+  (let [captured (promise)
+        stopped-listener (promise)
+        startup (ex-info "Fixture scheduler startup failed" {})
+        opts (ports (constantly true) (constantly nil) (constantly :completed) {})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)
+                  recovery/start! (fn [& _] (throw startup))]
+      (is (identical? startup (try (composition/start! opts) (catch Exception cause cause))))
+      (is (true? (deref stopped-listener wait-ms false)))
+      (let [svc (deref captured 0 nil)]
+        (is (some? svc))
+        (is (false? (:readiness/write? (service/readiness svc))))))))
 
 (deftest ^{:stratum 1} test-recovery-rejects-malformed-and-oversized-pages-without-advancing
   (let [captured (promise)
