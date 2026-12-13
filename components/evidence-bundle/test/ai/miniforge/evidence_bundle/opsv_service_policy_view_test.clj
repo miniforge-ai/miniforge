@@ -59,4 +59,34 @@
         (is (= target (:policy-state/service view)))
         (is (= [:proposed] (mapv :policy-candidate/status (:policy-state/candidates view))))))))
 
+(deftest ^{:stratum 2} test-replay-requires-the-sealed-workflow-range-and-supported-event-version
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)
+        view #(evidence/opsv-service-policy-state service bundle [%])]
+    (is (some? (view (assoc event :scope/type :workflow :event/version "1.5.0" :opsv/new-optional-field true))))
+    (is (some? (view (dissoc event :scope/type))))
+    (doseq [invalid [(assoc event :event/sequence-number -1)
+                     (assoc event :event/sequence-number 2)
+                     (assoc event :scope/type :repo)
+                     (assoc event :event/version "2.0.0")
+                     (assoc event :event/version "1.five.0")]]
+      (is (nil? (view invalid)) (pr-str invalid)))))
+
+(deftest ^{:stratum 2} test-conflicting-replay-records-for-one-event-id-cannot-verify-a-service
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)]
+    (doseq [conflicting [(assoc event :opsv/experiment-pack-hash "sha256:other-pack")
+                         (dissoc event :event/sequence-number)
+                         (assoc event :event/type :future/other)]]
+      (is (nil? (evidence/opsv-service-policy-state service bundle [event conflicting])) (pr-str conflicting)))))
+
+(deftest ^{:stratum 2} test-a-distinct-earlier-pack-does-not-supply-the-final-targets
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        earlier (assoc (planned (first fixture/event-ids) other-service)
+                       :opsv/experiment-pack-hash "sha256:earlier-pack")
+        final-plan (assoc (planned (second fixture/event-ids) service) :event/sequence-number 1)
+        replay [earlier final-plan]]
+    (is (some? (evidence/opsv-service-policy-state service bundle replay)))
+    (is (nil? (evidence/opsv-service-policy-state other-service bundle replay)))))
+
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.opsv-service-policy-view-test))

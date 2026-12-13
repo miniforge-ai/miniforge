@@ -1,0 +1,57 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.evidence-bundle.opsv-plan-replay
+  "Select planned targets only from a coherent, retained N3 replay."
+  (:require [ai.miniforge.evidence-bundle.schema.phase-linkage :as linkage]
+            [ai.miniforge.evidence-bundle.schema.semver :as semver]
+            [ai.miniforge.event-stream.interface.opsv :as event]
+            [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} supported-plan-major 1)
+
+(defn- ^{:stratum 0} planned? [record] (= :opsv.experiment/planned (:event/type record)))
+
+(defn- ^{:stratum 0} one-record [copies]
+  (let [[record conflicting] (take 2 (distinct copies))]
+    (when-not conflicting record)))
+
+(defn- ^{:stratum 0} workflow-link [bundle]
+  (first (filter (partial linkage/workflow-link? (:evidence-bundle/workflow-id bundle))
+                 (:evidence/event-links bundle))))
+
+(defn- ^{:stratum 0} positioned? [link {:keys [scope/type event/sequence-number]}]
+  (and (some? link)
+       (or (nil? type) (= :workflow type))
+       (nat-int? sequence-number)
+       (<= (:event-links/from-sequence link) sequence-number (:event-links/to-sequence link))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} valid-plan? [bundle link plan]
+  (and (m/validate event/ExperimentPlanned plan)
+       (= supported-plan-major (-> plan :event/version semver/parse :core first))
+       (= (:evidence-bundle/workflow-id bundle) (:workflow/id plan))
+       (= (:evidence-bundle/id bundle) (:opsv/evidence-bundle-id plan))
+       (positioned? link plan)))
+
+(defn- ^{:stratum 1} plan-copies [bundle replay]
+  (let [ids (set (get-in bundle [:evidence/opsv :opsv/event-refs]))]
+    (->> replay
+         (filter #(contains? ids (:event/id %)))
+         (group-by :event/id)
+         vals
+         (filter (partial some planned?)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} targets [bundle replay]
+  (let [plans (mapv one-record (plan-copies bundle replay))
+        link (workflow-link bundle)
+        pack (get-in bundle [:evidence/opsv :opsv/experiment-pack-hash])]
+    (when (every? (partial valid-plan? bundle link) plans)
+      (into #{} (comp (filter #(= pack (:opsv/experiment-pack-hash %)))
+                      (map :opsv/targets) (distinct) (take 2)) plans))))
+
+(comment (targets {} []))
