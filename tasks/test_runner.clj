@@ -63,6 +63,7 @@
    projects/miniforge/e2e is left out on purpose — it needs a real claude
    CLI or Docker (see its README)."
   {"miniforge"          ["test" "integration"]
+   "job-service"        ["test"]
    "miniforge-core"     ["test"]
    "agent-environments" ["test"]})
 

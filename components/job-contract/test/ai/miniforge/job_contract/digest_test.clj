@@ -24,7 +24,9 @@
    [ai.miniforge.job-contract.interface :as contract]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util Locale]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -73,7 +75,7 @@
            (submit-hash (json/generate-string (into (sorted-map) (f/submit-body)) {:pretty true})))))
   (testing "given one control with its uuids in capitals → one hash"
     (let [text     (f/->json (f/control-body "cancel"))
-          capitals (str/replace text uuid-pattern str/upper-case)]
+          capitals (str/replace text uuid-pattern #(.toUpperCase ^String % Locale/ROOT))]
       (is (not= text capitals))
       (is (= (contract/request-hash :control (contract/read-control text))
              (contract/request-hash :control (contract/read-control capitals))))))

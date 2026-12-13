@@ -28,7 +28,8 @@
    [ai.miniforge.job-run.refusal :as refusal]
    [ai.miniforge.job-run.transition :as transition]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,7 +64,10 @@
       (is (= [0 0 {}] [(:run/revision run) (:run/attempt run) (:run/controls run)]))))
   (testing "given an admission naming a tenant or missing its policy revision → invalid"
     (doseq [bad [(assoc f/admission :run/tenant "tenant-a") (dissoc f/admission :run/policy-revision)]]
-      (is (= :invalid-input (:anomaly/type (job-run/admit bad)))))))
+      (is (= :invalid-input (:anomaly/type (job-run/admit bad))))))
+  (testing "given the exported Admission schema → it accepts what admit accepts and refuses what it refuses"
+    (is (m/validate job-run/Admission f/admission))
+    (is (not-any? #(m/validate job-run/Admission %) [{} (assoc f/admission :run/tenant "tenant-a") (dissoc f/admission :run/policy-revision)]))))
 
 (deftest ^{:stratum 0} test-events-are-checked
   (testing "given an event whose fields do not fit what it enters → invalid"
@@ -92,7 +96,10 @@
       (doseq [[run event] [[approval (f/control :approve :applied)] [cancelled (f/control :cancel :refused)]]]
         (let [refused (job-run/transition run event)]
           (is (= :invalid-input (:anomaly/type refused)))
-          (is (str/includes? (pr-str (:anomaly/data refused)) (refusal/t :schema.job-run/control-decision))))))))
+          (is (str/includes? (pr-str (:anomaly/data refused)) (refusal/t :schema.job-run/control-decision)))))))
+  (testing "given the exported Event schema → it refuses events transition refuses and accepts fitting ones"
+    (is (not-any? #(m/validate job-run/Event %) [(f/event :domain :candidate) (f/event :control :applied) (f/event :tenant :running)]))
+    (is (every? #(m/validate job-run/Event %) [f/candidate (f/queue :cancel) (f/event :execution :running)]))))
 
 (deftest ^{:stratum 0} test-controls-are-addressed-by-id
   (let [queued (f/run-through [(f/queue :cancel)])]
@@ -112,7 +119,11 @@
   (testing "given *print-namespace-maps* bound true or false → the same admission and replayed history hashes"
     (let [hashes #(binding [*print-namespace-maps* %]
                     (mapv :run/history-hash [(job-run/admit f/admission) (f/run-through (:published f/paths))]))]
-      (is (= (hashes true) (hashes false))))))
+      (is (= (hashes true) (hashes false)))))
+  (testing "given each event of a path → next-history-hash gives the hash transition records"
+    (let [runs (reductions job-run/transition (job-run/admit f/admission) (:published f/paths))]
+      (is (= (map :run/history-hash (rest runs))
+             (map job-run/next-history-hash (map :run/history-hash runs) (:published f/paths)))))))
 
 (deftest ^{:stratum 0} test-a-model-fault-reaches-the-caller
   (testing "given a model that did not load → admitting and moving a run return its :fault"

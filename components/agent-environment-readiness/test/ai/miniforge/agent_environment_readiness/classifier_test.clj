@@ -101,7 +101,8 @@
 
 (deftest ^{:stratum 1} test-checks-pass-only-on-their-expectation
   (doseq [[i observation] [[2 {:result/connected? false}] [3 {:result/exit-code 1}] [4 {:result/timed-out? true}]
-                           [0 {:result/exit-code 0}] [3 {:result/status 200}]]
+                           [0 {:result/exit-code 0}] [3 {:result/status 200}]
+                           [3 {:result/timed-out? false :result/escaped? true}]]
           :let [result (assoc observation :result/check (get-in fx/evidence [:evidence/results i :result/check]))]]
     (is (= :reason/check-failed (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/results i] result))))
         (str observation))))
@@ -114,6 +115,40 @@
   (is (= :reason/readiness-timeout
          (:readiness/reason (verdict (assoc fx/evidence :evidence/command-exit-code 0 :evidence/results []))))))
 
+(deftest ^{:stratum 1} test-an-architecture-error-is-a-mismatch-without-architectures
+  (let [error {:error/container "app" :error/source :source/log-tail}
+        pod [:evidence/observed :observed/workloads 1 :workload/pods 0]
+        errors-in #(assoc-in fx/evidence (conj pod :pod/architecture-errors) %)
+        v (verdict (errors-in #{error}))]
+    (is (= [false :reason/image-architecture-mismatch (reasons/exit-code :reason/image-architecture-mismatch)]
+           (outcome v)))
+    (is (= #{(str (get-in fx/evidence (conj pod :pod/name)) "/app log-tail")}
+           (some #(when (:step/reason %) (:step/causes %)) (:readiness/steps v))))
+    (is (:readiness/ready? (verdict (errors-in #{}))) "no errors reported is no mismatch")
+    (is (= :reason/image-architecture-mismatch
+           (:readiness/reason (verdict (errors-in #{(assoc error :error/container "1db")}))))
+        "a container name is an RFC 1123 label, which may start with a digit")
+    (testing "the text the error was found in is not evidence, under any key"
+      (doseq [bad [(assoc error :error/text "exec /app: exec format error")
+                   (assoc error :error/container "exec /app: exec format error") (assoc error :error/source :source/stderr)]]
+        (is (anomaly/anomaly? (verdict (errors-in #{bad}))) (str bad))))))
+
+(deftest ^{:stratum 1} test-a-job-pods-architecture-error-is-a-mismatch
+  (let [pod (assoc (get-in fx/evidence [:evidence/observed :observed/workloads 1 :workload/pods 0])
+                   :pod/architecture-errors #{{:error/container "migrate" :error/source :source/message}})
+        v (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/pods] [pod]))]
+    (is (= [false :reason/image-architecture-mismatch (reasons/exit-code :reason/image-architecture-mismatch)]
+           (outcome v)))
+    (is (= {:architecture/job.migrate #{(str (:pod/name pod) "/migrate message")}}
+           (into {} (for [s (:readiness/steps v) :when (:step/reason s)] [(:step/name s) (:step/causes s)]))))
+    (is (:readiness/ready? (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/pods] [])))
+        "a Job's pods without errors leave it to its completion")
+    (is (anomaly/anomaly? (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/pods]
+                                             [(update pod :pod/architecture-errors conj
+                                                      {:error/container "migrate" :error/source :source/message
+                                                       :error/text "exec /app: exec format error"})])))
+        "a Job pod's error text is no more evidence than a workload pod's")))
+
 (deftest ^{:stratum 1} test-failed-steps-name-what-they-saw
   (testing "an unready workload's pod reasons"
     (let [v (verdict (-> fx/evidence
@@ -123,6 +158,15 @@
       (is (= {:step/name :workload-ready/deployment.queue-worker :step/outcome :outcome/failed
               :step/reason :reason/dependency-unready :step/causes #{"CrashLoopBackOff"}}
              (some #(when (= :workload-ready/deployment.queue-worker (:step/name %)) %) (:readiness/steps v))))))
+  (testing "an unready workload's own causes, beside its pods' reasons"
+    (let [v (verdict (-> fx/evidence
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/ready] 0)
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/causes] #{"revision-unknown"})
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/pods 0 :pod/waiting-reasons]
+                                   #{"CrashLoopBackOff"})))]
+      (is (= #{"revision-unknown" "CrashLoopBackOff"}
+             (some #(when (= :workload-ready/deployment.queue-worker (:step/name %)) (:step/causes %))
+                   (:readiness/steps v))))))
   (testing "a Job still running leaves a dependency unready"
     (is (= :reason/dependency-unready
            (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/status]
