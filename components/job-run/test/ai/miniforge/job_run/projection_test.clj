@@ -56,7 +56,27 @@
   [index state]
   (f/event :environment state :event/at (f/at (inc index))))
 
+(deftest ^{:stratum 0} test-events-are-event-records
+  (testing "given every event of a published run and a queued decision → an Event the contract writes"
+    (doseq [e (conj (:published f/paths) (f/queue :reject) (f/control :approve :applied))]
+      (let [record (job-run/event-record e)]
+        (is (= (update-keys e (comp keyword name)) record))
+        (is (string? (contract/write-value contract/Event record)) (pr-str e)))))
+  (testing "given an event of another shape → invalid, not a record"
+    (doseq [bad [(dissoc f/candidate :event/candidate-hash) (assoc (f/event :execution :running) :tenant "a")]]
+      (is (= :invalid-input (:anomaly/type (job-run/event-record bad))) (pr-str bad)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} intent-for [event policy-revision payload expected]
+  {:intent/tenant-id (first ids)
+   :intent/principal-id (second ids)
+   :intent/policy-revision policy-revision
+   :intent/request {:api-version "1.0"
+                    :control-id (:event/control-id event)
+                    :kind (:event/kind event)
+                    :payload payload
+                    :expected expected}})
 
 (deftest ^{:stratum 1} test-projections-are-job-records
   (testing "given an admitted, a published and a cancelled run → each is written as a Job"
@@ -129,3 +149,63 @@
   (testing "given an acquisition that failed with nothing made → no cleanup; with an unknown outcome → uncertain"
     (is (= {} (:cleanup (job-after (map-indexed environment-at [:acquiring :released])))))
     (is (= {:outcome :uncertain} (:cleanup (job-after (map-indexed environment-at [:acquiring :uncertain])))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-control-intent-matches-the-decision-and-candidate
+  (let [event (f/queue :approve)
+        run (f/run-through (:validated f/paths))
+        intent (intent-for event "policy-r1" {:decision :approve}
+                           {:job-revision (:run/revision run) :policy-revision "policy-r1"
+                            :candidate-hash f/digest})
+        queued (assoc event :event/control-intent intent)
+        stale (assoc-in queued [:event/control-intent :intent/request :expected :candidate-hash]
+                        (apply str (repeat 64 "b")))]
+    (is (= (job-run/event-record event) (job-run/event-record queued)))
+    (is (= :invalid-input
+           (:anomaly/type (job-run/event-record (assoc queued :event/decision :reject)))))
+    (is (= intent (get-in (job-run/transition run queued) [:run/controls (:event/control-id event) :intent])))
+    (is (= :anomalies.job-run/stale-control-intent (:anomaly/subtype (job-run/transition run stale))))))
+
+(deftest ^{:stratum 2} test-control-intent-is-retained-privately
+  (let [control (f/queue :cancel)
+        id (:event/control-id control)
+        intent (intent-for control "policy-r1" {:reason "Private fixture text"}
+                           {:job-revision 0 :policy-revision "policy-r1"})
+        queued (assoc control :event/control-intent intent)
+        run (job-run/transition (f/run-through []) queued)
+        refused (job-run/transition run (f/control :cancel :refused))]
+    (is (= intent (get-in refused [:run/controls id :intent])))
+    (is (not= (:run/history-hash run) (:run/history-hash (f/run-through [control]))))
+    (is (= (job-run/event-record control) (job-run/event-record queued)))
+    (is (= (job-run/job (f/run-through [control])) (assoc (job-run/job run)
+                                                         :history-hash (:run/history-hash (f/run-through [control])))))
+    (doseq [expected [{:job-revision 1} {:job-revision 0 :policy-revision "policy-r0"}
+                      {:job-revision 0 :candidate-hash (apply str (repeat 64 "a"))}]]
+      (let [event (assoc-in queued [:event/control-intent :intent/request :expected] expected)]
+        (is (= :anomalies.job-run/stale-control-intent
+               (:anomaly/subtype (job-run/transition (f/run-through []) event))))))
+    (is (= :invalid-input
+           (:anomaly/type (job-run/event-record (assoc queued :event/control-id (last ids))))))))
+
+(deftest ^{:stratum 2} test-prestart-cancel-is-one-fenced-transition
+  (let [request (f/queue :cancel)
+        id (:event/control-id request)
+        intent (intent-for request "fixture-policy" {} {:job-revision 0})
+        queued (assoc request :event/control-intent intent)
+        apply-cancel (f/control :cancel :applied :event/cancel-before-start? true)
+        before (f/run-through [queued])
+        applied (job-run/transition before apply-cancel)
+        verified (job-run/transition applied (f/control :cancel :verified))]
+    (is (= {:state :cancelled :attempt 0} (:execution (job-run/job applied))))
+    (is (= (inc (:run/revision before)) (:run/revision applied)))
+    (is (= (job-run/next-history-hash (:run/history-hash before) apply-cancel)
+           (:run/history-hash applied)))
+    (is (= :applied (get-in applied [:run/controls id :state])))
+    (is (= :verified (get-in verified [:run/controls id :state])))
+    (is (= (job-run/event-record (dissoc apply-cancel :event/cancel-before-start?))
+           (job-run/event-record apply-cancel)))
+    (doseq [events [[request] [queued (f/event :execution :running)]
+                    [queued (f/event :environment :acquiring)]]]
+      (is (= :anomalies.job-run/cannot-cancel-before-start
+             (:anomaly/subtype (job-run/transition (f/run-through events) apply-cancel)))))))
