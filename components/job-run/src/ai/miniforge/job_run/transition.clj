@@ -62,6 +62,14 @@
   [model run]
   (into [] (comp (remove (partial invariant/kept? run)) (map :id)) (:invariants model)))
 
+(defn- ^{:stratum 0} stale-intent?
+  [run {{:intent/keys [request policy-revision]} :event/control-intent}]
+  (when request
+    (let [{:keys [job-revision candidate-hash] requested-policy :policy-revision} (:expected request)]
+      (or (not= job-revision (:run/revision run))
+          (and candidate-hash (not= candidate-hash (:run/candidate-hash run)))
+          (and requested-policy (not= requested-policy policy-revision))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recorded
@@ -73,7 +81,7 @@
 (defn- ^{:stratum 1} moved
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
-  [model run {:event/keys [dimension to at kind decision] :as event}]
+  [model run {:event/keys [dimension to at kind decision control-intent] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
@@ -81,7 +89,13 @@
         state (when current (next-state machine (:state current) to))
         refused {:run/id (:run/id run) :event event :from (:state current)}]
     (cond
-      queues? (assoc-in run path (enter (cond-> {:kind kind} decision (assoc :decision decision)) to at))
+      (and queues? (stale-intent? run event))
+      (refusal/refusal :conflict :anomalies.job-run/stale-control-intent {:run/id (:run/id run)})
+      queues? (assoc-in run path
+                        (enter (cond-> {:kind kind}
+                                 decision (assoc :decision decision)
+                                 control-intent (assoc :intent control-intent))
+                               to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
       :else (with-effects (update-in run path enter state at) event))))
