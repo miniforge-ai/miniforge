@@ -24,6 +24,7 @@
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
@@ -93,6 +94,7 @@
       {:submission/scope (access/scope acting)
        :submission/idempotency-key idempotency-key
        :submission/request-digest digest
+       :submission/request request
        :submission/admission admission})))
 
 (defn ^{:stratum 0} receipt
@@ -163,7 +165,8 @@
   [ports]
   (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)
                    paging (get ports :paging paging/shipped)]
-    (merge {:now system-now :run-id random-uuid :refusal-log (constantly nil) :ceilings ceilings :paging paging}
+    (merge {:now system-now :run-id random-uuid :refusal-log (constantly nil) :execution-log (constantly nil)
+            :ceilings ceilings :paging paging}
            ports)))
 
 (defn ^{:stratum 1} submit!
@@ -174,6 +177,7 @@
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
                    admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
+    (execution/start-created! svc admitted request)
     (receipt svc acting admitted)))
 
 (defn ^{:stratum 1} readable

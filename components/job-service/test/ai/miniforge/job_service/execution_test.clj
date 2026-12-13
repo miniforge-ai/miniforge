@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service.execution-test
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-service.fixtures :as fixtures]
+   [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.job-store.interface :as store]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} material (fixtures/as "alice"))
+
+(def ^{:stratum 0} key-for-test "launch-key")
+
+(defn- ^{:stratum 0} queued-answer [launch]
+  {:job-runner/run-id (:launch/run-id launch)})
+
+(defn- ^{:stratum 0} execution-states [store run-id]
+  (mapv :event/to (:job-store/events (store/run-history store run-id))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} submit [service input]
+  (service/submit! service material key-for-test (fixtures/body input)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-submit-launches-only-the-winning-admission
+  (testing "given a submit, replay and conflict → only the winning request is queued after it is saved"
+    (let [store (store/memory-store)
+          queued (atom [])
+          runner (fixtures/recording-runner
+                  (fn [launch]
+                    (swap! queued conj [launch (store/read-run store (:launch/run-id launch))])
+                    (queued-answer launch)))
+          service (service/service (fixtures/ports {:store store :runner runner}))
+          first-answer (submit service "initial")
+          replay (submit service "initial")
+          conflict (submit service "changed")
+          [[launch saved]] @queued
+          run-id (:launch/run-id launch)]
+      (is (= 1 (count @queued)))
+      (is (= [run-id run-id] (mapv #(get-in % [:job-service/job :run-id]) [first-answer replay])))
+      (is (= [true false] (mapv :job-service/created? [first-answer replay])))
+      (is (= :anomalies.job-service/key-conflict (anomaly/subtype conflict)))
+      (is (= {"task" "initial"} (:launch/inputs launch) (get-in saved [:job-store/request :inputs])))
+      (is (= 0 (get-in saved [:job-store/run :run/revision])))
+      (is (true? ((:launch/claim! launch))))
+      ((:launch/finish! launch) :completed)
+      (is (= [:running :completed] (execution-states store run-id))))))
+
+(deftest ^{:stratum 2} test-claim-is-fenced-by-admission-revision
+  (testing "given a run already claimed by another worker → the stale launch cannot finish it"
+    (let [store (store/memory-store)
+          captured (atom nil)
+          runner (fixtures/recording-runner #(do (reset! captured %) (queued-answer %)))
+          service (service/service (fixtures/ports {:store store :runner runner}))
+          run-id (get-in (submit service "initial") [:job-service/job :run-id])
+          launch @captured]
+      (store/append-event! store run-id 0 {:event/dimension :execution :event/to :running :event/at fixtures/t0})
+      (is (= :anomalies.job-store/stale-revision (anomaly/subtype ((:launch/claim! launch)))))
+      (is (nil? ((:launch/finish! launch) :failed)))
+      (is (= [:running] (execution-states store run-id))))))
+
+(deftest ^{:stratum 2} test-enqueue-refusal-keeps-the-durable-admission
+  (testing "given a full runner after admission → the run remains available for recovery"
+    (let [store (store/memory-store)
+          failures (atom [])
+          refusing (fixtures/recording-runner
+                    (fn [_] (anomaly/sub-anomaly :unavailable :anomalies.job-runner/queue-full "full" {})))
+          service (service/service (fixtures/ports {:store store :runner refusing
+                                                    :execution-log #(swap! failures conj %)}))
+          run-id (get-in (submit service "initial") [:job-service/job :run-id])]
+      (is (= run-id (get-in (submit service "initial") [:job-service/job :run-id])))
+      (is (= run-id (:run-id (service/inspect service material run-id))))
+      (is (= [] (execution-states store run-id)))
+      (is (= [{:execution/run-id run-id :execution/stage :enqueue :execution/failure :anomalies.job-runner/queue-full}]
+             @failures)))))
+
+(comment
+  (test-submit-launches-only-the-winning-admission))

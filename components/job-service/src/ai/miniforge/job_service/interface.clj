@@ -26,6 +26,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.paging :as paging]
@@ -42,6 +43,8 @@
 (defn- ^{:stratum 0} authorizer? [x] (satisfies? identity/Authorizer x))
 
 (defn- ^{:stratum 0} job-store? [x] (satisfies? store/JobStore x))
+
+(defn- ^{:stratum 0} job-runner? [value] (satisfies? runner/JobRunner value))
 
 (defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
 
@@ -81,8 +84,9 @@
    workflow the Authorizer refuses answers `unknown-workflow` exactly as an
    unpublished one does, so no caller learns that a workflow it may not
    run exists. The tenant and principal come from the authenticated
-   answer; the contract refuses a body naming either. The answer comes
-   only once the store holds the run.
+   answer; the contract refuses a body naming either. Once the store holds
+   the run, the winning submission asks the runner to queue it. A runner
+   refusal leaves the job admitted for recovery.
 
    A retry with the same key and body replays: `created?` is false, and
    the Job is the run as it is now when the Authorizer lets the principal
@@ -143,18 +147,22 @@
    filter and a replay's read check log nothing, since neither refuses
    what the caller asked for. Left out,
    they are the shipped ceilings and paging, the system clock, a random
-   UUID and a log that keeps nothing."
+   UUID and a log that keeps nothing. `:runner` queues newly admitted runs.
+   The optional `:execution-log` receives enqueue, claim and outcome failures
+   as run ID, stage and failure subtype."
   [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
    [:store [:fn job-store?]]
+   [:runner [:fn job-runner?]]
    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
    [:run-id {:optional true} fn?]
-   [:refusal-log {:optional true} fn?]])
+   [:refusal-log {:optional true} fn?]
+   [:execution-log {:optional true} fn?]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
