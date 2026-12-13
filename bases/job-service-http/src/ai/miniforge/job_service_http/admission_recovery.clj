@@ -19,6 +19,7 @@
   "Retry one page of durable admissions at a time using a trusted candidate source."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-service-http.diagnostics :as diagnostics]
    [ai.miniforge.job-service-http.response :as response]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.messages.interface :as messages]
@@ -60,6 +61,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} invalid [settings]
+  (when-not (m/validate Settings settings)
+    (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
+                         (response/t :config/invalid-recovery) {})))
+
 (defn- ^{:stratum 1} recovery-pass! [svc cursor {:keys [read-page! authorize! report! page-size]}]
   (try
     (when (:readiness/write? (service/readiness svc))
@@ -68,17 +74,13 @@
           (doseq [{:keys [scope run-id]} candidates
                   :while (not (.isInterrupted (Thread/currentThread)))]
             (let [answer (service/recover-admitted-run! svc scope run-id authorize!)]
-              (when report! (report! answer))))
-          (reset! cursor next-cursor))))
+              (diagnostics/report-result! report! answer)))
+          (when-not (.isInterrupted (Thread/currentThread))
+            (reset! cursor next-cursor)))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception e
       (binding [*out* *err*]
         (println (log-message :recovery/pass-failed {:exception-class (.getName (class e))}))))))
-
-(defn ^{:stratum 1} invalid [settings]
-  (when-not (m/validate Settings settings)
-    (anomaly/sub-anomaly :invalid-input :anomalies.job-service-http/invalid-recovery
-                         (response/t :config/invalid-recovery) {})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

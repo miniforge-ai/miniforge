@@ -17,4 +17,6 @@
 ;; limitations under the License.
 
 {:job-service-http/system
- {:recovery/pass-failed "Job admission recovery could not complete a pass ({exception-class})"}}
+ {:recovery/pass-failed "Job admission recovery could not complete a pass ({exception-class})"
+  :recovery/report-failed "Job admission recovery could not report a result ({exception-class})"
+  :cli/shutdown-incomplete "Job service shutdown incomplete (listener stopped: {listener-stopped}, recovery stopped: {recovery-stopped}, unfinished workflows: {unfinished-count})"}}
