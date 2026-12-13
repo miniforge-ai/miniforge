@@ -75,7 +75,7 @@
 
 (defn- ^{:stratum 0} require-input-attempt [svc run kind]
   (when (and (= :input kind) (:read-control-proof! svc) (:apply-provider-control! svc)
-             (= :admitted (get-in run [:run/dimensions :execution :state])))
+             (not= :running (get-in run [:run/dimensions :execution :state])))
     (refusal/error :conflict :anomalies.job-service/stale-control :stale {})))
 
 (defn- ^{:stratum 0} replay-stale [answer control-id reauthorize! replay!]

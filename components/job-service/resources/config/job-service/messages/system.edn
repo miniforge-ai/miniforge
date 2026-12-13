@@ -6,6 +6,7 @@
 ;; is the job-contract error code a response carries.
 {:job-service/messages
  {:anomalies.job-service/invalid-ports "The job service's ports or workflow catalog failed validation"
+  :schema/provider-control-pair "Provider control callbacks must be supplied together"
   :anomalies.job-service/not-authenticated "The request's authentication material did not prove a caller acting for its principal"
   :anomalies.job-service/forbidden "The acting principal may not take this action on this run"
   :anomalies.job-service/unsupported-version "The body names an api_version this service does not accept"
@@ -33,6 +34,7 @@
   :anomalies.job-service/stale-control "The control's target or authorization changed"
   :anomalies.job-service/no-evidence "No evidence is visible for this request"
   :anomalies.job-service/invalid-evidence "The evidence reader returned an invalid reference"
+  :anomalies.job-service/artifact-content-unavailable "Artifact downloads are disabled or this artifact exceeds the download limit"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"
   :anomalies.job-service/recovery-scope-mismatch "The stored run does not match the scope being recovered"
   :anomalies.job-service/recovery-authorizer-required "Admitted job recovery requires a trusted authorizer"}}
