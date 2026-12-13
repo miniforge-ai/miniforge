@@ -272,5 +272,21 @@
              (service/recover-admitted-run! restored scope run-id confirm!)))
       (is (= [scope] (mapv :recovery/scope @checked))))))
 
+(deftest ^{:stratum 2} test-deployment-write-fence-leaves-committed-admissions-readable
+  (let [ledger (store/memory-store)
+        allowed? (atom true)
+        launch (atom nil)
+        gate (fn [commit! refused] (if @allowed? (commit!) refused))
+        runner (fixtures/recording-runner (fn [request] (reset! launch request) (queued-answer request)))
+        svc (service/service (fixtures/ports {:store ledger :runner runner :write-fence! gate}))
+        run-id (get-in (submit svc "initial") [:job-service/job :run-id])]
+    (is (uuid? run-id))
+    (reset! allowed? false)
+    (is (= :anomalies.job-service/not-write-ready
+           (anomaly/subtype (service/submit! svc material "other-key" (fixtures/body "next")))))
+    (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @launch)))))
+    (is (= :admitted (get-in (service/inspect svc material run-id) [:execution :state])))
+    (is (empty? (execution-states ledger run-id)))))
+
 (comment
   (test-submit-launches-only-the-winning-admission))
