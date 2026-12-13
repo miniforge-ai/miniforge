@@ -185,7 +185,10 @@
           (let [degraded (assoc svc probe (constantly unconfirmed))]
             (is (= :not-write-ready (code (service/reconcile-prestart-cancel! degraded scope run-id control-id))))
             (is (= before (:state (service/inspect-control degraded owner run-id control-id))))
-            (is (= history (store/run-history ledger run-id))))))
+            (is (= history (store/run-history ledger run-id)))))
+        (let [fenced (assoc svc :write-fence! (fn [_ refused] refused))]
+          (is (= :not-write-ready (code (service/reconcile-prestart-cancel! fenced scope run-id control-id))))
+          (is (= history (store/run-history ledger run-id)))))
       (is (= after (:state (service/reconcile-prestart-cancel! svc scope run-id control-id)))))))
 
 (deftest ^{:stratum 2} test-claim-rechecks-ownership-after-a-stale-control-write

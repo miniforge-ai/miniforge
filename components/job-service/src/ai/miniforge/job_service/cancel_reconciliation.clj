@@ -47,7 +47,9 @@
          (:job-store/events history))))
 
 (defn- ^{:stratum 0} record! [svc run-id revision {:event/keys [control-id] :as event}]
-  (anomaly/let-ok [saved (injected/called :store store/append-event! (:store svc) run-id revision event)]
+  (anomaly/let-ok [_ (write/require-ready svc)
+                   saved (write/commit! svc #(injected/called :store store/append-event! (:store svc)
+                                                            run-id revision event))]
     (control/status (:job-store/run saved) control-id)))
 
 ;------------------------------------------------------------------------------ Layer 1
