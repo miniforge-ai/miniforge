@@ -22,6 +22,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
             [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
+            [ai.miniforge.pipeline-runner.recovery :refer [rejections-not-lifted]]
             [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
@@ -46,6 +47,14 @@
      :records            (vec (mapcat val datasets))
      :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
 
+(defn- ^{:stratum 0} naming-publishers
+  "`context` with the names of the publish stages in `stage-map`, when
+   records have ids: a spawned publish stage needs a name of its own then."
+  [context stage-map]
+  (let [publishers (filter (comp #{:publish} :stage/family) (vals stage-map))]
+    (cond-> context
+      (:pipeline/record-id context) (assoc :pipeline/publish-names (into #{} (map :stage/name) publishers)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} apply-stage-result!
@@ -69,8 +78,9 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (collect-inputs stage-def stage-map stage-outputs stage-runs)
-        result    (execute-stage stage-def connectors context inputs)
+        inputs    (-> (collect-inputs stage-def stage-map stage-outputs stage-runs)
+                      (update :quality/rejections into (rejections-not-lifted context stage-def stage-outputs)))
+        result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
 
         ;; Inject the children the stage decided on before marking parent
         ;; terminal so they depend on parent-id and become ready once parent

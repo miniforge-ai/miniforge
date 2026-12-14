@@ -46,7 +46,7 @@
    out the records a rule rejected before it. Nil when it may start."
   [{:stage/keys [name family]} context {:keys [records] :quality/keys [rejections]}]
   (let [record-id (:pipeline/record-id context)
-        policy    (get context :pipeline/publication publication/default-policy)]
+        policy    (publication/policy context)]
     (or (when (contains? #{:validate :publish} family)
           (record-identity/problem record-id name records true))
         (when (= :publish family)

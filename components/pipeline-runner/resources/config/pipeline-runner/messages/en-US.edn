@@ -28,6 +28,7 @@
   :run/recovery-needs-record-id     "Run {run} cannot be recovered: the pipeline declares no :pipeline/record-id, so its records cannot be told apart"
   :run/recovery-of-another-pipeline "Run {run} cannot be recovered: it ran another pipeline, or another version of this one"
   :run/recovery-without-outcomes    "Run {run} cannot be recovered: it has no record outcomes"
+  :run/recovery-outcomes-malformed  "Run {run} cannot be recovered: its record outcomes are damaged, so they do not say which records were delivered"
   :run/publication-refused
   "Stage {name} published nothing: {count} record(s) were rejected by a quality rule, and the pipeline does not allow partial publication"
   :run/preflight-failed     "Preflight refused the pipeline before any connector opened: {problems}"
@@ -37,6 +38,7 @@
   :run/spawn-result-invalid  "Stage {name}: its spawn function returned something other than nil or a collection of requests"
   :run/spawn-unnamed         "Stage {name}: its spawn function returned a request without a non-blank :spawn/name"
   :run/spawn-duplicate       "Stage {name}: its spawn function returned two requests named {child}; a child's name is its key"
+  :run/spawn-publish-name-taken "Stage {name}: its spawn function returned a publish stage named {child}, as another publish stage is; a record's deliveries are listed by that name"
   :run/spawn-not-plain-data  "Stage {name}: its spawn function returned a request that is not plain data, such as one holding a function; spawned children are recorded as data"
 
   ;; Execution backends (backend.clj)

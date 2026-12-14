@@ -179,7 +179,13 @@ The finished run lists one outcome per record under
 |-----|--------|
 | `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
 | `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids`; `:unchecked` when none ran on it |
-| `:record/deliveries` | For each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
+| `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
+
+Deliveries are listed by stage name, so with a declaration each publish stage
+needs a name of its own. A pipeline in which two share one is refused, and a
+stage that spawns a publish stage with a taken name fails.
+
+When a stage's spawn function fails, the records it read are `:failed`.
 
 `:delivery/errors` adds what a sink said of a record it did not take.
 
@@ -268,10 +274,15 @@ records whose delivery is unknown.
    it. Recover from that file next time, not from the first one.
 4. A record that the source no longer returns keeps its earlier outcome. If
    its delivery was open, it stays open.
-5. A record that changed at the source since is sent as it is now.
-6. Earlier deliveries are found by the stage's name. Do not rename a publish
+5. A record is recognized by its id alone. When the stage sends it, it sends
+   the record as it is now. It does not send a delivered record again, even if
+   the source has changed it since.
+6. Under `:require-complete`, a record that a rule rejected still stops
+   publication when the source no longer returns it. Return it corrected, or
+   start a new run without `--recover`.
+7. Earlier deliveries are found by the stage's name. Do not rename a publish
    stage before you recover a run: it would send every record again.
 
 The command refuses to recover a run of another pipeline or of another
-`:pipeline/version`, and one without a file. It also refuses when the pipeline
-no longer declares a record id.
+`:pipeline/version`, and one without a file. It also refuses a file whose
+outcomes are damaged, and a pipeline that no longer declares a record id.

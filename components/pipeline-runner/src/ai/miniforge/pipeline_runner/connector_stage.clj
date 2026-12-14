@@ -173,7 +173,7 @@
       (stage-result id name :failed
                     {:error-message (msg/t :run/connector-not-found {:ref connector-ref})})
 
-      (and (seq kept) (empty? due))
+      (and earlier (empty? due))
       (let [outcome (delivery/accounted name (:pipeline/publication context) kept)]
         (stage-result id name (:status outcome) (assoc outcome :completed-at (Instant/now))))
 

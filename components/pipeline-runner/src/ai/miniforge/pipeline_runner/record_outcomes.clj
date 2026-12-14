@@ -18,7 +18,9 @@
 (ns ai.miniforge.pipeline-runner.record-outcomes
   "What became of each record of a run, by the pipeline's declared record
    id. Processing, the quality verdict and delivery are separate answers: a
-   record may be processed, accepted and still not delivered.")
+   record may be processed, accepted and still not delivered."
+  (:require
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -30,12 +32,13 @@
 (defn- ^{:stratum 0} stage-view
   "What `stage` did with its records, from its `run`, nil when it did not
    start: the ids it was given and gave on, and its verdicts and deliveries
-   by id."
-  [ids-by-stage runs {:stage/keys [id dependencies] :as stage}]
+   by id. An ingest stage waits for the stages before it and is given
+   nothing by them."
+  [ids-by-stage runs {:stage/keys [id family dependencies] :as stage}]
   (let [run (get runs id)]
     {:stage      stage
      :run        run
-     :given      (distinct (mapcat ids-by-stage dependencies))
+     :given      (when (not= :ingest family) (distinct (mapcat ids-by-stage dependencies)))
      :carried    (set (get ids-by-stage id))
      :rules      (into {} (map (juxt :record/id :rule/ids)) (:quality/rejections run))
      :deliveries (into {} (map (juxt :record/id identity)) (:publish/deliveries run))}))
@@ -66,17 +69,14 @@
 
 (defn- ^{:stratum 0} with-delivery
   "`outcome` after a publish stage: the delivery it reports with what the
-   sink said went wrong, or :not-attempted when it gave its sink nothing.
-   When publish stages share a name, the delivery furthest from :delivered
-   is the record's."
+   sink said went wrong, or :not-attempted when it gave its sink nothing."
   [outcome {:keys [stage deliveries]} id]
   (let [stage-name (:stage/name stage)
         answer     (get deliveries id)
         delivery   (get answer :record/delivery :not-attempted)
-        error      (:delivery/error answer)
-        distance   {:delivered 0 :not-attempted 1 :failed 2 :unknown 3}]
+        error      (:delivery/error answer)]
     (if (= :publish (:stage/family stage))
-      (cond-> (update-in outcome [:record/deliveries stage-name] #(max-key distance (or % delivery) delivery))
+      (cond-> (assoc-in outcome [:record/deliveries stage-name] delivery)
         error (assoc-in [:delivery/errors stage-name] error))
       outcome)))
 
@@ -102,6 +102,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} well-formed?
+  "Whether `outcome` names its record and has states `record-outcomes`
+   gives."
+  [outcome]
+  (and (map? outcome)
+       (let [{:record/keys [id processing verdict deliveries] :delivery/keys [errors]} outcome]
+         (and (string? id)
+              (not (str/blank? id))
+              (contains? processing-order processing)
+              (contains? #{:accepted :rejected :unchecked} verdict)
+              (map? deliveries)
+              (every? string? (keys deliveries))
+              (every? #{:delivered :failed :unknown :not-attempted} (vals deliveries))
+              (or (nil? errors) (map? errors))))))
+
 (defn- ^{:stratum 1} after-stage
   "`outcome`, of the record `id`, after a stage that was given the record."
   [id outcome view]
@@ -111,6 +126,14 @@
       (with-delivery view id)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} outcomes?
+  "Whether `value`, which may come from a file, is a list of outcomes as
+   `record-outcomes` returns them, no two for the same record."
+  [value]
+  (and (sequential? value)
+       (every? well-formed? value)
+       (= (count value) (count (into #{} (map :record/id) value)))))
 
 (defn ^{:stratum 2} record-outcomes
   "One outcome for each record some stage produced, in the order they first
@@ -124,18 +147,21 @@
    the ids of the records each stage produced; `stage-runs` the stages that
    started. A record is :consumed when a stage did not carry it on, as an
    aggregate does not carry on the records it adds up, and no publish stage
-   was given it."
+   was given it. One that only a failed stage produced is :failed."
   [stages ids-by-stage stage-runs]
   (let [runs        (into {} (map (juxt :stage/id identity)) stage-runs)
         views       (map (partial stage-view ids-by-stage runs) stages)
         views-by-id (reduce (fn [acc [id view]] (update acc id (fnil conj []) view))
                             {}
                             (for [view views, id (:given view)] [id view]))
-        produced    (distinct (mapcat (comp ids-by-stage :stage/id) stage-runs))]
+        produced    (distinct (mapcat (comp ids-by-stage :stage/id) stage-runs))
+        failed      (into #{}
+                          (comp (remove (comp #{:completed} :status)) (mapcat (comp ids-by-stage :stage/id)))
+                          stage-runs)]
     (mapv (fn [id]
             (settled (reduce (partial after-stage id)
                              {:record/id         id
-                              :record/processing :processed
+                              :record/processing (if (contains? failed id) :failed :processed)
                               :record/verdict    :unchecked
                               :record/deliveries {}}
                              (get views-by-id id))))

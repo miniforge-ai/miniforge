@@ -32,13 +32,20 @@
   "Whether a run may publish while it leaves records out."
   #{:require-complete :allow-partial})
 
+(defn- ^{:stratum 0} shared-publish-names
+  "The names that several publish stages in `stages` have."
+  [stages]
+  (into [] (keep (fn [[stage-name n]] (when (< 1 n) stage-name)))
+        (frequencies (map :stage/name (filter (comp #{:publish} :stage/family) stages)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} validate-pipeline
   "{:success? true} for a well-formed pipeline whose stages form a DAG, or
    {:success? false :errors [message ...]}."
   [{:pipeline/keys [id name version stages mode input-datasets output-datasets record-id publication]}]
-  (let [base-errors
+  (let [shared-names (when (and record-id (vector? stages)) (shared-publish-names stages))
+        base-errors
         (cond-> []
           (nil? id)
           (conj (msg/t :pipeline/id-required))
@@ -68,6 +75,9 @@
 
           (and (= :allow-partial publication) (nil? record-id))
           (conj (msg/t :pipeline/partial-needs-record-id))
+
+          (seq shared-names)
+          (conj (msg/t :pipeline/publish-names-shared {:names shared-names}))
 
           (not (vector? input-datasets))
           (conj (msg/t :pipeline/input-ds-must-be-vector))
