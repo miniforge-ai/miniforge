@@ -131,25 +131,36 @@
         after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
     (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
 
+(defn ^{:stratum 0} system-now
+  "The provider's clock: the current time."
+  []
+  (Instant/now))
+
 (defn- ^{:stratum 0} pod-steps
   "Bind the provider's pod access in the namespace `placed` names, then,
    once bound, create the pod there. Once it is created, wait up to the
    ready timeout and add the readiness steps from a read after the wait,
-   whose exit is not trusted. A keyed pod's deadline runs from `now`."
-  [settings run isolation placed request now]
+   whose exit is not trusted. A keyed pod's deadline runs from a fresh read
+   of `clock` once the room is set up, so the setup does not lengthen the
+   workload past its lease; when the lease has ended by then, the workload
+   step fails and no pod is sent."
+  [settings run isolation placed request clock]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         namespace (:target/namespace placed)
         pod-name (manifests/pod-name (:target/uid placed))
         access (cluster/create! run (manifests/pod-access-manifest placed request))
         setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))
         complete? (or (nil? setup) (= :outcome/applied (:step/outcome (peek setup))))
-        pod (when (and (cluster/ok? access) complete?)
+        now (when (and (cluster/ok? access) complete?) (clock))
+        ended? (and now (room/requested? request) (< (room/deadline-seconds request now) 1))
+        pod (when (and now (not ended?))
               (cluster/create! run (manifests/pod-manifest settings runtime placed request now)))
         seen (when (and pod (cluster/ok? pod))
                (cluster/await-ready! run namespace pod-name (:kubernetes/ready-timeout-seconds settings))
                (cluster/pod-state run namespace pod-name))]
     (cond-> [(step/named :step/pod-access (cluster/created-outcome access))]
       setup (into setup)
+      ended? (conj (step/named :step/workload :outcome/failed))
       pod (conj (step/named :step/workload (cluster/created-outcome pod)))
       seen (into (readiness/steps settings runtime (name isolation) seen)))))
 
@@ -287,11 +298,11 @@
       (and (= :checks/profile checks) (not (handle/current-profile? settings known))) (profile-changed target known)
       :else (f run (on-namespace target bound known)))))
 
-(defn- ^{:stratum 1} preflight-failures [{:keys [settings] :as provider} request]
+(defn- ^{:stratum 1} preflight-failures [{:keys [settings clock] :as provider} request]
   (let [run (runner-for provider nil)
         {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
-      (room/unavailable? settings request (Instant/now)) [:anomalies.agent-environment/namespace-key-unavailable]
+      (room/unavailable? settings request (clock)) [:anomalies.agent-environment/namespace-key-unavailable]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
@@ -302,9 +313,8 @@
    the provider's pod access there, and the pod; nothing when that UID is
    unreadable. Once the pod is created, wait up to the ready timeout and
    add the readiness steps, so a service that never passes its probe fails
-   the acquire. Returns the joined UID. `now` is the time the key's lease
-   was checked at, so the pod's deadline agrees with that check."
-  [{:keys [settings] :as provider} target request now]
+   the acquire. Returns the joined UID."
+  [{:keys [settings clock] :as provider} target request]
   (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
@@ -314,7 +324,7 @@
         placed (when uid (assoc target :target/uid uid))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         steps (into [(step/named :step/namespace (namespace-outcome created uid))]
-                    (when placed (pod-steps settings run isolation placed request now)))]
+                    (when placed (pod-steps settings run isolation placed request clock)))]
     {:provision/uid environment-uid
      :provision/steps steps}))
 
@@ -345,15 +355,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defrecord ^{:stratum 2} KubernetesProvider [settings runner]
+(defrecord ^{:stratum 2} KubernetesProvider [settings runner clock]
   protocol/EnvironmentProvider
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
   (provision! [this target request]
-    (let [now (Instant/now)]
-      (if (room/unavailable? settings request now)
-        {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
-        (provision this target request now))))
+    (if (room/unavailable? settings request (clock))
+      {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
+      (provision this target request)))
   (observe [this target] (observe this target))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile

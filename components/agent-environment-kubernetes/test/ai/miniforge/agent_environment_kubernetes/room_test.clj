@@ -34,7 +34,10 @@
   (assoc fx/request :environment/isolation :isolation/shared-kernel :environment/namespace-key? true
          :environment/expires-at (.plusSeconds (Instant/now) 3600)))
 
-(defn- ^{:stratum 0} attempt [settings request refuse]
+(defn- ^{:stratum 0} attempt
+  "The objects a provision sends and its last step; with `clock`, the
+   provider reads the time from it."
+  [settings request refuse & [clock]]
   (let [objects (atom [])
         answers [[["config"] (fx/result 0 fx/server)] [["get" "namespace"] (fx/namespace-read fx/uid)]]
         run (fx/provider-runner (atom []) answers)
@@ -43,7 +46,7 @@
                    (let [seen (swap! objects conj (json/parse-string input true))]
                      (if (= refuse (count seen)) fx/unsent (fx/created fx/uid)))
                    (run opts args input)))
-        provider (kube/create-provider settings runner)
+        provider (cond-> (kube/create-provider settings runner) clock (assoc :clock clock))
         result (protocol/provision! provider (fx/target-with nil) request)]
     {:objects @objects :last-step (peek (:provision/steps result))}))
 
@@ -128,6 +131,8 @@
       (is (false? (room/unavailable? offered (lasting longest) now))))
     (testing "given a longer lease → refused at the probe and at provision, before any object"
       (is (true? (room/unavailable? offered (lasting (inc longest)) now)))
+      (is (true? (room/unavailable? offered (assoc keyed :environment/expires-at (.plusMillis now (+ 500 (* 1000 longest)))) now))
+          "half a second past the longest lease, which rounding down would hide")
       (let [calls (atom [])]
         (is (= [:anomalies.agent-environment/namespace-key-unavailable]
                (protocol/probe (kube/create-provider offered (fx/provider-runner calls [])) (lasting (* 2 longest)))))
@@ -137,6 +142,19 @@
       (let [unbounded (update offered :kubernetes/room-limits dissoc :room/max-lease-seconds)]
         (is (some? (kube/settings-failure unbounded)))
         (is (true? (room/unavailable? unbounded (lasting 60) now)))))))
+
+(deftest ^{:stratum 2} test-the-deadline-counts-from-after-the-room-is-set-up
+  (let [checked (Instant/now)
+        lease (assoc keyed :environment/expires-at (.plusSeconds checked 3600))
+        later (fn [seconds] (let [reads (atom 0)] #(if (= 1 (swap! reads inc)) checked (.plusSeconds checked seconds))))
+        sent #(:objects (attempt offered lease nil (later %)))]
+    (testing "given time passing between the lease check and the pod → the deadline is what is left after"
+      (is (= 3000 (get-in (peek (sent 600)) [:spec :activeDeadlineSeconds])))
+      (is (= 1 (get-in (peek (sent 3599)) [:spec :activeDeadlineSeconds]))))
+    (testing "given the lease ended by then → the workload step fails and no pod is sent"
+      (let [{:keys [objects last-step]} (attempt offered lease nil (later 3600))]
+        (is (not-any? #(= "Pod" (:kind %)) objects))
+        (is (= [:step/workload :outcome/failed] ((juxt :step/name :step/outcome) last-step)))))))
 
 (comment
   (attempt offered keyed nil)

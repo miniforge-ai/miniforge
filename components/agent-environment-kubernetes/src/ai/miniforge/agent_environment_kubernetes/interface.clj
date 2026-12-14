@@ -69,7 +69,7 @@
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
-   (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))
+   (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
 
 (defn ^{:stratum 0} install-access!
   "Install the provider account's access on the cluster `settings` name:

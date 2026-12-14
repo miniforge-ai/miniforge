@@ -33,15 +33,21 @@ workload, and a short token bounds how long any copy of the credential works aft
 1. `room/deadline-seconds` gives the whole seconds from now to `:environment/expires-at`,
    rounded down. `manifests/pod-manifest` takes `now` and sets the deadline on keyed
    workload pods only. Ordinary pods are unchanged. The provider reads the clock and
-   passes it; the manifest and room code read none. A provision reads it once, so
-   its lease check and its pod's deadline use the same time.
+   passes it; the manifest and room code read none. A provision reads it twice: once
+   to check the lease against the longest lease, and again once the room is set up,
+   just before it builds the pod, so the room setup does not lengthen the workload
+   past its lease. The later read can only shorten the deadline, so the first check
+   still holds. When the lease has ended by the second read, the workload step fails
+   and no pod is sent. The provider's clock is a record field, `system-now` unless a
+   test sets another.
 2. The projection's `expirationSeconds` is 600, the TokenRequest minimum. The
    provider-pods policy now requires exactly 600 instead of at most 3600.
 3. A new `:room/max-lease-seconds` in `:kubernetes/room-limits` (default 14400, four
    hours) is the longest lease a keyed room accepts. The provider refuses a longer
    lease with `namespace-key-unavailable`, at the probe and again at provision, before
-   creating anything. Settings without it are invalid, and `room/supported?` offers
-   no key without it.
+   creating anything. It compares the lease's remaining milliseconds, before any
+   rounding, so a lease half a second past the longest is refused. Settings without
+   it are invalid, and `room/supported?` offers no key without it.
 4. The policy parameter ConfigMap carries the same value as `room.max-lease-seconds`.
    A new provider-pods rule requires every keyed workload to carry a deadline no
    longer than that value; a missing or malformed entry refuses. Admission cannot
@@ -54,17 +60,23 @@ workload, and a short token bounds how long any copy of the credential works aft
 ## Testing Plan
 
 1. Unit: `clojure -M:poly test brick:agent-environment-kubernetes` passed:
-   126 tests, 714 assertions, 0 failures, 0 errors.
+   127 tests, 719 assertions, 0 failures, 0 errors.
    1. `manifests_test`: a lease ending 3599.999 seconds away gives 3599, also when
       the end is a `Date`; an ordinary pod has no deadline.
    2. `room_test`: the provisioned keyed pod's deadline lies between the seconds left
       before and after provision; the token lasts 600 seconds. A lease of exactly the
       longest is offered; a longer one is refused by `unavailable?`, by the probe
       with no API call, and by provision with no object. Settings without the
-      longest lease are invalid and offer no key.
+      longest lease are invalid and offer no key. With a clock that moves on between
+      the lease check and the pod, the deadline is the seconds left at the later
+      read (3000 after 600 seconds; 1 with one second left), and a lease ended by
+      then fails the workload step with no pod sent. A lease half a second past the
+      longest is refused.
    3. `access_test`: the parameter carries the longest lease; the policy requires
       exactly the projection's token lifetime and reads the entry the parameter writes.
-2. Unit mutants, each run against the tests named in brackets; all 13 were killed:
+2. Unit mutants, each run against the tests named in brackets; all 18 were killed.
+   Mutants 6, 7, 8, 10 and 11 were run again on the code as it stands after the
+   second clock read and the unrounded lease comparison.
    1. Token back to 3600 in `room/projection` [room, access].
    2. Policy token rule back to `<= 3600` [access].
    3. Deadline rounded up instead of down [manifests].
@@ -78,6 +90,12 @@ workload, and a short token bounds how long any copy of the credential works aft
    11. Provision judged the same way [room].
    12. Parameter without the longest-lease entry [access].
    13. Policy reading another entry name [access].
+   14. The pod's deadline taken from the time of the lease check again [room]:
+       killed.
+   15. No check for a lease ended by the second read [room]: killed.
+   16. That check refusing only a negative deadline [room]: killed.
+   17. No failed workload step when the lease has ended [room]: killed.
+   18. The longest-lease check made on the rounded-down seconds again [room]: killed.
 3. Cluster: `room_key_test`, `provider_confinement_test` and `room_policy_test` passed
    on a dedicated kind cluster (Kubernetes v1.37.0): 9 tests, 164 assertions, 0
    failures. They ran on this branch's code merged with main at 2ddbbe8dc. The
@@ -98,17 +116,17 @@ workload, and a short token bounds how long any copy of the credential works aft
 
 ## Known Limits
 
-1. The deadline counts from when the kubelet acknowledges the pod, not from its
-   creation, so a workload can outlive its lease by that delay. The ready timeout
-   (`:kubernetes/ready-timeout-seconds`, default 180) bounds it: an acquire whose pod
-   is not ready by then fails and is released.
+1. The deadline counts from when the kubelet acknowledges the pod, so a workload can
+   outlive its lease by the time from pod creation, through scheduling, to that
+   acknowledgement. The room setup before creation does not add to it (Changes in
+   Detail item 1). The ready timeout (`:kubernetes/ready-timeout-seconds`, default
+   180) bounds the overrun: an acquire whose pod is not ready by then fails and is
+   released.
 2. After the deadline the stopped pod object stays until release. Its last token
    works until it expires, at most 600 seconds after issue.
 3. Objects the key created, such as Deployments and Jobs, keep running after the
    deadline until release deletes the namespace. Stopping them earlier is #2912's
    revoke-now work.
-4. A lease with under one second left at pod creation gives a deadline the API
-   server refuses, so the acquire fails.
 
 ## Deployment Plan
 

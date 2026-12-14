@@ -102,11 +102,12 @@
 (defn ^{:stratum 1} unavailable?
   "A key is asked for and this provider cannot offer one: another isolation
    level, unsupported settings, or a lease longer, from `now`, than the
-   room's maximum."
+   room's maximum, compared to the millisecond before any rounding."
   [settings request now]
   (and (requested? request)
        (or (not= :isolation/shared-kernel (:environment/isolation request)) (not (supported? settings))
-           (< (get-in settings [:kubernetes/room-limits :room/max-lease-seconds]) (deadline-seconds request now)))))
+           (< (* 1000 (get-in settings [:kubernetes/room-limits :room/max-lease-seconds]))
+              (- (inst-ms (:environment/expires-at request)) (inst-ms now))))))
 
 (defn ^{:stratum 1} resources
   "Quota and network isolation precede the account. Bind last."
