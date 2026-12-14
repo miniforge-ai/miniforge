@@ -633,7 +633,8 @@
 (deftest ^{:stratum 0} rate-limited?-test
   (testing "detects Claude CLI rate limit message"
     (is (impl/rate-limited? (msg/t :rate-limit-test.system/claude-limit-la)))
-    (is (impl/rate-limited? (msg/t :rate-limit-test.system/claude-limit-utc))))
+    (is (impl/rate-limited? (msg/t :rate-limit-test.system/claude-limit-utc)))
+    (is (impl/rate-limited? (msg/t :rate-limit-test.system/claude-weekly-limit))))
 
   (testing "detects generic rate limit phrasing"
     (is (impl/rate-limited? (msg/t :rate-limit-test.system/generic-exceeded)))
