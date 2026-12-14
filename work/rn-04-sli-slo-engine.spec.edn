@@ -67,11 +67,17 @@
 
   - SLI-3 (inner-loop convergence): no event marks an inner loop entered or
     converged.
-  - SLI-5 (tool success): N3 §3.5 tool/completed carries no success field,
-    and N3 appendix A.1 notes two tool-event vocabularies, one of which must
-    be withdrawn first.
   - SLI-7 (context staleness): no event marks a context pack issued or found
     stale.
+
+  SLI-5 (tool success) is not in scope either, for another reason: an event
+  carries it, but N3 has not settled which event. The event-stream streaming
+  callback publishes :tool/call-completed, which carries :tool/success? when
+  the provider reports the call's outcome, while N3 §3.5 specifies
+  tool/completed, which has no success field. N3 appendix A.1 lists the two
+  tool-event vocabularies and says one must be withdrawn. Feeding SLI-5 from
+  :tool/call-completed would make that choice in passing, so it waits for
+  N3, and until then compute-all-slis leaves SLI-5 out.
 
   Also not in scope: CLI runs that record no outcome in the meta loop today.
   A named workflow run (workflow_runner run-workflow!) publishes the

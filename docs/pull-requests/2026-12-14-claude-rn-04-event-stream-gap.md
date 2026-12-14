@@ -65,8 +65,15 @@ The scope lists the agent interface (`agent/interface.clj` and
 `agent/interface/meta.clj`) next to `agent/meta/**`, because the CLI reaches
 the meta loop only through that interface.
 
-SLI-3, SLI-5 and SLI-7 are out of scope because no event carries their
+SLI-3 and SLI-7 are out of scope because no event carries their
 observations yet. Each needs an N3 event change first.
+
+SLI-5 is out of scope for another reason. The streaming callback already
+publishes `:tool/call-completed`, which carries `:tool/success?` when the
+provider reports the call's outcome, but N3 §3.5 specifies `tool/completed`,
+and N3 appendix A.1 says one of the two tool-event vocabularies must be
+withdrawn. Feeding SLI-5 from `:tool/call-completed` would make that choice
+in passing, so it waits for N3.
 
 CLI runs that record no meta-loop outcome today are also out of scope: a
 named workflow run (`run-workflow!`), `mf chain`, plan execution and the
