@@ -75,6 +75,10 @@
 
 (def ^{:stratum 0} restore-workspace! proto/restore-workspace!)
 
+(def ^{:stratum 0} write-session-files! proto/write-session-files!)
+
+(def ^{:stratum 0} remove-session-files! proto/remove-session-files!)
+
 (def ^{:stratum 0} create-environment-record
   "Create an environment record."
   proto/create-environment-record)

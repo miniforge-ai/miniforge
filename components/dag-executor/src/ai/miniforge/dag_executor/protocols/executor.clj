@@ -152,7 +152,24 @@
      - opts: {:branch string         ; task branch to restore
               :workdir string}        ; workspace directory
 
-     Returns result with {:restored? bool :commit-sha string}"))
+     Returns result with {:restored? bool :commit-sha string}")
+
+  (write-session-files! [this environment-id session-id files]
+    "Write an agent session's config files where the environment reads them
+     and its task user cannot change them: `capsule-paths/session-dir` of
+     `session-id`, on a mount that is read-only in the task container.
+
+     Arguments:
+     - environment-id: ID from acquire-environment!
+     - session-id: a plain name (`capsule-paths/session-id-pattern`)
+     - files: {file-name content-string}, plain names only
+
+     Returns result with {:dir string}, the directory's path in the
+     environment.")
+
+  (remove-session-files! [this environment-id session-id]
+    "Remove `session-id`'s session files written by write-session-files!.
+     Returns result with {:removed? bool}"))
 
 ;; ============================================================================
 ;; Environment Record
