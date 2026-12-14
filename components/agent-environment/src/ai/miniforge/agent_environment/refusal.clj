@@ -55,6 +55,12 @@
   "Anomaly types a provider result is receipted as refused, not failed."
   #{:conflict :unauthorized})
 
+(defn ^{:stratum 0} as-refusal
+  "`anomaly`, marked as the controller's own refusal of a call already
+   running, so its receipt says refused whatever its type."
+  [anomaly]
+  (vary-meta anomaly assoc ::refusal true))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} reason->type
@@ -62,7 +68,7 @@
 
 (defn ^{:stratum 1} result-outcome
   [result]
-  (if (refusal-types (:anomaly/type result)) :outcome/refused :outcome/failed))
+  (if (or (::refusal (meta result)) (refusal-types (:anomaly/type result))) :outcome/refused :outcome/failed))
 
 ;------------------------------------------------------------------------------ Layer 2
 

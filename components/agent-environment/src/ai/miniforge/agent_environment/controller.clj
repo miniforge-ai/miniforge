@@ -79,10 +79,12 @@
    :target/generation (:entry/generation entry)})
 
 (defn- ^{:stratum 0} claimed
-  "The entry a claim leaves: a reservation under `claim` when `request`'s
-   decision against `existing` at `now` is `:new`, else `existing`."
+  "The entry a claim leaves: a reservation under `claim` when `request` has
+   not expired at `now` and its decision against `existing` then is `:new`,
+   else `existing`."
   [request claim grant-id now existing]
-  (if (= :new (:decision/kind (lease/acquire-decision existing request now)))
+  (if (and (not (lease/expired? request now))
+           (= :new (:decision/kind (lease/acquire-decision existing request now))))
     (lease/reserve existing request claim grant-id)
     existing))
 
@@ -112,9 +114,12 @@
 (defn- ^{:stratum 0} decided
   "The acquire decision a claim change made, with the reserved generation
    when `:new`, the environment the decision saw when `:duplicate` (never a
-   later entry for the same key), and the stale entry when `:reconcile`."
+   later entry for the same key), and the stale entry when `:reconcile`;
+   refused as `request-expired` when `request` has expired at `now`."
   [request now {:ledger/keys [before after]}]
-  (let [decision (lease/acquire-decision before request now)]
+  (let [decision (if (lease/expired? request now)
+                   (lease/decision :refuse :anomalies.agent-environment/request-expired)
+                   (lease/acquire-decision before request now))]
     (case (:decision/kind decision)
       :new (assoc decision :decision/generation (:entry/generation after))
       :duplicate (assoc decision :decision/environment (:entry/environment before))
@@ -126,12 +131,27 @@
   [result]
   (or (anomaly/subtype result) (:anomaly/type result)))
 
-(defn- ^{:stratum 0} withdrawal-steps [result]
+(defn- ^{:stratum 0} withdrawal-steps
   "Only the authority check adds this metadata. Ignore provider anomaly data."
+  [result]
   (let [outcome (::withdrawal (meta result))]
     (if (#{:outcome/applied :outcome/uncertain} outcome)
       [(receipt/step :step/namespace-key-withdrawn outcome)]
       [])))
+
+(defn ^{:stratum 0} end-unrecorded
+  "`result`, a failed call's, marked so that its receipt says the ledger
+   did not record the call's end."
+  [result]
+  (vary-meta result assoc ::end-unrecorded? true))
+
+(defn- ^{:stratum 0} end-steps
+  "The step that explains a later cancel's uncertain drain, for a call the
+   ledger may still show in flight; none for any other."
+  [result]
+  (if (::end-unrecorded? (meta result))
+    [(receipt/step :step/call-end-recorded :outcome/uncertain)]
+    []))
 
 (defn ^{:stratum 0} claim-for
   [controller now]
@@ -162,29 +182,41 @@
   "Receipt a provider call's `{:call/value :call/steps}` or anomaly and
    return the value or the anomaly. A call whose provider steps ran but
    whose ledger record failed also carries `:call/reason`, so its receipt
-   says what applied and why the ledger does not show it."
+   says what applied and why the ledger does not show it. A failed call
+   whose end the ledger did not record keeps its outcome and reason, with
+   that step last."
   [controller subject operation result]
   (if (anomaly/anomaly? result)
     (let [steps (withdrawal-steps result)
           outcome (if (seq steps) :outcome/refused (refusal/result-outcome result))]
-      (record! controller subject operation outcome steps (failure-reason result))
+      (record! controller subject operation outcome (concat steps (end-steps result)) (failure-reason result))
       result)
-    (do (record! controller subject operation (receipt/steps-outcome (:call/steps result)) (:call/steps result)
-                 (:call/reason result))
-        (:call/value result))))
+    (let [steps (:call/steps result)]
+      (record! controller subject operation (receipt/steps-outcome steps) (concat steps (end-steps result))
+               (:call/reason result))
+      (:call/value result))))
 
 (defn ^{:stratum 1} claim!
   "Apply `request`'s acquire decision to the ledger by compare-and-set and
-   return it, or the ledger's anomaly: no decision without a stored claim.
+   return it, or the ledger's anomaly. An expired request is refused as
+   `request-expired` before the ledger is read, and again by any attempt
+   that finds it expired: each attempt reads the clock after its read of
+   the entry, so a slow read or a lost race cannot reserve or return an
+   environment for it, and the decision returned is the one made at the
+   time of the attempt that was written.
    A new reservation carries this controller's claim until its TTL ends,
    and `grant-id`, the grant that authorized the acquire."
   [controller request grant-id]
-  (let [now ((:controller/clock controller))
-        claim (claim-for controller now)]
-    (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
-                                             (lease/request-key request)
-                                             (partial claimed request claim grant-id now))]
-      (decided request now changed))))
+  (let [clock (:controller/clock controller)
+        at (volatile! (clock))]
+    (if (lease/expired? request @at)
+      (lease/decision :refuse :anomalies.agent-environment/request-expired)
+      (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
+                                               (lease/request-key request)
+                                               (fn [existing]
+                                                 (let [now (vreset! at (clock))]
+                                                   (claimed request (claim-for controller now) grant-id now existing))))]
+        (decided request @at changed)))))
 
 (defn ^{:stratum 1} settle!
   "Apply `f` to the entry `lease` names, only while it is still current:

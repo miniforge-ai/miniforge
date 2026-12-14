@@ -19,9 +19,14 @@
   "API surface class 1. A trusted service dispatches a prepared native Codex model call."
   (:require
    [ai.miniforge.worker-model.binding :as binding]
-   [ai.miniforge.worker-model.core :as core]))
+   [ai.miniforge.worker-model.core :as core]
+   [ai.miniforge.worker-model.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Profile "Pinned model, destination, policy revision and input limit." schema/profile)
+
+(def ^{:stratum 0} Ports "Trusted authority, effect-store and provider ports." schema/ports)
 
 (def ^{:stratum 0} proposal
   "Build the exact spend proposal for a trusted profile, authenticated worker and input.

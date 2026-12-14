@@ -24,11 +24,10 @@ Split from the criteria to keep each PR under the 600-line budget.
 
 In `bases/etl/test/ai/miniforge/etl/qualification/`:
 
-1. `admitted-plan-faults`: what the gate injects, as data its report can hash. They are a request that reuses the
-   key with other inputs, six edits to the plan's JSON and two requests no worker can run. Five single-stage cases
-   each name the outcome they must have. Two of the JSON edits hold a form that `clojure.core/read-string` would run as
-   it reads
-   it. The form sets a system property, so a decoder that runs it is seen.
+1. `admitted-plan-faults`: what the gate injects, as data its report can hash. They are a request that reuses the key
+   with other inputs, six edits to the plan's JSON and two requests no worker can run. Five single-stage cases each
+   name the outcome they must have. Two of the JSON edits hold a form that `clojure.core/read-string` would run as it
+   reads it. The form sets a system property, so a decoder that runs it is seen.
 2. `admitted-plan-probes`:
    1. `admission` admits the request, admits it again and with other inputs, and decodes each altered JSON.
    2. `stage-outcomes` runs each stage case with `execute-stage`. A failing source throws a given anomaly category.
@@ -36,14 +35,14 @@ In `bases/etl/test/ai/miniforge/etl/qualification/`:
    4. `refusals` submits each request no worker can run and records problems, connector calls and the output file.
 3. `admitted-plan-workspace`:
    1. `run-pack-on` runs a pack through `etl.runner/run-pack` on a named execution backend.
-   2. `temporal-mentions` reads the plan and stage bricks, the ETL base and the Babashka entry points, and names any
-      file that mentions `io.temporal` or `temporal-sdk`.
+   2. `temporal-mentions` reads the plan and stage bricks, the ETL base, the Babashka ETL runner and the Babashka
+      entry points. It names any file that mentions `io.temporal` or `temporal-sdk`.
 
 ## Testing Plan
 
 1. `admitted-plan-probes-test`, each test under 60 ms:
-   1. Admission: the same plan again, a conflict for other inputs, all six altered JSON texts refused, and the code
-      in two of them not run.
+   1. Admission: the same plan again, a conflict for other inputs, all six altered JSON texts refused, and the code in
+      two of them not run.
    2. Each stage case ends with its expected outcome, rejected count, artifacts and connector calls.
    3. Two attempts at the spawning stage give the two derived child ids.
    4. Each refused request is admitted, then refused with no connector call, no run and no file.

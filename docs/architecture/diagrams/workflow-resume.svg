@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#18364e">
+  <title id="title">What happens if you leave out the mode?</title>
+  <desc id="desc">A governed run resumes without a mode flag. The old path can launch a host agent. The proposed path verifies the signed mode and either resumes in a capsule or refuses.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#34658b" d="M0 0 10 5 0 10Z"/></marker>
+    <style>
+      .label { font-size: 17px; font-weight: bold; letter-spacing: 1.6px }
+      .heading { font-size: 27px; font-weight: bold }
+      .flow { fill: none; stroke: #34658b; stroke-width: 3; marker-end: url(#arrow) }
+      .target { stroke-width: 2.5; stroke-dasharray: 2 7; stroke-linecap: round }
+      .note { font-size: 19px; fill: #415d72 }
+    </style>
+  </defs>
+  <rect width="1440" height="900" fill="#fff"/>
+  <rect width="1440" height="110" fill="#1e5f96"/>
+  <text x="52" y="36" fill="#cceaff" class="label">MINIFORGE  /  ATTESTED WORKFLOW IDENTITY</text>
+  <text x="52" y="84" fill="white" font-size="40" font-weight="bold">What happens if you leave out the mode?</text>
+  <text x="1386" y="37" text-anchor="end" class="label" fill="#fff">RESUME  /  #2848</text>
+
+  <g text-anchor="middle">
+    <text x="720" y="159" class="heading">A governed run loses power halfway through a job.</text>
+    <rect x="456" y="181" width="528" height="60" rx="12" fill="#18364e"/>
+    <text x="720" y="219" font-family="Menlo, Consolas, monospace" fill="#fff">mf resume &lt;workflow-id&gt;</text>
+    <path class="flow" d="M720 241 V268 H373 V310"/>
+    <path class="flow" d="M720 241 V268 H1067 V310"/>
+  </g>
+
+  <rect x="52" y="316" width="642" height="450" rx="18" fill="#f6f8fa" stroke="#798e9f" stroke-width="2"/>
+  <rect x="746" y="316" width="642" height="450" rx="18" fill="#eff7ff" stroke="#1e5f96" class="target"/>
+  <g transform="translate(86 360)">
+    <text class="label" fill="#546779">BEFORE  /  MAIN AT 611477651</text>
+    <text y="47" class="heading">The runner fills in a missing option</text>
+    <path d="M12 91 V216" stroke="#91a5b5" stroke-width="3"/>
+    <g fill="white" stroke="#546779" stroke-width="3">
+      <circle cx="12" cy="91" r="8"/><circle cx="12" cy="157" r="8"/><circle cx="12" cy="216" r="8"/>
+    </g>
+    <text x="40" y="99">The snapshot can contain the original mode.</text>
+    <text x="40" y="165">The resume command omits it.</text>
+    <text x="40" y="224">The runner can overwrite it with local.</text>
+    <rect x="-10" y="260" width="594" height="118" rx="12" fill="#fbe3df"/>
+    <path d="M15 338 40 291 65 338Z M40 306v14 M40 328v1" fill="none" stroke="#a3342b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="86" y="304" class="heading" fill="#942b23">The agent can run on the host</text>
+    <text x="86" y="343" font-size="20">The risk arises when policy permits local work.</text>
+  </g>
+  <g transform="translate(780 360)">
+    <text class="label" fill="#1e5f96">PROPOSED  /  #2859</text>
+    <text y="47" class="heading">The signed run supplies the mode</text>
+    <path d="M12 91 V216" stroke="#76a9d2" stroke-width="3"/>
+    <g fill="white" stroke="#1e5f96" stroke-width="3">
+      <circle cx="12" cy="91" r="8"/><circle cx="12" cy="157" r="8"/><circle cx="12" cy="216" r="8"/>
+    </g>
+    <text x="40" y="99">Verify the run, its claims and its checkpoint.</text>
+    <text x="40" y="165">Check current permission and capsule support.</text>
+    <text x="40" y="224">Reject a conflicting flag, even with --force.</text>
+    <rect x="-10" y="260" width="594" height="118" rx="12" fill="#d7efdf"/>
+    <path d="M40 289 64 298V314Q64 333 40 346Q16 333 16 314V298Z M28 315l9 9 16-19" fill="none" stroke="#11694c" stroke-width="4" stroke-linejoin="round"/>
+    <text x="84" y="304" class="heading" fill="#115c43">Resume inside a capsule</text>
+    <text x="84" y="343" font-size="20">If a check fails, refuse before starting an agent.</text>
+  </g>
+  <text x="54" y="820" font-weight="bold">Fresh runs default to governed. Local requires an explicit, permitted choice in the signed identity.</text>
+  <text x="54" y="861" class="note">Operator decision #2911  ·  Unverified history stays readable for audit. It cannot authorize a resume.</text>
+</svg>

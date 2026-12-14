@@ -59,10 +59,10 @@
            (transition/determine-phase-event {} {:status :retrying})))))
 
 (deftest ^{:stratum 0} determine-phase-event-already-done
-  (testing ":already-implemented and :already-satisfied both produce :phase/already-done"
-    (is (= :phase/already-done
+  (testing ":already-implemented and :already-satisfied advance like a success, so later phases check the claim"
+    (is (= :phase/succeed
            (transition/determine-phase-event {} {:status :already-implemented})))
-    (is (= :phase/already-done
+    (is (= :phase/succeed
            (transition/determine-phase-event {} {:status :already-satisfied})))))
 
 (deftest ^{:stratum 0} determine-phase-event-success

@@ -46,6 +46,9 @@
    "bases/etl/deps.edn"
    "bases/cli/src"
    "bases/cli/deps.edn"
+   "components/bb-etl-runner/src"
+   "components/bb-etl-runner/deps.edn"
+   "projects/bb-utils/deps.edn"
    "projects/miniforge/deps.edn"
    "tasks"
    "bb.edn"])

@@ -38,5 +38,4 @@
 (deftest ^{:stratum 1} unguarded-failure-and-terminal-phase-keep-declared-targets
   (let [table (states [{:phase :plan :terminal? true :on-fail :done} {:phase :done}])]
     (is (= :completed (get-in table [:phase-0-plan :on :phase/succeed])))
-    (is (= :phase-1-done (get-in table [:phase-0-plan :on :phase/fail])))
-    (is (= :phase-1-done (get-in table [:phase-0-plan :on :phase/already-done])))))
+    (is (= :phase-1-done (get-in table [:phase-0-plan :on :phase/fail])))))

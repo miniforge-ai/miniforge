@@ -226,8 +226,11 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
-   Each output reaches the client as the Claude CLI's result object, the
-   way a buffered call reads it.
+   Each output reaches the client as the Claude CLI's result object: a
+   buffered call reads it as its output, a streamed call as its one stream
+   line, and both take the outputs in turn. A mock client starts no
+   process on either path, so it does not carry the mark a config that
+   requires governed execution gives `create-client`'s clients.
 
    Example:
      (mock-client {:output \"Hello!\"})
@@ -237,7 +240,10 @@
                   (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
                   (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
                                      :exit exit))]
-    (records/create-client {:backend :claude :exec-fn exec-fn})))
+    (update (records/create-client {:backend :claude
+                                    :exec-fn exec-fn
+                                    :stream-exec-fn (completion/mock-stream-exec-fn exec-fn)})
+            :config dissoc :require-governed?)))
 
 ;; Completion API
 (defn ^{:stratum 0} complete
@@ -250,6 +256,9 @@
      - :messages  - Vector of message maps [{:role \"user\" :content \"...\"}]
      - :system    - Optional system prompt string
      - :max-tokens - Optional max tokens (claude backend only)
+     - :effort  - Optional reasoning effort (:low, :medium, :high, ...);
+                  the claude and codex backends pass it to their CLI,
+                  other backends ignore it
 
    Returns:
    - On success: {:success true :content \"...\" :usage {...}}
@@ -325,15 +334,13 @@
   "Create a progress monitor for tracking workflow activity.
 
    Options:
-   - :stagnation-threshold-ms - Time without progress before stagnation (default: 120000ms)
    - :max-total-ms - Hard timeout limit (default: 600000ms)
    - :min-activity-interval-ms - Minimum time between activities (default: 5000ms)
 
    Returns: Atom containing monitor state.
 
    Example:
-     (create-progress-monitor {:stagnation-threshold-ms 60000
-                               :max-total-ms 300000})"
+     (create-progress-monitor {:max-total-ms 300000})"
   [opts]
   (pm/create-progress-monitor opts))
 
@@ -370,8 +377,8 @@
    - monitor - Progress monitor atom
 
    Returns:
-   - nil if still making progress
-   - {:type :stagnation|:hard-limit
+   - nil while within the hard limit (:max-total-ms)
+   - {:type :hard-limit
       :message \"...\"
       :elapsed-ms ...
       :stats {...}} if timed out
