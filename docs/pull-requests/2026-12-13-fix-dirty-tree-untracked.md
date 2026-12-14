@@ -27,7 +27,15 @@ undone like a refused PR doc: before, the run pushed the rule's branch with no c
 reported the failed `gh pr create` as a PR, and the patched files stayed modified for the next rule.
 After a commit, the push was not checked either, and a `gh pr create` that prints no URL, as for a PR
 that already exists or a branch that was never pushed, gave `:pr-url ""`, which `execute!` counted as
-a PR, since "" is truthy. Both are now refusals.
+a PR, since "" is truthy. Both are now refusals. The scanned repo names the files a rule patches,
+and `git add` took them with no `--`, so a file named `-f` forced in an ignored file the plan named.
+Both `git add` and `git commit` read a name such as `*` as a pattern, which could stage or commit
+other files. Both now take each name as a literal path. After a failed commit, the PR doc was
+checked out from HEAD, or deleted when that checkout failed. An index lock fails it too, so a doc HEAD
+tracks could be deleted. An ignored file already at the doc path passed the clean check, was
+overwritten, refused by `git add`, then deleted. Now a file HEAD does not track at that path refuses
+the rule before any write, and a failed commit writes the doc's earlier text back, deleting the doc
+only when the run created it.
 
 A plan from the scan itself does not name untracked files. Content-scan rules read the files
 `repo-index/build-index` lists from `git ls-tree -r HEAD`, and the exceptions-as-data walk is never
@@ -52,23 +60,30 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
       Its tracked lines repeat the first check's, so only its untracked lines add to it.
       `--untracked-files=normal` is explicit, so a `status.showUntrackedFiles=no` config cannot turn the
       check off. `.miniforge/` and `docs/compliance/` hold the plan phase's report and work spec.
+   `in-head?` is new: `git cat-file -e HEAD:<path>`.
 2. `execute.clj`: `commit-and-open-pr!` is split in two:
    1. `commit-rule!` stages and commits with `-- <patched files> <PR doc>`, so only those paths are
-      committed, whatever else is staged. It returns false when `git add` or `git commit` exits
-      non-zero, after resetting the index to HEAD and putting the PR doc back as HEAD has it, or
-      deleting it.
+      committed, whatever else is staged. Both git calls take the global `--literal-pathspecs`, and
+      `git add` now takes `--` too, so a file named `-f` is not an option, and one named `*` or
+      `:(literal)n.clj` is not a pattern or pathspec magic. It returns `:committed`. When `git add` or
+      `git commit` exits non-zero, it resets the index to HEAD and returns `:failed`, or `:index-left`
+      when that reset fails too.
    2. `push-and-open-pr!` pushes and opens the PR, and runs only after a commit. When git does not
       push the branch, it returns a `:push-failed` anomaly and does not run `gh`. When `gh pr create`
       prints no URL, it returns a `:pr-failed` anomaly naming the branch it pushed, which stays on the
       remote. Either takes the PR's place: `fix-and-pr-for-rule!` adds it to `:files-refused` and
       counts nothing, and the outcome has no `:pr-url`, so `execute!`'s `filterv :pr-url` leaves it out
       of `:prs`.
-   `fix-and-pr-for-rule!` handles a false `commit-rule!` as it handles a PR doc refused after
-   patching: `commit-refusal` joins `:files-refused`, each patched file is restored
-   (`restore-patched!`), and a file not restored adds the `rollback-refusal` on which `execute!` stops
-   (`halts?`). The `dirty-refusal` and `execute!` docstrings name untracked files.
+   Before patching, `fix-and-pr-for-rule!` reads the text at the PR doc path (`doc-before`). A file
+   there that HEAD does not track, which after a clean tree is one git ignores, refuses the rule
+   (`doc-exists-refusal`), as does one that cannot be read. It handles a failed `commit-rule!` as it
+   handles a PR doc refused after patching: `commit-refusal` joins `:files-refused` and each patched
+   file is restored (`restore-patched!`). `restore-doc!` then writes the doc path's earlier text back,
+   or deletes the doc when the path held nothing; it writes rather than checks out, so the index does
+   not affect it. A file or doc not restored, or `:index-left`, adds the `rollback-refusal` on which
+   `execute!` stops (`halts?`). The `dirty-refusal` and `execute!` docstrings name untracked files.
 3. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
-   `:execute/push-failed` and `:execute/pr-failed` are new;
+   `:execute/push-failed`, `:execute/pr-failed` and `:execute/doc-exists-refused` are new;
    `:execute/rollback-failed` names a failed commit too.
 
 ## Behavior Changes
@@ -80,6 +95,8 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
 3. A rule whose branch git does not push is a `:push-failed` refusal, and its fix stays committed on
    the local branch. A rule whose PR `gh pr create` does not open is a `:pr-failed` refusal, and its
    branch stays pushed; delete it or open the PR by hand. Neither is a PR, and neither counts its fixes.
+4. A rule whose PR doc path holds a file HEAD does not track, such as an ignored file, is a
+   `:doc-exists` refusal, and no file is patched. Move the file first.
 
 ## Known Limits
 
@@ -115,27 +132,57 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
    URL: one `:pr-failed` refusal naming the pushed branch, no PR, nothing counted, and the push made.
    With git stubbed so the push fails: one `:push-failed` refusal naming the branch, no PR, nothing
    counted, and `gh` not run.
+6. `execute_repo_config_test.clj`, `test-execute-reads-each-rule-file-name-as-a-path`, on a real
+   repository holding tracked files named `-f`, `*`, `:(literal)n.clj`, `n.clj` and `notes.txt`, an
+   ignored `ignored.clj` and an untracked plan report:
+   1. With `notes.txt` staged and `clean-tree?` stubbed to pass it, a rule patching `-f`, `*` and
+      `:(literal)n.clj` opens its PR, whose branch changes those three and the PR doc only, and
+      afterwards only `notes.txt` is staged.
+   2. A rule patching `-f` and `ignored.clj` is refused as `:commit-failed`, pushes nothing, and
+      leaves `ignored.clj` untracked.
+   `a-fix-git-does-not-commit-is-undone-test`'s git stub, and `execute-refuses-linked-files-test` in
+   `symlink_test.clj` where it finds the `add` call, look for the subcommand after the new global
+   option.
+7. `pr_doc_refusal_test.clj`, with git stubbed so `git add` fails:
+   1. `an-index-git-does-not-reset-ends-the-run-test`: with `git reset` failing too, the run ends after
+      the first rule with a `:rollback-failed` refusal.
+   2. `a-pr-doc-head-tracks-is-put-back-after-a-failed-commit-test`: a doc at the path that HEAD tracks
+      gets its text back, not deleted. With that write refused, the run ends with `:rollback-failed`.
+8. `pr_doc_refusal_test.clj`, `a-pr-doc-path-that-cannot-be-read-is-refused-before-patching-test`: a
+   directory at the doc path is refused as `:io-error`, and no file is patched or staged.
+9. `execute_repo_config_test.clj`, `test-execute-refuses-a-pr-doc-path-head-does-not-track`, on a real
+   repository that ignores `docs/pull-requests/`: an existing doc at the path is refused as
+   `:doc-exists`, keeps its bytes, and the rule's file is not patched.
 
 ### Results
 
-All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 199 tests, 875
+All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 204 tests, 894
 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 12 tests,
-84 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 17 tests,
+107 assertions, all passing). Each was killed:
 
-1. D1, tracked changes filtered with the plan outputs: 9 failures.
-2. D2, untracked files not counted: 10 failures.
-3. D3, plan outputs not left out: 4 failures.
-4. D4, the rule's commit takes the whole index: 1 failure.
-5. C1, a failed commit taken as done: 10 failures.
-6. C2, the files not put back after a failed commit: 4 failures.
-7. C3, the PR doc left after a failed commit: 2 failures.
-8. C4, the index not reset after a failed commit: 1 failure.
-9. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
-10. P2, a failed push taken as done: 4 failures, run after the push check landed (baseline then: 12 tests, 88 assertions).
+1. D1, tracked changes filtered with the plan outputs: 8 failures.
+2. D2, untracked files not counted: 8 failures.
+3. D3, plan outputs not left out: 5 failures.
+4. D4, the rule's commit takes the whole index: 3 failures.
+5. C1, a failed commit taken as done: 19 failures.
+6. C2, the files not put back after a failed commit: 9 failures.
+7. C3, a doc the run created left after a failed commit: 2 failures.
+8. C4, the index not reset after a failed commit: 2 failures.
+9. E1, an untracked doc at the path overwritten: 1 failure.
+10. E2, a doc HEAD tracks deleted, not written back: 1 failure, 1 error.
+11. E3, an index git did not reset taken as reset: 1 failure.
+12. E4, a doc not put back does not end the run: 1 failure.
+13. E5, an unreadable doc path not refused: 1 failure.
+14. P2, a failed push taken as done: 4 failures.
+15. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
+16. L1, the add reads names as patterns: 1 failure.
+17. L2, the commit reads names as patterns: 2 failures.
+18. L3, the add reads a name as an option: 3 failures.
+19. L4, the commit reads a name as an option: 2 failures, 1 error.
 
 ## Deployment Plan
 
@@ -153,4 +200,7 @@ None.
 - [x] Tracked changes are checked unfiltered, and the rule's commit takes only its own paths
 - [x] A failed commit is undone and refused, with nothing pushed
 - [x] A branch git did not push, or a PR `gh` did not open, is refused, not counted
+- [x] A rule's file names reach git as literal paths, never as options or patterns
+- [x] A file HEAD does not track at the PR doc path is refused before any write
+- [x] A failed commit puts the PR doc path back as it was, and a failed restore or index reset ends the run
 - [x] One mutant per change, each killed
