@@ -75,17 +75,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} call-with-repo
-  "Call `f` with `{:env :origin :repo}`: a throwaway repository on branch
-   `work`, whose `main` holds `original-content` and a repo config naming
-   Clojure, and is pushed to a bare origin. Deleted afterwards."
+  "Call `f` with `{:env :origin :repo :standards}`: a throwaway repository
+   on branch `work`, whose `main` holds `original-content` and a repo
+   config naming Clojure, and is pushed to a bare origin, and a standards
+   directory beside it holding one rule, since a scan with no rule refuses
+   to run. Deleted afterwards."
   [f]
   (let [root   (str (Files/createTempDirectory "scan-execute" (make-array FileAttribute 0)))
         env    {"PATH"                (System/getenv "PATH")
                 "HOME"                root
                 "GIT_CONFIG_GLOBAL"   (str root "/.gitconfig")
                 "GIT_CONFIG_NOSYSTEM" "1"}
-        origin (str root "/origin.git")
-        repo   (str root "/repo")]
+        origin    (str root "/origin.git")
+        repo      (str root "/repo")
+        standards (str root "/standards")]
     (try
       (spit (get env "GIT_CONFIG_GLOBAL") "[user]\n\tname = Scan Test\n\temail = scan-test@example.invalid\n")
       (git! env root "init" "--quiet" "--bare" "-b" "main" origin)
@@ -94,21 +97,23 @@
       (.mkdirs (File. repo ".miniforge"))
       (spit (File. repo target-file) original-content)
       (spit (File. repo ".miniforge/config.edn") "{:repo/technologies #{:clojure}}\n")
+      (.mkdirs (File. standards))
+      (spit (File. standards "sample.mdc") "---\ndewey: \"210\"\n---\nSample rule")
       (git! env repo "add" ".")
       (git! env repo "commit" "--quiet" "-m" "seed")
       (git! env repo "remote" "add" "origin" origin)
       (git! env repo "push" "--quiet" "origin" "main")
       (git! env repo "switch" "--quiet" "-c" "work")
-      (f {:env env :origin origin :repo repo})
+      (f {:env env :origin origin :repo repo :standards standards})
       (finally
         (delete-tree! (File. root))))))
 
 (defn- ^{:stratum 1} scan!
-  "Run `scan --execute` on `repo`, git in `env`, with `execute` as
-   `execute!`. The policy scan reports one auto-fixable violation in
+  "Run `scan --execute` on `repo` with `standards`, git in `env`, with
+   `execute` as `execute!`. The policy scan reports one auto-fixable violation in
    `target-file`, the linter fix appends `linter-line` to it, and `gh`
    prints a PR URL without running. Returns the PR count and exit codes."
-  [env repo execute]
+  [env repo standards execute]
   (let [sh    shell/sh
         prs   (atom 0)
         exits (atom [])
@@ -129,15 +134,15 @@
                                                   (spit (File. (str repo) target-file) linter-line :append true)
                                                   {:fixed [{:tech :clojure :exit 0}]})
                     shared/exit!                (fn [code] (swap! exits conj code) nil)]
-        (sut/scan-cmd {:repo repo :execute true})))
+        (sut/scan-cmd {:repo repo :standards standards :execute true})))
     {:prs @prs :exits @exits}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} scan-execute-runs-the-linter-fixes-after-the-policy-prs-test
   (call-with-repo
-   (fn [{:keys [env origin repo]}]
-     (let [result (scan! env repo compliance-scanner/execute!)]
+   (fn [{:keys [env origin repo standards]}]
+     (let [result (scan! env repo standards compliance-scanner/execute!)]
        (testing "given a policy fix and a linter fix → the policy PR opens holding only the policy fix"
          (is (= {:prs 1 :exits []} result))
          (is (= policy-fixed-content
@@ -149,10 +154,10 @@
 
 (deftest ^{:stratum 2} scan-execute-runs-no-linter-fix-off-the-start-branch-test
   (call-with-repo
-   (fn [{:keys [env repo]}]
+   (fn [{:keys [env repo standards]}]
      (let [refused (anomaly/anomaly :fault "not back" {:file "." :reason :return-failed})
-           result  (scan! env repo (fn [& _] {:prs [] :violations-fixed 0 :files-changed 0
-                                              :files-refused [refused]}))]
+           result  (scan! env repo standards (fn [& _] {:prs [] :violations-fixed 0 :files-changed 0
+                                                        :files-refused [refused]}))]
        (testing "given an execute! that could not return to the start branch → no linter fix runs"
          (is (= {:prs 0 :exits []} result))
          (is (= original-content (slurp (File. (str repo) target-file)))))))))
