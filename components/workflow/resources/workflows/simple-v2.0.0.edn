@@ -27,13 +27,19 @@
 {:workflow/id :simple
  :workflow/version "2.0.0"
  :workflow/name "Simple Workflow"
- :workflow/description "Minimal plan -> implement -> done workflow using interceptors."
+ :workflow/description "Minimal plan -> implement -> verify -> done workflow using interceptors."
 
  ;; Pipeline: vector of phase configurations
  ;; Each phase resolves behavior from the phase registry
  :workflow/pipeline
  [{:phase :plan}       ; Uses registry defaults: planner agent, 3 iterations
-  {:phase :implement}  ; Uses registry defaults: implementer agent, [:syntax :lint] gates
+  {:phase :implement}  ; Uses registry defaults: implementer agent and its gates
+  ;; A run passes only when its tests pass: implement's gates check the
+  ;; diff, not whether the code loads and works. Registry defaults:
+  ;; lint, tests-pass and policy-verify gates. A failure returns to
+  ;; implement with the failures in its prompt.
+  {:phase :verify
+   :on-fail :implement}
   {:phase :done}]      ; Terminal phase
 
  ;; Optional: global config overrides
