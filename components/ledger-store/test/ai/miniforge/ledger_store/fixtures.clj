@@ -20,9 +20,21 @@
    take the placement check agent-environment gives them, so these tests
    exercise the same refusals they did before the store moved."
   (:require
-   [ai.miniforge.ledger-store.interface :as ledger-store]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.interface :as ledger-store])
+  (:import
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} latch-timeout-ms
+  "How long either side of a paused read or write waits, so a broken pause fails rather than hangs."
+  5000)
+
+(def ^{:stratum 0} forcing-failed
+  "What file-durability returns when it cannot force a file it placed."
+  (anomaly/anomaly :unavailable "forcing failed" {}))
 
 (defn ^{:stratum 0} misplaced?
   "agent-environment's lease placement check: the entry's request, or its
@@ -44,7 +56,39 @@
   [dir file]
   (ledger-store/export-ledger-history! dir file))
 
+(defn ^{:stratum 0} arriving
+  "`locked`, shaped like `disk/with-lock` or `disk/with-record-lock`,
+   counting down `arrived` before it takes the key's lock. A test then
+   knows its callers reached the lock without waiting a fixed time."
+  [locked ^CountDownLatch arrived]
+  (fn [& args]
+    (.countDown arrived)
+    (apply locked args)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} arrived?
+  "Whether every caller `arrived` counts has reached its key's lock."
+  [^CountDownLatch arrived]
+  (.await arrived latch-timeout-ms TimeUnit/MILLISECONDS))
+
+(defn ^{:stratum 1} pausing
+  "A pause for a write that placed its record: opens `placed`, then waits
+   for `resume`, so a test can read while the write holds the lock."
+  [^CountDownLatch placed ^CountDownLatch resume]
+  (fn []
+    (.countDown placed)
+    (.await resume latch-timeout-ms TimeUnit/MILLISECONDS)))
+
+(defn ^{:stratum 1} placed-then-failing
+  "`real` publish-bytes!, which places and forces the file, reporting a
+   forcing failure instead for its first `failures` calls; `on-placed` runs
+   before each such report."
+  [real failures on-placed]
+  (let [left (atom failures)]
+    (fn [file bytes publish!]
+      (let [published (real file bytes publish!)]
+        (if (neg? (swap! left dec)) published (do (on-placed) forcing-failed))))))
 
 (defn ^{:stratum 1} export-ledger!
   [store file]
@@ -57,3 +101,11 @@
 (defn ^{:stratum 1} restore-ledger-history!
   [dir file]
   (ledger-store/restore-ledger-history! dir file misplaced?))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} failing-placements
+  "publish-bytes! that places and forces each file, but reports a forcing
+   failure for its first `failures` calls."
+  [failures]
+  (placed-then-failing durability/publish-bytes! failures (fn [])))

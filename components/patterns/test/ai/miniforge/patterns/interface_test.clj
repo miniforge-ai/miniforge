@@ -51,6 +51,7 @@
   (testing "detects rate-limit messages"
     (is (re-find patterns/rate-limit "Error 429: Too many requests"))
     (is (re-find patterns/rate-limit "You've hit your limit"))
+    (is (re-find patterns/rate-limit "You've hit your weekly limit · resets Dec 13, 3pm (UTC)"))
     (is (re-find patterns/rate-limit "quota exceeded for this model"))))
 
 ;------------------------------------------------------------------------------ Layer 1

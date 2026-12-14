@@ -114,7 +114,8 @@
    run in another tenant and a run the Authorizer does not let the
    principal read, its workflow considered, all answer the same
    `not-found`, carrying only the id asked for. Reads go to the store
-   whether or not it takes writes."
+   whether or not it takes writes. A configured approval authority can
+   supplement the inspected Job with verified pending gates."
   [svc material run-id]
   (ops/inspect svc material run-id))
 
@@ -263,7 +264,12 @@
    Reading returns a correlated receipt, nil for confirmed absence, or an
    anomaly for unknown. Applying must recheck current authority, deduplicate
    by scope/run/control, and apply only to the bound target and policy
-   revision. It returns the recorded receipt or an anomaly."
+   revision. It returns the recorded receipt or an anomaly.
+   Optional :read-pending-approvals! reads current gates for a binding
+   containing the authorized principal, stored scope, run ID, run revision,
+   and policy revision. Return exactly :approval/binding and
+   :approval/pending, with the unchanged binding and up to 256 gates.
+   Return an anomaly on an unknown outcome."
   [max-workflows]
   [:and
    [:map {:closed true}
@@ -275,6 +281,7 @@
     [:confirm-control-target! {:optional true} fn?]
     [:read-control-proof! {:optional true} fn?]
     [:apply-provider-control! {:optional true} fn?]
+    [:read-pending-approvals! {:optional true} fn?]
     [:read-acceptance-proof! {:optional true} fn?]
     [:apply-acceptance! {:optional true} fn?]
     [:write-fence! {:optional true} fn?]

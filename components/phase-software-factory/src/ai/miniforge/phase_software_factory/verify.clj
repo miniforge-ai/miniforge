@@ -106,7 +106,7 @@
 
 (def ^{:stratum 0} ^:private verify-rate-limit-pattern
   "Pattern for non-actionable verify failures caused by provider throttling."
-  #"(?i)rate.?limit|429|you've hit your limit|quota.?exceeded")
+  #"(?i)rate.?limit|429|you've hit your (?:\w+ )?limit|quota.?exceeded")
 
 (defn- ^{:stratum 0} test-error-result
   "Build a test-results map representing an error (exception, unparseable output, etc.)."
