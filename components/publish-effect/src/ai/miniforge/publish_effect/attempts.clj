@@ -40,9 +40,9 @@
    service said, by the operation's key, what became of it, or after another
    process settled it in the meantime. An anomaly when the service did not
    say; the attempt then stays open."
-  [{:keys [directory clock]} service operation {:effect/keys [id proposal] :as attempt}]
+  [{:keys [directory clock]} service operation {:effect/keys [id] :as attempt}]
   (if (open? attempt)
-    (anomaly/let-ok [seen (service/observation service operation (:publish/payload-hash proposal))]
+    (anomaly/let-ok [seen (service/observation service operation)]
       (let [answer   (fx/reconcile! directory attempt (constantly seen) (clock))
             recorded (if (anomaly/anomaly? answer) (fx/read-record directory id) answer)]
         (if (or (nil? recorded) (open? recorded)) answer recorded)))

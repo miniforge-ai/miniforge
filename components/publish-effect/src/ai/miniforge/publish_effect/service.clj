@@ -26,11 +26,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} asked
-  "`(f x)`, or an anomaly when it throws. An interrupt stays set for the
-   caller."
+  "`(f x)`, or an anomaly when it throws or returns one. An anomaly of the
+   older shape may hold a :operation/status too, so nothing but its message
+   is kept. An interrupt stays set for the caller."
   [f x]
   (try
-    (f x)
+    (let [answer (f x)]
+      (if (anomaly/any-anomaly? answer)
+        (anomaly/anomaly :unavailable (str (:anomaly/message answer)) {})
+        answer))
     (catch Exception e
       (when (instance? InterruptedException e)
         (.interrupt (Thread/currentThread)))
@@ -39,9 +43,11 @@
 (defn- ^{:stratum 0} no-outcome
   "The anomaly for an `answer` that says nothing of a write to `target`."
   [target answer]
-  (if (anomaly/any-anomaly? answer)
-    (anomaly/anomaly :unavailable (str (:anomaly/message answer)) {:operation/target target})
-    (anomaly/anomaly :unavailable (msg/t :write/no-outcome {:target target}) {:operation/target target})))
+  (anomaly/anomaly :unavailable
+                   (if (anomaly/anomaly? answer)
+                     (:anomaly/message answer)
+                     (msg/t :write/no-outcome {:target target}))
+                   {:operation/target target}))
 
 (def ^{:stratum 0} ^:private evidence
   "What is kept of a service's answer."
@@ -57,7 +63,7 @@
   (when target-revision
     (let [found (asked revision target)]
       (cond
-        (anomaly/any-anomaly? found)
+        (anomaly/anomaly? found)
         (msg/t :write/revision-unread {:target target :error (:anomaly/message found)})
 
         (not= target-revision found)
@@ -77,14 +83,14 @@
 (defn ^{:stratum 1} observation
   "What the service says became of the write that `operation` names by its
    key, as a reconciliation takes it: whether it was applied, and whether
-   with the payload whose hash is `intended`. An anomaly when the service
-   does not say."
-  [{:keys [find-operation]} {:operation/keys [key target]} intended]
-  (let [{:operation/keys [status payload-hash] :as answer} (asked find-operation key)]
+   with the same payload. An anomaly when the service does not say."
+  [{:keys [find-operation]} {:operation/keys [key target payload-hash]}]
+  (let [{:operation/keys [status] :as answer} (asked find-operation key)
+        applied (:operation/payload-hash answer)]
     (if (or (= :absent status)
-            (and (= :applied status) (string? payload-hash)))
+            (and (= :applied status) (string? applied)))
       {:effect/observed (select-keys answer evidence)
-       :effect/matched? (and (= :applied status) (= intended payload-hash))}
+       :effect/matched? (and (= :applied status) (= payload-hash applied))}
       (no-outcome target answer))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -93,8 +99,8 @@
   "Report an attempt at `operation` that was not sent because of `stopped`,
    as an effect. The one before it may have reached the service since that
    was last asked, and then the operation is applied."
-  [service {:operation/keys [payload-hash] :as operation} stopped]
-  (let [{:effect/keys [matched?] :as seen} (observation service operation payload-hash)]
+  [service operation stopped]
+  (let [{:effect/keys [matched?] :as seen} (observation service operation)]
     (cond
       (anomaly/anomaly? seen)
       {:effect/outcome :unknown-outcome
@@ -108,5 +114,4 @@
 
 (comment
   (observation {:find-operation (constantly {:operation/status :absent})}
-               {:operation/key (random-uuid) :operation/target "handbook/leave"}
-               nil))
+               {:operation/key (random-uuid) :operation/target "handbook/leave"}))

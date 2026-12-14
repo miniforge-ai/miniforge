@@ -29,7 +29,10 @@ write was applied. Both need a name for it that does not depend on the process t
    `:effect/publish` grant and a signed decision, and keeps the grant in a directory.
 3. `service.clj` reads what the service behind a sink says. It may be asked whether it applied a write, what became of a
    key, and whether the target has moved. Only a clear answer counts. `deliver!` is its only caller, in the next PR.
-4. The component is in the development paths and in the `data-foundry` project. Nothing there uses it yet, so
+4. `turn.clj` lets one delivery of a key run at a time on a machine, with a file lock that ends with its process.
+   Another one is refused at once. `deliver!` uses it in the next PR. The interface of `effect-transaction` now has
+   the lock that its records already use, and `turn.clj` takes it from there.
+5. The component is in the development paths and in the `data-foundry` project. Nothing there uses it yet, so
    `workspace.edn` lists it as necessary.
 
 ## Design Notes
@@ -43,25 +46,38 @@ write was applied. Both need a name for it that does not depend on the process t
    know the difference.
 4. The local authority allows every write that a run plans. What it adds is a record of each, and a way to revoke one
    before it is sent.
+5. A process loses its file lock when it opens and closes the same file again. A second delivery in one process would so
+   let another process in. `turn.clj` therefore remembers which keys this process has, and does not open their files.
 
 ## Testing Plan
 
 `interface-test`:
 
 1. The key is the same for another payload, and differs for another tenant, run, stage, target or revision.
-2. A write is refused when its target or revision is blank, or when an id or the key is not a UUID. So is a payload that
-   does not read back as itself, such as a symbol that prints as `nil` or half of a surrogate pair.
-3. The local authority's grant covers the write it was asked for and not one to another target. The commit of an effect
+2. A write is refused when an id or the key is not a UUID. It is also refused when its target or revision is blank or
+   holds half of a surrogate pair, which UTF-8 encodes as a question mark.
+3. So is a payload that does not read back as itself, such as a symbol that prints as `nil`.
+4. The local authority's grant covers the write it was asked for and not one to another target. The commit of an effect
    accepts it with its decision.
-4. A request without a target gets no grant.
+5. A request without a target gets no grant.
 
 `service-test`, against services that give one answer each:
 
 1. A write has succeeded or failed only when the service says so. No answer, an unknown status, an anomaly and an
-   exception all leave it unknown. A key that was applied without a payload hash is no answer either.
+   exception all leave it unknown. So does an anomaly of the older shape that has a status beside its message. A key
+   that was applied without a payload hash is no answer either.
 2. A target whose revision differs or cannot be read stops the write. A write that expects no revision asks for none.
-3. An attempt that was stopped counts as applied when the service has the same write from an earlier attempt.
-4. An interrupt stays set for the caller, whichever of the three functions it reaches.
+3. An interrupt stays set for the caller, whichever of the three functions it reaches.
+
+`turn-test`:
+
+1. While one delivery of a key runs, another one is refused: one in the same process, and one that finds the file lock
+   taken. Other keys and other directories are free.
+2. The key is free again after the delivery has ended or has thrown.
+3. There is no turn where the lock file cannot be made.
+
+I also ran two processes against one key. The second one was refused, also after a second delivery in the first process.
+Without the note of the keys that this process has, it got in.
 
 ## Deployment Plan
 
@@ -69,7 +85,7 @@ None.
 
 ## Related Issues/PRs
 
-Part of #2426 (tracker #2421). It needs the `:effect/publish` grant class from the PR below it.
+Part of #2426 (tracker #2421). It needs the `:effect/publish` grant class, which #3037 added.
 
 ## Checklist
 

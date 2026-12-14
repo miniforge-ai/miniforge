@@ -7,7 +7,7 @@
   "A write needs the ids of its tenant, its run and its stage. They are UUIDs, and so is the key of an earlier write."
 
   :operation/target-invalid
-  "A write needs a target that is not blank, and a revision that is not blank or none."
+  "A write needs a target, and a revision or none. Neither may be blank or hold half of a surrogate pair."
 
   :operation/payload-unhashable
   "What would be written to {target} cannot be hashed, so the write cannot be named: {error}"
@@ -26,6 +26,9 @@
 
   :write/not-owner
   "This process no longer owns the attempt that the write to {target} belongs to. Nothing was sent."
+
+  :operation/busy
+  "another delivery of it is under way"
 
   :write/target-moved
   "{target} is at revision {found}, and the write expects revision {expected}. Nothing was sent."
