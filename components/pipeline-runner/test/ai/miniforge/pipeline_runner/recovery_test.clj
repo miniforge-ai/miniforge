@@ -23,6 +23,7 @@
    [ai.miniforge.pipeline-runner.record-fixtures
     :refer [allow-partial checked-stages quality-pack result-after run sink stage unreachable-sink]]
    [ai.miniforge.schema.interface :as schema]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -119,6 +120,18 @@
         (is (= :failed (:pipeline-run/status finished)))
         (is (= {"a" {"Publish" :delivered} "c" {"Publish" :failed}} (column :record/deliveries finished)))))))
 
+(deftest ^{:stratum 1} test-a-publish-stage-that-is-not-spawned-again
+  (testing "its record failed and is gone from the source, so nothing spawns the stage → the run fails and names it"
+    (doseq [declared [{:pipeline/record-id :id} allow-partial]]
+      (let [stages  [(stage "Ingest" :ingest {:stage/spawn-fn :one-publish :child/name "Archive"} [])]
+            earlier (run declared stages [{:id "a"}] (sink (atom []) {"a" :failed}))
+            result  (result-after earlier declared stages [] (sink (atom []) {}))]
+        (is (schema/failed? result))
+        (is (str/includes? (:error result) "Archive"))
+        (is (= [:failed {"a" {"Archive" :failed}}]
+               ((juxt :pipeline-run/status (partial column :record/deliveries)) (:pipeline-run result))))
+        (is (= :completed (:pipeline-run/status (first (go-on earlier declared stages [{:id "a"}] {})))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-only-open-deliveries-are-sent-again
@@ -159,7 +172,17 @@
   (testing "its only delivery was to a target that is now written again without it → no outcome"
     (let [stages           (publishing-as {:publish-mode :overwrite})
           [finished _given] (go-on @left-open allow-partial stages (pop records) {})]
-      (is (= #{"a" "b" "c"} (set (keys (column :record/verdict finished))))))))
+      (is (= #{"a" "b" "c"} (set (keys (column :record/verdict finished)))))))
+  (testing "a rule on another branch had rejected it → the rejection stays, and the run is :partial"
+    (let [stages  [(stage "Ingest" :ingest {} [])
+                   (stage "Publish" :publish {:publish-mode :overwrite} ["Ingest"])
+                   (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])]
+          earlier (run allow-partial stages (take 2 records) (sink (atom []) {}))
+          [finished _given] (go-on earlier allow-partial stages (take 1 records) {})]
+      (is (= :partial (:pipeline-run/status finished)))
+      (is (= ["b" :rejected {}] (-> (:pipeline-run/record-outcomes finished)
+                                    peek
+                                    ((juxt :record/id :record/verdict :record/deliveries))))))))
 
 (deftest ^{:stratum 2} test-a-target-that-was-not-written-again-keeps-what-it-had
   (testing "the stage overwrites its target but its sink cannot be reached → what the earlier run delivered is still there"
@@ -213,6 +236,8 @@
                                       ["another version" @left-open (assoc allow-partial :pipeline/version "2.0.0")]
                                       ["no record id" @left-open {}]
                                       ["no outcomes" (dissoc @left-open :pipeline-run/record-outcomes) allow-partial]
+                                      ["an empty list of outcomes" (damaged (constantly [])) allow-partial]
+                                      ["outcomes that are no list" (damaged (constantly 42)) allow-partial]
                                       ["an outcome that says nothing" (damaged (constantly [{}])) allow-partial]
                                       ["an outcome that is no map" (damaged (constantly ["a"])) allow-partial]
                                       ["two outcomes for a record" (damaged #(conj % (first %))) allow-partial]

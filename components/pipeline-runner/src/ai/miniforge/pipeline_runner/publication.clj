@@ -22,7 +22,8 @@
    accepted records are published, and a run that left some record out ends
    :partial. It fails when that leaves nothing to publish."
   (:require
-   [ai.miniforge.pipeline-runner.messages :as msg]))
+   [ai.miniforge.pipeline-runner.messages :as msg]
+   [ai.miniforge.pipeline-runner.record-outcomes :refer [record-counts]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -83,6 +84,16 @@
   [stage-map stage-runs stage-id]
   (let [stages (upstream stage-map stage-id)]
     (into [] (comp (filter (comp stages :stage/id)) (mapcat :quality/rejections)) stage-runs)))
+
+(defn ^{:stratum 1} left-open
+  "The names of the publish stages that did not do what `policy` asks, by
+   the `record-outcomes` of a run. A stage of this run that did not has failed
+   it. A recovery also has the outcomes of the earlier run's stages, and one
+   of those that was not spawned again can fail nothing."
+  [policy record-outcomes]
+  (into (sorted-set)
+        (comp (remove (comp (partial enough? policy) val)) (map key))
+        (:records/by-delivery (record-counts record-outcomes))))
 
 (defn ^{:stratum 1} run-status
   "The status of a run whose stages all completed: :partial when `policy` is
