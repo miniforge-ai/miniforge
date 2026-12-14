@@ -22,7 +22,8 @@
    would take, so a refusal is the target's doing."
   (:require
    [ai.miniforge.agent-environment-kubernetes.access :as access]
-   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]))
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,9 +38,20 @@
    server would delete: it refuses to delete `default` for anyone."
   "kube-node-lease")
 
-(def ^{:private true :stratum 0} unlisted
-  "A node label, and a taint, that no placement names."
-  "miniforge.ai/unlisted")
+(defn- ^{:stratum 0} effective
+  "Where `spec` places a pod once its RuntimeClass, one of `classes`, has
+   added its own scheduling."
+  [{class :runtimeClassName selector :nodeSelector tolerations :tolerations} classes]
+  (let [added (get classes class)]
+    {:class class
+     :selector (merge selector (:nodeSelector added))
+     :tolerations (into #{} (map #(merge {:operator "Equal" :value ""} %)) (concat tolerations (:tolerations added)))}))
+
+(defn- ^{:stratum 0} unlisted
+  "A node label, and a taint, that the effective placement does not name."
+  [{:keys [selector tolerations]}]
+  (let [named (into (set (keys selector)) (map :key) tolerations)]
+    (first (remove named (iterate #(str % "-other") "miniforge.ai/unlisted")))))
 
 (def ^{:private true :stratum 0} always-true {:exec {:command ["true"]}})
 
@@ -110,12 +122,13 @@
 
 (defn ^{:stratum 1} bindings
   "Role bindings that give another role, or give the provider's role to
-   another subject or in a namespace it did not make."
+   another subject or in a namespace it did not make. The provider may bind
+   the room's role, so only admission can refuse it here, where no room is."
   [own]
   (let [[account] (:subjects own)
-        other-role {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name "view"}
         everyone {:apiGroup "rbac.authorization.k8s.io" :kind "Group" :name "system:authenticated"}]
-    {:refusal/other-role (assoc own :roleRef other-role)
+    {:refusal/other-role (assoc-in own [:roleRef :name] "view")
+     :refusal/room-role (assoc-in own [:roleRef :name] room/role)
      :refusal/unowned-namespace (assoc-in own [:metadata :namespace] unowned-namespace)
      :refusal/other-account (assoc own :subjects [(assoc account :name "default")])
      :refusal/same-account-elsewhere (assoc own :subjects [(assoc account :namespace unowned-namespace)])
@@ -146,10 +159,12 @@
    :refusal/slow-to-stop (in-spec own {:terminationGracePeriodSeconds (inc longest-stop-seconds)})})
 
 (defn ^{:stratum 1} privileges
-  "Pods that run as root, unconfined, or with more than no capability."
+  "Pods that run as root, unconfined, or with more than no capability.
+   The init container is the workload's own, so a rule about images or
+   limits takes it."
   [own]
   (let [pod-security #(update-in own [:spec :securityContext] merge %)
-        secure (get-in own [:spec :containers 0 :securityContext])]
+        workload (get-in own [:spec :containers 0])]
     {:refusal/root (pod-security {:runAsNonRoot false :runAsUser 0})
      :refusal/root-container (secured own {:runAsNonRoot false :runAsUser 0})
      :refusal/no-seccomp (pod-security {:seccompProfile {:type "Unconfined"}})
@@ -160,7 +175,7 @@
      :refusal/own-seccomp (secured own {:seccompProfile {:type "RuntimeDefault"}})
      :refusal/own-user (secured own {:runAsUser manifests/unprivileged-id})
      :refusal/own-group (secured own {:runAsGroup manifests/unprivileged-id})
-     :refusal/init-container (in-spec own {:initContainers [{:name "init" :image "init" :securityContext secure}]})}))
+     :refusal/init-container (in-spec own {:initContainers [(assoc workload :name "init")]})}))
 
 (defn ^{:stratum 1} probes
   "Pods with a probe or hook the kubelet would send from the node."
@@ -173,28 +188,31 @@
    :refusal/grpc-probe (in-container own {:readinessProbe {:grpc {:port 8080}}})})
 
 (defn ^{:stratum 1} placements
-  "Pods that choose where they run. `own` is the pod for `level` of
-   `runtimes`, and `added` its RuntimeClass's own scheduling. One placed as
-   another level is placed, but not where its label says."
-  [own runtimes level added]
-  (let [placed (manifests/placement (get runtimes level))
-        others (disj (set (map manifests/placement (vals runtimes))) placed)
+  "Pods that choose where they run. `own` is the pod of one level of
+   `runtimes`, and `classes` holds each RuntimeClass's own scheduling by
+   name. One placed as another level is placed, but not where its label
+   says. Levels whose classes make their placements the same are one."
+  [own runtimes classes]
+  (let [placed #(effective % classes)
+        own-placement (placed (:spec own))
+        others (dissoc (into {} (map (juxt placed identity)) (map manifests/placement (vals runtimes))) own-placement)
+        key-elsewhere (unlisted own-placement)
         unplaced (update own :spec dissoc :runtimeClassName :nodeSelector :tolerations)
         toward-control-plane {:requiredDuringSchedulingIgnoredDuringExecution
                               {:nodeSelectorTerms [{:matchExpressions [{:key control-plane :operator "Exists"}]}]}}]
     (into {:refusal/no-isolation-level (update-in own [:metadata :labels] dissoc "miniforge.ai/isolation")
            :refusal/unknown-isolation-level (assoc-in own [:metadata :labels "miniforge.ai/isolation"] "none")
            :refusal/node-name (in-spec own {:nodeName "node"})
-           :refusal/node-selector (update-in own [:spec :nodeSelector] assoc unlisted "")
+           :refusal/node-selector (update-in own [:spec :nodeSelector] assoc key-elsewhere "")
            :refusal/affinity (in-spec own {:affinity {:nodeAffinity toward-control-plane}})
            :refusal/spread (in-spec own {:topologySpreadConstraints [{:maxSkew 1
                                                                       :topologyKey "kubernetes.io/hostname"
                                                                       :whenUnsatisfiable "DoNotSchedule"}]})
            :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})
            :refusal/any-taint (tolerating own {:operator "Exists"})
-           :refusal/unlisted-taint (tolerating own {:key unlisted :operator "Equal" :value "" :effect "NoSchedule"})}
-          (concat (unscheduled own added)
-                  (map-indexed (fn [i other] [[:refusal/other-placement i] (in-spec unplaced other)]) others)))))
+           :refusal/unlisted-taint (tolerating own {:key key-elsewhere :operator "Equal" :value "" :effect "NoSchedule"})}
+          (concat (unscheduled own (get classes (get-in own [:spec :runtimeClassName])))
+                  (map-indexed (fn [i other] [[:refusal/other-placement i] (in-spec unplaced other)]) (vals others))))))
 
 (defn ^{:stratum 1} other-classes
   "The pod `own` on each of `classes` but its own, with its scheduling as

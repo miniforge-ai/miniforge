@@ -90,7 +90,9 @@ Where agent environments run: one namespace and one pod per environment.
     item 5 lists. It makes one namespace and deletes it, and no pod runs.
     Each check also asks for the provider's own object, which must be
     admitted. The owner names a RuntimeClass outside the settings, so that
-    each isolation level has another class to be refused.
+    each isolation level has another class to be refused. Grants of single
+    objects by name are read from the API server's own list. The check of
+    them is unrun on a cluster that cannot list every grant.
 
 ### 2. Image registry
 

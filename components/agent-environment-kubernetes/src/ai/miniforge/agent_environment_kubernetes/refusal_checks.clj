@@ -20,6 +20,7 @@
    each check asks for what the provider itself does, which must be
    admitted: an account that can do nothing passes none."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.conformance.interface :as conformance]))
@@ -90,13 +91,23 @@
 (defn- ^{:stratum 1} placements-refused [{:keys [own settings classes] :as t}]
   (let [pods (:own/pods own)
         own-class #(get-in % [:spec :runtimeClassName])
-        placed (fn [level pod]
-                 (refusals/placements pod (:kubernetes/runtimes settings) level (get @classes (own-class pod))))]
+        placed (fn [_ pod] (refusals/placements pod (:kubernetes/runtimes settings) @classes))]
     (verdict (merge (unread (select-keys @classes (map own-class (vals pods)))) (target/created t pods))
              (target/created t (at-each-level pods placed)))))
 
 (defn- ^{:stratum 1} verbs-refused [t]
   (verdict (target/permitted t own-verbs) (target/permitted t refusals/verbs)))
+
+(defn- ^{:stratum 1} named-grants-refused
+  "No grant that names single objects gives the account what it must not
+   have. Nil when none was listed, but the cluster cannot list every grant."
+  [{:keys [run placed]}]
+  (let [{:keys [grants incomplete?]} (grants/listed run (:target/namespace placed))
+        naming (filter (comp seq :resourceNames) grants)
+        [passed? :as result] (verdict (grants/answers grants (if incomplete? {} own-verbs))
+                                      (grants/answers naming (merge refusals/reads-elsewhere refusals/verbs)))]
+    (when-not (and passed? incomplete?)
+      result)))
 
 (defn- ^{:stratum 1} pods-refused
   "A check that at each isolation level the provider's own pod is admitted,
@@ -128,4 +139,5 @@
                       [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
                       [:check/runtime-class-refused classes-refused]
                       [:check/placement-refused placements-refused]
-                      [:check/other-verbs-refused verbs-refused]]))))))
+                      [:check/other-verbs-refused verbs-refused]
+                      [:check/named-grants-refused named-grants-refused]]))))))

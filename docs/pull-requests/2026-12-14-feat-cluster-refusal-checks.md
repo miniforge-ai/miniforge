@@ -8,7 +8,7 @@
 
 ## Overview
 
-This PR adds `run-refusal-checks`: nine checks that a Kubernetes cluster
+This PR adds `run-refusal-checks`: ten checks that a Kubernetes cluster
 refuses the provider account everything the hosting-target contract says it
 must. They run against any cluster, through that account. API surface class
 1: in-process functions and EDN values.
@@ -59,10 +59,12 @@ the opt-in `agent-environments` project uses it.
    9. `:check/other-verbs-refused`: secrets, acting as someone else, a change
       to any object `install-access!` makes, and the rest of the API the
       provider does not use.
+   10. `:check/named-grants-refused`: the same verbs, granted for single
+       objects by name (`grants.clj`).
 4. The pod checks run at each isolation level in the settings.
 5. `run-refusal-checks` in the interface validates the settings and pins the
    API server, as `create-provider` does.
-6. The kind tests run the nine checks on the confined fixture.
+6. The kind tests run the ten checks on the confined fixture.
 7. The contract's cluster section now says what #2743 delivered, and
    describes these checks.
 
@@ -92,25 +94,37 @@ the opt-in `agent-environments` project uses it.
 10. Each installed object is asked about by name. A permission for one named
     object is not in the answer about its whole kind.
 11. A node selector or toleration that the pod's RuntimeClass puts back is
-    not left out, as the pod admitted would be the provider's own.
+    not left out, as the pod admitted would be the provider's own. Levels
+    whose classes make their placements the same are not tried as each other.
+12. Asked about a kind as a whole, a cluster says no even when the account is
+    granted single objects of it by name. So one check reads the grants that
+    the API server lists for the account (`SelfSubjectRulesReview`). It sees
+    the cluster-wide ones and those in the namespace the checks made.
+13. A cluster that also asks another service, as hosted ones can, says its
+    list is incomplete. That check is then unrun, unless the list already
+    shows a grant that is wrong.
 
 ## Testing Plan
 
-1. Twelve unit tests run the checks against a scripted API server that takes
-   only what the provider makes. One with any of 13 gaps fails that check
+1. Fifteen unit tests run the checks against a scripted API server that takes
+   only what the provider makes. One with any of 16 gaps fails that check
    alone. The list of installed objects is compared with the manifest.
 2. On a kind cluster (Kubernetes 1.37) with the provider's access installed,
-   all nine checks pass.
-3. On the same cluster as a cluster administrator, all nine fail, and all
-   182 refusals show as admitted. So no shape is refused for a reason other
-   than the confinement.
+   all ten checks pass.
+3. On the same cluster as a cluster administrator, the first nine fail, and
+   all 183 refusals show as admitted. So no shape is refused for a reason
+   other than the confinement. The tenth passes, as an administrator holds no
+   grant by name.
 4. On that cluster the account was then granted pods and commands in a
-   foreign namespace, which only admission refused. All nine pass.
+   foreign namespace, which only admission refused. The nine checks there
+   were then passed. That run was not repeated with the tenth.
 5. The account was then allowed to update only the placement parameter, by
    its name. `:check/other-verbs-refused` alone fails, and names it.
-6. 100 deliberate changes to the code, one at a time, were each caught: 99 by
+6. The account was then allowed to act as one named user.
+   `:check/named-grants-refused` alone fails, and names it.
+7. 134 deliberate changes to the code, one at a time, were each caught: 133 by
    the unit tests, and the bound on the time to stop by the cluster.
-7. The new kind test was run on that cluster on its own. The rest of
+8. The new kind test was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 
 ## Deployment Plan
