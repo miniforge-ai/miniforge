@@ -29,6 +29,7 @@
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.pr-monitor :as pr-monitor]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.pr-review.rule-source :as rule-source]
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
@@ -36,6 +37,11 @@
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} working-dir
+  "The directory the URL flow checks the PR out in and reviews."
+  []
+  (System/getProperty "user.dir"))
 
 ;; Shell helpers
 (defn- ^{:stratum 0} sh! [& args]
@@ -163,18 +169,23 @@
 
    A `--standards` path that is not a directory, or a `--pack` that cannot
    be found or is not a pack, exits 1 before anything is checked out: none
-   of the rules asked for could run. The review checks both again, after
-   checkout, since the PR can change either. Any failed review exits 1,
-   with nothing posted: a refusal there, a pack file that does not parse,
-   a scan that refused a rule, an `--out` format it cannot emit, or, by
-   path, a repo that does not exist, a missing `--base`, or a review that
-   threw. So do a URL that does not parse, a checkout or base-ref lookup
-   that fails, a call with neither a URL nor both `--repo` and `--base`,
-   which prints the usage, and, with `--post`, a review that could not be
-   posted."
+   of the rules asked for could run. The pack is read only after its links
+   are checked (`rule-source/link-refusal`): the URL flow leaves the PR
+   checked out, so the next review starts in that PR's tree. The review
+   checks both again, after checkout, since the PR can change either. Any
+   failed review exits 1, with nothing posted: a refusal there, a pack
+   file that does not parse, a scan that refused a rule, an `--out` format
+   it cannot emit, or, by path, a repo that does not exist, a missing
+   `--base`, or a review that threw. So do a URL that does not parse, a
+   checkout or base-ref lookup that fails, a call with neither a URL nor
+   both `--repo` and `--base`, which prints the usage, and, with `--post`,
+   a review that could not be posted."
   [opts]
   (let [{:keys [url repo base]} opts
-        refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
+        refusal (or (options/standards-refusal opts)
+                    (rule-source/link-refusal (if (and repo base) repo (working-dir))
+                                              (some-> (:pack opts) options/pack-source))
+                    (options/pack-refusal opts))]
     (cond
       refusal
       (do (display/print-error (:anomaly/message refusal))
@@ -208,7 +219,7 @@
                     (shared/exit! 1))
 
                 :else
-                (let [cwd (System/getProperty "user.dir")]
+                (let [cwd (working-dir)]
                   (display/print-info
                    (messages/t :pr/respond-on-branch {:branch branch}))
                   (when (anomaly/anomaly?
