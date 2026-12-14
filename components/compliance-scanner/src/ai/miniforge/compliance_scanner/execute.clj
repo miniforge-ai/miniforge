@@ -91,8 +91,8 @@
   (boolean (some #(= :rollback-failed (get-in % [:anomaly/data :reason])) (:files-refused outcome))))
 
 (defn- ^{:stratum 0} dirty-refusal
-  "The `:conflict` anomaly for a repo whose tracked files hold uncommitted
-   changes: a fix to such a file would commit them with it."
+  "The `:conflict` anomaly for a repo with uncommitted changes or untracked
+   files (`git/clean-tree?`): a fix could commit them, or lose them."
   [repo-path]
   (anomaly/anomaly :conflict (msg/t :execute/dirty-tree-refused {:repo repo-path})
                    {:file "." :reason :dirty-tree}))
@@ -193,8 +193,8 @@
    repo. :prs holds the result of each rule that opened a PR; a rule with no
    file patched, because each was refused or none of its fixes applied, or
    whose PR doc was not written, opened none and is left out, though its
-   refusals are counted. When tracked files hold uncommitted changes
-   (`git/clean-tree?`), no rule is run and :files-refused holds only the
+   refusals are counted. When the tree holds uncommitted changes or
+   untracked files (`git/clean-tree?`), no rule is run and :files-refused holds only the
    `dirty-refusal`. A rule whose fix was not undone ends the run (`halts?`)."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])

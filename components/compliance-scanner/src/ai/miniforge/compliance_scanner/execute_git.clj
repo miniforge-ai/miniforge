@@ -64,9 +64,13 @@
   (git! repo-path "checkout" "-b" branch "origin/main"))
 
 (defn ^{:stratum 1} clean-tree?
-  "True when `git status` runs in repo-path and shows no change to a
-   tracked file. Untracked files are left out: the compliance plan phase
-   writes its delta report and work spec into the repo before execute."
+  "True when `git status` runs in repo-path and shows no changed or
+   untracked file. An untracked file at a PR doc path, or one a plan names,
+   would be overwritten and committed on the rule's branch, and the next
+   rule's checkout would delete it. `.miniforge/` and `docs/compliance/`,
+   where the plan phase writes its report and work spec before execute,
+   are left out."
   [repo-path]
-  (let [{:keys [exit out]} (git! repo-path "status" "--porcelain" "--untracked-files=no")]
+  (let [{:keys [exit out]} (git! repo-path "status" "--porcelain" "--untracked-files=normal" "--"
+                                 ":(exclude).miniforge" ":(exclude)docs/compliance")]
     (and (= 0 exit) (str/blank? out))))

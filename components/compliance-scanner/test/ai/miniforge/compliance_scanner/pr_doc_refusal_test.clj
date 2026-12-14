@@ -86,14 +86,16 @@
                             stubs)
        #(hash-map :result (scanner/execute! {:dag-tasks tasks} repo) :calls @calls)))))
 
-(deftest ^{:stratum 0} clean-tree-reads-tracked-changes-only-test
+(deftest ^{:stratum 0} clean-tree-reads-changed-and-untracked-files-test
   (doseq [[status clean?] [[{:exit 0 :out ""} true]
                            [{:exit 0 :out " M regular.clj\n"} false]
+                           [{:exit 0 :out "?? new.clj\n"} false]
                            [{:exit 128 :out ""} false]]]
     (let [seen (atom nil)]
       (with-redefs [git/git! (fn [_ & args] (reset! seen args) status)]
         (is (= clean? (git/clean-tree? "/r")) (pr-str status))
-        (is (= ["status" "--porcelain" "--untracked-files=no"] @seen))))))
+        (is (= ["status" "--porcelain" "--untracked-files=normal" "--"
+                ":(exclude).miniforge" ":(exclude)docs/compliance"] @seen))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

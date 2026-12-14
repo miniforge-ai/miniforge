@@ -27,8 +27,13 @@
    runs with a HOME and global config under the temp root and no other
    `GIT_*` variable. That global config demands signing through a signer
    that always fails, so the scanner's commit lands only if it turns
-   signing off for that commit."
-  (:require [ai.miniforge.compliance-scanner.interface :as scanner]
+   signing off for that commit.
+
+   The same repository pins that `execute!` refuses a tree holding an
+   untracked file it would write, a file its plan names or one at the PR
+   doc path: the rule's commit would take that file over."
+  (:require [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
+            [ai.miniforge.compliance-scanner.interface :as scanner]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -175,3 +180,34 @@
                      :out))))
        (testing "given the run → the repository's config file holds the same settings as before"
          (is (= before (config-settings env repo))))))))
+
+(deftest ^{:stratum 2} test-execute-refuses-an-untracked-file
+  (let [execute (fn [env repo]
+                  (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                    (scanner/execute! (scanner/plan [(sample-violation)] repo) repo)))]
+    (testing "given the file to fix, or a file at the PR doc path, untracked → no rule runs"
+      (doseq [[label untrack!]
+              [["the file to fix" (fn [env repo]
+                                    (git! env repo "rm" "--cached" "--quiet" target-file)
+                                    (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "untrack")
+                                    (git! env repo "push" "--quiet" "origin" "main")
+                                    target-file)]
+               ["the PR doc path" (fn [_ repo]
+                                    (let [doc (pr-doc/pr-doc-filename "210" "Sample rule")]
+                                      (.mkdirs (.getParentFile (File. repo doc)))
+                                      (spit (File. repo doc) original-content)
+                                      doc))]]]
+        (call-with-sandbox
+         (fn [{:keys [env repo]}]
+           (let [file   (untrack! env repo)
+                 result (execute env repo)]
+             (is (= [:dirty-tree] (mapv #(get-in % [:anomaly/data :reason]) (get result :files-refused))) label)
+             (is (empty? (get result :prs)) label)
+             (is (= original-content (slurp (File. repo file))) label))))))
+    (testing "given only the plan phase's report and work spec untracked → the fix runs"
+      (call-with-sandbox
+       (fn [{:keys [env repo]}]
+         (doseq [rel [".miniforge/compliance-report.edn" "docs/compliance/2026-01-01-compliance-delta.md"]]
+           (.mkdirs (.getParentFile (File. repo rel)))
+           (spit (File. repo rel) "x"))
+         (is (= stub-pr-url (get-in (execute env repo) [:prs 0 :pr-url]))))))))
