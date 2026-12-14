@@ -22,32 +22,23 @@
    dispatches on, and filters pack rules by the :rules selector. Rule/
    category selector matching lives in `scan-rule-selector`.
 
-   Layer 0: Glob matching, suggest-fn building, scannable-types,
-            violation enrichment
+   File selection is NOT implemented here: `:file-pred` delegates to
+   `policy-pack/path-in-scope?`, the single-path form of the scope test the
+   workflow gate reaches through `filter-applicable-rules`. Two glob implementations
+   would give a rule's declared `:exclude-globs` different meanings in the
+   gate and in a scan — `**/*.sh` covers a root-level `build.sh` under
+   policy-pack's matcher and not under java.nio's.
+
+   Layer 0: suggest-fn building, scannable-types, violation enrichment
    Layer 1: Pack-rule filtering by the :rules option + detection config
             conversion"
   (:require [ai.miniforge.compliance-scanner.scan-rule-selector :as rule-selector]
-            [clojure.string :as str])
-  (:import [java.nio.file FileSystems Paths]))
+            [ai.miniforge.policy-pack.interface :as policy-pack]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Pack-driven detection config
-(defn- ^{:stratum 0} globs->file-pred
-  "Convert include and exclude glob vectors into a file-path predicate that
-   is true when a path matches an include glob and no exclude glob.
-   Uses java.nio.file.PathMatcher for standard glob matching."
-  [globs exclude-globs]
-  (let [fs            (FileSystems/getDefault)
-        path-matchers #(mapv (fn [glob] (.getPathMatcher fs (str "glob:" glob))) %)
-        includes      (path-matchers globs)
-        excludes      (path-matchers exclude-globs)]
-    (fn [path]
-      (let [p        (Paths/get path (into-array String []))
-            matches? #(.matches ^java.nio.file.PathMatcher % p)]
-        (boolean (and (some matches? includes)
-                      (not-any? matches? excludes)))))))
-
 (defn- ^{:stratum 0} build-suggest-fn
   "Build a suggest function from pack detection and remediation config.
    Uses str/replace-first with $1/$2/$3 group references for mechanical fixes."
@@ -96,26 +87,33 @@
 
 (defn ^{:stratum 1} pack-rule->detection-config
   "Convert a compiled pack rule into the detection config format used by scan-file.
-   Returns nil for rules without :content-scan detection."
+   Returns nil for rules without :content-scan detection.
+
+   Returns the rule's `policy-pack/scope-glob-anomaly` in place of a config
+   when one of its `:file-globs` or `:exclude-globs` does not compile. Such an
+   exclusion matches nothing, so the rule is refused rather than run on, and
+   auto-fixed in, the files it excludes. `scan` reports it under
+   `:rules-refused`."
   [rule]
   (let [detection   (get rule :rule/detection)
         remediation (get rule :rule/remediation)
-        {:keys [file-globs exclude-globs]} (get rule :rule/applies-to)]
+        applies-to  (get rule :rule/applies-to)]
     (when (= :content-scan (get detection :type))
-      (cond->
-        {:rule/id       (get rule :rule/id)
-         :rule/category (get rule :rule/category)
-         :title         (get rule :rule/title)
-         :pattern       (re-pattern (get detection :pattern))
-         :file-pred     (globs->file-pred (or file-globs ["**/*"]) exclude-globs)
-         :suggest-fn    (build-suggest-fn detection remediation)
-         :detect-mode   (get detection :mode :positive)}
+      (or (policy-pack/scope-glob-anomaly rule)
+          (cond->
+            {:rule/id       (get rule :rule/id)
+             :rule/category (get rule :rule/category)
+             :title         (get rule :rule/title)
+             :pattern       (re-pattern (get detection :pattern))
+             :file-pred     #(policy-pack/path-in-scope? applies-to %)
+             :suggest-fn    (build-suggest-fn detection remediation)
+             :detect-mode   (get detection :mode :positive)}
 
-        (get detection :email-pattern)
-        (assoc :email-pattern (re-pattern (get detection :email-pattern)))
+            (get detection :email-pattern)
+            (assoc :email-pattern (re-pattern (get detection :email-pattern)))
 
-        remediation
-        (assoc :remediation remediation)))))
+            remediation
+            (assoc :remediation remediation))))))
 
 (defn ^{:stratum 1} filter-pack-rules
   "Filter compiled pack rules by the :rules option.
