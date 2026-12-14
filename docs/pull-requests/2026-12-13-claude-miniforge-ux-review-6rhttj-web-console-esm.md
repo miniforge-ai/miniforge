@@ -23,7 +23,7 @@ theme before first paint.
 Two filter bugs are fixed on the way. Panel refreshes now carry the active
 filters to the server, and the rebuilt URL no longer has a doubled `?`.
 
-This PR builds on #2919, the delegated-actions PR
+This PR follows #2919, the delegated-actions PR
 (`2026-12-13-claude-miniforge-ux-review-6rhttj-web-console-modules.md`),
 which removed every inline handler.
 
@@ -196,7 +196,7 @@ one test in `views_test.clj` to higher layers.
   50, 164, 30, 4, 0, 3, 29 and 44 lines.
 - Pre-commit smoke: 395 tests, 1551 assertions. GraalVM: 17 tests, 881
   assertions.
-- `bb pr-budget` against #2919: 559 of 600 lines.
+- `bb pr-budget` against main, which now includes #2919: 559 of 600 lines.
 - `node --input-type=module --check` passes for `app.js`, `i18n.js`,
   `theme-boot.js` and each `filters/*.js` file.
 
@@ -269,7 +269,7 @@ release. Browsers load the module graph on the next page load.
 
 - Rules: `languages/javascript.mdc` (250), `foundations/no-dead-code.mdc`
   (008), `languages/clojure.mdc`, `workflows/pre-commit-discipline.mdc`.
-- Builds on #2919, the delegated-actions PR.
+- Follows #2919, the delegated-actions PR, now merged.
 
 ## What remains
 
