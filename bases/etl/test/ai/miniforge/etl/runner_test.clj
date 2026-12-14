@@ -17,7 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.etl.runner-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.cursor-store.interface :as cursor-store]
    [ai.miniforge.etl.runner :as runner]
+   [ai.miniforge.pipeline-config.interface :as pc]
+   [ai.miniforge.pipeline-runner.interface.backend :as backend]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -85,6 +89,61 @@
 
 (defn- ^{:stratum 0} series-ids [records]
   (set (map :series_id records)))
+
+(deftest ^{:stratum 0} test-an-interrupted-wait-cancels-the-run-and-waits-for-its-result
+  (doseq [[label interrupts calls]
+          [["is interrupted once" 1 [:await :cancel :await]]
+           ["is not interrupted" 0 [:await]]]]
+    (testing (str "given a wait that " label " → the run's own result, a cancel per interrupt, and the interrupt flag set again only after one")
+      (let [log    (atom [])
+            done   (schema/success :pipeline-run {:pipeline-run/status :completed})
+            stub   (reify backend/ExecutionBackend
+                     (submit [_ _plan]
+                       {:execution/id :run})
+                     (status [_ _id]
+                       {:execution/id :run :execution/status :executing})
+                     (await-result [_ _id _timeout-ms]
+                       (swap! log conj :await)
+                       (if (< (count (filter #{:await} @log)) (inc interrupts))
+                         (do (.interrupt (Thread/currentThread))
+                             (anomaly/anomaly :unavailable "Waiting was interrupted" {:execution/id :run}))
+                         done))
+                     (cancel [_ _id]
+                       (swap! log conj :cancel)
+                       {:execution/id :run :execution/status :executing}))
+            result       (#'runner/await-draining stub :run)
+            interrupted? (Thread/interrupted)]
+        (is (= done result))
+        (is (= calls @log))
+        (is (= (pos? interrupts) interrupted?))))))
+
+(deftest ^{:stratum 0} test-cursors-persist-with-the-interrupt-flag-clear-and-it-is-set-again-after
+  (testing "given an interrupt pending → the persist fn runs with the flag clear, and the flag is set again after"
+    (let [seen         (atom nil)
+          _            (.interrupt (Thread/currentThread))
+          result       (#'runner/persist-uninterrupted
+                        (fn [] (reset! seen (.isInterrupted (Thread/currentThread))) :persisted))
+          interrupted? (Thread/interrupted)]
+      (is (= :persisted result))
+      (is (false? @seen))
+      (is (true? interrupted?))))
+
+  (testing "given an interrupt pending → a real cursor-store write lands, and the flag is set again after"
+    (let [dir          (.toFile (java.nio.file.Files/createTempDirectory
+                                 "etl-interrupt" (make-array java.nio.file.attribute.FileAttribute 0)))
+          path         (.getPath (io/file dir "pipeline.edn"))
+          cursors      {(random-uuid) {:stage/name        "Ingest"
+                                       :stage/schema-name "rows"
+                                       :cursor            {:cursor/type :offset :cursor/value 7}}}
+          _            (.interrupt (Thread/currentThread))
+          saved        (#'runner/persist-uninterrupted (partial cursor-store/save-cursors nil path cursors))
+          interrupted? (Thread/interrupted)]
+      (try
+        (is (schema/succeeded? saved))
+        (is (true? interrupted?))
+        (is (= 7 (-> (cursor-store/load-cursors nil path) :cursors vals first :cursor :cursor/value)))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -199,3 +258,87 @@
             (is (every? :date published)))
           (finally
             (run! io/delete-file (reverse (file-seq dir)))))))))
+
+(deftest ^{:stratum 2} test-run-pack-admits-the-pipeline-under-its-request-key
+  (testing "given one pack run twice under one key, the second naming :local, and once under another key → the same stage ids twice, and other ids under the other key"
+    (let [dir       (.toFile (java.nio.file.Files/createTempDirectory
+                              "etl-admit" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input     (write-edn! dir "input.edn" ratio-input-records)
+          output    (.getPath (io/file dir "output.edn"))
+          pipeline  (write-edn! dir "pipeline.edn" ratio-pipeline)
+          env       (write-edn! dir "env.edn" (file-env input output))
+          stage-ids (fn [context]
+                      (mapv :stage/id (get-in (runner/run-pack pipeline env context)
+                                              [:pipeline-run :pipeline-run/stage-runs])))]
+      (try
+        (let [first-run  (stage-ids {})
+              second-run (stage-ids {:execution/backend :local})
+              other-key  (stage-ids {:request/key "ratio/other"})]
+          (is (= 4 (count first-run)))
+          (is (= first-run second-run))
+          (is (= 4 (count other-key)))
+          (is (empty? (filter (set first-run) other-key))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(deftest ^{:stratum 2} test-run-pack-refuses-a-backend-it-does-not-have
+  (testing "given a context naming a backend this runner does not have → the run fails :unsupported, with no run and nothing published"
+    (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                             "etl-backend" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input    (write-edn! dir "input.edn" ratio-input-records)
+          output   (.getPath (io/file dir "output.edn"))
+          pipeline (write-edn! dir "pipeline.edn" ratio-pipeline)
+          env      (write-edn! dir "env.edn" (file-env input output))]
+      (try
+        (let [result (runner/run-pack pipeline env {:execution/backend :remote})]
+          (is (schema/failed? result))
+          (is (= :unsupported (get-in result [:anomaly :anomaly/type])))
+          (is (nil? (:pipeline-run result)))
+          (is (not (.exists (io/file output)))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(deftest ^{:stratum 2} test-validate-and-run-refuse-a-pipeline-admission-refuses
+  (testing "given a pipeline with two stages named Ingest → validation and the run both fail :invalid-input, and nothing is published"
+    (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                             "etl-refused" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input    (write-edn! dir "input.edn" ratio-input-records)
+          output   (.getPath (io/file dir "output.edn"))
+          doubled  (update ratio-pipeline :pipeline/stages conj (first (:pipeline/stages ratio-pipeline)))
+          pipeline (write-edn! dir "pipeline.edn" doubled)
+          env      (write-edn! dir "env.edn" (file-env input output))]
+      (try
+        (doseq [result [(runner/validate-pack pipeline env)
+                        (runner/run-pack pipeline env {})]]
+          (is (schema/failed? result))
+          (is (= :invalid-input (get-in result [:anomaly :anomaly/type]))))
+        (is (not (.exists (io/file output))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(deftest ^{:stratum 2} test-a-run-and-a-validation-each-read-the-environment-once
+  (testing "given one run, then one validation → each reads the env file once, so admission and the connectors see one snapshot"
+    (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                             "etl-env-once" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input    (write-edn! dir "input.edn" ratio-input-records)
+          output   (.getPath (io/file dir "output.edn"))
+          pipeline (write-edn! dir "pipeline.edn" ratio-pipeline)
+          env      (write-edn! dir "env.edn" (file-env input output))
+          reads    (atom 0)
+          read-env pc/read-env-config
+          load-env pc/load-env-config]
+      (try
+        (with-redefs [pc/read-env-config (fn [path] (swap! reads inc) (read-env path))
+                      pc/load-env-config (fn [path] (swap! reads inc) (load-env path))]
+          (let [run       (runner/run-pack pipeline env)
+                run-reads @reads
+                validated (runner/validate-pack pipeline env)]
+            (is (schema/succeeded? run))
+            (is (= 1 run-reads))
+            (is (schema/succeeded? validated))
+            (is (= 2 @reads))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(comment
+  (series-ids ratio-input-records))

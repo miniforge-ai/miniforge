@@ -143,7 +143,7 @@
     ;; Carry the role disallow-list into the Cursor backend's permission
     ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation), or
     ;; return the refusal when it cannot be installed.
-    (or (artifact-session/cursor-allowlist-refusal session llm-client tester-disallowed-tools)
+    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
         (if on-chunk
           (llm/chat-stream llm-client user-prompt on-chunk
                            (merge {:system @tester-system-prompt} mcp-opts))

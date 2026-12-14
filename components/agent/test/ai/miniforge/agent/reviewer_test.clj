@@ -962,6 +962,39 @@
       (is (false? (:shed? r)))
       (is (true? (:over-after-shed? r))))))
 
+(deftest ^{:stratum 1} test-split-review-refusal-skips-the-retry
+  (testing "split 1 unparseable, split 2 refused: the review fails with the refusal, with no retry and no other LLM call"
+    (let [checks (atom [])
+          calls (atom 0)
+          refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused: no allowlist"}}
+          call! (fn [& _] (swap! calls inc) (mock-llm-response "not a review" :tokens 1))
+          addendum "\n\n## Policy Rules — Required Behaviors\n\n1. RULE-1: a.\n\n2. RULE-2: b.\n\n3. RULE-3: c."]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/context-window-for-model-id (fn [_] 200)
+                    llm/prompt-size-telemetry
+                    (fn [system user-prompt]
+                      {:estimated-input-tokens
+                       (+ 40 (* 30 (count (re-seq #"RULE-" system)))
+                          (if (str/includes? user-prompt "_File bodies omitted") 5 80))})
+                    ;; The first session may run; every later check refuses.
+                    artifact-session/cursor-allowlist-refusal
+                    (fn [session _ _]
+                      (swap! checks conj (some? session))
+                      (when (or (nil? session) (< 1 (count @checks))) refusal))
+                    llm/chat call!
+                    llm/chat-stream call!
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                             :gates [(passing-gate :policy-check)]})
+                                  {} (assoc (review-input (code-artifact 1 5000))
+                                            :task/behavior-addendum addendum))]
+          (is (< 1 (count @checks)) "the review was split")
+          (is (every? true? @checks) "no check outside a session, so no retry ran")
+          (is (= 1 @calls))
+          (is (= :error (:status result)))
+          (is (str/includes? (str (get-in result [:error :message])) "refused: no allowlist")))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-reviewer-judges-dag-task-writes-outside-planned-files
