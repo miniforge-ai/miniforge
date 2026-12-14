@@ -88,11 +88,14 @@ Domain: `compliance-scanner` only. Base branch: `main`.
    followed. `read-in-repo` and `write-in-repo!` document the same limit.
 3. On a case-insensitive file system, a repo whose `docs/pull-requests` differs only in case (such as
    `Docs/`) has its PR doc refused, since the real path differs. Patched files are checked the same way.
-4. The workflow's `compliance-plan` phase ignores what the report writers return. PR_3_LINK fixes that
+4. The workflow's `compliance-plan` phase ignores what the report writers return. PR #2956 fixes that
    in `workflow-compliance-scanner`; it is split out to keep this PR under the line budget.
-5. The dirty-tree check skips untracked files. An untracked file that a rule patches is staged with the
-   fix. A rerun on the same day, in a repo that tracks that day's `docs/compliance/` work spec, is
-   refused as dirty once the plan phase rewrites it.
+5. The dirty-tree check skips untracked files, because the plan phase writes its report and work spec
+   into the repo before execute. The scanners walk the filesystem, so an untracked file can get a fix.
+   That file is committed on the rule's branch, and the next checkout of `origin/main` deletes it from
+   the tree; the byte restore does not cover it. #2963 tracks the fix, left out to keep this PR under
+   the line budget. A rerun on the same day, in a repo that tracks that day's `docs/compliance/` work
+   spec, is refused as dirty once the plan phase rewrites it.
 6. A rule whose commit fails leaves its fix and PR doc in the tree, which the next rule's checkout
    carries. That predates this PR; the dirty-tree check runs once, before the first rule.
 7. `git/branch-slug` still puts the raw category in the branch name. Git refuses a branch name with
@@ -137,15 +140,43 @@ points into it. Git and `gh` are recorded, not run.
 `report_write_test.clj`: `.miniforge` and `docs/compliance` linked outside; each writer returns the
 refusal and writes nothing outside, and `compliance-run!` returns the refusal in place of the plan.
 
+`execute_test.clj`: `skipped-patches-are-not-counted-as-fixed-test` compares the whole `patch-tasks!`
+result, so it now expects each patched file's text from before its patch (`:original`).
+
 ### Results
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`:
-TEST_COUNTS. `execute-repo-config-test` runs `execute!` against a real repo with a bare origin, so
-`clean-tree?` is checked there against real `git status` on a clean tree.
+195 tests, 838 assertions, 0 failures, 0 errors. `execute-repo-config-test` runs `execute!` against a
+real repo with a bare origin, so `clean-tree?` is checked there against real `git status` on a clean
+tree.
 
 ### Mutants
 
-MUTANT_RESULTS
+Each mutant was applied in memory and `create-in-repo-test`, `pr-doc-refusal-test`,
+`report-write-test`, `symlink-test`, `execute-test`, `pr-review-test` and `execute-repo-config-test`
+were run (baseline: 43 tests, 184 assertions, all passing). G5a to G5c ran later against only
+`pr-doc-refusal-test` and `symlink-test`, the tests that cover the file name (baseline: 11 tests, 84
+assertions, all passing). Each was killed:
+
+1. G1, the link check before any directory is made, removed: 5 failures.
+2. G2, the parent real-path recheck removed: 7 failures.
+3. G3, `NOFOLLOW_LINKS` dropped from the create open: 2 failures.
+4. G4, the check for a path that leaves the root removed: 2 failures, 1 error.
+5. G5a, the category not reduced to a segment: 5 failures.
+6. G5b, the title not reduced to a segment: 13 failures.
+7. G5c, the segment keeping `.` and `/`: 6 failures.
+8. G6, the PR opened although the doc was refused: 1 failure.
+9. G7, the doc refusal left out of `:files-refused`: 5 failures.
+10. E1, the doc path not checked before patching: 3 failures.
+11. E2, the patched files not restored after a late refusal: 4 failures.
+12. E3, a file not restored left out of `:files-refused`: 1 failure.
+13. H1, the run going on after a fix was not undone: 2 failures.
+14. H2, no `:rollback-failed` anomaly after a fix was not undone: 2 failures.
+15. D1, a dirty tree not refused: 3 failures.
+16. D2, `clean-tree?` ignoring a failed `git status`: 1 failure.
+17. D3, `clean-tree?` ignoring changed tracked files: 1 failure.
+18. R1, the report writers spitting through links again: 6 failures.
+19. R2, `compliance-run!` returning the plan after a refused write: 2 failures.
 
 ## Deployment Plan
 
@@ -154,7 +185,8 @@ None.
 ## Related Issues/PRs
 
 1. #2025: the guard for patched files this PR extends.
-2. PR_3_LINK: the workflow's plan phase fails when these writers refuse.
+2. #2956: the workflow's plan phase fails when these writers refuse.
+3. #2963: count untracked files in the dirty-tree check.
 
 ## Checklist
 
