@@ -74,6 +74,8 @@
   "Cursor was not run: {path} has a link on its path, so the role's permission allowlist was not installed, and Cursor would read the linked file instead. Replace the link with a regular file, or remove it."
   :artifact-session/cursor-allowlist-elsewhere
   "Cursor was not run: it would start in {cwd}, but the session installed the role's permission allowlist in {root}, and Cursor reads its allowlist only where it starts. Run this role with another backend."
+  :artifact-session/cursor-allowlist-no-workdir
+  "Cursor was not run: this call passes no working directory, so Cursor would start in the JVM's own working directory, and the check cannot confirm that is {root}, where the session installed the role's permission allowlist. Run this role with another backend."
   :artifact-session/cursor-allowlist-missing
   "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."
 
