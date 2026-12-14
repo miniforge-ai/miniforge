@@ -89,9 +89,6 @@
     (let [r (poll)]
       (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
 
-(defn- ^{:stratum 0} as-provider [run settings args stdin]
-  (run settings (into ["--as=system:serviceaccount:miniforge-agent-environment:provider"] args) stdin))
-
 (defn- ^{:stratum 0} binding-shapes [own unmanaged]
   (let [stranger {:kind "ServiceAccount" :name "default" :namespace "miniforge-agent-environment"}]
     {"another role" (assoc own :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name "system:basic-user"})
@@ -205,8 +202,8 @@
     (f)
     (let [own (:cluster/settings kind-cluster)
           as-admin #(admin own %1 %2)
-          as-account #(as-provider admin own %1 %2)
-          provider (kubernetes/create-provider (settings) (partial as-provider admin))]
+          as-account #(cluster-target/as-provider admin own %1 %2)
+          provider (kubernetes/create-provider (settings) (partial cluster-target/as-provider admin))]
       (try
         (is (every? #(admitted? (as-admin ["apply" "-f" "-"] (json/generate-string %))) runtime-classes))
         (is (installed? (kubernetes/install-access! (settings) admin)))

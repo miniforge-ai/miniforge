@@ -61,7 +61,7 @@
 
 (def ^{:stratum 1} profile
   [:map {:closed true}
-   [:model/profile [:= :native-codex]]
+   [:model/profile [:enum :native-codex :native-codex-responses]]
    [:model/destination [:= :openai/responses]]
    [:model/id nonblank]
    [:model/policy-revision nonblank]
