@@ -107,38 +107,49 @@
    judge-failure violations for their applicable rules, and the status is
    :deadline-exceeded. Nothing is skipped.
 
+   `:verdicts` is an atom the judge's answers are kept in, for a caller that
+   judges the same files more than once. A rule it has an answer for on a
+   file's path and content keeps that answer, even past the deadline, and the
+   call asks about the file's other rules. With none left there is no call,
+   and `:calls` counts only the calls made.
+
    Every rule's globs must compile: an exclusion that does not compile
    excludes nothing. The gate's judge, the production caller, holds only
    rules from packs `policy-pack/compile-pack-checks` accepted, and that
    refuses a pack with such a rule before any judge call."
   ([llm-client complete-fn rules files]
    (analyze-rules-on-files llm-client complete-fn rules files {}))
-  ([llm-client complete-fn rules files {:keys [deadline-ms]
+  ([llm-client complete-fn rules files {:keys [deadline-ms verdicts]
                                         :or   {deadline-ms limits/judge-deadline-ms}}]
    (let [start-ms (System/currentTimeMillis)]
      (loop [fs (seq files), by-rule {}, analyzed 0, calls 0, late? false]
        (if-let [{:keys [path content] :as file} (first fs)]
          (let [applicable (applicable-rules rules file)
+               kept       (judge/kept-verdicts verdicts applicable path content)
+               by-rule    (parsing/index-by-rule by-rule (mapcat kept applicable))
+               unjudged   (not-empty (filterv (complement kept) applicable))
                now-late?  (or late?
                               (>= (- (System/currentTimeMillis) start-ms) deadline-ms))]
            (cond
              ;; skipped (bad shape or no applicable rule) — no call spent
              (nil? applicable) (recur (next fs) by-rule analyzed calls now-late?)
+             ;; every rule has a kept verdict — no call spent
+             (nil? unjudged)   (recur (next fs) by-rule (inc analyzed) calls late?)
              ;; past the deadline — fail closed on this file, no call spent
              now-late?         (recur (next fs)
                                       (parsing/index-by-rule
-                                       by-rule (deadline-violations applicable path deadline-ms))
+                                       by-rule (deadline-violations unjudged path deadline-ms))
                                       analyzed calls true)
              :else
              (let [remaining (- deadline-ms (- (System/currentTimeMillis) start-ms))
                    judged    (judge-within remaining
                                            #(judge/analyze-file-batched
-                                             llm-client complete-fn applicable path content))]
+                                             llm-client complete-fn verdicts unjudged path content))]
                (if (= ::deadline judged)
                  ;; the call outlasted the deadline — fail closed on this file
                  (recur (next fs)
                         (parsing/index-by-rule
-                         by-rule (deadline-violations applicable path deadline-ms))
+                         by-rule (deadline-violations unjudged path deadline-ms))
                         analyzed (inc calls) true)
                  ;; judged — one call made; fold its violations (possibly none)
                  (recur (next fs) (parsing/index-by-rule by-rule judged)

@@ -12,7 +12,12 @@
    A call that fails, or an answer that does not parse, is a judge failure:
    one violation per rule asked about, never an empty result.
 
-   Layer 0: one judge call and its outcome
+   A batched call can keep its verdicts in an atom, {[rule path content]
+   violations}, for `kept-verdicts` to read later. A judge asked the same
+   question twice can answer differently, and an unchanged file must not pass
+   one round of a gate and fail the next.
+
+   Layer 0: one judge call and its outcome; the verdicts kept for a file
    Layer 1: the single-rule and batched judge calls (over Layer 0)
    Layer 2: the repo-file variant of the single-rule call (over Layer 1)"
   (:require
@@ -47,6 +52,18 @@
       :else
       {:raws raws})))
 
+(defn ^{:stratum 0} kept-verdicts
+  "{rule violations} for the `rules` the `verdicts` atom has an answer for on
+   this very path and content, with no violations for a rule the file passed.
+   Empty when `verdicts` is nil."
+  [verdicts rules file-path file-content]
+  (let [answers (some-> verdicts deref)]
+    (into {}
+          (keep (fn [rule]
+                  (when-let [violations (get answers [rule file-path file-content])]
+                    [rule violations])))
+          rules)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} analyze-file
@@ -67,20 +84,28 @@
    until fixed, even if over-attributed. (With a single-rule batch this is just
    that rule.) Over-attribution is the safe direction for an acting gate;
    dropping would be a silent enforcement hole. A judge failure likewise
-   blocks every rule in the batch."
-  [llm-client complete-fn rules file-path file-content]
+   blocks every rule in the batch. Each rule's verdict is kept in the
+   `verdicts` atom, when there is one; a failure is no verdict, so it is not."
+  [llm-client complete-fn verdicts rules file-path file-content]
   (let [by-id (into {} (map (juxt :rule/id identity)) rules)
         {:keys [raws failure detail]}
         (judge-call llm-client complete-fn
                     (prompts/build-batched-prompt rules file-path file-content))]
     (if failure
       (mapv #(parsing/judge-failure-violation % file-path failure detail) rules)
-      (vec (mapcat
-            (fn [v]
-              (if-let [rule (get by-id (parsing/->model-kw (:rule-id v)))]
-                [(parsing/raw->violation rule file-path v)]
-                (mapv #(parsing/raw->violation % file-path v) rules)))
-            raws)))))
+      (let [violations (vec (mapcat
+                             (fn [v]
+                               (if-let [rule (get by-id (parsing/->model-kw (:rule-id v)))]
+                                 [(parsing/raw->violation rule file-path v)]
+                                 (mapv #(parsing/raw->violation % file-path v) rules)))
+                             raws))
+            by-rule    (parsing/index-by-rule {} violations)]
+        (when verdicts
+          (swap! verdicts into
+                 (map (fn [rule]
+                        [[rule file-path file-content] (get by-rule (:rule/id rule) [])]))
+                 rules))
+        violations))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

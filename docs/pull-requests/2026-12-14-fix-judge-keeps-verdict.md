@@ -1,0 +1,63 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(gate): an unchanged file keeps its policy verdict for the whole run
+
+## Overview
+
+The policy gates now keep the LLM judge's verdicts for the length of a run. A
+file that has not changed since an earlier round or phase keeps the verdict it
+had, rule by rule, and only rules it has not been judged by are asked about.
+
+## Motivation
+
+N4 §3.1.1 requires a check to give the same output for the same input. A judge
+asked the same question twice can answer differently. In a dogfood run on
+2026-12-14 the first `:verify` round failed on a broken test. `:policy-verify`
+passed, with nothing blocking in `workflow_runner.clj`. The retry changed one
+line of that test and nothing else. The second round judged the unchanged
+`workflow_runner.clj` again and this time blocked on a `"main"` literal that the
+run had not written. The round was lost, and with it one of the run's five
+redirects.
+
+The review phase has the same problem: `:policy-review` judges the files
+`:policy-verify` has just passed, with eight of its nine rules the same.
+
+## Changes in Detail
+
+1. `semantic-analyzer`: `analyze-rules-on-files` takes a `:verdicts` atom. Each
+   answer is kept per rule, file path and file content.
+   1. A rule with a kept verdict is not asked about again, and its findings are
+      reported as before. With no other rule left for the file there is no LLM
+      call.
+   2. A failed call, an answer that cannot be read and a passed deadline are not
+      verdicts. They are not kept, so the next round asks again.
+   3. Editing a file, or a rule, makes it a new question.
+2. `gate`: the judge the policy gates build gets the run's
+   `:execution/judge-verdicts`.
+3. `workflow`: a run's context starts with an empty `:execution/judge-verdicts`.
+   It is not in checkpoints, so a resumed run judges its files anew, and can
+   still get another answer.
+
+What blocks does not change: the rules, the grades and the limit to edited forms
+are as they were.
+
+This does not settle a file that a retry does edit. The judge reads the whole
+file again and may report something it missed before.
+
+## Testing Plan Plan
+
+1. `analyze-rules-on-files-keeps-its-verdicts-test` covers a kept pass, a kept
+   finding, an edited file, a rule not asked about before, a finding tagged with
+   no rule, a judge that failed, and a passed deadline.
+2. `unchanged-file-keeps-its-verdict-test` runs the gates with a judge that
+   finds something from its second call on: a second verify round still passes,
+   and review blocks only on the rule verify does not have.
+3. `judge-verdicts-belong-to-one-run-test` checks that new and resumed runs
+   start with their own empty store and that a checkpoint does not hold it.
+4. Undoing each change on its own fails at least one of these tests.
+5. With the shipped standards pack and a stub judge, verify asks about 8 rules,
+   a second verify round asks about none, and review asks about 1.
