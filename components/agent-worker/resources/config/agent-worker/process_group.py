@@ -45,15 +45,26 @@ def last_allocated_pid():
 def others_alive(pid, excluded=()):
     for _ in range(5):
         before = last_allocated_pid()
-        for path in PROC.glob("[0-9]*/task/[0-9]*/stat"):
-            if int(path.parents[2].name) in excluded:
+        for process in PROC.iterdir():
+            if not process.name.isascii() or not process.name.isdecimal() or int(process.name) in excluded:
                 continue
             try:
-                fields = stat(path)
+                tasks = list((process / "task").iterdir())
             except FileNotFoundError:
-                continue
-            if int(fields[2]) == pid and fields[0] not in (b"Z", b"X"):
-                return True
+                try:
+                    process.stat()
+                except FileNotFoundError:
+                    continue
+                raise
+            for task in tasks:
+                if not task.name.isascii() or not task.name.isdecimal():
+                    continue
+                try:
+                    fields = stat(task / "stat")
+                except FileNotFoundError:
+                    continue
+                if int(fields[2]) == pid and fields[0] not in (b"Z", b"X"):
+                    return True
         if before == last_allocated_pid():
             return False
     raise RuntimeError("The process table kept changing")

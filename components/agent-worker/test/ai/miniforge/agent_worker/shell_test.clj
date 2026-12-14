@@ -199,6 +199,21 @@
           (is (= "143" (status))))
         (finally (.destroyForcibly decoy))))))
 
+(deftest ^{:stratum 1} test-a-task-directory-that-cannot-be-enumerated-is-uncertain
+  (when (present? ["python3"])
+    (let [helper (slurp (io/resource "config/agent-worker/process_group.py"))
+          code (str "import pathlib, sys\nfrom unittest.mock import patch\n"
+                    "fixture = {'__name__': 'fixture'}\nexec(sys.argv[1], fixture)\n"
+                    "fixture['last_allocated_pid'] = lambda: b'42'\n"
+                    "def entries(path):\n"
+                    "    if path == pathlib.Path('/proc'): return iter([path / '42'])\n"
+                    "    raise PermissionError(str(path))\n"
+                    "with patch.object(pathlib.Path, 'iterdir', entries):\n"
+                    "    try: fixture['others_alive'](42)\n"
+                    "    except PermissionError: sys.exit(0)\n"
+                    "    sys.exit('uninspectable tasks looked empty')\n")]
+      (is (= 0 (:exit (sh/sh "python3" "-I" "-c" code helper)))))))
+
 (deftest ^{:stratum 1} test-reused-group-is-never-treated-as-an-active-turn
   (when (linux?)
     (let [dir (str (Files/createTempDirectory "stale-group" (make-array FileAttribute 0)))
