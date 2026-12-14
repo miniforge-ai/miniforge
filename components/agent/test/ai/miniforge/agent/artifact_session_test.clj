@@ -21,7 +21,12 @@
             [clojure.string :as str]
             [cheshire.core :as json]
             [ai.miniforge.agent.artifact-session :as session]
-            [ai.miniforge.agent.artifact-session.cli-config :as cli-config]))
+            [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+            [ai.miniforge.agent.implementer.session :as implementer-session]
+            [ai.miniforge.agent.planner.session :as planner-session]
+            [ai.miniforge.agent.releaser :as releaser]
+            [ai.miniforge.agent.reviewer.session :as reviewer-session]
+            [ai.miniforge.agent.tester :as tester]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -315,6 +320,15 @@
         (is (= managed (deny-of ["Grep" "Glob" "LS" "Agent" "WebSearch" "WebFetch"]))))
       (finally
         (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f))))))
+
+(deftest ^{:stratum 0} cursor-role-deny-from-each-roles-own-list-test
+  (testing "each role's own disallowed-tools give its Cursor deny rules; only the reviewer, which cannot write, denies Read(**)"
+    (doseq [[tools expected] [[#'reviewer-session/reviewer-disallowed-tools #{"Read(**)" "Shell(*)" "Write(**)"}]
+                              [#'planner-session/planner-disallowed-tools #{"Shell(*)"}]
+                              [#'implementer-session/implementer-disallowed-tools #{}]
+                              [#'tester/tester-disallowed-tools #{}]
+                              [#'releaser/releaser-disallowed-tools #{"Shell(*)"}]]]
+      (is (= expected (set (cli-config/cursor-permission-role-deny @tools))) (str (symbol tools))))))
 
 (deftest ^{:stratum 0} write-cursor-permissions-narrows-on-rewrite-test
   (testing "rewriting with a narrower disallow set shrinks the allowlist"

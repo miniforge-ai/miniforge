@@ -465,11 +465,12 @@
    `cursor-permission-allow` uses. A dropped tool with no Cursor rule form
    adds no rule.
 
-   `Read(**)` is denied only to a role that `Write(**)` is denied to:
-   Cursor's edit tool reads the file it edits under the read rules (its
-   `EditResult` has a `read_permission_denied` case), so the deny would
-   stop a writing role's edits, and it hides nothing from a role that can
-   write the file."
+   `Read(**)` is denied only to a role that `Write(**)` is denied to.
+   Cursor's edit tool can fail on a read denial (its `EditResult` has a
+   `read_permission_denied` case), so the deny would likely stop a writing
+   role's edits. And a role that can write a file can already read it: a
+   delete sends the file's content to Cursor's server, and Cursor's grep
+   returns its lines."
   [disallowed-tools]
   (let [deny (->> disallowed-tools
                   (map (comp keyword name))
