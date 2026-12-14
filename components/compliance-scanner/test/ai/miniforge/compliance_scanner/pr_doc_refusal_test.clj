@@ -191,7 +191,19 @@
         (is (re-find #"branch fix/compliance-210-nil-safe-map-access was pushed"
                      (:anomaly/message (first (:files-refused result)))))
         (is (= [[] 0 0] [(:prs result) (:violations-fixed result) (:files-changed result)]))
-        (is (some #(= "push" (first %)) calls) "the branch was pushed")))))
+        (is (some #(= "push" (first %)) calls) "the branch was pushed"))))
+  ;; A fixture of its own: the run above leaves regular.clj fixed
+  (testing "a branch git does not push is refused, and gh is not run"
+    (fx/with-fixture
+      (fn [{:keys [repo]}]
+        (let [{:keys [result calls]}
+              (run-execute repo [(task "210" "Nil-safe map access")]
+                           {#'git/git! (fn [_ & args] {:exit (if (= "push" (first args)) 1 0) :out ""})})]
+          (is (= [["." :push-failed]] (refused-as result)))
+          (is (re-find #"did not push branch fix/compliance-210-nil-safe-map-access"
+                       (str (:anomaly/message (first (:files-refused result))))))
+          (is (= [[] 0 0] [(:prs result) (:violations-fixed result) (:files-changed result)]))
+          (is (not-any? #(= "gh" (first %)) calls)))))))
 
 (deftest ^{:stratum 1} a-dirty-tree-gets-no-fix-test
   (fx/with-fixture

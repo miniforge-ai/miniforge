@@ -133,33 +133,37 @@
   "Push `branch`, which holds rule `rule-id`'s commit of `patched`, one
    `{:file f :violations [...]}` per patched file, and the PR doc at
    `pr-doc-path`, and open a PR. Returns `{:pr-url :pr-doc
-   :violations-fixed :files-changed}`, or the `:fault` anomaly when `gh pr
-   create` prints no URL, so a PR that was not opened is not counted. The
-   branch stays pushed, and the anomaly says so."
+   :violations-fixed :files-changed}`, or a `:fault` anomaly, so a PR that
+   was not opened is not counted: `:push-failed` when git does not push
+   the branch, and `gh` is not run; `:pr-failed` when `gh pr create` prints
+   no URL, and the pushed branch stays on the remote."
   [repo-path rule-id branch category title patched pr-doc-path]
   (let [pr-title         (str "fix: [" category "] " title " compliance pass")
         patched-files    (mapv :file patched)
-        violations-fixed (count (mapcat :violations patched))]
-    ;; Push (force-with-lease in case branch already exists from a prior run)
-    (git/git! repo-path "push" "origin"
-              (str branch ":refs/heads/" branch) "--force-with-lease")
-    ;; Create PR via gh CLI
-    (let [pr-body   (pr-doc/build-pr-body category title violations-fixed
-                                          (count patched-files) pr-doc-path)
-          pr-result (shell/sh "gh" "pr" "create"
-                              "--base"  "main"
-                              "--head"  branch
-                              "--title" pr-title
-                              "--body"  pr-body
-                              :dir repo-path)
-          pr-url    (str/trim (str (:out pr-result)))]
-      (if (str/blank? pr-url)
-        (anomaly/anomaly :fault (msg/t :execute/pr-failed {:rule rule-id :branch branch})
-                         {:file "." :reason :pr-failed :rule/id rule-id :branch branch})
-        {:pr-url           pr-url
-         :pr-doc           pr-doc-path
-         :violations-fixed violations-fixed
-         :files-changed    (count patched-files)}))))
+        violations-fixed (count (mapcat :violations patched))
+        ;; Push (force-with-lease in case branch already exists from a prior run)
+        pushed           (git/git! repo-path "push" "origin"
+                                   (str branch ":refs/heads/" branch) "--force-with-lease")]
+    (if-not (zero? (:exit pushed))
+      (anomaly/anomaly :fault (msg/t :execute/push-failed {:rule rule-id :branch branch})
+                       {:file "." :reason :push-failed :rule/id rule-id :branch branch})
+      ;; Create PR via gh CLI
+      (let [pr-body   (pr-doc/build-pr-body category title violations-fixed
+                                            (count patched-files) pr-doc-path)
+            pr-result (shell/sh "gh" "pr" "create"
+                                "--base"  "main"
+                                "--head"  branch
+                                "--title" pr-title
+                                "--body"  pr-body
+                                :dir repo-path)
+            pr-url    (str/trim (str (:out pr-result)))]
+        (if (str/blank? pr-url)
+          (anomaly/anomaly :fault (msg/t :execute/pr-failed {:rule rule-id :branch branch})
+                           {:file "." :reason :pr-failed :rule/id rule-id :branch branch})
+          {:pr-url           pr-url
+           :pr-doc           pr-doc-path
+           :violations-fixed violations-fixed
+           :files-changed    (count patched-files)})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -178,8 +182,9 @@
    anomaly joins :files-refused and each patched file is restored
    (`restore-patched!`); a file not restored is refused too, with a
    `rollback-refusal` on which `execute!` stops. Either way no push or PR
-   is made, so nothing is counted as fixed. A pushed branch whose PR
-   `gh pr create` did not open adds its refusal and counts nothing."
+   is made, so nothing is counted as fixed. A branch git did not push, or
+   whose PR `gh pr create` did not open, adds its refusal and counts
+   nothing."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
