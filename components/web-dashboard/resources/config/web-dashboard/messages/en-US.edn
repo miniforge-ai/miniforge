@@ -145,6 +145,7 @@
   :layout/nav-control-plane    "Control plane"
 
   ;; generic status/error labels
+  :http/not-found              "Not found"
   :status/error                "Error"
   :status/failed-label         "Failed"
   :status/working              "Working…"
