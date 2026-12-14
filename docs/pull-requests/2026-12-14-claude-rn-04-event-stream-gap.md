@@ -104,13 +104,17 @@ Each statement in the spec was traced to code or to a normative spec:
 - `workflow_runner` creates an event stream per run. DAG task sub-workflows
   inherit the parent's `:event-stream` (`dag_sub_workflow.clj`), and publish
   their phase and gate events on it under their own workflow ids.
-- A run has one terminal event. The CLI lifecycle publishes it
-  (`publish-completion-event`); the pipeline and DAG task sub-workflows run
+- A run has one terminal event. The CLI lifecycle publishes it:
+  `publish-completion-event` for a returned result, and
+  `publish-failure-event!` with `:interrupted` when the pipeline throws
+  (`execute-with-events`). The pipeline and DAG task sub-workflows run
   with `:skip-lifecycle-events true`. In 20 recent dogfood runs' event logs,
   every run that ended had exactly one terminal event, and DAG task logs had
   none.
 - `:workflow/failed` carries `:failure/class` only when the publisher passes
-  one. The CLI's `publish-completion-event` passes none. The runner's own
+  one. Neither CLI publisher, `publish-completion-event` nor
+  `publish-failure-event!`, passes one; the spec has both pass it, and its
+  SLI-6 criterion checks a returned and a thrown failure. The runner's own
   failed event (`runner_events.clj`) classifies through
   `runner_failure_event.clj`, but `workflow_runner` runs the pipeline with
   `:skip-lifecycle-events true`, so it is never published.

@@ -30,9 +30,12 @@
   meta loop only through the agent interface (agent/interface.clj, which
   delegates to agent/interface/meta.clj).
 
-  The CLI's terminal :workflow/failed event (workflow_runner lifecycle.clj
-  publish-completion-event) carries no :failure/class: it calls
-  workflow-failed without the optional class. The workflow runner's own
+  The CLI's terminal :workflow/failed event carries no :failure/class. Two
+  workflow_runner lifecycle.clj functions publish it, and each calls
+  workflow-failed without the optional class: publish-completion-event, for
+  a run that returns a failed result, and publish-failure-event!, which
+  execute-with-events (execution.clj) calls with :interrupted when the
+  pipeline throws. The workflow runner's own
   :workflow/failed event (runner_events.clj) carries a class from the
   failure-classifier interface (runner_failure_event.clj), but
   workflow_runner runs the pipeline with :skip-lifecycle-events, so that
@@ -46,8 +49,9 @@
     :workflow/cancelled adds nothing (N3 §3.21: consumers that count
     failures MUST NOT count a cancellation).
   - SLI-6: a :workflow/failed event that carries :failure/class also adds a
-    :failure-events entry {:failure/class, :timestamp}. The CLI's terminal
-    :workflow/failed event gains the class, from the failure-classifier
+    :failure-events entry {:failure/class, :timestamp}. Both CLI publishers
+    of the terminal :workflow/failed event, publish-completion-event and
+    publish-failure-event!, gain the class, from the failure-classifier
     interface applied to the run's failure.
   - SLI-2: a :workflow/phase-completed event that carries :phase/duration-ms
     adds a :phase-metrics entry {:phase, :metrics {:duration-ms}, :timestamp}.
@@ -115,7 +119,7 @@
  [{:criterion "A run's :workflow/completed or :workflow/failed event adds one :workflow-metrics entry to the meta-loop store"
    :verification "Publish the event on an attached run stream; the store holds one entry with the run's status, and compute-cycle! reports SLI-1"}
   {:criterion "A failed CLI run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
-   :verification "A runner invocation that fails publishes :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from it"}
+   :verification "A runner invocation whose pipeline returns a failed result, and one whose pipeline throws, each publish :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from them"}
   {:criterion "A :workflow/phase-completed event with :phase/duration-ms adds one :phase-metrics entry"
    :verification "compute-cycle! reports SLI-2 from it"}
   {:criterion "The first :gate/passed or :gate/failed for a workflow id and gate id adds one :gate-metrics entry, and later evaluations of that pair add none"
