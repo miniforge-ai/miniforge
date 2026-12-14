@@ -98,6 +98,15 @@ in dogfood yet; this closes it before it does.
    `any-worktree-files-exist?`, whose only caller this was, is removed.
    Two more tests wrote the role file before the session and expected no
    WARN; they now write it in the session body.
+10. Copilot's review of the fifth push found that both readers still took
+    "cannot tell" for "missing". `File.exists` is false for a file in a
+    directory that cannot be searched, and `test ! -e` succeeds there too.
+    A `.miniforge/` without search permission before the session therefore
+    read as empty, and a session that restored the permission made an
+    earlier `implement.edn` look written. The host reader now reads the
+    file directly and treats only `NoSuchFileException` as missing; the
+    capsule command treats a failed `cat` as a missing file only when
+    `.miniforge/` is absent, or can be searched and has no such file.
 
 ## Changes in Detail
 
@@ -105,7 +114,9 @@ in dogfood yet; this closes it before it does.
    - New, Layer 0: `read-worktree-role-content` (host) and
      `read-capsule-role-content` (capsule, one command) return a role
      file's raw content, or nil when it is missing or empty. Each returns
-     `::unread` when the read failed, and logs `:warn/role-file-unread`.
+     `::unread` when the read failed any other way (no permission on the
+     file or on `.miniforge/`, or a directory at that path), and logs
+     `:warn/role-file-unread`.
      `session-written-roles` returns the roles whose raw content differs
      between two reads, leaving out a role whose first read failed.
      `read-roles` maps roles to what a reader returns, and replaces
@@ -136,12 +147,17 @@ in dogfood yet; this closes it before it does.
    that writes nothing logs the no-artifact WARN although that file is on
    disk. A
    directory at `.miniforge/implement.edn` does not stop the session: the
-   body runs, the role is left out, and the failed read is logged.
+   body runs, the role is left out, and the failed read is logged. An
+   unchanged `implement.edn` in a `.miniforge/` that cannot be searched
+   until the session restores the permission is not reported, and the
+   failed read is logged.
 5. `artifact_session_capsule_test.clj`: new
    `capsule-role-file-with-unread-baseline-is-not-written-test`. The
    pre-session read of an existing `implement.edn` fails with
    `:exec-failed` and later reads succeed; the unchanged file is not
-   reported, and the failed read is logged.
+   reported, and the failed read is logged. New
+   `capsule-role-file-in-unsearchable-dir-is-not-written-test` covers the
+   same unsearchable `.miniforge/` case in capsule mode.
    `capsule-warn-fires-when-both-sources-absent-test` also checks that a
    missing role file is not logged as a failed read. The `local-cat-exec!`
    stub runs file reads in a local `sh -c` instead of parsing the path out
@@ -201,8 +217,13 @@ in dogfood yet; this closes it before it does.
   (`FileNotFoundException`) and passes with this one.
 - The no-artifact WARN assertion fails against the merge commit, which
   still used `any-file-existed?` (1 failure), and passes with the fix.
-- Full `agent` component suite, after merging main: 65 namespaces, 669
-  tests, 3315 assertions, 0 failures.
+- The two unsearchable-`.miniforge/` tests fail against the fifth push's
+  readers (4 failures: the earlier `implement.edn` is promoted and no
+  failed read is logged) and pass with these. Both assert first that the
+  directory hides the file, so they cannot pass vacuously when run as
+  root.
+- Full `agent` component suite, after merging main: 65 namespaces, 670
+  tests, 3321 assertions, 0 failures.
 - clj-kondo: 0 errors, 0 warnings. stratum-lint: clean; each changed file
   is a `--fix` fixed point.
 
@@ -220,6 +241,7 @@ No configuration or migration. Takes effect on the next run.
 
 - [x] Regression test for an earlier session's role file
 - [x] Regression tests for failed pre-session reads (capsule and host)
+- [x] Regression tests for a `.miniforge/` that cannot be searched (capsule and host)
 - [x] Eleven tests updated to write role files inside the session
 - [x] Pre-existing SL003 in the capsule test cleared
 - [x] clj-kondo and stratum-lint clean

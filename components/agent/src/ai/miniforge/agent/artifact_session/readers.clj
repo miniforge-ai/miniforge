@@ -28,7 +28,8 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
-   (java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption)
+   (java.nio.charset StandardCharsets)
+   (java.nio.file CopyOption Files LinkOption NoSuchFileException OpenOption Path StandardCopyOption)
    (java.nio.file.attribute BasicFileAttributes FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -61,32 +62,38 @@
 
 (defn ^{:stratum 0} read-worktree-role-content
   "The raw content of <workdir>/.miniforge/<role>.edn, nil when the file is
-   missing or empty, or `::unread` when something exists at that path and
-   cannot be read (no permission, or a directory). The failed read is
-   logged, not thrown: the reader runs before the session body too, and the
-   session must still run."
+   missing or empty, or `::unread` when the read fails any other way (no
+   permission on the file or on a directory above it, or a directory at
+   that path). Only a missing file reads as absent: `File.exists` is also
+   false for a file in a directory that cannot be searched. The failed read
+   is logged, not thrown: the reader runs before the session body too, and
+   the session must still run."
   [workdir role]
   (when (and workdir role)
     (let [f (parsing/worktree-artifact-file workdir role)]
-      (when (.exists f)
-        (try
-          (not-empty (slurp f))
-          (catch java.io.IOException e
-            (parsing/emit-system-message! :warn/role-file-unread (.getPath f) (ex-message e))
-            ::unread))))))
+      (try
+        (not-empty (String. (Files/readAllBytes (.toPath f)) StandardCharsets/UTF_8))
+        (catch NoSuchFileException _ nil)
+        (catch java.io.IOException e
+          (parsing/emit-system-message! :warn/role-file-unread (.getPath f) (ex-message e))
+          ::unread)))))
 
 (defn ^{:stratum 0} read-capsule-role-content
   "The raw content of <workdir>/.miniforge/<role>.edn inside a capsule, nil
    when the file is missing or empty, or `::unread` when the read failed:
-   the executor returned an error, or the file exists and `cat` could not
-   read it. The command exits 0 for a missing file, so a failed read is
-   never taken for a missing one."
+   the executor returned an error, or `cat` failed on a file that is not
+   known to be missing. The command exits 0 after a failed `cat` only when
+   `.miniforge/` is absent, or can be searched and has no such file;
+   `test ! -e` alone also succeeds when the directory cannot be searched."
   [session role]
   (when (and session role)
-    (let [path (.getPath (parsing/worktree-artifact-file (:workdir session) role))
+    (let [f (parsing/worktree-artifact-file (:workdir session) role)
+          path (.getPath f)
           quoted (file-artifacts/shell-quote path)
+          dir (file-artifacts/shell-quote (.getParent f))
           result ((:exec! session) (:executor session) (:environment-id session)
-                  (str "cat " quoted " 2>/dev/null || test ! -e " quoted)
+                  (str "cat " quoted " 2>/dev/null || test ! -e " dir
+                       " || { test -x " dir " && test ! -e " quoted "; }")
                   {:workdir (:workdir session)})]
       (if (and (true? (:ok? result)) (= 0 (get-in result [:data :exit-code])))
         (not-empty (get-in result [:data :stdout] ""))

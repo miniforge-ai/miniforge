@@ -25,7 +25,10 @@
    [clojure.string :as str]
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
-   [ai.miniforge.dag-executor.result :as result]))
+   [ai.miniforge.dag-executor.result :as result])
+  (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute PosixFilePermissions]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -299,6 +302,42 @@
           (is (str/includes? (str err) "WARN: could not read role file")
               "the failed read is logged"))
         (finally
+          (delete-dir! dir))))))
+
+(deftest ^{:stratum 1} capsule-role-file-in-unsearchable-dir-is-not-written-test
+  (testing "a role file in a .miniforge/ that cannot be searched is not the session's"
+    ;; `test ! -e` also succeeds when it cannot search the directory. Read
+    ;; as missing, an earlier session's implement.edn would count as
+    ;; written once the session restored the permission.
+    (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-noexec-" (random-uuid))
+          roles     (io/file dir ".miniforge")
+          implement (io/file roles "implement.edn")
+          set-mode! #(Files/setPosixFilePermissions (.toPath roles) (PosixFilePermissions/fromString %))]
+      (.mkdirs roles)
+      (spit implement "{:code/summary \"an earlier session's\" :code/files []}")
+      (set-mode! "rw-------")
+      (try
+        (is (not (.exists implement)) "precondition: the test does not run as root")
+        (let [session {:workdir           dir
+                       :explicit-workdir? true
+                       :capsule?          true
+                       :artifact-path     (str dir "/.miniforge-session/artifact.edn")
+                       :exec!             local-cat-exec!
+                       :executor          ::stub
+                       :environment-id    "env-4"}
+              err    (java.io.StringWriter.)
+              result (binding [*err* err]
+                       (run-session* session
+                                     (fn [& _] (set-mode! "rwx------") :ok)
+                                     session/read-capsule-session-outputs
+                                     (constantly nil)
+                                     :capsule))]
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "without a baseline, the unchanged file is not the session's output")
+          (is (str/includes? (str err) "WARN: could not read role file")
+              "the failed read is logged"))
+        (finally
+          (set-mode! "rwx------")
           (delete-dir! dir))))))
 
 (deftest ^{:stratum 1} shell-commands-quote-paths-with-spaces-test
