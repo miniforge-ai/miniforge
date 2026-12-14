@@ -98,13 +98,13 @@
 
 ;; Backend-timeout detection
 (defn ^{:stratum 0} backend-timeout-issue?
-  "True when `message` looks like a reviewer-backend timeout / stagnation
-   message rather than a code-review finding. Matched as a regex against
-   the strings the runner / progress-monitor emit."
+  "True when `message` looks like a reviewer-backend timeout message
+   rather than a code-review finding. Matched as a regex against the
+   strings the runner / progress-monitor emit."
   [message]
   (boolean
    (and (string? message)
-        (re-find #"(?i)(adaptive timeout|stagnation timeout|timed out|stream-idle|timeout)"
+        (re-find #"(?i)(adaptive timeout|timed out|stream-idle|timeout)"
                  message))))
 
 ;; Enumeration-retry validator + recovery

@@ -96,6 +96,10 @@ pass-through conflict or an unregistered transform. So does one with an empty or
 malformed quality pack, or a rule with no check fn. As with any failed stage, the run
 halts and the stages still pending are skipped.
 
+A stage that depends on the spawning stage also waits for its children. Each
+stage run lists the stages it waited for, children included, under
+`:stage/dependencies`.
+
 ## Publishing: one receipt per record
 
 A publish stage gives its sink the records and, under `:publish/record-ids`

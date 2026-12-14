@@ -84,8 +84,9 @@
    integer, or an unknown one, is invalid input naming its key. `:spans!`,
    optional, receives each `judge!` call's latency spans then its summary
    (see the latency component) as one vector, after the call's receipt;
-   without it the judge times nothing. A throw or an anomaly from it is
-   counted in `telemetry-failures`, never passed on."
+   without it the judge times nothing. A throw or an anomaly from it, or a
+   span that cannot be timed, is counted in `telemetry-failures`, never
+   passed on."
   [opts]
   (or (v/check v/ControllerOptions opts) (v/check judge-settings/Settings (judge-settings/resolved (:judge opts)))
       (controller/create opts)))
@@ -165,8 +166,8 @@
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
 
 (defn ^{:stratum 0} telemetry-failures
-  "How many batches `c`'s `:spans!` refused, by a throw or an anomaly, and the last refusal:
-   `{:telemetry/failures n :telemetry/last anomaly-or-nil}`."
+  "How many of `c`'s latency spans could not be timed and batches `:spans!` refused, by a throw
+   or an anomaly, and the last of these: `{:telemetry/failures n :telemetry/last anomaly-or-nil}`."
   [c]
   @(:controller/telemetry-failures c))
 
