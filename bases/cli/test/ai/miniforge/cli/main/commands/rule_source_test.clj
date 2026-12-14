@@ -25,9 +25,11 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.cli.main.commands.pr :as pr]
    [ai.miniforge.cli.main.commands.pr-review.rule-source :as sut]
    [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]
    [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -179,6 +181,45 @@
       (let [{:keys [output scans]} (fx/review root base {:standards "std"})]
         (is (str/includes? output (str "goes through " (fs/canonicalize root) "/std, a link")))
         (is (zero? scans))))))
+
+;; A file outside the repo stands in for `/dev/zero` or a FIFO: the test
+;; counts reads, so a check that came too late reads a small file, not
+;; one without end.
+(deftest ^{:stratum 0} rules-the-pr-links-elsewhere-are-refused-before-they-are-read-test
+  (let [outside (str (fs/create-temp-dir {:prefix "rule-source-outside-"}))
+        pack    (str outside "/p.edn")
+        reads   (atom [])
+        read!   (fn [kind] (fn [& _] (swap! reads conj kind) nil))]
+    (fx/write! outside {"p.edn" (pr-str {:pack/rules []}) "std/a.mdc" fx/rule-mdc})
+    (try
+      (doseq [[label base-extra pr-files rules expected]
+              [["a pack the PR replaces with a link" {} {"packs/p.edn" [:link pack]}
+                {:pack "packs/p.edn"} "come from the PR under review"]
+               ["a pack reached through a link on the base" {"packs/p.edn" [:link pack]} {}
+                {:pack "packs/p.edn"} ", a link in the PR's worktree"]
+               ["standards the PR adds as a link" {} {"std" [:link (str outside "/std")]}
+                {:standards "std"} "come from the PR under review"]]]
+        (testing label
+          (fx/with-pr base-extra pr-files
+            (fn [root base]
+              (reset! reads [])
+              (with-redefs [options/resolve-pack          (read! :pack)
+                            options/standards-dir-refusal (read! :standards)]
+                (let [{:keys [output scans]} (fx/review root base rules)]
+                  (is (str/includes? output expected))
+                  (is (= [] @reads) "refused before the rules are read")
+                  (is (zero? scans)))
+                (when (:pack rules)
+                  (let [exits  (atom [])
+                        output (with-out-str
+                                 (binding [*err* *out*]
+                                   (with-redefs [shared/exit! #(swap! exits conj %)]
+                                     (pr/pr-review-cmd {:repo root :base base
+                                                        :pack (str root "/" (:pack rules))}))))]
+                    (testing ", and the command's check before checkout reads nothing either"
+                      (is (= [[] [1]] [@reads @exits]))
+                      (is (str/includes? output ", a link in the PR's worktree"))))))))))
+      (finally (fs/delete-tree outside)))))
 
 (deftest ^{:stratum 0} a-review-run-from-a-git-hook-reads-the-pr-repository-test
   (fx/with-pr {} {"packs/p.edn" (pr-str {:pack/rules [] :pack/id "loosened"})}

@@ -30,9 +30,9 @@
             changed path that touches a rule path, the files the PR
             changes, a link under the rule path or on the way to it
    Layer 1: a rule path relative to the worktree, the refusal when the
-            rules hold a link
+            rules hold a link or are reached through one
    Layer 2: the refusal when the PR changes its own rule source or could
-            through a link"
+            through a link, and the links check alone"
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -144,6 +144,16 @@
              :when (and top (fs/starts-with? target top))]
          (git-path java.io.File/separator (fs/relativize top target)))))
 
+(defn ^{:stratum 1} through-link-refusal
+  "The `:invalid-input` anomaly when reading `path` goes through a link
+   inside `root`, a worktree's physical top (`linked-ancestor`); nil
+   otherwise."
+  [root path]
+  (when-let [link (linked-ancestor root path)]
+    (anomaly/anomaly :invalid-input
+                     (messages/t :pr/review-rules-through-link {:path path :link link})
+                     {:rules path :link link})))
+
 (defn ^{:stratum 1} linked-refusal
   "The `:invalid-input` anomaly when a file or directory under `path`
    is a link (`linked-descendant`), wherever `path` lies: it can point at
@@ -181,10 +191,20 @@
                   (anomaly/anomaly :invalid-input
                                    (messages/t :pr/review-changes-unknown {:path path :base base-ref})
                                    {:rules path :base-ref base-ref})))
-              (when-let [link (linked-ancestor (first roots) path)]
-                (anomaly/anomaly :invalid-input
-                                 (messages/t :pr/review-rules-through-link {:path path :link link})
-                                 {:rules path :link link})))
+              (through-link-refusal (first roots) path))
           (anomaly/anomaly :invalid-input
                            (messages/t :pr/review-repo-unknown {:repo repo-path :path path})
                            {:rules path :repo repo-path})))))
+
+(defn ^{:stratum 2} link-refusal
+  "The links half of `pr-rules-refusal`, for a check made before the
+   PR's changes are known: the anomaly when a link lies under `path`, or
+   reading `path` goes through a link in the git worktree that holds
+   `repo-path`. A link is the only way a PR's tree reaches a device, such
+   as `/dev/zero`, or a FIFO: git stores no other special file.
+   Nil otherwise, for a nil `path`, and when git finds no worktree."
+  [repo-path path]
+  (when path
+    (or (linked-refusal path)
+        (when-let [[root] (worktree-roots repo-path)]
+          (through-link-refusal root path)))))

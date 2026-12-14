@@ -235,20 +235,23 @@
    against `base-ref`, or holds a link (`rule-source/pr-rules-refusal`):
    those rules are the PR's own. The rule source is the file
    `resolve-pack` reads for a named pack (`options/pack-source`), which
-   for a bare name may be a file of that name, else the standards path."
+   for a bare name may be a file of that name, else the standards path.
+   That check runs before the pack is read or the standards compiled: a
+   PR can link the pack to `/dev/zero`, which a read would never finish."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
            rules     :all
            out       :table}
     :as   opts}]
-  (let [pack-map (when pack (options/resolve-pack pack))
-        refusal  (or (options/standards-refusal opts)
+  (let [source   (if pack (options/pack-source pack) standards)
+        early    (or (options/standards-refusal opts)
+                     (rule-source/pr-rules-refusal repo-path base-ref source))
+        pack-map (when (and pack (not early)) (options/resolve-pack pack))
+        refusal  (or early
                      (when (anomaly/anomaly? pack-map) pack-map)
                      (out-refusal out)
-                     (no-pack-standards-refusal opts)
-                     (rule-source/pr-rules-refusal repo-path base-ref
-                                                   (if pack (options/pack-source pack) standards)))]
+                     (no-pack-standards-refusal opts))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))
           refusal)
