@@ -27,20 +27,16 @@
  :prompt/max-turns 30
 
  ;; Main-turn progress monitor. The reviewer-planner sees a PR diff
- ;; (typically 200–2000 lines) plus the standards pack manifest.
- ;; First-chunk latency is small relative to planner.edn because the
- ;; input is bounded by diff size, not full-spec embedding. 90s
- ;; stagnation, 240s overall covers the 95th-percentile run.
+ ;; (typically 200–2000 lines) plus the standards pack manifest; 240s
+ ;; overall covers the 95th-percentile run.
  :prompt/progress-monitor
- {:stagnation-threshold-ms     90000
-  :max-total-ms                240000
+ {:max-total-ms                240000
   :min-activity-interval-ms    3000}
 
  ;; Submission-retry parameters mirror planner.edn's tight retry budget.
  :prompt/submission-retry-max-turns 3
  :prompt/submission-retry-monitor
- {:stagnation-threshold-ms     30000
-  :max-total-ms                90000
+ {:max-total-ms                90000
   :min-activity-interval-ms    2000}
 
  ;; User-turn template wrapped around every PR review request.

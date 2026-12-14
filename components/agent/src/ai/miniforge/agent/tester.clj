@@ -28,6 +28,7 @@
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.agent.tester.artifact :as tester-artifact]
    [ai.miniforge.agent.tester.response :as tester-response]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
@@ -229,7 +230,7 @@
                                        :metrics (tester-artifact/test-artifact-metrics tests-with-meta
                                                                                         normalized)}))
                   (response/error "LLM response could not be parsed as test artifact"
-                                  {:tokens (:tokens normalized)}))
+                                  {:metrics (usage/with-spend {} (usage/total [normalized]))}))
                 (result-boundary/error-response normalized "LLM call failed")))
             ;; No LLM client — fail explicitly
             (response/error "No LLM backend provided"))))

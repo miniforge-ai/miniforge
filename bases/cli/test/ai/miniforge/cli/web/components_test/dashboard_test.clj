@@ -40,8 +40,8 @@
                                                          :succeeded 1
                                                          :runs []})]
       (let [html (str (sut/dashboard fixtures/sample-fleet fixtures/sample-selected-pr {:overall :healthy}))]
-        (is (str/includes? html "Fleet Dashboard"))
-        (is (str/includes? html "Batch Approve Safe"))
+        (is (str/includes? html "Fleet dashboard"))
+        (is (str/includes? html "Batch approve safe"))
         (is (str/includes? html "Approve all 1 low-risk PRs?"))
         (is (str/includes? html "j</kbd>/"))
         (is (str/includes? html "refresh"))))))
