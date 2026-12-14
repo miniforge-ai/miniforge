@@ -110,18 +110,21 @@
    Flags follow https://cursor.com/docs/cli/reference/parameters:
 
      -p / --print  non-interactive run with tool access
-     --force       required for the agent to write files in print mode;
-                   this is the autonomous-execution switch (analogous to
-                   codex `approval_policy=never`): the CLI approves every
-                   tool call that no `deny` rule blocks
+     --force       the CLI approves every tool call that no `deny` rule
+                   blocks, shell commands, MCP calls, web search and
+                   fetch included, and skips its own protected-path
+                   checks (read from the installed CLI bundle,
+                   2026.01.23-916f423; not run live)
 
    Tool restriction is enforced out-of-band by the `deny` rules in the
    .cursor/cli.json the agent session writes (see
    artifact-session/write-cursor-permissions!), not via CLI flags. Under
    --force the file's `allow` list narrows nothing. We do not pass
-   --approve-mcps (which would blanket-approve every MCP server). Cursor
-   exposes no system-prompt flag, so `system` is prepended to the user
-   prompt."
+   --approve-mcps (which would blanket-approve every MCP server). Without
+   it the bundle skips an MCP server its approvals file does not list, so
+   the session's MCP server likely never loads (inferred, not run live).
+   Cursor exposes no system-prompt flag, so `system` is prepended to the
+   user prompt."
   [{:keys [prompt system model]}]
   (let [prompt (if system (str system "\n\n" prompt) prompt)]
     (cond-> ["-p" "--force"]
