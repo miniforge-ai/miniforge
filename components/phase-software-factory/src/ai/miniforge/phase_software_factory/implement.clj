@@ -294,12 +294,17 @@
 
                   :else
                   :exhausted)
+        termination (phase-terminal/derive-termination-reason
+                      result (merge watchdog-state {:rate-limited? rate-limited?}))
         updated-ctx (cond-> ctx
                       true
                       (-> (assoc-in [:phase :ended-at] end-time)
                           (assoc-in [:phase :duration-ms] duration-ms)
                           (assoc-in [:phase :status] phase-status)
-                          (assoc-in [:phase :metrics] metrics))
+                          (assoc-in [:phase :metrics] metrics)
+                          ;; The runner's :workflow/phase-completed reads the
+                          ;; termination reason from the phase map.
+                          (update :phase merge termination))
                       verdict
                       (-> (assoc-in [:phase :verdict] verdict)
                           (assoc-in [:phase :result :output :phase/verdict] verdict)))
@@ -344,14 +349,12 @@
             (and (= :already-implemented agent-status)
                  (not invalid-already-implemented?))
             (assoc-in [:phase :skipped-reason] :already-implemented))]
-      ;; Emit phase-completed telemetry with termination reason
-      (phase/emit-phase-completed! final-ctx :implement
+      (phase/emit-phase-milestone! final-ctx :implement
         (merge {:outcome     (phase/outcome result
                                             (contains? #{:completed :already-implemented} phase-status))
                 :duration-ms duration-ms
                 :tokens      (get metrics :tokens 0)}
-               (phase-terminal/derive-termination-reason
-                 result (merge watchdog-state {:rate-limited? rate-limited?}))))
+               termination))
       final-ctx)))
 
 (defn ^{:stratum 1} enter-implement

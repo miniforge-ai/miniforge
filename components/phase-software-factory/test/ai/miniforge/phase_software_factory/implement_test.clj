@@ -30,7 +30,6 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.phase-software-factory.phase-terminal :as phase-terminal]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.response.interface :as response]))
 
@@ -1160,11 +1159,9 @@
       ;; Not the terminal :failed — the phase should retry.
       (is (not= :failed (get-in final-ctx [:phase :status]))
           "a stalled run must not terminate as :failed")
-      ;; derive-termination-reason resolves the stall to :agent-stalled.
-      (let [reason (phase-terminal/derive-termination-reason
-                     result {:stalled? true :stall/gap-duration-ms 120000})]
-        (is (= :agent-stalled (:phase/termination-reason reason)))
-        (is (= 120000 (:stall/gap-duration-ms reason)))))))
+      ;; The runner's :workflow/phase-completed reads the reason from here.
+      (is (= :agent-stalled (get-in final-ctx [:phase :phase/termination-reason])))
+      (is (= 120000 (get-in final-ctx [:phase :stall/gap-duration-ms]))))))
 
 (deftest ^{:stratum 2} rate-limit-classification-survives-consultation-normalization-test
   (testing "a specialized-agent failure whose scalar :output carries a

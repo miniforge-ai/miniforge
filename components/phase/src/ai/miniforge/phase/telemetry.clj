@@ -18,12 +18,16 @@
 (ns ai.miniforge.phase.telemetry
   "Telemetry helpers for phase implementations.
 
-   Provides five capabilities for phase interceptors:
+   Provides four capabilities for phase interceptors:
    1. Streaming callbacks — relay agent LLM chunks to event-stream subscribers
-   2. Phase lifecycle events — emit phase-started / phase-completed events
-   3. Agent lifecycle events — emit agent-started / agent-completed events
-   4. Milestone transitions — emit milestone-reached events on successful phases
-   5. Event-stream resolution — locate the stream in varied execution contexts
+   2. Agent lifecycle events — emit agent-started / agent-completed events
+   3. Milestone transitions — emit milestone started / completed / failed /
+      reached events as a phase enters and leaves
+   4. Event-stream resolution — locate the stream in varied execution contexts
+
+   Phases publish no :workflow/phase-started or :workflow/phase-completed
+   events. The workflow runner is their single publisher: its phase-started
+   names the expected agent, and its receipts can refuse the phase boundary.
 
    All functions are safe no-ops when the event stream is absent from the
    execution context, and when event-stream publishing fails."
@@ -108,7 +112,7 @@
 (defn ^{:stratum 1} emit-milestone-reached!
   "Publish a :workflow/milestone-reached event when a phase successfully completes.
 
-   Called automatically from emit-phase-completed! when :outcome is :success.
+   Called from emit-phase-milestone! when :outcome is :success.
    Can also be called directly to mark an explicit milestone transition.
 
    Safe no-op when no event stream is available or publishing fails.
@@ -128,8 +132,8 @@
 (defn ^{:stratum 1} emit-milestone-started!
   "Publish a :phase/milestone-started event when a phase begins execution.
 
-   Called automatically from emit-phase-started! to signal that a named
-   milestone checkpoint has entered an in-progress state.
+   Called from phase :enter functions to signal that a named milestone
+   checkpoint has entered an in-progress state.
 
    Safe no-op when no event stream is available.
 
@@ -147,7 +151,7 @@
 (defn ^{:stratum 1} emit-milestone-completed!
   "Publish a :phase/milestone-completed event when a phase succeeds.
 
-   Called automatically from emit-phase-completed! when :outcome is :success.
+   Called from emit-phase-milestone! when :outcome is :success.
 
    Safe no-op when no event stream is available.
 
@@ -170,7 +174,7 @@
 (defn ^{:stratum 1} emit-milestone-failed!
   "Publish a :phase/milestone-failed event when a phase fails.
 
-   Called automatically from emit-phase-completed! when :outcome is not :success.
+   Called from emit-phase-milestone! when :outcome is not :success.
 
    Safe no-op when no event stream is available.
 
@@ -200,30 +204,8 @@
   (or (create-streaming-callback ctx agent-id)
       (fn [_chunk] nil)))
 
-;; Phase lifecycle event emission
-(defn ^{:stratum 2} emit-phase-started!
-  "Publish a :workflow/phase-started event for the given phase.
-   Also emits a :phase/milestone-started event marking the phase as an
-   in-progress milestone checkpoint.
-
-   Safe no-op when no event stream is available or publishing fails.
-   Called from phase :enter functions.
-
-   Arguments:
-   - ctx      — execution context map
-   - phase-kw — phase keyword (e.g. :verify, :review, :release)"
-  [ctx phase-kw]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/phase-started stream workflow-id phase-kw)]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))
-    ;; Milestone checkpoint: phase start = milestone start
-    (emit-milestone-started! ctx phase-kw)))
-
-(defn ^{:stratum 2} emit-phase-completed!
-  "Publish a :workflow/phase-completed event for the given phase.
+(defn ^{:stratum 2} emit-phase-milestone!
+  "Publish the milestone events for a phase that has finished.
 
    Milestone semantics:
    - On :success — emits :phase/milestone-completed and :workflow/milestone-reached
@@ -235,38 +217,28 @@
    Arguments:
    - ctx      — execution context map
    - phase-kw — phase keyword (e.g. :verify, :review, :release)
-   - result   — optional map with :outcome, :duration-ms, :tokens,
-                 :cost-usd, :error, :phase/transition-request, :artifacts"
+   - result   — outcome map with :outcome; :error :message, when present,
+                is the milestone-failed reason"
   [ctx phase-kw result]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/phase-completed stream workflow-id phase-kw result)]
-          (safe-publish! stream event))
-        (catch Exception _ nil))
-      ;; Milestone transitions: success = completed, anything else = failed
-      (if (= :success (:outcome result))
-        (do
-          (emit-milestone-completed! ctx phase-kw result)
-          (emit-milestone-reached! ctx phase-kw result))
-        (emit-milestone-failed! ctx phase-kw result)))))
+  (if (= :success (:outcome result))
+    (do
+      (emit-milestone-completed! ctx phase-kw result)
+      (emit-milestone-reached! ctx phase-kw result))
+    (emit-milestone-failed! ctx phase-kw result)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (create-streaming-callback {:execution/id (random-uuid)} :plan)
   (create-streaming-callback-or-noop {:execution/id (random-uuid)} :plan)
 
-  ;; Phase lifecycle — each call now also emits the milestone transition event
-  (emit-phase-started! {:execution/id (random-uuid) :event-stream (atom {})} :verify)
-  ;; => emits :workflow/phase-started AND :phase/milestone-started
-
-  (emit-phase-completed! {:execution/id (random-uuid) :event-stream (atom {})} :verify
+  ;; Phase milestones at :leave
+  (emit-phase-milestone! {:execution/id (random-uuid) :event-stream (atom {})} :verify
                          {:outcome :success :duration-ms 1234 :tokens 500})
-  ;; => emits :workflow/phase-completed, :phase/milestone-completed, :workflow/milestone-reached
+  ;; => emits :phase/milestone-completed, :workflow/milestone-reached
 
-  (emit-phase-completed! {:execution/id (random-uuid) :event-stream (atom {})} :verify
+  (emit-phase-milestone! {:execution/id (random-uuid) :event-stream (atom {})} :verify
                          {:outcome :failure :error {:message "tests failed"}})
-  ;; => emits :workflow/phase-completed, :phase/milestone-failed
+  ;; => emits :phase/milestone-failed
 
   ;; Agent lifecycle
   (emit-agent-started! {:execution/id (random-uuid) :event-stream (atom {})} :verify :tester)
