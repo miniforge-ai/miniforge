@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.connector-file.impl
   "Implementation functions for the file connector.
    Pure logic separated from protocol wiring."
@@ -28,17 +27,41 @@
             [clojure.java.io :as io])
   (:import [java.util UUID]))
 
-(def supported-formats #{:csv :json :edn})
+;------------------------------------------------------------------------------ Layer 0
 
-(def ^:private handles (connector/create-handle-registry))
+(def ^{:stratum 0} supported-formats #{:csv :json :edn})
 
-(defn get-handle [handle] (connector/get-handle handles handle))
-(defn store-handle! [handle state] (connector/store-handle! handles handle state))
-(defn remove-handle! [handle] (connector/remove-handle! handles handle))
+(def ^{:stratum 0} ^:private handles (connector/create-handle-registry))
+
+(defn- ^{:stratum 0} handle-anomaly->response [handle-anomaly]
+  (response/make-anomaly :anomalies/not-found
+                         (:anomaly/message handle-anomaly)
+                         (:anomaly/data handle-anomaly)))
+
+(defn ^{:stratum 0} do-checkpoint
+  "Persist cursor state (no-op for files, returns committed)."
+  [cursor-state]
+  (connector/checkpoint-result cursor-state))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} get-handle [handle] (connector/get-handle handles handle))
+
+(defn ^{:stratum 1} store-handle! [handle state] (connector/store-handle! handles handle state))
+
+(defn ^{:stratum 1} remove-handle! [handle] (connector/remove-handle! handles handle))
+
+;; -- Source --
+(defn- ^{:stratum 1} require-handle
+  "Retrieve handle state or return an anomaly."
+  [handle]
+  (connector/require-handle handles handle
+                            {:message (msg/t :file/handle-not-found {:handle handle})}))
+
+;------------------------------------------------------------------------------ Layer 2
 
 ;; -- Lifecycle --
-
-(defn do-connect
+(defn ^{:stratum 2} do-connect
   "Validate config and register a handle. Returns connect-result map."
   [config]
   (let [path (:file/path config)
@@ -60,26 +83,13 @@
         (store-handle! handle {:file/path path :file/format fmt})
         (connector/connect-result handle)))))
 
-(defn do-close
+(defn ^{:stratum 2} do-close
   "Remove handle and return close-result map."
   [handle]
   (remove-handle! handle)
   (connector/close-result))
 
-;; -- Source --
-
-(defn- require-handle
-  "Retrieve handle state or return an anomaly."
-  [handle]
-  (connector/require-handle handles handle
-                            {:message (msg/t :file/handle-not-found {:handle handle})}))
-
-(defn- handle-anomaly->response [handle-anomaly]
-  (response/make-anomaly :anomalies/not-found
-                         (:anomaly/message handle-anomaly)
-                         (:anomaly/data handle-anomaly)))
-
-(defn do-discover
+(defn ^{:stratum 2} do-discover
   "Return schema metadata for the connected file."
   [handle]
   (let [handle-state (require-handle handle)]
@@ -89,7 +99,7 @@
         (connector/discover-result [{:schema/name (.getName (io/file path))
                                      :schema/path path}])))))
 
-(defn do-extract
+(defn ^{:stratum 2} do-extract
   "Read records from file with offset-based cursor pagination."
   [handle opts]
   (let [handle-state (require-handle handle)]
@@ -112,14 +122,8 @@
              {:cursor/type :offset :cursor/value new-offset}
              has-more)))))))
 
-(defn do-checkpoint
-  "Persist cursor state (no-op for files, returns committed)."
-  [cursor-state]
-  (connector/checkpoint-result cursor-state))
-
 ;; -- Sink --
-
-(defn do-publish
+(defn ^{:stratum 2} do-publish
   "Write records to file. Returns publish-result map."
   [handle records opts]
   (let [handle-state (require-handle handle)]

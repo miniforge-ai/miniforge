@@ -174,7 +174,7 @@
         ;; it fails with the timeout envelope so the phase routes it as a
         ;; backend timeout (retry from the session checkpoint within the
         ;; iteration budget, then the terminal :implement/backend-timeout
-        ;; verdict). Stream-idle / stagnation keep the container-promotion
+        ;; verdict). Stream-idle keeps the container-promotion
         ;; precedence below: there the model finished writing and hung.
         cut-by-ceiling? (= :max-total (:llm/terminated-by response))
         ;; The agent ran out of --max-turns before finishing. Without this
