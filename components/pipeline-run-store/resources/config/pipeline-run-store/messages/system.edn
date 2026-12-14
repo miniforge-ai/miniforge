@@ -6,6 +6,9 @@
  {:state/run-ended
   "Run {run} has ended {status}; nothing more can be recorded in it."
 
+  :state/not-retryable
+  "Stage {stage} ended as {outcome}, so it is not tried again."
+
   :state/run-unfinished
   "Run {run} cannot end {end}: stage {stage} is {status}."
 

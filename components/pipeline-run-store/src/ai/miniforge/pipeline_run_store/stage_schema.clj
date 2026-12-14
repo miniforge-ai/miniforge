@@ -54,14 +54,16 @@
 
 (def ^{:stratum 2} StageState
   "What became of a stage so far. `:unknown` means that an attempt which
-   must not be repeated was interrupted, so nobody knows what it did. A
-   stage that another stage spawned keeps its definition here, since the
-   plan does not have it."
+   must not be repeated was interrupted, so nobody knows what it did.
+   `:stage/retry-at` is when a pending stage whose last attempt failed may
+   start again. A stage that another stage spawned keeps its definition
+   here, since the plan does not have it."
   [:map {:closed true}
    [:stage/name [:string {:min 1}]]
    [:stage/dependencies [:vector :uuid]]
    [:stage/status [:enum :pending :running :completed :failed :cancelled :skipped :unknown]]
    [:stage/attempts [:vector Attempt]]
+   [:stage/retry-at {:optional true} InstantValue]
    [:stage/spawned-by {:optional true} :uuid]
    [:stage/definition {:optional true} :map]])
 

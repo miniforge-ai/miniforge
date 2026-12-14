@@ -69,15 +69,17 @@
   (transition/start-attempt state stage-id start))
 
 (defn ^{:stratum 0} end-attempt
-  "`state` after `attempt` ended, from {:outcome :children :at}. The outcome
-   is one of a stage outcome's kinds: `:succeeded`, `:transient-failure`,
-   `:permanent-failure` or `:cancelled`. The `:children` of an attempt that
-   succeeded join the run: each is a stage definition, and the stages that
-   depend on the parent wait for it too. Once some stage has ended without
-   completing, every pending stage is skipped, new children included.
-   Refused for an attempt that is not the one running, nil included, and for
-   a child the run already has. This records no result for the attempt;
-   `end-attempt!` does."
+  "`state` after `attempt` ended, from {:outcome :children :retry-at :at}.
+   The outcome is one of a stage outcome's kinds: `:succeeded`,
+   `:transient-failure`, `:permanent-failure` or `:cancelled`. The
+   `:children` of an attempt that succeeded join the run: each is a stage
+   definition, and the stages that depend on the parent wait for it too. An
+   attempt with the outcome `:transient-failure` may have a `:retry-at`: its
+   stage is then pending again, and the state keeps that time. Once some
+   stage has ended without completing, every pending stage is skipped, new
+   children included. Refused for an attempt that is not the one running,
+   nil included, and for a child the run already has. This records no result
+   for the attempt; `end-attempt!` does."
   [state attempt end]
   (transition/end-attempt state attempt end))
 
@@ -128,11 +130,12 @@
 
 (defn ^{:stratum 0} end-attempt!
   "End `attempt`, the one running in `owned`, from {:result :outcome
-   :children :at}, and return the new state. `:result` is the map that the
-   stage produced. It is on disk before the state says that the attempt
-   ended, so a later owner finds what every ended stage produced. Refused as
-   `end-attempt` and `update-run!` refuse, and with an `:invalid-input`
-   anomaly when the result does not read back from EDN as it was."
+   :children :retry-at :at}, and return the new state. `:result` is the map
+   that the stage produced. It is on disk before the state says that the
+   attempt ended, so a later owner finds what every ended stage produced.
+   Refused as `end-attempt` and `update-run!` refuse, and with an
+   `:invalid-input` anomaly when the result does not read back from EDN as
+   it was."
   [owned attempt end]
   (store/end-attempt! owned attempt end))
 
