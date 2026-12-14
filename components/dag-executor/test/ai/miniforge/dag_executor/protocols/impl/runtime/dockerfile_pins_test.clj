@@ -22,11 +22,12 @@
 
 (def ^{:stratum 0} download
   "A curl or wget in command position (after RUN and its flags, an operator,
-   `then`, `do`, `else`, an exec-form bracket or `-c`), through sudo, env,
-   busybox or a path, up to the end of its command. A package list that
-   names curl is not one; a URL held in a variable, or after the options,
-   still is."
-  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|\[\s*\"|\"-c\",\s*\"|\b(?:then|do|else)\s+)(?:(?:sudo|env|busybox)(?:\s+-\S+)*\s+)*(?:\S*/)?(?:curl|wget)\b[^&|;]*")
+   `!`, `(`, `{`, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
+   or `-c`), through sudo, env, busybox, timeout or xargs (with their flags,
+   arguments and assignments) or a path, up to the end of its command. A
+   package list that names curl is not one; a URL held in a variable, or
+   after the options, still is; a script named after curl is not."
+  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|\{\s*|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\b(?:if|then|do|else|until)\s+)(?:(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
 
 (def ^{:stratum 0} check
   "A sha256 check: `sha256sum -c` or `--check`."
@@ -39,9 +40,19 @@
   #"\becho\s+\"(?:\$\{?\w+\}?|[a-f0-9]{64})\s+[^\"]+\"\s*\|\s*sha256sum\s+(?:-c|--check)\s+-\s*(?:\)\s*)?(?:&&|$)")
 
 (def ^{:stratum 0} piped-to-interpreter
-  "A pipe into a shell or an interpreter, through sudo, env or a path, with
-   their flags. `| sha256sum` is not one."
-  #"\|\s*(?:(?:\S*/)?(?:sudo|env)(?:\s+-\S+)*\s+)*(?:\S*/)?(?:(?:ba|da|z|a)?sh|python\d*|node|perl|ruby)\b")
+  "A pipe into a shell or an interpreter, through sudo, env or busybox (with
+   their flags, arguments and assignments) or a path. `| sha256sum` is not
+   one."
+  #"\|\s*(?:(?:\S*/)?(?:sudo|env|busybox)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*))*\s+)*(?:\S*/)?(?:(?:ba|da|z|a)?sh|python\d*|node|perl|ruby)\b")
+
+(def ^{:stratum 0} heredoc
+  "A heredoc in a RUN: its body is not on the RUN line, so these checks
+   cannot read it."
+  #"(?<!<)<<(?!<)-?\s*['\"]?\w")
+
+(def ^{:stratum 0} remote-add
+  "An ADD from a URL or a git remote."
+  #"^ADD\s.*(?:://|git@)")
 
 (def ^{:stratum 0} package-fetch
   "A fetch by a package manager with no sum in the Dockerfile."
@@ -52,8 +63,10 @@
   "RUN curl -fsSLo /x https://example.test/x && echo \"$s  /x\" | sha256sum -c -\n")
 
 (def ^{:stratum 0} masked
-  "What masks a failed check in a RUN: `||`."
-  #"\|\|")
+  "What masks a failed check in a RUN: `||`, or a `;` after the check, which
+   makes the step's status the last command's. A `;` before it, as in a
+   `case` that picks the sum, is not one."
+  #"\|\||\bsha256sum\s+(?:-c|--check)\b.*;")
 
 (def ^{:stratum 0} digest
   "64 hex digits, a digest for the examples."
@@ -118,8 +131,8 @@
         fetch (filter #(re-find download %) runs)]
     (concat
      (for [ref (image-refs steps) :when (not (re-matches pinned-ref ref))] [:unpinned-image ref])
-     (for [s steps :when (re-find #"^ADD\s.*(?:://|git@)" s)] [:remote-add s])
-     (for [r runs :when (re-find #"^RUN\s+(?:--\S+\s+)*<<" r)] [:heredoc r])
+     (for [s steps :when (re-find remote-add s)] [:remote-add s])
+     (for [r runs :when (re-find heredoc r)] [:heredoc r])
      (for [r runs :when (re-find package-fetch r)] [:package-fetch r])
      (for [s steps :when (re-find piped-to-interpreter s)] [:piped s])
      (for [r fetch :when (unmatched? (map #(count (re-seq download %)) (str/split r check -1)))]
@@ -138,10 +151,15 @@
       (is (empty? (violations text))))))
 
 (deftest ^{:stratum 2} test-a-checked-fetch-from-pinned-images-passes
-  (testing "given pinned FROMs (one with a platform flag), stages, scratch, a package list, a || with no fetch and a checked fetch → no violation"
+  (testing (str "given pinned FROMs (one with a platform flag), stages, scratch, a package list, a script named after"
+                " curl, a || with no fetch, a case before a fetch, and fetches checked against a literal, in a"
+                " subshell → no violation")
     (is (empty? (violations (str "FROM --platform=linux/arm64 docker.io/library/alpine:3.19@sha256:" digest " AS base\n"
                                  "FROM base\nCOPY --from=base /a /a\nFROM scratch\n"
-                                 "RUN apk add curl jq\nRUN test -f /x || true\n" checked-fetch))))))
+                                 "RUN apk add curl jq\nRUN ./curl-helper.sh\nRUN test -f /x || true\n" checked-fetch
+                                 "RUN case \"$a\" in a) s=1 ;; *) echo no >&2; exit 1 ;; esac && " (subs checked-fetch 4)
+                                 "RUN curl -fsSLo /y https://example.test/y && echo \"" digest "  /y\" | sha256sum --check -\n"
+                                 "RUN (curl -fsSLo /z https://example.test/z && echo \"$s  /z\" | sha256sum -c -)\n"))))))
 
 (deftest ^{:stratum 2} test-each-unpinned-download-is-caught
   (doseq [[label kind text]
@@ -153,13 +171,28 @@
            ["an image in COPY --from" :unpinned-image "COPY --from=docker.io/library/alpine:3.19 /a /a\n"]
            ["an image in a RUN mount" :unpinned-image "RUN --mount=type=bind,from=alpine,target=/m true\n"]
            ["a remote ADD" :remote-add "ADD https://example.test/x /x\n"]
+           ["a remote ADD over ssh" :remote-add "ADD git@example.test:o/r.git /r\n"]
            ["a heredoc RUN" :heredoc "RUN <<EOF\ncurl -fsSLo /x https://example.test/x\nEOF\n"]
+           ["a heredoc into an interpreter" :heredoc "RUN python3 <<EOF\nprint(1)\nEOF\n"]
            ["an npm install" :package-fetch "RUN npm install -g some-cli@1.0.0\n"]
+           ["a pnpm i" :package-fetch "RUN pnpm i some-cli\n"]
+           ["a yarn add" :package-fetch "RUN yarn add some-cli\n"]
+           ["a pip install" :package-fetch "RUN pip3 install some-cli==1.0.0\n"]
+           ["a gem install" :package-fetch "RUN gem install some-cli\n"]
+           ["a go install" :package-fetch "RUN go install example.test/cli@v1\n"]
+           ["a cargo install" :package-fetch "RUN cargo install some-cli\n"]
            ["a git clone" :package-fetch "RUN git clone https://example.test/r.git /r\n"]
            ["a file piped to bash" :piped "RUN cat /i.sh | bash -\n"]
            ["a file piped to sudo -E sh" :piped "RUN cat /i.sh | sudo -E /bin/sh\n"]
            ["a file piped to env bash" :piped "RUN cat /i.sh | /usr/bin/env bash\n"]
            ["a file piped to ash" :piped "RUN cat /i.sh | ash\n"]
+           ["a file piped to dash" :piped "RUN cat /i.sh | dash\n"]
+           ["a file piped to zsh" :piped "RUN cat /i.sh | zsh\n"]
+           ["a file piped to busybox sh" :piped "RUN cat /i.sh | busybox sh\n"]
+           ["a file piped to sudo -u root sh" :piped "RUN cat /i.sh | sudo -u root sh\n"]
+           ["a file piped to env with an assignment" :piped "RUN cat /i.sh | env A=b sh\n"]
+           ["a file piped to perl" :piped "RUN cat /i.pl | perl\n"]
+           ["a file piped to ruby" :piped "RUN cat /i.rb | ruby\n"]
            ["a file piped to python" :piped "RUN cat /i.py | env python3\n"]
            ["a file piped to node" :piped "RUN cat /i.js | node\n"]
            ["an unchecked curl" :unchecked-download "RUN apk add curl && curl -fsSLo /x https://example.test/x\n"]
@@ -168,23 +201,37 @@
            ["a curl in a subshell" :unchecked-download "RUN (curl -fsSLo /x https://example.test/x)\n"]
            ["a curl after a pipe" :unchecked-download "RUN echo 'url = \"https://example.test/x\"' | curl -K - -o /x\n"]
            ["a curl after then" :unchecked-download "RUN if true; then curl -fsSLo /x https://example.test/x; fi\n"]
+           ["a curl after do" :unchecked-download "RUN for u in x; do curl -fsSLo /x https://example.test/$u; done\n"]
+           ["a curl after else" :unchecked-download "RUN if false; then true; else curl -fsSLo /x https://example.test/x; fi\n"]
+           ["a curl after if" :unchecked-download "RUN if curl -fsSLo /x https://example.test/x; then true; fi\n"]
+           ["a curl in a retry loop" :unchecked-download "RUN until curl -fsSLo /x https://example.test/x; do sleep 1; done\n"]
+           ["a curl after !" :unchecked-download "RUN ! curl -fsSLo /x https://example.test/x\n"]
+           ["a curl in braces" :unchecked-download "RUN { curl -fsSLo /x https://example.test/x; }\n"]
+           ["a curl after RUN flags" :unchecked-download "RUN --network=default curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through env with a proxy" :unchecked-download
+            "RUN env HTTPS_PROXY=http://p.test:3128 curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through sudo -u" :unchecked-download "RUN sudo -u nobody curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through timeout" :unchecked-download "RUN timeout 60 curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through xargs" :unchecked-download "RUN echo https://example.test/x | xargs curl -fsSLo /x\n"]
            ["a curl by path, through sudo" :unchecked-download "RUN sudo -E /usr/bin/curl -fsSLo /x https://example.test/x\n"]
            ["a busybox wget" :unchecked-download "RUN busybox wget -qO /x https://example.test/x\n"]
            ["a lower-case run" :unchecked-download "run curl -fsSLo /x https://example.test/x\n"]
            ["a tab after RUN" :unchecked-download "RUN\tcurl -fsSLo /x https://example.test/x\n"]
            ["an exec-form curl" :unchecked-download "RUN [\"curl\", \"-fsSLo\", \"/x\", \"https://example.test/x\"]\n"]
            ["an exec-form sh -c curl" :unchecked-download "RUN [\"sh\", \"-c\", \"curl -fsSLo /x https://example.test/x\"]\n"]
+           ["an exec-form sh -ec curl" :unchecked-download "RUN [\"sh\", \"-ec\", \"curl -fsSLo /x https://example.test/x\"]\n"]
            ["a curl on a continuation line" :unchecked-download "RUN true && \\ \n\n    curl -fsSLo /x https://example.test/x\n"]
            ["a check before the fetch" :unchecked-download
             "RUN echo \"$s  /x\" | sha256sum -c - && curl -fsSLo /x https://example.test/x\n"]
            ["two fetches, one check" :unchecked-download
             (str/replace checked-fetch "&& echo" "&& curl -fsSLo /y https://example.test/y && echo")]
-           ["a check that a ; ignores" :loose-check (str/replace checked-fetch "-c -" "-c -; true")]
+           ["a check sent to the background" :loose-check (str/replace checked-fetch "-c -" "-c - & true")]
            ["a check piped on" :loose-check (str/replace checked-fetch "-c -" "-c - | tee /dev/null")]
            ["a check that skips missing files" :loose-check (str/replace checked-fetch "-c -" "-c --ignore-missing -")]
            ["a check of a sum computed from the file" :loose-check
             (str/replace checked-fetch "\"$s  /x\"" "\"$(sha256sum /x)\"")]
-           ["a step that || masks" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x || true")]]]
+           ["a step that || masks" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x || true")]
+           ["a check that a later ; ignores" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x; rm -f /y")]]]
     (testing (str "given " label " → only a " (name kind) " violation")
       (is (= #{kind} (set (map first (violations text)))) text))))
 

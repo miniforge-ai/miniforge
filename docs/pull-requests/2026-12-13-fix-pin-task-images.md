@@ -68,23 +68,29 @@ way it gets something unpinned, by kind:
    flags), a `COPY --from=` or a `RUN --mount=...,from=`. Only a stage built earlier in the file counts as a
    stage name.
 2. `:remote-add`: an `ADD` of a URL or a git remote.
-3. `:heredoc`: a heredoc `RUN`, whose body the test does not read.
+3. `:heredoc`: a heredoc anywhere in a `RUN` (`RUN <<EOF`, `RUN sh <<EOF`), whose body the test does not
+   read.
 4. `:package-fetch`: npm, pnpm, yarn, pip, gem, go or cargo installs and `git clone`.
-5. `:piped`: a pipe into a shell or an interpreter, directly or through `sudo`, `env` or a path.
-6. `:unchecked-download`: a `curl` or `wget` in command position (after `RUN`, an operator, `then`, `do`,
-   `else`, an exec-form bracket or `-c`, through `sudo`, `env`, `busybox` or a path) with no check after it
-   in the same `RUN` to match it.
+5. `:piped`: a pipe into a shell or an interpreter, directly or through `sudo`, `env`, `busybox` (with their
+   flags, arguments and assignments) or a path.
+6. `:unchecked-download`: a `curl` or `wget` in command position (after `RUN` and its flags, an operator,
+   `!`, `(`, `{`, `if`, `then`, `do`, `else`, `until`, an exec-form bracket or `-c`, through `sudo`, `env`,
+   `busybox`, `timeout` or `xargs` with their flags, arguments and assignments, or a path) with no check
+   after it in the same `RUN` to match it. A script named after curl (`./curl-helper.sh`) is not one.
 7. `:loose-check`: in a `RUN` that downloads, a check of another shape than
    `echo "<variable or literal sum>  <file>" | sha256sum -c -` followed by `&&` or the end of the step. This
-   catches a sum read from a fetched file or computed from the download, `--ignore-missing`, and a check
-   whose failure a `;` or a pipe hides.
-8. `:masked-check`: a `RUN` that downloads and holds `||`.
+   catches a sum read from a fetched file or computed inline (`"$(sha256sum /x)"`), `--ignore-missing`, and
+   a check piped on or sent to the background.
+8. `:masked-check`: a `RUN` that downloads and holds `||`, or a `;` after a check, which makes the step's
+   status the last command's. A `;` before the check, as in the `case` that picks the sum, is allowed.
 
 Instructions are read as Docker reads them: keywords in any case and followed by any whitespace,
 continuation lines joined across blank and comment lines and trailing whitespace after the `\`. The test
 asserts both bundled Dockerfiles are read and have no violations; that pinned images (one with a
-`--platform` flag), stage names, `scratch`, a package list naming `curl`, a `||` in a step with no fetch
-and a checked fetch have none; and that each of 36 examples has exactly the one kind it is written for.
+`--platform` flag), stage names, `scratch`, a package list naming `curl`, a script named after curl, a
+`||` in a step with no fetch, a `case` before a fetch, and fetches checked against a literal sum, with
+`--check` and in a subshell have none; and that each of 64 examples has exactly the one kind it is written
+for.
 
 ## Known Limits
 
@@ -103,9 +109,12 @@ and a checked fetch have none; and that each of 36 examples has exactly the one 
    pick up the pins.
 7. Only the arm64 builds ran. The amd64 sums come from the same published files; a wrong one fails the
    build rather than installing the file.
-8. The test reads Dockerfile text with patterns, not a shell parser. It cannot tell whether a sum variable
-   holds the published sum, and it does not look inside a script a step runs: the Clojure installer is
-   checked by its own sum, and it checks the tarball it fetches.
+8. The test reads Dockerfile text with patterns, not a shell parser. It reads the common shapes, not every
+   one: a fetch after `while` or `elif`, or through a wrapper it does not list, is missed. It cannot tell
+   whether a sum variable holds the published sum: a sum computed into a variable first
+   (`s=$(sha256sum /x | cut -c1-64)`) passes, as does a check of another file. It refuses a `;` after a
+   check even where a `case` or an `if` keeps the failure. It does not look inside a script a step runs:
+   the Clojure installer is checked by its own sum, and it checks the tarball it fetches.
 
 ## Testing Plan
 
@@ -120,14 +129,17 @@ and a checked fetch have none; and that each of 36 examples has exactly the one 
       (`sha256:5cd72f30...`) and the steps did not change.
    2. `docker.io/miniforge/task-runner-clojure:latest`: id `444200127ab9...`, digest `sha256:b101f012...`.
    3. Base `eclipse-temurin:21-jdk` arm64 image id `0e686157e87b...`, index digest `sha256:a23dfdaf...`.
-4. `dockerfile-pins-test`, `images-test` and `oci-cli-image-test` on the JVM: 16 tests, 80 assertions, 0
+4. `dockerfile-pins-test`, `images-test` and `oci-cli-image-test` on the JVM: 16 tests, 108 assertions, 0
    failures, 0 errors.
-5. 28 mutants of the pins test, each killed: main's Dockerfiles in place of these; only one Dockerfile read;
-   three changes to the order check (`>=`, a count with no order, never true); `||` allowed; any image
-   reference accepted; any check accepted as pinned; package managers allowed; four changes to
-   `image-refs` (only `FROM` read, flags not skipped, any stage name exempt, `scratch` not exempt);
-   keywords not upper-cased; nine narrower download patterns (only `curl -`, and each command position,
-   `sudo`, path, `-c` or `wget` dropped in turn); four narrower pipe patterns; `violations` always empty.
+5. 75 mutants of the pins test, each killed: main's Dockerfiles in place of these; only one Dockerfile read;
+   three changes to the order check (`>=`, a count with no order, never true); any image reference
+   accepted; any check accepted as pinned; four changes to `image-refs` (only `FROM` read, flags not
+   skipped, any stage name exempt, `scratch` not exempt); keywords not upper-cased; `violations` always
+   empty; and each part of each pattern dropped or narrowed in turn: 26 in the download pattern (each
+   command position, wrapper, wrapper argument form, the path, `wget`, `-ec`, and the name boundary), five
+   in the checks (`--check`, the literal sum, the subshell, the end of the step), six in `masked`,
+   `heredoc` and `remote-add`, 11 in `package-fetch` and 14 in the pipe pattern. Each mutant replaces text
+   that must be present in the pattern, so none is a silent no-op.
 
 ## Deployment Plan
 
