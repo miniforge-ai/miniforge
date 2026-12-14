@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
+   [ai.miniforge.agent-environment-kubernetes.refusal-checks :as refusal-checks]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
@@ -98,3 +99,20 @@
          (if (anomaly/anomaly? endpoint)
            endpoint
            (access/install! (partial runner (merge settings endpoint)) settings pause))))))
+
+(defn ^{:stratum 0} run-refusal-checks
+  "Check that the cluster `settings` name confines the provider account to
+   what the hosting-target contract grants it. `runner`, as for
+   `create-provider`, must call as that account. Makes one namespace as the
+   provider does and deletes it afterwards; everything else is a server
+   dry run or a question about permissions, so nothing more is stored. A
+   namespace it could not delete stays, named `mf-env-refusals-` and an id.
+   Returns a result for each check, as the conformance component does,
+   its detail naming each answer that was wrong; or the `invalid-settings`
+   or `server-unresolved` anomaly."
+  [settings runner]
+  (or (settings/failure settings)
+      (let [endpoint (cluster/endpoint (partial runner settings))]
+        (if (anomaly/anomaly? endpoint)
+          endpoint
+          (refusal-checks/run-checks settings (partial runner (merge settings endpoint)))))))
