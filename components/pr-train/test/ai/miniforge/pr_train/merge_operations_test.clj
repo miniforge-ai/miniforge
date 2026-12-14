@@ -38,11 +38,12 @@
     (train/update-pr-status mgr train-id pr-number status))
   (train/update-pr-ci-status mgr train-id pr-number :passed))
 
-(defn- ^{:stratum 0} concurrently
-  "The results of calling `f` from `n` threads released at the same moment."
-  [n f]
+(defn- ^{:stratum 0} run-at-once
+  "The results of calling each of `thunks` on its own thread, all released
+   at the same moment."
+  [thunks]
   (let [gate    (promise)
-        callers (doall (repeatedly n #(future @gate (f))))]
+        callers (mapv (fn [thunk] (future @gate (thunk))) thunks)]
     (deliver gate :go)
     (mapv deref callers)))
 
@@ -230,7 +231,7 @@
   "The PR numbers marked when `concurrent-callers` threads call
    `merge-next` with `args` on one train at once."
   [mgr train-id & args]
-  (->> (concurrently concurrent-callers #(apply train/merge-next mgr train-id args))
+  (->> (run-at-once (repeat concurrent-callers #(apply train/merge-next mgr train-id args)))
        (keep :pr-number)
        sort))
 
@@ -262,3 +263,21 @@
     (dotimes [_ race-attempts]
       (let [[mgr train-id] (ready-train [100 200] false)]
         (is (= [100] (race-merge-next mgr train-id 100)))))))
+
+(deftest ^{:stratum 2} concurrent-updates-keep-each-other-test
+  (testing "given concurrent CI updates on different PRs → every update is kept"
+    (dotimes [_ race-attempts]
+      (let [pr-numbers     (range 1 (inc concurrent-callers))
+            [mgr train-id] (ready-train [] false)]
+        (doseq [n pr-numbers]
+          (train/add-pr mgr train-id "acme/a" n (str "url" n) "branch" (str "PR " n)))
+        (run-at-once (map (fn [n] #(train/update-pr-ci-status mgr train-id n :passed)) pr-numbers))
+        (is (every? #(= :passed (:pr/ci-status (train/get-pr-from-train mgr train-id %)))
+                    pr-numbers)))))
+  (testing "given merge-next racing CI updates on another PR → the merging mark is kept"
+    (dotimes [_ race-attempts]
+      (let [[mgr train-id] (ready-train [100 200] false)]
+        (run-at-once (cons #(train/merge-next mgr train-id)
+                           (repeat (dec concurrent-callers)
+                                   #(train/update-pr-ci-status mgr train-id 200 :passed))))
+        (is (= :merging (:pr/status (train/get-pr-from-train mgr train-id 100))))))))
