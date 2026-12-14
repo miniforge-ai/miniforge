@@ -25,7 +25,9 @@
 
 (defn- ^{:stratum 0} signed-by?
   [payload claimed key-bytes]
-  (let [{:signature/keys [key-id value]} (when (map? claimed) claimed)]
+  ;; Copied, since a lookup in a sorted map can throw on a key its order
+  ;; cannot compare.
+  (let [{:signature/keys [key-id value]} (when (map? claimed) (into {} claimed))]
     (and (= key-id (mac/key-id key-bytes))
          (string? value)
          (mac/code? key-bytes payload value))))

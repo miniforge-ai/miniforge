@@ -24,18 +24,6 @@
   "What an access hook returns when the target refused the attempt."
   :access/refused)
 
-(defn ^{:stratum 0} result
-  [id passed? detail]
-  {:check/id id
-   :check/outcome (if passed? :check/passed :check/failed)
-   :check/detail detail})
-
-(defn ^{:stratum 0} unrun
-  [id]
-  {:check/id id
-   :check/outcome :check/unrun
-   :check/detail {}})
-
 (defn ^{:stratum 0} answer-summary
   "What a detail records of a `verify` answer: the answer when it is a
    boolean, an anomaly's type, or `:other`."
@@ -48,19 +36,29 @@
 (defn ^{:stratum 0} text? [x]
   (and (string? x) (not (str/blank? x))))
 
-(defn ^{:stratum 0} false-claims
+(defn- ^{:stratum 0} altered
+  "`value` with the character at `i` changed to one that hex and Base64
+   both use, so its length and alphabet stay the same."
+  [value i]
+  (str (subs value 0 i) (if (= \0 (nth value i)) \1 \0) (subs value (inc i))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} false-claims
   "Each way a claim differs from the true `signature` of `payload`, and
-   the claim. All must verify as `false`."
+   the claim. All must verify as `false`: the port takes only the value
+   `sign` returned, not another spelling of it."
   [{:signature/keys [key-id value] :as signature}]
-  {:claim/cut-short (assoc signature :signature/value (subs value 0 (quot (count value) 2)))
+  {:claim/first-altered (assoc signature :signature/value (altered value 0))
+   :claim/middle-altered (assoc signature :signature/value (altered value (quot (count value) 2)))
+   :claim/last-altered (assoc signature :signature/value (altered value (dec (count value))))
+   :claim/cut-short (assoc signature :signature/value (subs value 0 (quot (count value) 2)))
    :claim/empty-value (assoc signature :signature/value "")
    :claim/no-value (dissoc signature :signature/value)
    :claim/other-key-id (assoc signature :signature/key-id (str key-id "x"))
    :claim/no-key-id (dissoc signature :signature/key-id)
    :claim/not-a-map value
    :claim/missing nil})
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} signature?
   "True when `x` has the shape `sign` promises."

@@ -742,6 +742,7 @@
                               "components/algorithms/test"
                               "components/content-hash/src"
                               "components/content-hash/test"
+                              "components/conformance/src"
                               "components/runtime-signing/src"
                               "components/runtime-signing/resources"
                               "components/opsv/src"

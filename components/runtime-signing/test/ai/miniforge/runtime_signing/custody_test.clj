@@ -44,6 +44,9 @@
                       (protocol/verify custody payload signature)]]
         (is (= :unavailable (:anomaly/type answer)))))))
 
+(deftest ^{:stratum 1} a-map-ordered-by-other-keys-is-a-false-signature-test
+  (is (false? (protocol/verify (signing/memory-custody) payload (sorted-map 1 "bad")))))
+
 (deftest ^{:stratum 1} a-payload-that-is-not-bytes-is-refused-test
   (let [custody (signing/memory-custody)
         signature (protocol/sign custody payload)]

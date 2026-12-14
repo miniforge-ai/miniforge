@@ -25,7 +25,9 @@ key in a key service cannot take part.
 ## Layer
 
 Application: a port, an adapter over the existing key file, and a test
-fixture. No new component and no new dependency.
+fixture. No new component. `runtime-signing` gains a dependency on
+`conformance`, the shared runner from #2952, so the four projects that
+contain it do too.
 
 ## Changes in Detail
 
@@ -42,14 +44,17 @@ fixture. No new component and no new dependency.
    (the fake), `run-conformance` and `access-refused`. `sign`, `signed?` and
    `load-or-create-key!` are unchanged.
 4. `conformance.clj` and `conformance/checks.clj`: the fixture, five checks.
-   1. `:check/sign-verify-roundtrip`: a signature verifies through the
-      custody that made it and through another opened after a restart. The
-      signature and both custodies name the same key.
+   1. `:check/sign-verify-roundtrip`: a custody and another opened after a
+      restart both sign, and each verifies both signatures. The signatures
+      and both custodies name the same key.
    2. `:check/false-signatures-refused`: a true signature does not verify
-      for other bytes. Seven claims made from it do not verify either: cut
-      short, emptied, stripped, renamed, not a map, or missing.
+      for other bytes. Ten claims made from it do not verify either. In
+      three, one character of the value is changed: the first, a middle one
+      or the last. The rest are cut short, emptied, stripped, renamed, not
+      a map, or missing.
    3. `:check/other-key-refused`: another key's signature does not verify,
-      even when it claims this custody's key id.
+      even when it claims this custody's key id. The custody that made it
+      must verify it, so a broken signature proves nothing.
    4. `:check/key-export-refused` and `:check/signing-as-other-refused`: an
       attempt by another identity is refused. The target supplies how to
       attempt it.
@@ -84,9 +89,11 @@ fixture. No new component and no new dependency.
    2. Opening the key file to other users after it has signed makes every
       operation an anomaly.
    3. A payload that is not a byte array is an `:invalid-input` anomaly.
+   4. A sorted map with other kinds of key is a false signature. A lookup
+      in one can throw.
 2. `conformance_test.clj`:
    1. The key file and the in-memory key pass all five checks.
-   2. Sixteen broken targets each fail exactly the checks they should.
+   2. Twenty-one broken targets each fail exactly the checks they should.
    3. A target with no hooks leaves three checks unrun.
    4. A target that gives up its key, or throws it, leaves no trace of it
       in the results.
@@ -106,8 +113,7 @@ key file are unchanged. Reverting the PR restores the previous state.
 1. `execution-grant` and `effect-transaction` sign through the port, and
    the interface stops handing out key bytes.
 2. The suite command (contract, "Conformance suite") runs this fixture and
-   the others. It is the place to share the small result helpers that this
-   fixture and `audit-sink`'s each define.
+   the others.
 
 ## Related Issues/PRs
 
@@ -115,9 +121,10 @@ key file are unchanged. Reverting the PR restores the previous state.
 2. #2748: the contract. #2774 and #2782: the audit sink's port and fixture,
    whose shape this follows.
 3. #2269: the runtime signing key.
+4. #2952: the shared runner this fixture uses. It merges first.
 
 ## Checklist
 
 - [x] Tests written with the code
 - [x] Contract updated
-- [x] No new dependency
+- [x] No new external dependency

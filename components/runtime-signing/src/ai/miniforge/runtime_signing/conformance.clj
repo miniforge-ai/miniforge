@@ -6,24 +6,27 @@
    contract, need 4). A check whose hook the target lacks is unrun, never
    passed."
   (:require
+   [ai.miniforge.conformance.interface :as conformance]
    [ai.miniforge.runtime-signing.conformance.checks :as c]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} roundtrip
-  "`[passed? detail]`: what one custody signs, it and another opened after
-   a restart verify, under one key id."
+  "`[passed? detail]`: one custody and another opened after a restart both
+   sign, and both verify either signature, under one key id."
   [{:keys [open]}]
   (let [custody (open)
-        signature (protocol/sign custody c/payload)
+        before (protocol/sign custody c/payload)
         restarted (open)
-        ids [(:signature/key-id signature) (protocol/key-id custody) (protocol/key-id restarted)]
-        answers (mapv #(protocol/verify % c/payload signature) [custody restarted])]
-    [(and (c/signature? signature) (apply = ids) (= [true true] answers))
-     {:signed? (c/signature? signature)
-      :one-key-id? (apply = ids)
-      :verified (mapv c/answer-summary answers)}]))
+        signatures [before (protocol/sign restarted c/payload)]
+        custodies [custody restarted]
+        ids (concat (map :signature/key-id signatures) (map protocol/key-id custodies))
+        detail {:signed (mapv c/signature? signatures)
+                :one-key-id? (apply = ids)
+                :verified (vec (for [c custodies s signatures]
+                                 (c/answer-summary (protocol/verify c c/payload s))))}]
+    [(= {:signed [true true] :one-key-id? true :verified [true true true true]} detail) detail]))
 
 (defn ^{:stratum 0} false-signatures
   "`[passed? detail]`: a true signature does not verify for other bytes,
@@ -39,18 +42,21 @@
       [false {:signed? false}])))
 
 (defn ^{:stratum 0} other-key
-  "`[passed? detail]`: a signature by the key `open-other` opens does not
-   verify, under its own key id or under this custody's. Nil when the
-   target has no `open-other`."
+  "`[passed? detail]`: a signature by the key `open-other` opens, which
+   that custody verifies, does not verify here, under its own key id or
+   under this custody's. Nil when the target has no `open-other`."
   [{:keys [open open-other]}]
   (when open-other
     (let [custody (open)
           own-id (protocol/key-id custody)
-          signature (protocol/sign (open-other) c/payload)
+          other (open-other)
+          signature (protocol/sign other c/payload)
           answers (mapv #(c/answer-summary (protocol/verify custody c/payload %))
                         [signature (assoc signature :signature/key-id own-id)])
           two-keys? (and (c/signature? signature) (c/text? own-id)
-                         (not= own-id (:signature/key-id signature)))]
+                         (= (protocol/key-id other) (:signature/key-id signature))
+                         (not= own-id (:signature/key-id signature))
+                         (true? (protocol/verify other c/payload signature)))]
       [(and two-keys? (every? false? answers))
        {:two-keys? two-keys? :verified answers}])))
 
@@ -63,17 +69,6 @@
     (let [signed? (c/signature? (protocol/sign (open) c/payload))
           refused? (= c/refused (attempt! c/payload))]
       [(and signed? refused?) {:signed? signed? :refused? refused?}])))
-
-(defn ^{:stratum 0} checked
-  "Check `id`, run by `check`, which gives nil when the check cannot run.
-   A check that throws is that check failed, and the rest still run."
-  [id check]
-  (try
-    (if-let [[passed? detail] (check)]
-      (c/result id passed? detail)
-      (c/unrun id))
-    (catch Exception e
-      (c/result id false {:thrown (.getName (class e))}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -90,7 +85,7 @@
 (defn ^{:stratum 2} run
   "Run every check, each on a fresh target from `make-target`."
   [{:keys [make-target]}]
-  (mapv (fn [[id check]] (checked id #(check (make-target)))) checks))
+  (conformance/run checks make-target))
 
 (comment
   (run {:make-target (constantly {:open (constantly nil)})}))
