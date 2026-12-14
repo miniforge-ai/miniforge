@@ -204,13 +204,13 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase, except role files that were there
-   when the session started and that it did not rewrite
-   (`readers/stale-roles`), such as one an interrupted run left behind.
-   On the host, `cleanup-session!` puts the role files back as they were
-   before the session, so its own role files never outlive it. Artifacts
-   other roles wrote in this session appear in :worktree-artifacts but
-   are ignored by callers that key on a specific role.
+   regardless of the current phase, except, on the host, role files that
+   were there when the session started and that it did not rewrite
+   (`readers/stale-roles`), such as one an interrupted run left behind;
+   a capsule session records none. `cleanup-session!` puts the host's
+   role files back as they were before the session. Artifacts other
+   roles wrote in this session appear in :worktree-artifacts but are
+   ignored by callers that key on a specific role.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -568,21 +568,21 @@
    only the [mcp_servers.artifact] block or the artifact entry
    (preserving the agent's change). Restores .cursor/cli.json to its
    exact pre-session bytes from :mcp-config-restore, whatever the session
-   left there (or deletes it if miniforge created it). Puts the
-   `.miniforge/<role>.edn` files of an explicit worktree back as they
-   were before the session
-   (`readers/restore-role-files!`); `run-session` has read them by then.
+   left there (or deletes it if miniforge created it).
+   Unless the config root moved (below), puts an explicit worktree's
+   `.miniforge/<role>.edn` files back as they were before the session
+   (`readers/restore-role-files!`), after `run-session` has read them.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
    it, would follow the link out of the worktree. The session directory,
    which holds them when there is no workdir, is deleted without
    following links (`fs/delete-tree`).
    When the config root itself was moved or swapped for a link since the
-   session was created (`config-root-moved?`), no config or role file is
-   touched, and a session directory that is that root is removed only
-   when it is a link or empty, whether or not the session wrote any
-   file: the message is printed on stderr and returned as a `:conflict`
-   anomaly. Returns nil otherwise.
+   session was created (`config-root-moved?`), no config file is touched,
+   and a session directory that is that root is removed only when it is
+   a link or empty, whether or not the session wrote any file: the
+   message is printed on stderr and returned as a `:conflict` anomaly.
+   Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"

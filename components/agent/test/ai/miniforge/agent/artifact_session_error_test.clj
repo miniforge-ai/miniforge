@@ -234,7 +234,10 @@
   (testing "with-session emits WARN when both MCP artifact and all worktree paths are absent"
     ;; Isolated temp dir so we never accidentally pick up real .miniforge/*.edn
     ;; files from the repo root.
+    ;; A role file from before the session is not this session's artifact:
+    ;; it is neither collected nor counted as written.
     (let [workdir       (make-temp-workdir)
+          _             (write-plan-edn! workdir)
           context       {:execution/worktree-path workdir}
           stderr-output (java.io.StringWriter.)]
       (try
