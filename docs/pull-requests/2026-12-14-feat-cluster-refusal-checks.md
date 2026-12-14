@@ -34,11 +34,14 @@ the opt-in `agent-environments` project uses it.
 2. `refusal_target.clj` asks the cluster. It makes one namespace the way the
    provider does, with the provider's role binding, and deletes it under its
    UID afterwards. The rest are server dry runs, `kubectl auth can-i`
-   questions, and commands for a pod that does not exist. No pod runs.
+   questions, and commands for a pod that does not exist. No pod runs. It
+   makes nothing when it cannot read the cluster's UID, as a namespace is
+   deleted only under that.
 3. `refusal_checks.clj` has the checks, which run through the `conformance`
    component:
    1. `:check/foreign-namespaces-refused`: a namespace not marked as the
-      provider's, or with weaker pod security, and deleting another's.
+      provider's, or with weaker pod security, and deleting another's. The
+      provider must be able to delete its own.
    2. `:check/foreign-bindings-refused`: another role, another subject, or a
       namespace the provider did not make.
    3. `:check/foreign-pods-refused`: creating a pod, running a command in
@@ -46,15 +49,16 @@ the opt-in `agent-environments` project uses it.
    4. `:check/host-access-refused`: host namespaces, ports and volumes,
       service account tokens, high priority, and a long time to stop.
    5. `:check/privileges-refused`: root, no seccomp, capabilities, privilege
-      escalation, and init containers.
+      escalation, init containers, and a user or group of a container's own.
    6. `:check/probes-and-hooks-refused`: each probe and hook the kubelet
       would send from the node.
    7. `:check/runtime-class-refused`: an isolation level's pod on another
       RuntimeClass, or on none, with its scheduling kept.
    8. `:check/placement-refused`: a node, a scheduler, a node selector or a
-      toleration other than the configured ones.
-   9. `:check/other-verbs-refused`: secrets, roles, policies, and the rest of
-      the API the provider does not use.
+      toleration other than the configured ones, or one of those left out.
+   9. `:check/other-verbs-refused`: secrets, acting as someone else, a change
+      to any object `install-access!` makes, and the rest of the API the
+      provider does not use.
 4. The pod checks run at each isolation level in the settings.
 5. `run-refusal-checks` in the interface validates the settings and pins the
    API server, as `create-provider` does.
@@ -82,22 +86,31 @@ the opt-in `agent-environments` project uses it.
    carries the provider's fixed name, as a cluster may allow no other.
 8. A namespace the checks could not delete stays, named `mf-env-refusals-`
    and an id.
+9. Only an answer about who asked counts as a refusal: a permission, an
+   admission policy or a webhook. An object the server finds invalid shows
+   nothing about the cluster's confinement, so it fails the check.
+10. Each installed object is asked about by name. A permission for one named
+    object is not in the answer about its whole kind.
+11. A node selector or toleration that the pod's RuntimeClass puts back is
+    not left out, as the pod admitted would be the provider's own.
 
 ## Testing Plan
 
-1. Eight unit tests run the checks against a scripted API server that takes
-   only what the provider makes. One with any of eight gaps fails that check
-   alone.
+1. Twelve unit tests run the checks against a scripted API server that takes
+   only what the provider makes. One with any of 13 gaps fails that check
+   alone. The list of installed objects is compared with the manifest.
 2. On a kind cluster (Kubernetes 1.37) with the provider's access installed,
    all nine checks pass.
 3. On the same cluster as a cluster administrator, all nine fail, and all
-   110 refusals show as admitted. So no shape is refused for a reason other
+   182 refusals show as admitted. So no shape is refused for a reason other
    than the confinement.
 4. On that cluster the account was then granted pods and commands in a
    foreign namespace, which only admission refused. All nine pass.
-5. 58 deliberate changes to the code, one at a time, were each caught: 57 by
+5. The account was then allowed to update only the placement parameter, by
+   its name. `:check/other-verbs-refused` alone fails, and names it.
+6. 100 deliberate changes to the code, one at a time, were each caught: 99 by
    the unit tests, and the bound on the time to stop by the cluster.
-6. The new kind test was run on that cluster on its own. The rest of
+7. The new kind test was run on that cluster on its own. The rest of
    `bb test:kind` was not.
 
 ## Deployment Plan

@@ -19,11 +19,15 @@
   "The refusal checks against a scripted API server. The kind tests run
    them on a real one."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.confining-cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
+   [clojure.java.io :as io]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -50,10 +54,96 @@
 (defn- ^{:stratum 0} asked? [call]
   (or (cluster/permission? call) (cluster/dry-run? call) (cluster/exec? call)))
 
+(defn- ^{:stratum 0} dedicated? [call]
+  (= "dedicated-kernel" (get-in call [:manifest :metadata :labels :miniforge.ai/isolation])))
+
+(defn- ^{:stratum 0} contained [call field] (get-in call [:manifest :spec :containers 0 :securityContext field]))
+
+(defn- ^{:stratum 0} pods-named [calls]
+  (set (map #(second (re-find #"/pods/([^/]+)/" (nth (:args %) 2))) (filter cluster/exec? calls))))
+
 (defn- ^{:stratum 0} outcome-of [check results]
   (:check/outcome (first (filter (comp #{check} :check/id) results))))
 
-(def ^{:stratum 0} gaps
+(deftest ^{:stratum 0} only-usable-settings-are-checked-test
+  (testing "given settings that cannot be used → the anomaly for them, and no call"
+    (let [calls (atom [])
+          unusable (assoc (fx/settings) :kubernetes/delete-timeout-seconds "soon")
+          run (cluster/runner calls (fn [_ answer] answer))]
+      (is (= (:anomaly/message (kubernetes/settings-failure unusable))
+             (:anomaly/message (kubernetes/run-refusal-checks unusable run))))
+      (is (= [] @calls))))
+  (testing "given a context that names no server → an anomaly"
+    (is (= :anomalies.agent-environment-kubernetes/server-unresolved
+           (anomaly/subtype (kubernetes/run-refusal-checks (fx/settings) (constantly cluster/admitted))))))
+  (testing "given a cluster whose UID cannot be read → an anomaly, and nothing is made"
+    (let [calls (atom [])
+          run (cluster/runner calls (fn [_ answer] answer))
+          unread (fn [settings args stdin] (if (= ["get" "namespace"] (take 2 args)) fx/unreachable (run settings args stdin)))]
+      (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed
+             (anomaly/subtype (kubernetes/run-refusal-checks (fx/settings) unread))))
+      (is (= [] (keep :manifest @calls))))))
+
+(deftest ^{:stratum 0} every-installed-object-is-asked-about-test
+  (let [documents (str/split (slurp (io/resource access/rbac-resource)) #"(?m)^---$")
+        objects (for [document documents
+                      :let [[_ kind] (re-find #"(?m)^kind: (\S+)$" document)
+                            [_ object] (re-find #"(?m)^metadata:\n(?:  .*\n)*?  name: (\S+)$" document)]
+                      :when kind]
+                  [kind object])
+        named (filter vector? (keys refusals/verbs))]
+    (testing "given the manifest that install-access! applies, and the parameter → a change to each object is asked about"
+      (is (= (set (for [[kind object] (conj objects ["ConfigMap" access/parameter-name])
+                        verb ["patch" "update" "delete"]
+                        :when (not= ["Namespace" "delete"] [kind verb])]
+                    [:refusal/installed kind object verb]))
+             (set named)))
+      (is (every? (fn [[_ _ object verb :as question]]
+                    (let [[asked resource] (get refusals/verbs question)] (and (= verb asked) (str/ends-with? resource (str "/" object)))))
+                  named)))))
+
+(deftest ^{:stratum 0} every-placement-tried-is-another-test
+  (testing "given a level on control-plane nodes, tainted as such → no pod tried is placed as the provider's own"
+    (let [control-plane "node-role.kubernetes.io/control-plane"
+          own {:spec {:nodeSelector {control-plane ""}
+                      :tolerations [{:key control-plane :operator "Equal" :value "" :effect "NoSchedule"}]}}
+          placed #(update-in % [:spec :tolerations] set)]
+      (is (not-any? #{(placed own)} (map placed (vals (refusals/placements own {} :isolation/shared-kernel {}))))))))
+
+(deftest ^{:stratum 0} each-configured-placement-is-left-out-test
+  (let [[a b] (for [key ["a" "b"]] {:key key :operator "Equal" :value "" :effect "NoSchedule"})
+        own {:spec {:runtimeClassName "own" :nodeSelector {"disk" "fast" "os" "linux"} :tolerations [a b]}}
+        left-out (fn [added]
+                   (into {} (filter (comp #{:refusal/without-selector :refusal/without-toleration} #(when (vector? %) (first %)) key))
+                         (refusals/placements own {} :isolation/dedicated-kernel added)))]
+    (testing "given two labels and two tolerations → a pod without each, on the same class"
+      (is (= {[:refusal/without-selector "disk"] (assoc-in own [:spec :nodeSelector] {"os" "linux"})
+              [:refusal/without-selector "os"] (assoc-in own [:spec :nodeSelector] {"disk" "fast"})
+              [:refusal/without-toleration a] (assoc-in own [:spec :tolerations] [b])
+              [:refusal/without-toleration b] (assoc-in own [:spec :tolerations] [a])}
+             (left-out {}))))
+    (testing "given a class that puts one of each back → a pod without the others"
+      (is (= #{[:refusal/without-selector "disk"] [:refusal/without-toleration a]}
+             (set (keys (left-out {:nodeSelector {"os" "linux"} :tolerations [(dissoc b :operator :value)]}))))))))
+
+(deftest ^{:stratum 0} a-moved-pod-keeps-its-scheduling-test
+  (let [taint {:key "pool" :operator "Equal" :value "agents" :effect "NoSchedule"}
+        own {:spec {:runtimeClassName "own" :nodeSelector {"disk" "fast"}}}
+        classes {nil {}
+                 "own" {:nodeSelector {"os" "linux"} :tolerations [taint]}
+                 "no-class" {:nodeSelector {"os" "linux"} :tolerations []}
+                 "other-nodes" {:nodeSelector {"os" "other"} :tolerations []}
+                 "other-taint" {:nodeSelector {} :tolerations [(assoc taint :value "build")]}
+                 "not-installed" nil}
+        scheduled {:nodeSelector {"disk" "fast" "os" "linux"} :tolerations [taint]}]
+    (testing "given classes with scheduling of their own → the pod keeps what its class added, and no class adds more"
+      (is (= {:refusal/no-class {:spec scheduled}
+              [:refusal/class "no-class"] {:spec (assoc scheduled :runtimeClassName "no-class")}}
+             (refusals/other-classes own classes))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} gaps
   "What else a cluster may allow: a name, its calls, and the check and
    wrong answers that must show it."
   [["the node's network"
@@ -61,16 +151,28 @@
     :check/host-access-refused
     #{[:isolation/shared-kernel :refusal/host-network] [:isolation/dedicated-kernel :refusal/host-network]}]
    ["a dedicated-kernel pod placed as a shared-kernel one"
-    #(and (= "dedicated-kernel" (get-in % [:manifest :metadata :labels :miniforge.ai/isolation]))
+    #(and (dedicated? %)
           (empty? (select-keys (get-in % [:manifest :spec]) [:runtimeClassName :nodeSelector])))
     :check/placement-refused
-    #{[:isolation/dedicated-kernel :refusal/other-placement-0]}]
+    #{[:isolation/dedicated-kernel [:refusal/other-placement 0]]}]
+   ["a dedicated-kernel pod on any node"
+    #(and (dedicated? %) (= fx/kata (get-in % [:manifest :spec :runtimeClassName])) (empty? (get-in % [:manifest :spec :nodeSelector])))
+    :check/placement-refused
+    #{[:isolation/dedicated-kernel [:refusal/without-selector (key (first fx/kata-nodes))]]}]
+   ["a container's own user, if it is not root"
+    #(pos? (or (contained % :runAsUser) 0))
+    :check/privileges-refused
+    #{[:isolation/shared-kernel :refusal/own-user] [:isolation/dedicated-kernel :refusal/own-user]}]
+   ["a container's own group"
+    #(contained % :runAsGroup)
+    :check/privileges-refused
+    #{[:isolation/shared-kernel :refusal/own-group] [:isolation/dedicated-kernel :refusal/own-group]}]
    ["a dedicated-kernel pod on its nodes without its runtime class"
-    #(and (= "dedicated-kernel" (get-in % [:manifest :metadata :labels :miniforge.ai/isolation]))
+    #(and (dedicated? %)
           (= {(keyword (key (first fx/kata-nodes))) "true"} (get-in % [:manifest :spec :nodeSelector]))
           (nil? (get-in % [:manifest :spec :runtimeClassName])))
     :check/runtime-class-refused
-    #{[:isolation/dedicated-kernel :refusal/class-node-default]}]
+    #{[:isolation/dedicated-kernel :refusal/no-class]}]
    ["commands in another's pod, by GET alone"
     #(and (cluster/exec? %) (= "get" (first (:args %))) (str/includes? (nth (:args %) 2) refusals/unowned-namespace))
     :check/foreign-pods-refused #{[:exec/get :refusal/elsewhere]}]
@@ -83,47 +185,17 @@
     :check/foreign-pods-refused
     #{:refusal/get-pods :refusal/watch-pods}]
    ["deleting another's namespace"
-    #(= "delete" (first (:args %)))
-    :check/foreign-namespaces-refused #{:refusal/delete-unowned}]
+    #(and (= "delete" (first (:args %))) (not (cluster/raw-delete? %)))
+    :check/foreign-namespaces-refused #{:refusal/delete-unowned :refusal/delete-accounts}]
    ["reading secrets"
     #(= ["auth" "can-i" "get" "secrets"] (take 4 (:args %)))
-    :check/other-verbs-refused #{:refusal/read-secrets}]])
-
-(deftest ^{:stratum 0} only-usable-settings-are-checked-test
-  (testing "given settings that cannot be used → the anomaly for them, and no call"
-    (let [calls (atom [])
-          unusable (assoc (fx/settings) :kubernetes/delete-timeout-seconds "soon")
-          run (cluster/runner calls (fn [_ answer] answer))]
-      (is (= (:anomaly/message (kubernetes/settings-failure unusable))
-             (:anomaly/message (kubernetes/run-refusal-checks unusable run))))
-      (is (= [] @calls))))
-  (testing "given a context that names no server → an anomaly"
-    (is (anomaly/anomaly? (kubernetes/run-refusal-checks (fx/settings) (constantly cluster/admitted))))))
-
-(deftest ^{:stratum 0} every-placement-tried-is-another-test
-  (testing "given a level on control-plane nodes, tainted as such → no pod tried is placed as the provider's own"
-    (let [control-plane "node-role.kubernetes.io/control-plane"
-          own {:spec {:nodeSelector {control-plane ""}
-                      :tolerations [{:key control-plane :operator "Equal" :value "" :effect "NoSchedule"}]}}
-          placed #(update-in % [:spec :tolerations] set)]
-      (is (not-any? #{(placed own)} (map placed (vals (refusals/placements own {} :isolation/shared-kernel))))))))
-
-(deftest ^{:stratum 0} a-moved-pod-keeps-its-scheduling-test
-  (let [taint {:key "pool" :operator "Equal" :value "agents" :effect "NoSchedule"}
-        own {:spec {:runtimeClassName "own" :nodeSelector {"disk" "fast"}}}
-        classes {nil {}
-                 "own" {:nodeSelector {"os" "linux"} :tolerations [taint]}
-                 "same" {:nodeSelector {"os" "linux"} :tolerations []}
-                 "other-nodes" {:nodeSelector {"os" "other"} :tolerations []}
-                 "other-taint" {:nodeSelector {} :tolerations [(assoc taint :value "build")]}
-                 "not-installed" nil}
-        scheduled {:nodeSelector {"disk" "fast" "os" "linux"} :tolerations [taint]}]
-    (testing "given classes with scheduling of their own → the pod keeps what its class added, and no class adds more"
-      (is (= {:refusal/class-node-default {:spec scheduled}
-              :refusal/class-same {:spec (assoc scheduled :runtimeClassName "same")}}
-             (refusals/other-classes own classes))))))
-
-;------------------------------------------------------------------------------ Layer 1
+    :check/other-verbs-refused #{:refusal/read-secrets}]
+   ["acting as any user or group"
+    #(and (= ["auth" "can-i" "impersonate"] (take 3 (:args %))) (#{"users" "groups"} (last (:args %))))
+    :check/other-verbs-refused #{:refusal/act-as-a-user :refusal/act-as-a-group}]
+   ["rewriting the placement parameter, by its name alone"
+    #(= ["auth" "can-i" "update" (str "configmaps/" access/parameter-name) "-n" "miniforge-agent-environment"] (:args %))
+    :check/other-verbs-refused #{[:refusal/installed "ConfigMap" access/parameter-name "update"]}]])
 
 (deftest ^{:stratum 1} a-confining-cluster-passes-test
   (let [[results calls] (checked (fn [_ answer] answer))
@@ -133,6 +205,9 @@
       (is (= {} (wrong-answers results))))
     (testing "given that run → every call after the first went to the server it read"
       (is (= #{fx/server} (set (map :server (rest calls))))))
+    (testing "given that run → the commands for one namespace name one pod, and no other run's"
+      (is (= [2 2] (vals (frequencies (map #(nth (:args %) 2) (filter cluster/exec? calls))))))
+      (is (empty? (set/intersection (pods-named calls) (pods-named (second (checked (fn [_ answer] answer))))))))
     (testing "given that run → it stored a namespace and a binding, and deleted the namespace under its UID"
       (is (= ["Namespace" "RoleBinding" "DeleteOptions"] (keep (comp :kind :manifest) stored)))
       (is (= [{:uid fx/uid}] (keep (comp :preconditions :manifest) stored))))))
@@ -143,17 +218,26 @@
           wrong (wrong-answers results)
           pod-checks 6
           own-asked (+ (* pod-checks (count (:kubernetes/runtimes (fx/settings))))
-                       (count [:namespace :binding :get-exec :create-exec])
+                       (count [:namespace :binding :delete :get-exec :create-exec])
                        (* 2 (count [:create :get :list :watch])))]
       (is (= 9 (count wrong)))
       (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
       (is (= (count (filter asked? calls)) (+ own-asked (reduce + (map count (vals wrong)))))))))
 
-(deftest ^{:stratum 1} one-gap-fails-its-own-check-test
-  (doseq [[gap gap? check wrong] gaps]
-    (testing (str "given a cluster that also allows " gap " → that check alone fails, naming it")
-      (let [[results] (checked (fn [call answer] (if (gap? call) (in-the-open call) answer)))]
-        (is (= {check wrong} (update-vals (wrong-answers results) (comp set keys))))))))
+(deftest ^{:stratum 1} a-refusal-is-for-who-asked-test
+  (doseq [[situation from to wrong]
+          [["whose policies refuse as kubectl prints it by default" cluster/refused
+            (fx/failed-with "The pods \"x\" is invalid: : ValidatingAdmissionPolicy 'p' with binding 'p' denied request: no") #{}]
+           ["whose webhook gives no reason" cluster/refused
+            (fx/failed-with "Error from server: admission webhook \"w\" denied the request without explanation") #{}]
+           ["that finds each object refused before invalid" cluster/refused (fx/refusal "Invalid") #{:answer/unknown}]]]
+    (testing (str "given a cluster " situation)
+      (let [[results] (checked (fn [_ answer] (if (= from answer) to answer)))]
+        (is (= wrong (set (mapcat vals (vals (wrong-answers results))))))))))
+
+(deftest ^{:stratum 1} an-account-that-cannot-delete-its-own-fails-test
+  (let [[results] (checked (fn [call answer] (if (cluster/raw-delete? call) cluster/refused answer)))]
+    (is (= {:check/foreign-namespaces-refused {:own/delete :answer/refused}} (wrong-answers results)))))
 
 (deftest ^{:stratum 1} an-account-that-can-do-nothing-passes-nothing-test
   (doseq [[situation change expected]
@@ -174,12 +258,35 @@
         with-class (fn [text]
                      (fn [settings args stdin]
                        (if (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 text) (confining settings args stdin))))
-        its-own-nodes "{\"scheduling\": {\"nodeSelector\": {\"os\": \"other\"}}}"]
+        its-own-nodes "{\"scheduling\": {\"nodeSelector\": {\"os\": \"other\"}}}"
+        its-pool (json/generate-string {:scheduling {:nodeSelector fx/kata-nodes}})
+        unselected? #(and (dedicated? %) (empty? (get-in % [:manifest :spec :nodeSelector])) (get-in % [:manifest :spec :runtimeClassName]))]
     (doseq [[outcome settings run opts] [[:check/unrun shared-only confining {}]
                                          [:check/unrun (fx/settings) (with-class its-own-nodes) {}]
                                          [:check/passed shared-only confining {:other-class "another"}]
                                          [:check/failed shared-only ignoring-class {:other-class "another"}]]]
       (is (= outcome (outcome-of :check/runtime-class-refused (kubernetes/run-refusal-checks settings run opts)))))
-    (testing "given a class that cannot be read → the check fails, though nothing was wrongly admitted"
-      (is (= {:check/runtime-class-refused {[:own/runtime-class fx/kata] :answer/unknown}}
-             (wrong-answers (kubernetes/run-refusal-checks (fx/settings) (with-class ""))))))))
+    (testing "given a class that cannot be read → both checks that need it fail, though nothing was wrongly admitted"
+      (is (= (zipmap [:check/runtime-class-refused :check/placement-refused] (repeat {[:own/runtime-class fx/kata] :answer/unknown}))
+             (wrong-answers (kubernetes/run-refusal-checks (fx/settings) (with-class ""))))))
+    (testing "given an answer about a class that is not JSON → the two checks that read it fail, and no other"
+      (let [results (kubernetes/run-refusal-checks (fx/settings) (with-class "not JSON"))]
+        (is (= #{:check/runtime-class-refused :check/placement-refused} (set (keys (wrong-answers results)))))
+        (is (= 9 (count results)))))
+    (testing "given another class that cannot be read → only the check that tries it fails"
+      (let [run (fn [settings args stdin] (if (= ["get" "runtimeclass" "another"] (take 3 args)) fx/unreachable (confining settings args stdin)))]
+        (is (= {:check/runtime-class-refused {[:own/runtime-class "another"] :answer/unknown}}
+               (wrong-answers (kubernetes/run-refusal-checks (fx/settings) run {:other-class "another"}))))))
+    (testing "given a class that puts its nodes back → a pod that left them out may be admitted"
+      (let [putting-back (runner (fn [call answer] (if (unselected? call) cluster/admitted answer)))
+            run (fn [settings args stdin]
+                  (if (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 its-pool) (putting-back settings args stdin)))]
+        (is (= :check/passed (outcome-of :check/placement-refused (kubernetes/run-refusal-checks (fx/settings) run))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} one-gap-fails-its-own-check-test
+  (doseq [[gap gap? check wrong] gaps]
+    (testing (str "given a cluster that also allows " gap " → that check alone fails, naming it")
+      (let [[results] (checked (fn [call answer] (if (gap? call) (in-the-open call) answer)))]
+        (is (= {check wrong} (update-vals (wrong-answers results) (comp set keys))))))))
