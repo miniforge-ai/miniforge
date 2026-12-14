@@ -1,0 +1,101 @@
+# ci: keep one dependency cache per CI job
+
+## Overview
+
+Each CI job now has its own dependency cache, and only main saves one. Jobs
+stop downloading the same libraries from Maven Central on every run.
+
+## Motivation
+
+CI on main failed in 11 of its last 30 runs on 2026-12-13:
+
+1. Nine could not fetch a library from Maven Central. Six of those logs show
+   status 429, too many requests. Three report a library as not found.
+2. One stalled while uploading a build artifact.
+3. One was a failing test.
+
+The cache should have made those downloads unnecessary, but every job shared
+one key:
+
+1. A saved cache is never replaced, so the first job to finish decides what it
+   holds. Every other job waits for Structure, which resolves the least.
+2. Every later job counts the 50 MB cache as a hit, downloads what it lacks,
+   and does not save it.
+3. The Babashka minimum job had no cache step at all.
+
+Three main runs logged the same download counts each time:
+
+| Job | Downloads per run |
+|---|---|
+| Structure | 0 |
+| Babashka minimum version | 49 |
+| Build | 52 |
+| Lint | 163 |
+| Test | 242 |
+
+## Changes in Detail
+
+1. `.github/actions/cache-clojure-deps/action.yml` (new) restores the cache, and
+   on main saves it when the job succeeds.
+   1. The key names the job, then a hash of the files that declare
+      dependencies.
+   2. `bb.edn` joins the hash, because it declares some too.
+   3. On a miss, a job reads its own newest cache, then any job's.
+2. The nine cache steps in `ci.yml`, `pr-size.yml`, `bump-standards.yml` and
+   `release.yml` now use the action.
+3. The Babashka minimum job in `ci.yml` uses it too.
+4. Pull requests and release tags only restore. They read main's caches, so they
+   download only what they change.
+   1. Pull requests held 8.2 of the 10.2 GB in use. GitHub's limit is 10 GB,
+      and it drops the least recently used caches past that.
+   2. Larger caches saved by every pull request would push main's out.
+5. The action pins `actions/cache` by commit, as `release.yml` already did.
+
+## Limits
+
+1. A dependency named in none of the hashed files is downloaded on every run
+   until one of them changes. `tasks/stratum.clj` names one such.
+2. A pull request that adds a dependency downloads it on each push until the
+   change is on main.
+3. Four workflows that install Clojure still cache nothing. Two run weekly or
+   by hand: `refresh-cost-table.yml` and `oss-improvement.yml`. Two run on few
+   pull requests and never on main: `darwin-storage.yml` and
+   `copilot-code-review.yml`.
+4. A job's cache starts from its last one, so old versions pile up in it. The
+   shared cache did the same.
+
+## Testing Plan
+
+1. `development/test/cache_clojure_deps_test.clj`: 4 tests, 11 assertions, all
+   passing.
+   1. Only main saves.
+   2. Both steps of the action name the same paths and keys.
+   3. The key names the job, and the fallbacks are in order.
+   4. No workflow caches Maven dependencies under its own key. Every `ci.yml`
+      job that installs Clojure or Babashka uses the action.
+2. Eleven file mutations, all caught. They cover the key, the hash, each
+   fallback, both conditions, the save on pull requests, and both workflow
+   checks.
+3. This PR's own CI runs the restore half.
+4. Not run before merge: the save half, which only main does. After the merge:
+   1. The first main run saves one cache per job.
+   2. The next run's logs should show no downloads in Lint, Test or Build.
+
+## Deployment Plan
+
+Merging is enough. The old caches are still read as a last fallback, and GitHub
+drops them once they go unused.
+
+## Related Issues/PRs
+
+1. #2798 tags a main commit stable only when all its jobs pass, so each failed
+   download also costs a tag. Its Lint job failed this way twice.
+2. #2898 fixed a different dependency failure, in how Clojure resolves them.
+
+## Checklist
+
+- [x] Each job has its own cache key
+- [x] Only main saves
+- [x] Every `ci.yml` job that installs Clojure or Babashka uses the action
+- [x] Tests for the action and its use
+- [ ] First main runs checked after merge

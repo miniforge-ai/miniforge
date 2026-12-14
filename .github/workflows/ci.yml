@@ -57,14 +57,7 @@ jobs:
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Run Polylith workspace check
         run: |
@@ -114,14 +107,7 @@ jobs:
           npm install -g "markdownlint-cli@${MARKDOWNLINT_CLI_VERSION}"
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Lint Clojure
         run: |
@@ -214,14 +200,7 @@ jobs:
           clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       # mcp-context-server's context_grep falls back to ripgrep for files
       # outside its cache, and its tests search through it. The runner
@@ -351,6 +330,9 @@ jobs:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.minimum.outputs.babashka }}
 
+      - name: Cache Clojure dependencies
+        uses: ./.github/actions/cache-clojure-deps
+
       - name: Load every bb task's namespaces
         run: |
           set -o pipefail
@@ -417,14 +399,7 @@ jobs:
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       # setup-clojure on Windows installs clojure as a PowerShell module,
       # not a clojure.exe binary. babashka's p/process invokes via Java
@@ -495,14 +470,7 @@ jobs:
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Compile all code
         run: |
