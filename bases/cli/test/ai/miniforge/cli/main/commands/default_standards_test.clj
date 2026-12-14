@@ -16,16 +16,18 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.default-standards-test
-  "With no pack, `pr review` refuses to run when its standards directory,
-   the default included, is missing or defines no rule: it would otherwise
-   report no findings with no rule run. A named pack still runs with no
-   standards directory. Each test points the default at a temp directory
-   it owns, so the checkout's own standards are never read."
+  "With no pack, `pr review` and `scan` refuse to run when their standards
+   directory, the default included, is missing or defines no rule: either
+   would otherwise report no findings with no rule run. A named pack still
+   runs with no standards directory. Each test points the default at a
+   temp directory it owns, so the checkout's own standards are never read."
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.scan :as scan]
    [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle])
   (:import [java.nio.file Files]
@@ -82,6 +84,22 @@
   [dir]
   (re-pattern (str "Standards path \\Q" dir "\\E (is not a directory|defines no rules)")))
 
+(defn- ^{:stratum 0} scan-in
+  "Run `scan-cmd` on `opts` for `repo` with the default standards at
+   `default`, exits recorded and the scan counted, not run. Returns
+   `{:exits :scans :output}`."
+  [repo default opts]
+  (let [exits (atom []) scans (atom 0)
+        output (with-out-str
+                 (binding [*err* *out*]
+                   (with-redefs [scan/default-standards-path default
+                                 shared/exit!                (fn [code] (swap! exits conj code) nil)
+                                 scanner/scan                (fn [& _] (swap! scans inc)
+                                                               {:violations [] :files-scanned 0
+                                                                :scan-duration-ms 0})]
+                     (scan/scan-cmd (merge {:repo repo :no-lint true} opts)))))]
+    {:exits @exits :scans @scans :output output}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} review
@@ -108,6 +126,26 @@
       (fn [base]
         (doseq [files [{"bad.mdc" bad-mdc} {"a/dup.mdc" rule-mdc "b/dup.mdc" rule-mdc}]]
           (is (nil? (options/standards-dir-refusal (standards-dir! base files))) (pr-str (keys files))))))))
+
+(deftest ^{:stratum 1} a-scan-with-no-pack-refuses-a-default-that-defines-no-rule-test
+  (with-base
+    (fn [base]
+      (let [repo (standards-dir! base {})]
+        (doseq [[label files _] no-rule-cases]
+          (testing label
+            (let [dir (standards-dir! base files)
+                  {:keys [exits scans output]} (scan-in repo dir {})]
+              (is (= [1] exits))
+              (is (= 1 (count (re-seq (named-in dir) output))) "the refusal is printed once")
+              (is (zero? scans)))))
+        (testing "with a named pack, a missing default is not refused"
+          (is (= {:exits [] :scans 1}
+                 (select-keys (scan-in repo (standards-dir! base nil) {:pack "kubernetes-1.0.0"})
+                              [:exits :scans]))))
+        (testing "a default directory with a rule is scanned"
+          (is (= {:exits [] :scans 1}
+                 (select-keys (scan-in repo (standards-dir! base {"rule.mdc" rule-mdc}) {})
+                              [:exits :scans]))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
