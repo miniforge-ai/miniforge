@@ -535,7 +535,8 @@ jobs:
     continue-on-error: true
     permissions:
       contents: write
-    # Pinned by commit: this job can write to the repository.
+    # This job can write to the repository, so its actions are pinned by
+    # commit. It restores no cache, because any job on main can fill one.
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -556,9 +557,6 @@ jobs:
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
-
-      - name: Cache Clojure dependencies
-        uses: ./.github/actions/cache-clojure-deps
 
       - name: Tag this commit stable
         run: bb stable:ci-tag

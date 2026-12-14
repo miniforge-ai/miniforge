@@ -36,6 +36,11 @@
   [action]
   (not (re-find #"^(\./|actions/)" action)))
 
+(defn ^{:stratum 0} cache?
+  "True when `action` can restore a cache another job saved."
+  [action]
+  (re-find #"^(actions/cache|\./\.github/actions/cache-)" action))
+
 (defn ^{:stratum 0} pinned? [action]
   (re-find #"@[0-9a-f]{40}$" action))
 
@@ -58,3 +63,7 @@
     (let [actions (filter third-party? (actions-that-can-write))]
       (is (seq actions) "the workflows were read")
       (is (empty? (remove pinned? actions))))))
+
+(deftest ^{:stratum 2} a-job-that-can-write-restores-no-cache-test
+  (testing "given every job with write access → it runs nothing that another job left in a cache"
+    (is (empty? (filter cache? (actions-that-can-write))))))

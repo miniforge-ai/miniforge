@@ -93,8 +93,8 @@
     (let [steps (workflow-steps)]
       (is (some #(uses? action-dir %) steps) "the workflows were read")
       (is (empty? (filter caches-maven? steps)))))
-  (testing "given each CI job that installs Clojure or Babashka → it uses the action"
+  (testing "given each CI job that installs Clojure or Babashka → it uses the action, but for the one that can write to the repository"
     (let [jobs (clojure-jobs)]
       (is (contains? jobs :babashka-minimum))
-      (is (= (set (keys jobs))
+      (is (= (disj (set (keys jobs)) :stable-tag)
              (set (for [[id steps] jobs :when (some #(uses? action-dir %) steps)] id)))))))

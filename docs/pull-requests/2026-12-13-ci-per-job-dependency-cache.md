@@ -2,7 +2,7 @@
 
 ## Overview
 
-Each CI job now has its own dependency cache, and only main saves one. Jobs
+Each CI job but one now has its own dependency cache, and only main saves one. Jobs
 stop downloading the same libraries from Maven Central on every run.
 
 ## Motivation
@@ -43,8 +43,8 @@ Three main runs logged the same download counts each time:
       dependencies.
    2. `bb.edn` joins the hash, because it declares some too.
    3. On a miss, a job reads its own newest cache, then any job's.
-2. The ten cache steps in `ci.yml`, `pr-size.yml`, `bump-standards.yml` and
-   `release.yml` now use the action.
+2. Nine of the ten cache steps in `ci.yml`, `pr-size.yml`, `bump-standards.yml` and
+   `release.yml` now use the action. The tenth is gone (item 6.2).
 3. The Babashka minimum job in `ci.yml` uses it too.
 4. Pull requests and release tags only restore. They read main's caches, so they
    download only what they change.
@@ -52,8 +52,11 @@ Three main runs logged the same download counts each time:
       limit is 10 GB, and it drops the least recently used caches past that.
    2. Larger caches saved by every pull request would push main's out.
 5. The action pins `actions/cache` by commit, as `release.yml` already did.
-6. The tag job that #2798 added can write to the repository. Its three actions
-   are now pinned by commit, so a tag moved upstream cannot change what runs.
+6. The tag job that #2798 added can write to the repository.
+   1. Its three actions are now pinned by commit, so a tag moved upstream
+      cannot change what runs.
+   2. It no longer restores a cache. Any job on main can fill one, and this
+      job would run the libraries in it. It downloads its own instead.
 
 ## Limits
 
@@ -65,7 +68,11 @@ Three main runs logged the same download counts each time:
    by hand: `refresh-cost-table.yml` and `oss-improvement.yml`. Two run on few
    pull requests and never on main: `darwin-storage.yml` and
    `copilot-code-review.yml`.
-4. A job's cache starts from its last one, so old versions pile up in it. The
+4. The tag job can fail when a download does. That run leaves no tag, and
+   later pull requests test more until the next one.
+5. The release builds still restore main's caches, as they did before. They
+   cannot write to the repository, but they do build what is shipped.
+6. A job's cache starts from its last one, so old versions pile up in it. The
    shared cache did the same.
 
 ## Testing Plan
@@ -76,13 +83,14 @@ Three main runs logged the same download counts each time:
    2. Both steps of the action name the same paths and keys.
    3. The key names the job, and the fallbacks are in order.
    4. No workflow caches Maven dependencies under its own key. Every `ci.yml`
-      job that installs Clojure or Babashka uses the action.
+      job that installs Clojure or Babashka uses the action, but for the tag
+      job.
 2. Twelve mutations, all caught. They cover the key, the hash, each
    fallback, both conditions, the save on pull requests, both workflow
    checks, and a test that reads no workflow.
 3. `development/test/workflow_permissions_test.clj`: no job with write access
-   runs a third-party action that is not pinned. It fails on the tag job as
-   #2798 merged it.
+   runs a third-party action that is not pinned, and none restores a cache.
+   Both fail on the tag job as #2798 merged it.
 4. This PR's own CI ran the restore half: only the restore step ran, and each
    job fell back to main's newest cache.
 5. Not run before merge: the save half, which only main does. After the merge:
@@ -104,7 +112,8 @@ drops them once they go unused.
 
 - [x] Each job has its own cache key
 - [x] Only main saves
-- [x] Every `ci.yml` job that installs Clojure or Babashka uses the action
+- [x] Every `ci.yml` job that installs Clojure or Babashka uses the action, but
+      for the tag job
 - [x] Tests for the action and its use
-- [x] The tag job's actions pinned by commit
+- [x] The tag job's actions pinned by commit, and no cache restored there
 - [ ] First main runs checked after merge
