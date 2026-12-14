@@ -80,22 +80,25 @@
   "Store `text` as entry `sequence` in `dir` unless one is there: true,
    `sequence-taken` when one is, or the store's anomaly. A taken entry is
    forced to stable storage too: it may be another append's, linked but
-   not yet forced, that this append is about to rely on."
+   not yet forced, that this append is about to rely on. One found at the
+   start is forced without writing a file, so a full disk does not stop it."
   [^File dir sequence text]
   (let [target (entry-file dir sequence)
-        tmp (temporary-file dir sequence)]
-    (try
-      (.mkdirs dir)
-      (let [written (durability/write-new-text! tmp text)]
-        (if (anomaly/anomaly? written)
-          (anomalies/store-unavailable :write tmp (:anomaly/message written))
-          (do (Files/createLink (.toPath target) (.toPath tmp))
-              (confirmed target true))))
-      (catch FileAlreadyExistsException _
-        (confirmed target (anomalies/sequence-taken sequence)))
-      (catch Exception e
-        (anomalies/store-unavailable :write target (ex-message e)))
-      (finally (.delete tmp)))))
+        tmp (temporary-file dir sequence)
+        taken (delay (confirmed target (anomalies/sequence-taken sequence)))]
+    (if (.exists target)
+      @taken
+      (try
+        (.mkdirs dir)
+        (let [written (durability/write-new-text! tmp text)]
+          (if (anomaly/anomaly? written)
+            (anomalies/store-unavailable :write tmp (:anomaly/message written))
+            (do (Files/createLink (.toPath target) (.toPath tmp))
+                (confirmed target true))))
+        (catch FileAlreadyExistsException _ @taken)
+        (catch Exception e
+          (anomalies/store-unavailable :write target (ex-message e)))
+        (finally (.delete tmp))))))
 
 (comment
   (read-entry (File. "/tmp/audit-sink-repl") 1))

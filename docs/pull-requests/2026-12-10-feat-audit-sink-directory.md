@@ -42,7 +42,10 @@ Infrastructure: an adapter over the local filesystem, behind the
       directory entries. Only then is the write reported stored.
    4. A write that finds the entry there returns `sequence-taken`, after
       forcing that entry too. It may be another append's entry, linked but
-      not yet forced, which this append is about to rely on.
+      not yet forced, which this append is about to rely on. The entry is
+      looked for first, so finishing one already linked writes no file and
+      works on a full disk. The link still refuses an entry that appears
+      after that.
    5. A read returns the entry's text, or nil when there is none. Bytes
       that are not UTF-8 read as the chain broken there, with fault
       `:chain/unreadable`. No sink writes such bytes.
@@ -139,8 +142,9 @@ Infrastructure: an adapter over the local filesystem, behind the
       comes from its own fault: `:chain/unlinked`,
       `:chain/checkpoint-mismatch` and `:chain/missing`. The store detects;
       its hooks never report a refusal.
-   2. A second write at a taken number is refused. The first text stays,
-      and no temporary file is left.
+   2. A second write at a taken number is refused, even while no file can
+      be written. So is a write that another append beats to the link. The
+      first text stays, and no temporary file is left.
    3. With `confirm!` stubbed to fail, a write is unavailable, though its
       entry stays linked. Writing it again while forcing fails is still
       unavailable. Once forcing works, it is taken.
@@ -180,7 +184,7 @@ Infrastructure: an adapter over the local filesystem, behind the
    fails. The ledger undoes the claim, so the append returns the failure
    and nothing is stored. Appended again, the record is entry 1, and it
    and the next record read back once.
-6. Twelve mutations of `directory/files.clj` and `directory.clj`, all
+6. Sixteen mutations of `directory/files.clj` and `directory.clj`, all
    caught:
    1. Copying over the entry instead of linking.
    2. A taken entry reported stored, or reported taken without forcing it.
@@ -190,6 +194,8 @@ Infrastructure: an adapter over the local filesystem, behind the
    6. A failed write, or a failed force, reported stored.
    7. No `mkdirs`.
    8. Any value but nil taken as a directory.
+   9. No look for the entry first, or one found reported stored or not
+      forced. A lost link reported unavailable.
 7. The two forcing mutations in item 6 went uncaught until the stubbed
    test in item 1.3 was added.
 8. Seven mutations of the `append-pending` change, all caught:
@@ -211,7 +217,7 @@ Infrastructure: an adapter over the local filesystem, behind the
     read back and the missing `own-receipt` (item 4), and the stale
     revision (the readable-receipt check in item 3).
 11. The conformance tests pass unchanged. The three namespaces run 45
-    tests with 155 assertions.
+    tests with 157 assertions.
 
 ## Deployment Plan
 

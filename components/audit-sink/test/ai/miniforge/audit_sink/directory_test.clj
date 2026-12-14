@@ -129,15 +129,21 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} an-entry-is-stored-once-and-never-replaced-test
-  (testing "given a second store at a taken sequence → it is refused, the first text stays and no temporary file is left"
+  (testing "given an entry stored while no file can be written, and one another append links first → each is taken, its text stays and no temporary file is left"
     (call-in-temp-root
      (fn [^File root]
-       (let [entries (sut/directory-entries root)]
+       (let [entries (sut/directory-entries root)
+             write! durability/write-new-text!
+             lose-race! (fn [file text]
+                          (spit (files/entry-file root 2) stored-text)
+                          (write! file text))]
          (is (true? (store/store-new! entries 1 stored-text)))
-         (is (= :anomalies.audit-sink/sequence-taken
-                (anomaly/subtype (store/store-new! entries 1 other-text))))
-         (is (= stored-text (store/entry-text entries 1)))
-         (is (= [(.getName (files/entry-file root 1))] (vec (.list root)))))))))
+         (doseq [[sequence write-new!] {1 (constantly forcing-failed) 2 lose-race!}]
+           (with-redefs [durability/write-new-text! write-new!]
+             (is (= :anomalies.audit-sink/sequence-taken
+                    (anomaly/subtype (store/store-new! entries sequence other-text)))))
+           (is (= stored-text (store/entry-text entries sequence))))
+         (is (= #{"1.edn" "2.edn"} (set (.list root)))))))))
 
 (deftest ^{:stratum 2} an-entry-counts-as-stored-only-once-forced-test
   (testing "given an entry linked whose forcing fails, stored again while it still fails, then once it works → unavailable twice, then taken"
