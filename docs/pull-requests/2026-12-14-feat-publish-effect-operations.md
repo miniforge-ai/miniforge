@@ -27,7 +27,9 @@ write was applied. Both need a name for it that does not depend on the process t
    revision that the target must still have.
 2. `local-authority` is the authority of whoever runs a pipeline on this machine. For each write it issues an
    `:effect/publish` grant and a signed decision, and keeps the grant in a directory.
-3. The component is in the development paths and in the `data-foundry` project. Nothing there uses it yet, so
+3. `service.clj` reads what the service behind a sink says. It may be asked whether it applied a write, what became of a
+   key, and whether the target has moved. Only a clear answer counts. `deliver!` is its only caller, in the next PR.
+4. The component is in the development paths and in the `data-foundry` project. Nothing there uses it yet, so
    `workspace.edn` lists it as necessary.
 
 ## Design Notes
@@ -53,6 +55,14 @@ write was applied. Both need a name for it that does not depend on the process t
    accepts it with its decision.
 4. A request without a target gets no grant.
 
+`service-test`, against services that give one answer each:
+
+1. A write has succeeded or failed only when the service says so. No answer, an unknown status, an anomaly and an
+   exception all leave it unknown. A key that was applied without a payload hash is no answer either.
+2. A target whose revision differs or cannot be read stops the write. A write that expects no revision asks for none.
+3. An attempt that was stopped counts as applied when the service has the same write from an earlier attempt.
+4. An interrupt stays set for the caller, whichever of the three functions it reaches.
+
 ## Deployment Plan
 
 None.
@@ -65,3 +75,4 @@ Part of #2426 (tracker #2421). It needs the `:effect/publish` grant class from t
 
 - [x] The key depends only on who writes what where.
 - [x] No connector or pipeline component is a dependency.
+- [x] No answer of a service that is unclear counts as success or as failure.
