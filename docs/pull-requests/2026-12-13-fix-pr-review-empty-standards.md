@@ -44,27 +44,30 @@ Application: the `cli` base only. Base branch: `main`.
    file, as an empty directory or one with no `.mdc` file does. A directory whose files all fail to
    compile, or that fails as a whole, is left to the scan, which already refuses it and names each
    failure.
-2. `pr_review.clj`: `run-pr-review!` calls `standards-dir-refusal` when no `:pack` is given, after the
-   cheaper checks. A refusal is printed and returned, and nothing is scanned or posted. A named pack
-   needs no standards directory.
-3. `scan.clj`: `mf scan` had the same silent default. `run-scan` now applies the same check when its
+2. `pr_review.clj`: `run-pr-review!` calls `standards-dir-refusal` when no `:pack` is given
+   (`no-pack-standards-refusal`), after the cheaper checks. A refusal is printed and returned, and
+   nothing is scanned or posted. A named pack needs no standards directory.
+3. `pr_review_monitor.clj`: `pr review-monitor` makes the same check before it lists any PR, and exits
+   1 on a refusal. Its pass prints each review's refusal and moves on to the next PR, so without this a
+   pass in which every review was refused exited 0.
+4. `scan.clj`: `mf scan` had the same silent default. `run-scan` now applies the same check when its
    options hold no pack (no `--pack` and no repo-config packs), through a small `standards-refusal`
    helper. With a pack it keeps checking only a named `--standards` path. `scan-cmd` does not print the
    new refusal a second time.
-4. `pr_review/rule_source.clj` (new): `pr-rules-refusal` takes the review's rule source, the pack
+5. `pr_review/rule_source.clj` (new): `pr-rules-refusal` takes the review's rule source, the pack
    when one is named, else the standards path. When that path lies in the repo under review, as written
    or with links resolved, it lists the files the PR's own commits change
    (`git diff --name-only <base>...HEAD`). If one of them is the rule path, lies under it, or is a
    directory above it, the review is refused with a message naming the path and the changed file. When
    git cannot list the changes, the review cannot tell, and is refused too. A rule source outside the
    repo is not checked, and no git runs. `run-pr-review!` makes this check last.
-5. Messages: `:scan/standards-empty`, `:pr/review-rules-in-pr` and `:pr/review-changes-unknown`.
+6. Messages: `:scan/standards-empty`, `:pr/review-rules-in-pr` and `:pr/review-changes-unknown`.
 
 ## Behavior Changes
 
-1. `pr review`, `pr review-monitor` (each PR goes through `run-pr-review!`) and `scan`, run with no
-   pack where the standards are missing or define no rule, now exit 1 with a message naming the path.
-   Before, they reported no findings. For `scan` the refusal stops the whole run, linters and the
+1. `pr review`, `pr review-monitor` and `scan`, run with no pack where the standards are missing or
+   define no rule, now exit 1 with a message naming the path. The monitor does so before it lists any
+   PR. Before, they reported no findings. For `scan` the refusal stops the whole run, linters and the
    semantic pass included. Pass `--standards <dir>` or `--pack <pack>`, or populate the submodule.
 2. `pr review` refuses a PR that changes its own rule source: in the URL flow, any change under
    `standards/miniforge` (a submodule re-pin included) or to a pack file named by a relative path. To
@@ -86,6 +89,11 @@ Application: the `cli` base only. Base branch: `main`.
 5. The compliance-scanner workflow's scan phase (`workflow-compliance-scanner`) defaults to
    `.standards`, and `compliance-scanner/scan` treats a missing standards directory as a scan with no
    rule. That phase has the same silent default and is not changed here: it is a different component.
+6. Copilot found three ways past the rule-source check: a bundled pack is read from the classpath,
+   which in development mode lies in the repo, but the check took the pack's name as its path; a rule
+   file under the standards directory can link to a file elsewhere in the repo; and the changed-path
+   list dropped the old path of a rename, quoted unusual file names, and hid a submodule re-pin marked
+   `ignore = all`. The PR stacked on this one fixes all three, to keep this PR under the line budget.
 
 ## Testing Plan
 
@@ -102,6 +110,9 @@ standards are never read:
 4. `a-scan-with-no-pack-refuses-a-default-that-defines-no-rule-test`: the same three defaults exit 1
    with the refusal printed once and no scan. With a named pack a missing default is not refused, and a
    default with one rule is scanned.
+5. `a-review-monitor-with-no-pack-exits-1-on-a-default-that-defines-no-rule-test`: the same three
+   defaults make `pr review-monitor` exit 1 with the path printed, and no PR is listed. A default with
+   one rule, or a named pack with no default, lists the PRs.
 
 `rule_source_test.clj` builds a real repository (`rule_source_fixtures.clj`): a base commit holding
 the rules, and a PR commit. Git runs with no `GIT_*` variable inherited, and every link points inside

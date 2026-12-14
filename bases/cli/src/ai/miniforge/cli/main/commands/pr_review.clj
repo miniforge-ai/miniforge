@@ -60,6 +60,16 @@
 
 (def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
 
+(defn ^{:stratum 0} no-pack-standards-refusal
+  "With no `:pack` in `opts`, the anomaly when the standards path the
+   review reads, `:standards` or else the default, is not a directory or
+   defines no rule (`options/standards-dir-refusal`). Nil with a pack.
+   `pr review-monitor` checks it before listing any PR: its pass prints
+   each review's refusal and moves on, so a pass whose every review was
+   refused would exit 0."
+  [{:keys [pack standards] :or {standards default-standards-path}}]
+  (when-not pack (options/standards-dir-refusal standards)))
+
 (defn- ^{:stratum 0} out-refusal
   "The `:invalid-input` anomaly when `out` is not an output format the
    review can emit; nil otherwise."
@@ -216,7 +226,7 @@
    `:out` format it cannot emit, is printed and returned as its anomaly,
    and nothing is scanned or posted. With no `:pack`, the same is done when
    the standards path, the default included, is not a directory or defines
-   no rule (`options/standards-dir-refusal`): a review that ran no rule
+   no rule (`no-pack-standards-refusal`): a review that ran no rule
    would otherwise report no findings as a pass. The review is refused,
    too, when its rule source, the pack if named, else the standards path,
    lies in `repo-path` and the PR changes it against `base-ref`
@@ -231,7 +241,7 @@
         refusal  (or (options/standards-refusal opts)
                      (when (anomaly/anomaly? pack-map) pack-map)
                      (out-refusal out)
-                     (when-not pack (options/standards-dir-refusal standards))
+                     (no-pack-standards-refusal opts)
                      (rule-source/pr-rules-refusal repo-path base-ref (or pack standards)))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))

@@ -16,15 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.default-standards-test
-  "With no pack, `pr review` and `scan` refuse to run when their standards
-   directory, the default included, is missing or defines no rule: either
-   would otherwise report no findings with no rule run. A named pack still
-   runs with no standards directory. Each test points the default at a
+  "With no pack, `pr review`, `pr review-monitor` and `scan` refuse to run
+   when their standards directory, the default included, is missing or
+   defines no rule: each would otherwise report no findings with no rule
+   run. A named pack still runs with no standards directory. Each test points the default at a
    temp directory it owns, so the checkout's own standards are never read."
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
    [ai.miniforge.cli.main.commands.scan :as scan]
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.main.commands.shared :as shared]
@@ -146,6 +147,30 @@
           (is (= {:exits [] :scans 1}
                  (select-keys (scan-in repo (standards-dir! base {"rule.mdc" rule-mdc}) {})
                               [:exits :scans]))))))))
+
+(deftest ^{:stratum 1} a-review-monitor-with-no-pack-exits-1-on-a-default-that-defines-no-rule-test
+  (with-base
+    (fn [base]
+      (let [run (fn [default opts]
+                  (let [exits (atom []) lists (atom 0)
+                        output (with-out-str
+                                 (binding [*err* *out*]
+                                   (with-redefs [pr-review/default-standards-path default
+                                                 shared/exit!                     #(swap! exits conj %)
+                                                 pr-lifecycle/poll-open-prs       (fn [& _] (swap! lists inc) {})]
+                                     (monitor/pr-review-monitor-cmd (merge {:repo base :author "me"} opts)))))]
+                    {:exits @exits :lists @lists :output output}))]
+        (doseq [[label files _] no-rule-cases]
+          (testing label
+            (let [dir (standards-dir! base files)
+                  {:keys [exits lists output]} (run dir {})]
+              (is (= [1] exits))
+              (is (re-find (named-in dir) output))
+              (is (zero? lists) "no PR is listed"))))
+        (testing "a default with a rule, or a named pack with no default, lists the PRs"
+          (doseq [[default opts] [[(standards-dir! base {"rule.mdc" rule-mdc}) {}]
+                                  [(standards-dir! base nil) {:pack "kubernetes-1.0.0"}]]]
+            (is (= {:exits [] :lists 1} (select-keys (run default opts) [:exits :lists])) (pr-str opts))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
