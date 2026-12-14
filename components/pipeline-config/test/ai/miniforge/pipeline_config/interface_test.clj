@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.pipeline-config.interface-test
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.java.io :as io]
@@ -25,18 +24,19 @@
             [ai.miniforge.schema.interface :as schema])
   (:import [java.util UUID]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; ---------------------------------------------------------------------------
 ;; Loader tests
 ;; ---------------------------------------------------------------------------
-
-(deftest load-pipeline-from-classpath-test
+(deftest ^{:stratum 0} load-pipeline-from-classpath-test
   (testing "loads pipeline EDN from classpath resource"
     (let [result (pc/load-pipeline "pipelines/financial-filings-etl.edn")]
       (is (schema/succeeded? result))
       (is (= "Financial Filings ETL" (get-in result [:pipeline :pipeline/name])))
       (is (= 5 (count (get-in result [:pipeline :pipeline/stages])))))))
 
-(deftest load-pipeline-missing-file-test
+(deftest ^{:stratum 0} load-pipeline-missing-file-test
   (testing "returns schema/failure with anomaly for missing file"
     (let [result (pc/load-pipeline "nonexistent/pipeline.edn")]
       (is (schema/failed? result))
@@ -44,7 +44,7 @@
       (is (some? (:error result)))
       (is (some? (:anomaly result))))))
 
-(deftest load-pipeline-from-file-path-test
+(deftest ^{:stratum 0} load-pipeline-from-file-path-test
   (testing "loads pipeline EDN from absolute file path"
     (let [f (io/file "test-resources/pipelines/financial-filings-etl.edn")]
       (when (.exists f)
@@ -55,8 +55,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Resolution context factory tests
 ;; ---------------------------------------------------------------------------
-
-(deftest create-resolution-context-defaults-test
+(deftest ^{:stratum 0} create-resolution-context-defaults-test
   (testing "factory provides defaults for missing keys"
     (let [ctx (pc/create-resolution-context {})]
       (is (= {} (:connector-refs ctx)))
@@ -64,7 +63,7 @@
       (is (= {} (:rule-registry ctx)))
       (is (= {} (:stage-configs ctx))))))
 
-(deftest create-resolution-context-preserves-values-test
+(deftest ^{:stratum 0} create-resolution-context-preserves-values-test
   (testing "factory preserves provided values"
     (let [conn-refs {:conn/src (UUID/randomUUID)}
           ctx (pc/create-resolution-context {:connector-refs conn-refs
@@ -75,8 +74,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Resolver tests
 ;; ---------------------------------------------------------------------------
-
-(deftest resolve-pipeline-assigns-uuids-test
+(deftest ^{:stratum 0} resolve-pipeline-assigns-uuids-test
   (testing "assigns pipeline ID and stage IDs"
     (let [edn {:pipeline/name "Test"
                :pipeline/version "1.0.0"
@@ -94,7 +92,7 @@
       (is (instance? UUID (get-in resolved [:pipeline/stages 0 :stage/id])))
       (is (some? (:pipeline/created-at resolved))))))
 
-(deftest resolve-pipeline-resolves-connector-refs-test
+(deftest ^{:stratum 0} resolve-pipeline-resolves-connector-refs-test
   (testing "resolves symbolic connector refs to UUIDs"
     (let [conn-uuid (UUID/randomUUID)
           edn {:pipeline/name "Test"
@@ -112,7 +110,7 @@
           resolved (pc/resolve-pipeline edn ctx)]
       (is (= conn-uuid (get-in resolved [:pipeline/stages 0 :stage/connector-ref]))))))
 
-(deftest resolve-pipeline-resolves-dataset-refs-test
+(deftest ^{:stratum 0} resolve-pipeline-resolves-dataset-refs-test
   (testing "resolves symbolic dataset refs to UUIDs"
     (let [ds-uuid (UUID/randomUUID)
           edn {:pipeline/name "Test"
@@ -129,7 +127,7 @@
           resolved (pc/resolve-pipeline edn ctx)]
       (is (= ds-uuid (get-in resolved [:pipeline/stages 0 :stage/input-datasets 0]))))))
 
-(deftest resolve-pipeline-resolves-stage-dependencies-test
+(deftest ^{:stratum 0} resolve-pipeline-resolves-stage-dependencies-test
   (testing "resolves stage name dependencies to stage IDs"
     (let [edn {:pipeline/name "Test"
                :pipeline/version "1.0.0"
@@ -152,7 +150,7 @@
           stage-b-deps (get-in resolved [:pipeline/stages 1 :stage/dependencies])]
       (is (= [stage-a-id] stage-b-deps)))))
 
-(deftest resolve-pipeline-merges-stage-configs-test
+(deftest ^{:stratum 0} resolve-pipeline-merges-stage-configs-test
   (testing "merges environment-specific stage configs"
     (let [edn {:pipeline/name "Test"
                :pipeline/version "1.0.0"
@@ -170,7 +168,7 @@
       (is (= "/data/in.csv" (get-in resolved [:pipeline/stages 0 :stage/config :file/path])))
       (is (= "value" (get-in resolved [:pipeline/stages 0 :stage/config :base]))))))
 
-(deftest resolve-pipeline-hydrates-quality-rules-test
+(deftest ^{:stratum 0} resolve-pipeline-hydrates-quality-rules-test
   (testing "hydrates quality pack rule descriptors into live rules"
     (let [edn {:pipeline/name "Test"
                :pipeline/version "1.0.0"
@@ -197,8 +195,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Connector registry tests
 ;; ---------------------------------------------------------------------------
-
-(deftest connector-registry-lifecycle-test
+(deftest ^{:stratum 0} connector-registry-lifecycle-test
   (testing "register, list, and instantiate connectors"
     (let [registry (pc/create-connector-registry)
           factory  (fn [] {:type :mock-connector})
@@ -216,7 +213,7 @@
               inst (get-in result [:connectors uuid])]
           (is (= {:type :mock-connector} inst)))))))
 
-(deftest connector-registry-missing-type-test
+(deftest ^{:stratum 0} connector-registry-missing-type-test
   (testing "instantiate returns anomaly for unregistered type"
     (let [registry (pc/create-connector-registry)
           result   (pc/instantiate-connectors registry {:conn/src :unknown})]
@@ -227,8 +224,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Rule registry tests
 ;; ---------------------------------------------------------------------------
-
-(deftest rule-registry-builtin-types-test
+(deftest ^{:stratum 0} rule-registry-builtin-types-test
   (testing "built-in rule resolvers are present"
     (let [registry (pc/create-rule-registry)
           rules (pc/resolve-rules registry)]
@@ -237,7 +233,7 @@
       (is (fn? (get rules :range)))
       (is (fn? (get rules :pattern))))))
 
-(deftest rule-registry-custom-rule-test
+(deftest ^{:stratum 0} rule-registry-custom-rule-test
   (testing "custom rules can be registered and resolved"
     (let [registry (pc/create-rule-registry)
           custom-rule (dq/custom-rule :my-rule (fn [_] {:valid? true}) :severity :warning)]
@@ -248,8 +244,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Environment config tests
 ;; ---------------------------------------------------------------------------
-
-(deftest env-config-extract-test
+(deftest ^{:stratum 0} env-config-extract-test
   (testing "extracts connector types and stage configs from env config"
     (let [env-config {:env/name "test"
                       :env/connectors {:conn/src {:connector/type :file}
@@ -263,8 +258,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Environment variable interpolation tests
 ;; ---------------------------------------------------------------------------
-
-(deftest resolve-env-vars-string-test
+(deftest ^{:stratum 0} resolve-env-vars-string-test
   (testing "resolves known env vars in strings"
     ;; PATH is always set
     (let [result (env/resolve-env-vars "${PATH}")]
@@ -272,12 +266,22 @@
       (is (not= "${PATH}" result))
       (is (= (System/getenv "PATH") result)))))
 
-(deftest resolve-env-vars-unknown-var-test
+(deftest ^{:stratum 0} resolve-env-config-test
+  (testing "given an env config as written → its placeholders resolved, and every other value kept"
+    (let [written {:env/name       "dev"
+                   :env/connectors {:conn/src {:connector/type :file
+                                               :file/path      "${PATH}"}}}]
+      (is (= {:env/name       "dev"
+              :env/connectors {:conn/src {:connector/type :file
+                                          :file/path      (System/getenv "PATH")}}}
+             (pc/resolve-env-config written))))))
+
+(deftest ^{:stratum 0} resolve-env-vars-unknown-var-test
   (testing "leaves unknown env vars as-is"
     (let [result (env/resolve-env-vars "${DEFINITELY_NOT_SET_XYZ_12345}")]
       (is (= "${DEFINITELY_NOT_SET_XYZ_12345}" result)))))
 
-(deftest resolve-env-vars-nested-map-test
+(deftest ^{:stratum 0} resolve-env-vars-nested-map-test
   (testing "walks nested maps resolving env vars in all string values"
     (let [config {:api-key "${PATH}"
                   :nested {:url "https://example.com/${PATH}/data"}
@@ -290,13 +294,13 @@
       (is (= 42 (:number result)))
       (is (= :keep-this (:keyword result))))))
 
-(deftest resolve-env-vars-in-vectors-test
+(deftest ^{:stratum 0} resolve-env-vars-in-vectors-test
   (testing "resolves env vars inside vectors"
     (let [result (env/resolve-env-vars [{:key "${PATH}"} "plain"])]
       (is (= (System/getenv "PATH") (:key (first result))))
       (is (= "plain" (second result))))))
 
-(deftest resolve-env-vars-no-placeholders-test
+(deftest ^{:stratum 0} resolve-env-vars-no-placeholders-test
   (testing "returns config unchanged when no placeholders present"
     (let [config {:url "https://example.com" :port 8080}]
       (is (= config (env/resolve-env-vars config))))))
@@ -304,8 +308,7 @@
 ;; ---------------------------------------------------------------------------
 ;; load-and-resolve integration test
 ;; ---------------------------------------------------------------------------
-
-(deftest load-and-resolve-test
+(deftest ^{:stratum 0} load-and-resolve-test
   (testing "loads and resolves a pipeline from classpath"
     (let [conn-uuid (UUID/randomUUID)
           ds-uuid   (UUID/randomUUID)
@@ -326,7 +329,7 @@
       ;; Verify stage config was merged
       (is (= "/tmp/test.csv" (get-in result [:pipeline :pipeline/stages 0 :stage/config :file/path]))))))
 
-(deftest load-and-resolve-missing-file-test
+(deftest ^{:stratum 0} load-and-resolve-missing-file-test
   (testing "returns schema/failure with anomaly for missing pipeline"
     (let [ctx (pc/create-resolution-context {})
           result (pc/load-and-resolve "nonexistent/pipeline.edn" ctx)]
@@ -337,15 +340,16 @@
 ;; ---------------------------------------------------------------------------
 ;; Pipeline discovery tests
 ;; ---------------------------------------------------------------------------
-
-(defn- make-temp-dir
+(defn- ^{:stratum 0} make-temp-dir
   "Create a temporary directory using Files/createTempDirectory."
   [prefix]
   (.toFile (java.nio.file.Files/createTempDirectory
             prefix
             (make-array java.nio.file.attribute.FileAttribute 0))))
 
-(deftest discover-pipelines-valid-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} discover-pipelines-valid-test
   (testing "includes pipeline files that have :pipeline/name"
     (let [dir (make-temp-dir "pipeline-discovery-valid")]
       (try
@@ -360,7 +364,7 @@
           (doseq [f (.listFiles dir)] (.delete f))
           (.delete dir))))))
 
-(deftest discover-pipelines-unparseable-edn-test
+(deftest ^{:stratum 1} discover-pipelines-unparseable-edn-test
   (testing "excludes files that are not valid EDN"
     (let [dir (make-temp-dir "pipeline-discovery-bad-edn")]
       (try
@@ -372,7 +376,7 @@
           (doseq [f (.listFiles dir)] (.delete f))
           (.delete dir))))))
 
-(deftest discover-pipelines-missing-name-test
+(deftest ^{:stratum 1} discover-pipelines-missing-name-test
   (testing "excludes EDN files that lack :pipeline/name"
     (let [dir (make-temp-dir "pipeline-discovery-no-name")]
       (try
@@ -384,3 +388,6 @@
         (finally
           (doseq [f (.listFiles dir)] (.delete f))
           (.delete dir))))))
+
+(comment
+  (pc/resolve-env-config {:env/name "${USER}"}))

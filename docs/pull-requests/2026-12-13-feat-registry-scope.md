@@ -37,7 +37,9 @@ Application: a port and a fake. One new component, used only by the opt-in
       when that could not be confirmed.
    3. `probe`: the registry's host, or an anomaly.
 2. `schema.clj`: the two shapes. Tenant and run ids are UUIDs, so an id
-   cannot hold a `/`, and one run's prefix cannot begin another's.
+   cannot hold a `/`, and one run's prefix cannot begin another's. An expiry
+   is an `Instant`. A `java.util.Date` is refused, since whoever holds one
+   can change it after the credential was issued.
 3. `memory.clj`: the fake. It keeps the issuer and the registry that checks
    each push and pull. It reads the time from a clock it is given.
 4. The hosting-target contract describes the port.
@@ -46,19 +48,20 @@ Application: a port and a fake. One new component, used only by the opt-in
 
 1. `memory_test.clj` checks the fake against the port's promises:
    1. A credential works under its prefix only, with no part of it changed.
-   2. It ends at its expiry, and once revoked. Revoking it again answers the
-      same, and the run's other credential keeps working.
-   3. A scope without a run or an expiry, with a path for a tenant, or
-      already expired gets no credential.
+   2. It works until a nanosecond before its expiry, and ends there or once
+      revoked. Revoking it again answers the same, and the run's other
+      credential keeps working.
+   3. A scope without a run or an expiry, with a path for a tenant or a
+      `Date` for an expiry, or already expired gets no credential.
    4. A registry that is cut off confirms no revocation, and the credential
       still works.
-2. 15 deliberate changes to the fake and the shapes, one at a time, were each
+2. 17 deliberate changes to the fake and the shapes, one at a time, were each
    caught by a test.
 
 ## Deployment Plan
 
-Merge after #2952, the shared runner, which this branch is based on. No
-default project contains the component, and nothing calls it yet.
+Merge to main. No default project contains the component, and nothing calls
+it yet.
 
 ## Related Issues/PRs
 

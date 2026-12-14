@@ -17,16 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.workflow-runner.spec-repo-worktree-integration-test
   "Integration test (real git and filesystem): a spec in another repository
-   than the working directory's gets its task worktree, and its task branch,
-   from the spec's repository. The CLI gave the runner no :repo-path, so the
-   runner's \".\" default cut the worktree from the repository the process
-   ran in, on that checkout's branch: the agent worked in a checkout that
-   did not hold the spec's files.
-
-   The run goes through the real CLI context, runner and worktree executor.
-   The process's own checkout is never written to: a \".\" repo path, which
-   only the bug produces, is pointed at a second throwaway repository that
-   stands in for the working directory's. The miniforge home is a temp dir."
+   than the working directory's gets its worktrees and task branches from the
+   spec's repository, for the run itself and for each task of its plan. Real
+   CLI context, runner and worktree executor; `redirect-dot` keeps the
+   process's own checkout from being written to."
   (:require
    [ai.miniforge.automation-edge-correlator.interface :as correlator]
    [ai.miniforge.cli.workflow-runner :as sut]
@@ -45,6 +39,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.supervisory-state.interface :as supervisory]
    [ai.miniforge.workflow.isolation-support :as isolation]
@@ -70,9 +65,13 @@
    (`task-<first 8 chars of the task id>`)."
   "task-")
 
+(def ^{:stratum 0} plan-task-id #uuid "0b5e7a3c-5f0e-4c55-9a43-1d7f6f0a2c11")
+
 (def ^{:stratum 0} observed
-  "What the probe phase saw of the worktree it ran in."
-  (atom nil))
+  "What each probe phase saw of the worktree it ran in, in run order. Its
+   :task-id is the plan task's in that task's sub-workflow, nil in the
+   spec's own run."
+  (atom []))
 
 (defn ^{:stratum 0} git!
   "Trimmed stdout of `isolation/git!` run in `dir` with the JVM's launch
@@ -84,7 +83,8 @@
 
 (defn ^{:stratum 0} redirect-dot
   "`acquire!` with a \".\" or absent repo path (the worktree executor reads
-   absent as \".\") pointed at `cwd-repo`."
+   absent as \".\") pointed at `cwd-repo`, a throwaway repository standing in
+   for the working directory's."
   [acquire! cwd-repo]
   (fn [executor task-id env-config]
     (acquire! executor task-id (isolation/redirect-repo-path env-config cwd-repo))))
@@ -104,19 +104,25 @@
    operator channel or the user's config stubbed, the miniforge home at
    `home`, and a \".\" repo path sent to `cwd-repo`."
   [source-dir cwd-repo home]
-  (let [stream (es/create-event-stream {:sinks []})
+  (let [;; The plan phase's gate decision is refused without a durable sink.
+        stream (es/create-event-stream {:sinks [(es/durable-sink (constantly nil))]})
         workflow {:workflow/id probe-phase
                   :workflow/version "1.0.0"
-                  :workflow/pipeline [{:phase probe-phase}]}
+                  :workflow/pipeline [{:phase :plan} {:phase probe-phase}]}
         spec {:spec/title "probe"
               :spec/workflow-type probe-phase
-              :spec/source-dir source-dir}]
+              :spec/source-dir source-dir
+              ;; A plan in the spec: the plan phase calls no agent.
+              :spec/raw-data {:plan/tasks [{:task/id plan-task-id
+                                            :task/description "probe"
+                                            :task/type :implement
+                                            :task/dependencies []}]}}]
     (with-redefs-fn
       {#'gc-hooks/run-gc-pass-best-effort! (constantly nil)
        #'gc-hooks/enqueue-workflow-gc-best-effort! (constantly nil)
        #'execution-mode/allowed-mode! (constantly :local)
        #'setup/load-or-create-workflow (constantly workflow)
-       #'context/create-llm-client (constantly nil)
+       #'context/create-llm-client (constantly (llm/mock-client {}))
        #'context/resolve-acting (constantly nil)
        #'context/require-operator? (constantly false)
        #'sandbox/infer-repo-url (constantly nil)
@@ -167,9 +173,10 @@
                                     "--git-common-dir"))
         branch (git! worktree "rev-parse" "--abbrev-ref" "HEAD")
         spec-present? (fs/exists? (fs/path worktree spec-file))]
-    (reset! observed {:common-dir common-dir
-                      :branch branch
-                      :spec-present? spec-present?})
+    (swap! observed conj {:task-id (get-in ctx [:execution/input :task/id])
+                          :common-dir common-dir
+                          :branch branch
+                          :spec-present? spec-present?})
     (-> ctx
         (assoc-in [:phase :status] :completed)
         (assoc-in [:phase :result] (phase/success nil "ok" {})))))
@@ -185,22 +192,25 @@
    :leave record-worktree
    :error (fn [ctx _ex] ctx)})
 
-(deftest ^{:stratum 2} a-spec-in-another-repository-gets-its-worktree-from-it-test
+(deftest ^{:stratum 2} a-spec-in-another-repository-gets-its-worktrees-from-it-test
   (fs/with-temp-dir [root {:prefix "mf-spec-repo-"}]
     (let [spec-repo (init-repo! (fs/path root "spec-repo") spec-file)
           cwd-repo (init-repo! (fs/path root "cwd-repo") "seed.edn")
           source-dir (str (fs/parent (fs/path spec-repo spec-file)))
           home (str (fs/create-dirs (fs/path root "home")))
           spec-git-dir (canonical (fs/path spec-repo ".git"))]
-      (reset! observed nil)
+      (reset! observed [])
       (run-spec! source-dir cwd-repo home)
-      (is (some? @observed) "the probe phase ran")
-      (testing "given a spec in another repository → the agent's worktree is in that repository"
-        (is (= spec-git-dir (:common-dir @observed)))
-        (is (:spec-present? @observed)))
-      (testing "given a spec in another repository → its task branch is created there"
-        (is (str/starts-with? (str (:branch @observed)) task-branch-prefix))
-        (is (some #{(:branch @observed)} (task-branches spec-repo))))
+      (is (= [plan-task-id nil] (mapv :task-id @observed))
+          "the plan task's sub-workflow ran the probe phase, then the spec's own run did")
+      (doseq [{:keys [task-id common-dir branch spec-present?]} @observed
+              :let [run (if task-id "a task of its plan" "its own run")]]
+        (testing (str "given a spec in another repository → the worktree of " run " is in that repository")
+          (is (= spec-git-dir common-dir))
+          (is spec-present?))
+        (testing (str "given a spec in another repository → the task branch of " run " is created there")
+          (is (str/starts-with? (str branch) task-branch-prefix))
+          (is (some #{branch} (task-branches spec-repo)))))
       (testing "given a spec in another repository → the working directory's repository gets no task branch"
         (is (empty? (task-branches cwd-repo)))))))
 

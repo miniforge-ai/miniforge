@@ -8,7 +8,9 @@
    call that reaches it shows in the record and starts nothing."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -98,12 +100,45 @@
         (is (= "host_exec_refused" (get-in response [:error :type])))))))
 
 (deftest ^{:stratum 2} test-local-cli-calls-still-start-the-host-cli
-  (doseq [backend every-cli-backend
-          kind [:complete :stream]]
-    (testing (str "given a local " (name backend) " client, " (name kind) " → the host CLI starts")
-      (let [{:keys [response starts]} (run-recorded (llm/create-client {:backend backend}) kind)]
-        (is (= ::host-start-reached response))
-        (is (= (get-in llm/backends [backend :cmd]) (ffirst starts)))))))
+  (with-redefs [config/user-config-requires-governed? (constantly false)]
+    (doseq [backend every-cli-backend
+            kind [:complete :stream]]
+      (testing (str "given a local " (name backend) " client, " (name kind) " → the host CLI starts")
+        (let [{:keys [response starts]} (run-recorded (llm/create-client {:backend backend}) kind)]
+          (is (= ::host-start-reached response))
+          (is (= (get-in llm/backends [backend :cmd]) (ffirst starts))))))))
+
+(deftest ^{:stratum 2} test-a-config-that-requires-governed-refuses-every-host-cli
+  (with-redefs [config/user-config-requires-governed? (constantly true)]
+    (doseq [backend every-cli-backend
+            kind [:complete :stream]]
+      (testing (str "given that config, a " (name backend) " client, " (name kind) " → refused, naming the config")
+        (let [{:keys [response starts]} (run-recorded (llm/create-client {:backend backend}) kind)]
+          (is (empty? starts))
+          (is (refused? response))
+          (is (= (msg/t :client.system/host-cli-config-refused {:backend (name backend)})
+                 (get-in response [:error :message]))))))
+    (doseq [kind [:complete :stream]]
+      (testing (str "given that config, a mock client, " (name kind) " → not refused, and no host process starts")
+        (let [{:keys [response starts]} (run-recorded (llm/mock-client {:output "ok"}) kind
+                                                      {:prompt "p" :empty-stream-fallback? false})]
+          (is (empty? starts))
+          (is (= "ok" (:content response))))))
+    (testing "given that config, an HTTP backend client → not refused"
+      (is (nil? (governed/host-exec-refusal (llm/create-client {:backend :anthropic-api}) false))))
+    (testing "given that config, a governed client → refused with the governed run's message"
+      (is (= (msg/t :client.system/host-exec-refused {:backend "claude"})
+             (get-in (run-recorded (llm/governed-client (llm/create-client {:backend :claude})) :complete)
+                     [:response :error :message]))))
+    (testing "given that config, a client whose exec function runs in the capsule → the capsule runs it"
+      (let [executed (atom [])
+            execute! (fn [_executor _env-id cmd _opts]
+                       (swap! executed conj cmd)
+                       {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
+            client (llm/create-client {:backend :claude
+                                       :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")})
+            {:keys [response starts]} (run-recorded client :complete)]
+        (is (= ["ok" "claude" []] [(:content response) (ffirst @executed) starts]))))))
 
 (deftest ^{:stratum 2} test-a-capsule-exec-function-runs-a-governed-call
   (testing "given a governed client whose exec function runs in the capsule → the capsule runs the call"

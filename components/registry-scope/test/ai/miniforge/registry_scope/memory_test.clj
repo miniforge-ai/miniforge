@@ -7,11 +7,14 @@
    [ai.miniforge.registry-scope.memory :as sut]
    [clojure.test :refer [deftest is testing]])
   (:import
-   [java.time Instant]))
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} start (Instant/ofEpochSecond 1765000000))
+(def ^{:stratum 0} start
+  "Not at the start of a millisecond."
+  (Instant/ofEpochSecond 1765000000 500))
 
 (def ^{:stratum 0} lifetime-seconds 60)
 
@@ -44,7 +47,7 @@
   (let [now (atom start)
         registry (sut/create #(deref now))
         credential (protocol/issue! registry (scope))]
-    (reset! now (.plusSeconds ^Instant start (dec lifetime-seconds)))
+    (reset! now (.minusNanos ^Instant (:credential/expires-at credential) 1))
     (is (uses? registry credential "app"))
     (reset! now (:credential/expires-at credential))
     (is (not (uses? registry credential "app")))))
@@ -61,7 +64,8 @@
 (deftest ^{:stratum 2} a-scope-it-cannot-use-is-refused-test
   (let [registry (sut/create (constantly start))]
     (doseq [change [#(dissoc % :scope/run-id) #(assoc % :scope/tenant-id "a/b")
-                    #(dissoc % :scope/expires-at) #(assoc % :scope/expires-at start)]]
+                    #(dissoc % :scope/expires-at) #(assoc % :scope/expires-at start)
+                    #(update % :scope/expires-at (fn [at] (Date/from at)))]]
       (is (= :invalid-input (:anomaly/type (protocol/issue! registry (change (scope)))))))))
 
 (deftest ^{:stratum 2} a-cut-off-registry-confirms-nothing-test
