@@ -19,6 +19,11 @@
  :pipeline/version "0.2.0"
  :pipeline/mode    :full-refresh
 
+ ;; One observation of one series. The CAPE sheet can end with a month that
+ ;; has no value yet: the quality rules reject it and the rest is published.
+ :pipeline/record-id   [:series_id :date]
+ :pipeline/publication :allow-partial
+
  :pipeline/stages
  [{:stage/name           "Ingest FRED Latest"
    :stage/family         :ingest
