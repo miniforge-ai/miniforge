@@ -22,6 +22,7 @@
    its answer is lost, or its process dies, the next attempt asks the
    service first and does not write twice."
   (:require
+   [ai.miniforge.publish-effect.authority :as authority]
    [ai.miniforge.publish-effect.operation :as operation]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,6 +36,13 @@
    the revision is blank, or when the payload cannot be hashed."
   [identity payload]
   (operation/operation identity payload))
+
+(defn ^{:stratum 0} local-authority
+  "The authority of whoever runs a pipeline on this machine, as the
+   :authorize! and :current-grant of `deliver!`. It grants each write that a
+   run plans, and keeps the grants in `directory`, a path without links."
+  [directory]
+  (authority/local-authority directory))
 
 (comment
   (operation {:tenant-id (random-uuid) :run-id (random-uuid) :stage-id (random-uuid) :target "handbook/leave"}

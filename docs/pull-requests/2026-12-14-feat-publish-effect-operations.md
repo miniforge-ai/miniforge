@@ -1,0 +1,65 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(publish-effect): name and authorize one write of a publish stage
+
+## Layer
+
+New component `publish-effect`, with the first two of its three functions. Nothing calls it yet; the next PR adds
+`deliver!`, which makes the write.
+
+## Overview
+
+A pipeline's publish stage writes to services outside this machine. This PR gives each write a key that stays the same
+in every attempt, and a grant that covers only that write.
+
+## Motivation
+
+Second part of #2426. When the answer to a write is lost, the next attempt must be able to ask the service whether that
+write was applied. Both need a name for it that does not depend on the process that asks.
+
+## Changes in Detail
+
+1. `operation` names the write of a payload. Its key comes from the tenant, the run, the stage, the target and the
+   revision that the target must still have.
+2. `local-authority` is the authority of whoever runs a pipeline on this machine. For each write it issues an
+   `:effect/publish` grant and a signed decision, and keeps the grant in a directory.
+3. The component is in the development paths and in the `data-foundry` project. Nothing there uses it yet, so
+   `workspace.edn` lists it as necessary.
+
+## Design Notes
+
+1. The payload is not part of the key. If it were, a changed payload would look like a new write, and the service would
+   get both.
+2. A payload with a value that EDN cannot hold is refused. Such a value prints as another text in each process, so a
+   later process could not compare its hash.
+3. An authority is a map of two functions. Another one can ask an organization's own system, and `deliver!` will not
+   know the difference.
+4. The local authority allows every write that a run plans. What it adds is a record of each, and a way to revoke one
+   before it is sent.
+
+## Testing Plan
+
+`interface-test`:
+
+1. The key is the same for another payload, and differs for another tenant, run, stage, target or revision.
+2. A blank target, a blank revision and a payload without a stable hash are refused.
+3. The local authority's grant covers the write it was asked for and not one to another target. The commit of an effect
+   accepts it with its decision.
+4. A request without a target gets no grant.
+
+## Deployment Plan
+
+None.
+
+## Related Issues/PRs
+
+Part of #2426 (tracker #2421). It needs the `:effect/publish` grant class from the PR below it.
+
+## Checklist
+
+- [x] The key depends only on who writes what where.
+- [x] No connector or pipeline component is a dependency.
