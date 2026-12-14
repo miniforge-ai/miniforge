@@ -28,8 +28,7 @@
   (let [dir (io/file (.toFile (Files/createTempDirectory "ledger-conformance" (into-array FileAttribute []))) "ledger")]
     {:store (open dir)
      :reopen #(open dir)
-     :disconnect! #(replace-by-file! dir)
-     :write-as-other! (constantly ledger-store/write-refused)}))
+     :disconnect! #(replace-by-file! dir)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -37,5 +36,7 @@
   (doseq [[store open] {"file" ledger-store/file-ledger "journal" ledger-store/journal-ledger}]
     (testing store
       (let [results (ledger-store/run-conformance {:make-target #(durable-target open)})]
-        (is (seq results))
-        (is (= [] (remove (comp #{:check/passed} :check/outcome) results)))))))
+        (is (= 8 (count results)))
+        (testing "the check that needs another identity is unrun, as this test has only one"
+          (is (= [{:check/id :check/write-refused-to-others :check/outcome :check/unrun :check/detail {}}]
+                 (remove (comp #{:check/passed} :check/outcome) results))))))))

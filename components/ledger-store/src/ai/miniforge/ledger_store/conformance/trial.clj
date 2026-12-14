@@ -21,6 +21,10 @@
   "How many writers race for one revision."
   8)
 
+(def ^{:stratum 0} race-timeout-ms
+  "How long the writers of one race may take together."
+  60000)
+
 (defn ^{:stratum 0} new-key
   "A key nothing has written, of the kinds every store takes."
   []
@@ -46,10 +50,12 @@
 
 (defn ^{:stratum 0} rows
   "`store`'s rows for `ks`, as a map from key to what `read-entry` gives.
-   A key listed twice gives nil, which equals no such map."
+   A key listed twice gives nil, which equals no such map, and so does an
+   answer that is no listing."
   [store ks]
-  (let [listed (filter (comp (set ks) :ledger/key) (ledger/entries store))]
-    (when (or (empty? listed) (apply distinct? (map :ledger/key listed)))
+  (let [answer (ledger/entries store)
+        listed (when (sequential? answer) (filter (comp (set ks) :ledger/key) answer))]
+    (when (and listed (or (empty? listed) (apply distinct? (map :ledger/key listed))))
       (into {} (map (juxt :ledger/key #(dissoc % :ledger/key))) listed))))
 
 (defn ^{:stratum 0} write-all!
@@ -63,16 +69,21 @@
 
 (defn ^{:stratum 1} race
   "Every writer writes its own entry under `k` at `revision`, all let go at
-   once, over each of `stores` in turn. `[entry answer]` for each."
+   once, over each of `stores` in turn. `[entry answer]` for each, where a
+   writer stopped at the deadline has neither."
   [stores k revision]
   (let [ready (CountDownLatch. writers)
+        deadline (+ (System/currentTimeMillis) race-timeout-ms)
         contest (fn [n store]
                   (let [mine (entry n)]
                     (future
                       (.countDown ready)
                       (.await ready)
-                      [mine (ledger/write-entry! store k revision mine)])))]
-    (mapv deref (mapv contest (range writers) (cycle stores)))))
+                      [mine (ledger/write-entry! store k revision mine)])))
+        contests (mapv contest (range writers) (cycle stores))]
+    (try
+      (mapv #(deref % (max 0 (- deadline (System/currentTimeMillis))) nil) contests)
+      (finally (run! future-cancel contests)))))
 
 (comment
   (outcome {:ledger/revision 1}))

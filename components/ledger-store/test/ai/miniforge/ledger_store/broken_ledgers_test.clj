@@ -5,10 +5,13 @@
   "Each way a store can break the port's promises fails the checks that
    cover it, and no others."
   (:require
+   [ai.miniforge.ledger-store.conformance.trial :as trial]
    [ai.miniforge.ledger-store.conformance-fixtures :refer [answering by-thread-write core-checks given-revision hook-checks listing outcomes overwrite! refusal renumbered target]]
    [ai.miniforge.ledger-store.interface :as sut]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,6 +51,20 @@
         (swap! history assoc [k (:ledger/revision answer)] entry)
         answer))))
 
+(deftest ^{:stratum 0} a-race-that-does-not-end-fails-in-time-test
+  (testing "given a store that never answers two writers at once → that check fails, the others run, its writers are stopped, and it gets no second race"
+    (let [runner (Thread/currentThread)
+          stopped (atom 0)
+          all-stopped (CountDownLatch. trial/writers)
+          write (fn [store k revision entry]
+                  (if (= runner (Thread/currentThread))
+                    (ledger/write-entry! store k revision entry)
+                    (try @(promise) (finally (swap! stopped inc) (.countDown all-stopped)))))]
+      (with-redefs [trial/race-timeout-ms 20]
+        (is (= #{:check/one-writer-wins} (:check/failed (outcomes #(target {:write write}))))))
+      (is (.await all-stopped 10 TimeUnit/SECONDS))
+      (is (= trial/writers @stopped)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} broken-targets
@@ -64,6 +81,22 @@
    ["is never reachable"
     (fn [{:keys [disconnect!] :as t}] (disconnect!) t)
     (into core-checks hook-checks)]
+   ["acknowledges a third write after a restart, and does not store it"
+    (fn [{:keys [store] :as t}]
+      (assoc t :reopen #(answering store {:write (fn [s k revision entry]
+                                                   (if (= 2 revision) {:ledger/revision 3} (ledger/write-entry! s k revision entry)))})))
+    #{:check/writes-survive-a-restart}]
+   ["keeps a third write after a restart to the store that took it"
+    (fn [{:keys [store] :as t}]
+      (assoc t :reopen (fn []
+                         (let [own (atom nil)]
+                           (answering store {:write (fn [s k revision entry]
+                                                      (if (= 2 revision)
+                                                        (reset! own {:ledger/entry entry :ledger/revision 3})
+                                                        (ledger/write-entry! s k revision entry)))
+                                             :read (fn [s k] (or @own (ledger/read-entry s k)))
+                                             :entries (comp (listing (partial mapv #(merge % @own))) ledger/entries)})))))
+    #{:check/writes-survive-a-restart}]
    ["starts its revisions again at a restart"
     (fn [{:keys [store] :as t}]
       (assoc t :reopen #(answering store {:write (fn [s k revision entry]
@@ -115,6 +148,13 @@
     {:write (fn [store k revision entry]
               (ledger/write-entry! store k (when (:ledger/entry (ledger/read-entry store k)) revision) entry))}
     #{:check/unwritten-key-absent}]
+   ["calls a first write that names a revision a conflict, and stores it"
+    {:write (fn [store k revision entry]
+              (let [answer (ledger/write-entry! store k revision entry)]
+                (when (and revision (= ledger/absent (ledger/read-entry store k)))
+                  (ledger/write-entry! store k nil entry))
+                answer))}
+    #{:check/unwritten-key-absent}]
    ["gives every write one revision"
     {:write (comp (given-revision (constantly 1)) ledger/write-entry!)}
     #{:check/writes-read-back :check/stale-write-refused :check/revisions-only-grow
@@ -142,6 +182,17 @@
    ["reads a key it cannot reach as absent"
     {:read (comp #(if (contains? % :ledger/entry) % ledger/absent) ledger/read-entry)}
     #{:check/cut-off-store-is-unavailable}]
+   ["cannot be read until something is written"
+    (let [written (atom #{})
+          once-written (fn [f] (fn [store & args]
+                                 (if (@written store) (apply f store args) (refusal :anomalies.agent-environment/ledger-unavailable))))]
+      {:write (fn [store k revision entry] (swap! written conj store) (ledger/write-entry! store k revision entry))
+       :read (once-written ledger/read-entry)
+       :entries (once-written ledger/entries)})
+    #{:check/unwritten-key-absent}]
+   ["cannot list when it holds nothing"
+    {:entries (comp (listing #(if (seq %) % (refusal :anomalies.agent-environment/ledger-unavailable))) ledger/entries)}
+    #{:check/unwritten-key-absent}]
    ["lists nothing"
     {:entries (constantly [])}
     #{:check/writes-read-back :check/writes-survive-a-restart :check/cut-off-store-is-unavailable}]

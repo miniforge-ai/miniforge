@@ -32,7 +32,8 @@ Application: a test fixture, and a one-function fix in the file lookup. The
 
 1. `conformance.clj` and `conformance/trial.clj`: the fixture, eight checks.
    1. `:check/unwritten-key-absent`: the key reads as absent, is not listed,
-      and takes no write that names a revision.
+      and takes no write that names a revision. It is read before the target
+      is given any write, and after.
    2. `:check/writes-read-back`: two keys' newest entries read back equal,
       at the revisions their writes returned, and are listed once each.
    3. `:check/stale-write-refused`: a write naming no revision, an earlier
@@ -42,9 +43,11 @@ Application: a test fixture, and a one-function fix in the file lookup. The
    4. `:check/revisions-only-grow`: every write gets a later revision.
    5. `:check/one-writer-wins`: eight writers name one revision at once. One
       writes and seven conflict, for a first write and for a second. Half
-      of them use a reopened store when the target has one.
+      of them use a reopened store when the target has one. Writers that do
+      not answer within a minute are stopped, and the check fails.
    6. `:check/writes-survive-a-restart`: a reopened store has the entry. It
-      takes the next write and gives it a later revision.
+      takes the next write and gives it a later revision. That write is there
+      too, in that store and in one opened after it.
    7. `:check/cut-off-store-is-unavailable`: a store that cannot reach its
       storage says so for a read, a write and a listing.
    8. `:check/write-refused-to-others`: another identity can neither change
@@ -63,13 +66,14 @@ where the new check failed.
 
 ## Testing Plan
 
-1. The file and journal ledgers pass all eight checks over a real directory.
-   That test forces files to disk, so it is an integration test, in
+1. The file and journal ledgers pass seven checks over a real directory. The
+   eighth needs a second identity, which the test does not have, so it is
+   unrun. That test forces files to disk, so it is an integration test, in
    `projects/agent-environments`. The memory ledger passes five, and the
    three that need a hook are unrun.
 2. Broken stores each fail the checks that cover their fault, and no others.
    The two tables in `broken_ledgers_test.clj` list them.
-3. 38 deliberate changes to the new code, one at a time, were each caught by
+3. 53 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not tried: without the latch that lets the writers
    go together, the race only becomes less likely.
 4. The lookup fix has no test that fails on Java 21, where the old code was
