@@ -53,6 +53,17 @@
   [{:keys [tenant-id run-id stage-id target target-revision]}]
   (fx/attempt-id [:publish/operation tenant-id run-id stage-id target target-revision] 0))
 
+(defn ^{:stratum 0} proposal
+  "What `operation` is, as its durable intent and its grant name it."
+  [{:operation/keys [key tenant-id run-id stage-id target target-revision payload-hash]}]
+  {:workflow-run/id         run-id
+   :publish/tenant-id       tenant-id
+   :publish/stage-id        stage-id
+   :publish/operation-key   key
+   :publish/target          target
+   :publish/target-revision target-revision
+   :publish/payload-hash    payload-hash})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} operation

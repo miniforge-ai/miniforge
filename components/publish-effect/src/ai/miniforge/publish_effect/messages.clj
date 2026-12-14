@@ -30,4 +30,4 @@
    :publish-effect/messages))
 
 (comment
-  (t :operation/target-invalid))
+  (t :write/not-owner {:target "handbook/leave"}))
