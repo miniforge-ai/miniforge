@@ -26,7 +26,6 @@
    Layer 2: Full page view"
   (:require
    [hiccup2.core :refer [html]]
-   [clojure.string :as str]
    [ai.miniforge.web-dashboard.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,6 +57,14 @@
    :high     "priority-high"
    :medium   "priority-medium"
    :low      "priority-low"})
+
+(def ^{:stratum 0} ^:private priority->label-key
+  "Catalog key for each decision priority's badge label, in sentence case
+   (UI-013)."
+  {:critical :cp/priority-critical
+   :high     :cp/priority-high
+   :medium   :cp/priority-medium
+   :low      :cp/priority-low})
 
 (def ^{:stratum 0} ^:private status->sort-order
   "Sort priority for agent statuses (lower = first)."
@@ -110,6 +117,14 @@
 
 (defn- ^{:stratum 1} priority-class [priority]
   (get priority->css priority "priority-medium"))
+
+(defn- ^{:stratum 1} priority-label
+  "Badge label for `priority`. Priorities are open by convention, so one
+   the catalog does not name shows its own name."
+  [priority]
+  (if-let [label-key (priority->label-key priority)]
+    (messages/t label-key)
+    (name priority)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -164,7 +179,7 @@
                             :data-decision-id decision-id}
      [:div.cp-decision-header
       [:span.cp-priority-badge {:class (priority-class (:decision/priority decision))}
-       (str/upper-case (name (:decision/priority decision)))]
+       (priority-label (:decision/priority decision))]
       [:span.cp-decision-type (name (or (:decision/type decision) :choice))]
       [:span.cp-decision-time (relative-time (:decision/created-at decision))]]
      [:div.cp-decision-summary (:decision/summary decision)]

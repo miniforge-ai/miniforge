@@ -21,6 +21,7 @@
    router, the mocks)."
   (:require
    [cheshire.core :as json]
+   [clojure.string :as str]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
@@ -192,6 +193,16 @@
     (fn
       ([_cmd]       (respond))
       ([_cmd _opts] (respond)))))
+
+(defn ^{:stratum 0} mock-stream-exec-fn
+  "A stream exec function over the mock `exec-fn`: each call takes its next
+   result and hands the output to the line callback one line at a time, as
+   the CLI writes stream events. It starts no process."
+  [exec-fn]
+  (fn [cmd on-line opts]
+    (let [result (exec-fn cmd opts)]
+      (run! on-line (str/split-lines (get result :out "")))
+      result)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

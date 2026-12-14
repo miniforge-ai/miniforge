@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.agent-worker.messages :as msg]
    [ai.miniforge.agent-worker.native.command :as command]
+   [ai.miniforge.agent-worker.native.governed-codex :as governed]
    [ai.miniforge.agent-worker.native.settings :as settings]
    [ai.miniforge.agent-worker.native.shell :as shell]
    [ai.miniforge.agent-worker.native.stream :as stream]
@@ -129,10 +130,15 @@
 
 (defn ^{:stratum 1} preflight-failures [native handle]
   (let [{:keys [cmd]} (command/backend native)
-        credentials (llm/backend-credential-env (:native/backend native))]
+        governed? (some? (:native/governed-base-url native))
+        credentials (if governed? [governed/credential-env] (llm/backend-credential-env (:native/backend native)))
+        cli-probe (if governed?
+                    (str "test \"$(" (shell/command-line [cmd "--version"]) ")\" = "
+                         (shell/quote-arg governed/version-output))
+                    (shell/present-script cmd))]
     (cond-> []
-      (not (succeeded? (run-script! handle (shell/present-script cmd))))
-      (conj :anomalies.agent-worker/cli-missing)
+      (not (succeeded? (run-script! handle cli-probe)))
+      (conj (if governed? :anomalies.agent-worker/codex-version-unavailable :anomalies.agent-worker/cli-missing))
 
       (not (succeeded? (run-script! handle (shell/credential-script credentials))))
       (conj :anomalies.agent-worker/credential-missing)

@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.agent-worker.native.governed-codex :as governed]
    [ai.miniforge.agent-worker.native.shell :as shell]
    [ai.miniforge.llm.interface :as llm]
    [cheshire.core :as json]))
@@ -83,5 +84,8 @@
 
 (defn ^{:stratum 1} argv
   [settings config dir native-id]
-  (let [{:keys [cmd args-fn]} (backend settings)]
-    (into [cmd] (args-fn (request-for settings config dir native-id)))))
+  (let [{:keys [cmd args-fn]} (backend settings)
+        args (args-fn (request-for settings config dir native-id))]
+    (if-let [url (:native/governed-base-url settings)]
+      (into (into [cmd] (pop args)) (conj (governed/args url) (peek args)))
+      (into [cmd] args))))

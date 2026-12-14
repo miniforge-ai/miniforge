@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.judge-settings :as settings]
+   [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -90,18 +91,37 @@
          (vreset! result (refusal/reason-anomaly (support/thrown-reason t) {}))
          (throw t))))
 
+;; Plain try: this component has no slingshot dependency (rule 211). Only a span that fails to close
+;; after the call returned a grant lookup's throwable is caught, so that throwable stays primary.
+(defn- ^{:stratum 0} span-closed
+  "`(timed)`'s value: the call, timed as a span, its value kept in
+   `result`. When the span fails to close after the call returned a grant
+   lookup's throwable, the call's value instead, with the failure attached
+   to that throwable as suppressed, so `leased` settles the call and
+   throws the throwable on. Any other failure goes on."
+  [result timed]
+  (try (timed)
+       (catch Throwable failure
+         (if-let [t (grant-check/lookup-throwable @result)]
+           (do (grant-check/suppress! t failure) @result)
+           (throw failure)))))
+
 (defn- ^{:stratum 0} verdict-call
   "A verdict as the call's value, its reason on the receipt; an anomaly as is."
   [verdict]
   (if (anomaly/anomaly? verdict) verdict {:call/value verdict :call/steps [] :call/reason (:readiness/reason verdict)}))
 
 (defn- ^{:stratum 0} refusal-now
-  "Nil while `acting` may still judge `lease`'s environment, read afresh; else the refusal, as an anomaly."
+  "Nil while `acting` may still judge `lease`'s environment, read afresh;
+   else the refusal, as an anomaly marked as the controller's own. A grant
+   lookup that throws is `grant-check/caught-lookup`'s refusal; a throw
+   elsewhere in the check goes on, as any throw from the call does."
   [c acting lease]
   (let [checked #(support/entry-check c :environment/judge acting lease)
         {:keys [entry refusal]} (checked)
-        reason (or refusal (support/authority-refusal c :environment/judge acting entry) (:refusal (checked)))]
-    (if (keyword? reason) (refusal/reason-anomaly reason {}) reason)))
+        authority #(grant-check/authority-refusal c :environment/judge acting entry grant-check/caught-lookup)
+        reason (or refusal (authority) (:refusal (checked)))]
+    (some-> (if (keyword? reason) (refusal/reason-anomaly reason {}) reason) refusal/as-refusal)))
 
 (defn- ^{:stratum 0} retry?
   "Whether a not-ready `verdict` from snapshot `attempt` leaves an attempt, and more time than the pause.
@@ -200,8 +220,9 @@
                   (if ended ended (recur (inc attempt))))))]
     (if (:controller/spans! c)
       (let [result (volatile! nil)]
-        (verdict-call (latency/timed #(inst-ms (support/now c)) #(vreset! telemetry (batch % @spans @result))
-                                     {:span/name :judge/call} #(recorded result run))))
+        (verdict-call (span-closed result (fn [] (latency/timed #(inst-ms (support/now c))
+                                                                #(vreset! telemetry (batch % @spans @result))
+                                                                {:span/name :judge/call} #(recorded result run))))))
       (verdict-call (run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
