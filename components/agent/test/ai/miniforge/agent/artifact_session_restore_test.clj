@@ -165,6 +165,60 @@
           (fs/set-posix-file-permissions f "rw-------")
           (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} a-role-file-the-snapshot-cannot-reach-is-left-alone-test
+  (testing ".miniforge/ with no search permission at the snapshot, restored by the session: the file survives cleanup"
+    (let [{:keys [base worktree]} (layout!)
+          dir (fs/path worktree ".miniforge")
+          f (fs/path dir "implement.edn")]
+      (try
+        (spit (str (fs/create-dirs dir) "/implement.edn") "{:status :old}\n")
+        (fs/set-posix-file-permissions dir "---------")
+        (when-not (fs/exists? f)
+          (let [s (session/create-session! {:workdir worktree})]
+            (is (= ::readers/unread (:implement (:pre-session-role-bytes s))))
+            (fs/set-posix-file-permissions dir "rwx------")
+            (session/cleanup-session! s))
+          (is (= "{:status :old}\n" (slurp (str f)))))
+        (finally
+          (fs/set-posix-file-permissions dir "rwx------")
+          (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-role-file-made-unreadable-is-still-put-back-test
+  (doseq [before [nil "{:status :saved}\n"]]
+    (testing (str "role file before: " (pr-str before) "; the session writes it, mode 000: cleanup puts it back")
+      (let [{:keys [base worktree]} (layout!)
+            f (fs/path worktree ".miniforge" "implement.edn")]
+        (try
+          (fs/create-dirs (fs/parent f))
+          (some->> before (spit (str f)))
+          (let [s (session/create-session! {:workdir worktree})]
+            (spit (str f) "session\n")
+            (fs/set-posix-file-permissions f "---------")
+            (let [unreadable? (not (fs/readable? f))]
+              (session/cleanup-session! s)
+              (when unreadable?
+                (is (= before (when (fs/exists? f) (slurp (str f))))))))
+          (finally
+            (when (fs/exists? f) (fs/set-posix-file-permissions f "rw-------"))
+            (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} a-directory-at-a-role-file-path-test
+  (doseq [[before after] [[:file "saved\n"] [:none nil] [:directory :directory]]]
+    (testing (str "before the session: " (name before) "; then a directory at the path: cleanup leaves " (pr-str after))
+      (let [{:keys [base worktree outside outside-file]} (layout!)
+            f (fs/path worktree ".miniforge" "implement.edn")
+            dir! #(do (spit (str (fs/create-dirs f) "/x") "x\n") (fs/create-sym-link (fs/path f "out") outside))]
+        (try
+          (fs/create-dirs (fs/parent f))
+          (case before :file (spit (str f) "saved\n") :directory (dir!) nil)
+          (let [s (session/create-session! {:workdir worktree})]
+            (when (= :file before) (fs/delete f))
+            (when-not (= :directory before) (dir!))
+            (session/cleanup-session! s))
+          (is (= after (cond (fs/directory? f) :directory (fs/exists? f) (slurp (str f)))))
+          (is (= "outside\n" (slurp (str outside-file))) "the link in the directory is deleted, not followed")
+          (finally (fs/delete-tree base)))))))
+
 (deftest ^{:stratum 1} a-moved-worktree-gets-no-role-restore-test
   (doseq [role-file? [true false]]
     (testing (str "the worktree (role file: " role-file? ") swapped for a link to a dir with a role file: kept, refused")
