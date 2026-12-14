@@ -167,6 +167,7 @@
     (is (= #{:minimal :clojure} (set (map first (dockerfiles))))))
   (doseq [[image-key text] (dockerfiles)]
     (testing (str "given " (name image-key) " → no unpinned image, download or piped install")
+      (is (some #(str/starts-with? % "FROM ") (instructions text)) "the text read is a Dockerfile")
       (is (empty? (violations text))))))
 
 (deftest ^{:stratum 2} test-a-checked-fetch-from-pinned-images-passes
@@ -242,6 +243,8 @@
            ["an apk add from a named repository" :package-fetch "RUN apk add --repository http://example.test/r some-cli\n"]
            ["an apk add of an unsigned package" :package-fetch "RUN apk add --allow-untrusted /x.apk\n"]
            ["a syntax directive" :parser-directive "# syntax=docker/dockerfile:1\nFROM scratch\n"]
+           ["a syntax directive with no spaces" :parser-directive "#syntax=docker/dockerfile:1\nFROM scratch\n"]
+           ["a syntax directive spaced around =" :parser-directive "# syntax = docker/dockerfile:1\nFROM scratch\n"]
            ["an escape directive" :parser-directive "# escape=`\nFROM scratch\n"]
            ["a file piped to bash" :piped "RUN cat /i.sh | bash -\n"]
            ["a file piped to bash with no space" :piped "RUN cat /i.sh |bash\n"]
@@ -284,6 +287,12 @@
            ["a curl through sudo env" :unchecked-download "RUN sudo env https_proxy=http://p.test:3128 curl -fsSLo /x u\n"]
            ["a curl through timeout -k 5 60" :unchecked-download "RUN timeout -k 5 60 curl -fsSLo /x https://example.test/x\n"]
            ["a curl after a backtick and a space" :unchecked-download "RUN x=` curl -fsSL https://example.test/x`\n"]
+           ["a curl right after ;" :unchecked-download "RUN true;curl -fsSLo /x https://example.test/x\n"]
+           ["a curl right after |" :unchecked-download "RUN echo https://example.test/x|xargs curl -fsSLo /x\n"]
+           ["a curl right after a case arm" :unchecked-download "RUN case \"$a\" in a)curl -fsSLo /x https://example.test/x ;; esac\n"]
+           ["a curl after two RUN flags" :unchecked-download
+            "RUN --network=default --mount=type=cache,target=/c curl -fsSLo /x https://example.test/x\n"]
+           ["a curl on a continuation line after a tab" :unchecked-download "RUN true && \\\t\n    curl -fsSLo /x https://example.test/x\n"]
            ["a curl in a case arm" :unchecked-download "RUN case \"$a\" in a) curl -fsSLo /x https://example.test/x ;; esac\n"]
            ["a curl through env by path" :unchecked-download "RUN /usr/bin/env curl -fsSLo /x https://example.test/x\n"]
            ["a shell-form sh -c curl" :unchecked-download "RUN sh -c 'curl -fsSLo /x https://example.test/x'\n"]
@@ -301,6 +310,14 @@
            ["a curl on a continuation line" :unchecked-download "RUN true && \\ \n\n    curl -fsSLo /x https://example.test/x\n"]
            ["a fetched file used before its check" :unchecked-download
             (str/replace checked-fetch "&& echo" "&& tar -xf /x && echo")]
+           ["a fetched file used after a ;, before its check" :unchecked-download
+            (str/replace checked-fetch "x && echo" "x; tar -xf /x && echo")]
+           ["a fetched file piped on, before its check" :unchecked-download
+            (str/replace checked-fetch "x && echo" "x | tee /y && echo")]
+           ["a fetched file used after an echo and a ;, before its check" :unchecked-download
+            (str/replace checked-fetch "&& echo" "&& echo ok; tar -xf /x; echo")]
+           ["a fetched file used in a pipe from an echo, before its check" :unchecked-download
+            (str/replace checked-fetch "&& echo" "&& echo /x | xargs chmod +x | echo")]
            ["a fetched file used after an echo, before its check" :unchecked-download
             (str/replace checked-fetch "&& echo" "&& echo ok && tar -xf /x && echo")]
            ["a second fetch, unchecked" :unchecked-download
@@ -319,6 +336,8 @@
             (str/replace checked-fetch "\"$s  /x\"" "\"$(sha256sum /x)\"")]
            ["a check of a sum read from a fetched file" :loose-check
             (str/replace checked-fetch "\"$s  /x\"" "\"$s$(cat /x.sha256)  /x\"")]
+           ["a second check, two spaces before -c, of a computed sum" :loose-check
+            (str/replace checked-fetch "-c -" "-c - && echo \"$(cat /y)\" | sha256sum  -c -")]
            ["a check of a short literal sum" :loose-check (str/replace checked-fetch "$s" "abc")]
            ["a step that || masks" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x || true")]
            ["a -c that a later ; ignores" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x; rm -f /y")]
@@ -328,6 +347,8 @@
             (str/replace checked-fetch "-c -" "-c - && tar -xf /x & wait")]
            ["a check inverted by !" :unchecked-download (str/replace checked-fetch "&& echo" "&& ! echo")]
            ["a fetch and check inside $( )" :masked-check (str "RUN : $(" (subs checked-fetch 4 (dec (count checked-fetch))) ")\n")]
+           ["a fetch and --check inside $( )" :masked-check
+            (let [f (str/replace checked-fetch "-c -" "--check -")] (str "RUN : $(" (subs f 4 (dec (count f))) ")\n"))]
            ["a fetch and check inside backticks" #{:loose-check :masked-check}
             (str "RUN : `" (subs checked-fetch 4 (dec (count checked-fetch))) "`\n")]
            ["a check commented out" :masked-check (str/replace checked-fetch "&& echo" "# && echo")]]]
