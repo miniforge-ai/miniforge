@@ -6,6 +6,7 @@
    their calls starts the agent CLI on the host (N11 §6.1), and the
    backend preflight does not start it either."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.automation-edge-correlator.interface :as correlator]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
@@ -21,15 +22,16 @@
    [ai.miniforge.config.interface :as config-interface]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.llm.interface :as llm]
-   [ai.miniforge.supervisory-state.interface :as supervisory]))
+   [ai.miniforge.supervisory-state.interface :as supervisory]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} spec-run-clients
-  "The client a spec run in `mode` hands to workflow selection and the
-   client it puts in the workflow context, in that order. The run stops
-   once the context is being built."
-  [mode]
+  "The client a spec run in `mode`, whose repository to clone is `repo-url`,
+   hands to workflow selection and the client it puts in the workflow
+   context, in that order. The run stops once the context is being built."
+  [mode repo-url]
   (let [clients (atom [])
         stream (es/create-event-stream {:sinks []})]
     (with-redefs [config-interface/user-config-requires-governed? (constantly false)
@@ -44,7 +46,7 @@
                                                 (throw (ex-info "stop" {::stop true})))
                   setup/load-or-create-workflow (constantly {:workflow/id :quick-fix})
                   sut/decorate-spec-with-runtime-context (fn [spec _opts] spec)
-                  sandbox/infer-repo-url (constantly nil)
+                  sandbox/infer-repo-url (constantly repo-url)
                   sandbox/infer-branch (constantly nil)
                   sut/spec->workflow-input (constantly {})
                   execution/create-artifact-store (constantly nil)
@@ -84,13 +86,20 @@
 
 (deftest ^{:stratum 1} test-a-spec-run-marks-its-clients-by-mode
   (testing "given a governed spec run → the selection and run clients are marked"
-    (let [clients (spec-run-clients :governed)]
+    (let [clients (spec-run-clients :governed "https://github.com/o/r.git")]
       (is (= 2 (count clients)))
       (is (every? llm/client-governed? clients))))
   (testing "given a local spec run → neither is marked"
-    (let [clients (spec-run-clients :local)]
+    (let [clients (spec-run-clients :local nil)]
       (is (= 2 (count clients)))
       (is (not-any? llm/client-governed? clients)))))
+
+(deftest ^{:stratum 1} test-a-governed-spec-run-with-nothing-to-clone-is-refused
+  (testing "given a governed spec run with no repository to clone → refused before its context is built"
+    (let [refusal (try+ (spec-run-clients :governed nil)
+                        (catch [:anomaly/category :anomalies/incorrect] {:anomaly/keys [message]}
+                          message))]
+      (is (str/includes? (str refusal) ":spec/repo-url")))))
 
 (deftest ^{:stratum 1} test-the-preflight-skips-a-governed-client
   (testing "given a governed client → no host CLI lookup, version read or probe"

@@ -44,3 +44,12 @@
           (is (= "env-1" (:environment-id (dag/unwrap r))))
           (is (= {:repo-url "https://github.com/o/r.git" :branch "feature/x"} @acquired))
           (is (false? @cloned?)))))))
+
+(deftest ^{:stratum 0} prepare-sandbox-without-a-repository-starts-nothing-test
+  (testing "given no repository to clone → an error result, and no container runtime is asked for one"
+    (let [prepared? (atom false)]
+      (with-redefs [dag/prepare-runtime-executor! (fn [_] (reset! prepared? true) (dag/ok {:executor :executor}))
+                    dag/acquire-environment!      (fn [& _] (dag/ok {:environment-id "env-1"}))
+                    clone-target/infer-repo-url   (constantly nil)]
+        (is (dag/err? (sut/prepare-sandbox {} {})))
+        (is (false? @prepared?))))))
