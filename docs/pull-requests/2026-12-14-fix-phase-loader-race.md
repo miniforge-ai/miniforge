@@ -19,8 +19,9 @@ its first tasks start in parallel, and each builds its pipeline with nothing loa
 the same namespaces at once, and one sees the other's half loaded. The run failed with errors such as
 `No such var: replay/identify`, and no task started its first phase.
 
-The integration test of PR #3050 showed it when run alone on the JVM. In CI, an earlier test in the same process had
-already loaded the phases. The same test passed under Babashka, which `mf` ships on, in each of three runs.
+The integration test of PR #3050 showed it when run alone on the JVM. CI does not: it requires every test namespace of
+the project before it runs any, and 65 of them require the phase code that collided. The same test passed under
+Babashka, which `mf` ships on, in each of three runs.
 
 ## Changes in Detail
 
