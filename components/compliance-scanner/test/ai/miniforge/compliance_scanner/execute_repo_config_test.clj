@@ -192,6 +192,11 @@
          (is (= [] (:files-refused (execute))))
          (is (= "work" (head "--abbrev-ref" "HEAD")))
          (is (= original-content (slurp (File. (str repo) target-file)))))
+       (testing "given a tag named like the start branch → the repo is back on the branch"
+         (git! env repo "tag" "work")
+         (is (= [] (:files-refused (execute))))
+         (is (= "refs/heads/work" (str/trim (:out (git! env repo "symbolic-ref" "HEAD")))))
+         (git! env repo "tag" "-d" "work"))
        (testing "given a run started on a detached commit → HEAD is that commit, still detached"
          (let [sha (head "HEAD")]
            (git! env repo "switch" "--quiet" "--detach" sha)
