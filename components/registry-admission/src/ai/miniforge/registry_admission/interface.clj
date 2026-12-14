@@ -6,9 +6,14 @@
    credential admits (hosting-target contract, need 2). The credentials are
    held in an atom the caller keeps, and nothing here uses the network."
   (:require
+   [ai.miniforge.registry-admission.core :as core]
    [ai.miniforge.registry-admission.credentials :as credentials]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} version-path
+  "Where a client asks whether its credential is taken before it uses it."
+  core/version-path)
 
 (defn ^{:stratum 0} issue!
   "Add to `issued`, an atom that starts as an empty map, a credential for the
@@ -23,3 +28,19 @@
    with it."
   [issued id]
   (credentials/revoke! issued id))
+
+(defn ^{:stratum 0} admit
+  "What becomes of a request, a map of `:request/method`, its still encoded
+   `:request/path` and `:request/query`, and `:request/authorization`, the
+   header's value. `{:admission/target target}` is the path and query to ask
+   the registry for, written again from what was read. `{:admission/answer
+   answer}` answers it without the registry: a refusal, or the version check."
+  [issued request now]
+  (core/admit issued request now))
+
+(defn ^{:stratum 0} refusal
+  "The answer, a map of `:answer/status`, `:answer/headers` and
+   `:answer/body`, that refuses a request for `reason`, such as
+   `:refusal/unreachable` when the registry did not answer."
+  [reason]
+  (core/refusal reason))
