@@ -28,6 +28,7 @@
   :run/recovery-needs-record-id     "Run {run} cannot be recovered: the pipeline declares no :pipeline/record-id, so its records cannot be told apart"
   :run/recovery-of-another-pipeline "Run {run} cannot be recovered: it ran another pipeline, or another version of this one"
   :run/recovery-without-outcomes    "Run {run} cannot be recovered: it has no record outcomes"
+  :run/recovery-outcomes-malformed  "Run {run} cannot be recovered: its record outcomes are damaged, so they do not say which records were delivered"
   :run/publication-refused
   "Stage {name} published nothing: {count} record(s) were rejected by a quality rule, and the pipeline does not allow partial publication"
   :run/preflight-failed     "Preflight refused the pipeline before any connector opened: {problems}"

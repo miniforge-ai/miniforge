@@ -46,7 +46,7 @@
    whose spawning failed has no output, and its run names what it read. A
    run that goes on from `earlier` also says so, under
    :pipeline-run/recovers."
-  [record-id earlier connectors {:keys [stages stage-outputs stage-runs]}]
+  [record-id earlier connectors {:keys [stages stage-outputs stage-runs] :as dag-result}]
   (when record-id
     (let [ids      (into (update-vals stage-outputs (partial record-ids record-id))
                          (map (juxt :stage/id :stage/read-ids))
@@ -55,7 +55,7 @@
       (if earlier
         {:pipeline-run/recovers        (:pipeline-run/id earlier)
          :pipeline-run/record-outcomes (recovery/outcomes-after
-                                        (:pipeline-run/record-outcomes earlier) connectors stages outcomes)}
+                                        (:pipeline-run/record-outcomes earlier) connectors dag-result outcomes)}
         {:pipeline-run/record-outcomes outcomes}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag

@@ -21,7 +21,7 @@
   (:require
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.record-fixtures
-    :refer [allow-partial checked-stages result-after run sink stage unreachable-sink]]
+    :refer [allow-partial checked-stages quality-pack result-after run sink stage unreachable-sink]]
    [ai.miniforge.schema.interface :as schema]
    [clojure.test :refer [deftest is testing]]))
 
@@ -74,6 +74,31 @@
                                                 [{:id "a"} {:id "d"}] (unreachable-sink)))]
       (is (= :partial (:pipeline-run/status finished)))
       (is (= {"a" {"Publish" :delivered} "d" {"Publish" :unknown}} (column :record/deliveries finished))))))
+
+(deftest ^{:stratum 1} test-a-recovery-that-reads-nothing-to-send-asks-no-sink
+  (testing "the one earlier record was rejected and is gone → the sink that cannot be reached is never asked"
+    (let [earlier  (run allow-partial checked-stages [{:id "b" :ok? false}] (sink (atom []) {}))
+          finished (:pipeline-run (result-after earlier allow-partial checked-stages [] (unreachable-sink)))]
+      (is (= :partial (:pipeline-run/status finished)))
+      (is (= {"b" :rejected} (column :record/verdict finished))))))
+
+(deftest ^{:stratum 1} test-a-rejection-holds-until-its-record-is-read-again
+  (let [declared {:pipeline/record-id :id}
+        earlier  (run declared checked-stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {}))]
+    (testing "the rejected record is gone from the source → still nothing is published, and the run fails"
+      (let [[finished given] (go-on earlier declared checked-stages [{:id "a"}] {})]
+        (is (= :failed (:pipeline-run/status finished)))
+        (is (= [] given))
+        (is (= {"a" :accepted "b" :rejected} (column :record/verdict finished)))))
+    (testing "the source has it corrected → both are published"
+      (is (= [:completed [["a" "b"]]]
+             (update (go-on earlier declared checked-stages [{:id "a"} {:id "b"}] {}) 0 :pipeline-run/status))))
+    (testing "it was rejected beside a publish stage that was given it → that stage is not held back"
+      (let [stages  [(stage "Ingest" :ingest {} [])
+                     (stage "Publish" :publish {} ["Ingest"])
+                     (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])]
+            earlier (run allow-partial stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {"a" :failed}))]
+        (is (= [["a"]] (second (go-on earlier declared stages [{:id "a"}] {}))))))))
 
 (deftest ^{:stratum 1} test-a-complete-policy-completes-only-when-all-are-delivered
   (let [declared {:pipeline/record-id :id}
@@ -130,6 +155,18 @@
           [finished _given] (go-on @left-open allow-partial stages (pop records) {})]
       (is (= #{"a" "b" "c"} (set (keys (column :record/verdict finished))))))))
 
+(deftest ^{:stratum 2} test-a-target-that-was-not-written-again-keeps-what-it-had
+  (testing "the stage overwrites its target but its sink cannot be reached → what the earlier run delivered is still there"
+    (let [stages   (publishing-as {:publish-mode :overwrite})
+          finished (:pipeline-run (result-after @left-open allow-partial stages (pop records) (unreachable-sink)))]
+      (is (= :failed (:pipeline-run/status finished)))
+      (is (= (column :record/deliveries @left-open) (column :record/deliveries finished)))))
+  (testing "a rejected record stops the stage before it calls its sink → the same"
+    (let [stages   (publishing-as {:publish-mode :overwrite})
+          finished (:pipeline-run (result-after @left-open {:pipeline/record-id :id} stages records (sink (atom []) {})))]
+      (is (= :failed (:pipeline-run/status finished)))
+      (is (= (column :record/deliveries @left-open) (column :record/deliveries finished))))))
+
 (deftest ^{:stratum 2} test-a-record-that-is-new-since-is-published
   (testing "the source has one more record → it is sent with the open one, and has an outcome"
     (let [[finished given] (go-on @left-open allow-partial checked-stages (conj records {:id "e"}) {})]
@@ -165,16 +202,22 @@
       (is (= [[{:id "c"}] {"Check" [{:id "c"}]}] @seen)))))
 
 (deftest ^{:stratum 2} test-a-run-that-cannot-be-recovered-is-refused
-  (doseq [[label earlier declared] [["another pipeline" (assoc @left-open :pipeline-run/pipeline-id (random-uuid)) allow-partial]
-                                    ["another version" @left-open (assoc allow-partial :pipeline/version "2.0.0")]
-                                    ["no record id" @left-open {}]
-                                    ["no outcomes" (dissoc @left-open :pipeline-run/record-outcomes) allow-partial]]]
-    (testing (str label " → refused before any stage, so no run")
-      (let [given  (atom [])
-            result (result-after earlier declared checked-stages records (sink given {}))]
-        (is (schema/failed? result))
-        (is (nil? (:pipeline-run result)))
-        (is (= [] @given))))))
+  (let [damaged (fn [f] (update @left-open :pipeline-run/record-outcomes f))]
+    (doseq [[label earlier declared] [["another pipeline" (assoc @left-open :pipeline-run/pipeline-id (random-uuid)) allow-partial]
+                                      ["another version" @left-open (assoc allow-partial :pipeline/version "2.0.0")]
+                                      ["no record id" @left-open {}]
+                                      ["no outcomes" (dissoc @left-open :pipeline-run/record-outcomes) allow-partial]
+                                      ["an outcome that says nothing" (damaged (constantly [{}])) allow-partial]
+                                      ["an outcome that is no map" (damaged (constantly ["a"])) allow-partial]
+                                      ["two outcomes for a record" (damaged #(conj % (first %))) allow-partial]
+                                      ["a delivery state that does not exist"
+                                       (damaged #(assoc-in % [0 :record/deliveries "Publish"] :sent)) allow-partial]]]
+      (testing (str label " → refused before any stage, so no run")
+        (let [given  (atom [])
+              result (result-after earlier declared checked-stages records (sink given {}))]
+          (is (schema/failed? result))
+          (is (nil? (:pipeline-run result)))
+          (is (= [] @given)))))))
 
 (comment
   (go-on @left-open allow-partial checked-stages records {}))

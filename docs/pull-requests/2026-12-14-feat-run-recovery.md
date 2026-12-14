@@ -13,9 +13,9 @@
 
 ## Overview
 
-`execute-pipeline` takes an earlier run of the same pipeline under `:pipeline-run/recovers`. It runs the pipeline again
-from its sources, but a publish stage does not send a record the earlier run delivered. The finished run accounts for
-the records of both.
+`execute-pipeline` takes an earlier run of the same pipeline under `:pipeline-run/recovers`. It runs the pipeline
+again from its sources, but a publish stage does not send a record the earlier run delivered. The finished run
+accounts for the records of both.
 
 ## Motivation
 
@@ -26,17 +26,22 @@ send the other ninety a second time.
 ## Changes in Detail
 
 1. `recovery`, a new namespace:
-   1. `due` splits a stage's records into those to send and the earlier deliveries that stand. A record is kept when it
-      was delivered. It is also kept when its delivery is unknown, unless the stage's config has
+   1. `due` splits a stage's records into those to send and the earlier deliveries that stand. A record is kept when
+      it was delivered. It is also kept when its delivery is unknown, unless the stage's config has
       `:publish/repeatable? true`.
-   2. A stage that writes its whole target each time ignores the earlier run. Given only the open records, it would lose
-      the others. Either its `:publish-mode` is `:overwrite`, or its sink has the new protocol `WholeOutputSink`.
+   2. A stage that writes its whole target each time ignores the earlier run. Given only the open records, it would
+      lose the others. Either its `:publish-mode` is `:overwrite`, or its sink has the new protocol `WholeOutputSink`.
       The pipeline-output connector has it, because it writes a complete output whatever the mode.
    3. `outcomes-after` joins the outcomes of both runs. An earlier delivery stands wherever this run made none, and a
-      record the source no longer returns keeps its earlier outcome, rejected ones included.
-   4. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a record id.
-2. `connector-stage` sends the sink only the due records, in `:publish/datasets` too. A stage with nothing due does not
-   open its connector.
+      record the source no longer returns keeps its earlier outcome, rejected ones included. A stage that writes its
+      whole target replaces its earlier deliveries only when it called its sink.
+   4. `rejections-not-lifted`: a record that a rule rejected then, and that this run has not read, is still rejected.
+      Under `:require-complete` nothing is published until the source returns it corrected.
+   5. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a record
+      id. It also refuses outcomes that are damaged, as a file's may be. Otherwise a lost delivery state would send
+      the record again.
+2. `connector-stage` sends the sink only the due records, in `:publish/datasets` too. A stage with nothing due does
+   not open its connector.
 3. `delivery` counts the kept deliveries as the stage's own. Under `:require-complete` a recovery therefore completes
    only when every delivery of both runs succeeded.
 4. `run` puts the earlier run's id in the new run, under `:pipeline-run/recovers`.
@@ -52,7 +57,8 @@ A run without an earlier one behaves as before.
    4. With nothing due, a sink that cannot be reached is not asked.
    5. A record the source no longer returns stays open, and fails a `:require-complete` run.
    6. A stage that overwrites gets every accepted record, and so does a sink that writes a whole output each time.
-   7. A rejected record the source no longer returns is still counted.
+   7. A rejected record the source no longer returns is still counted. Under `:require-complete` it stops publication.
+   8. A stage that overwrites, but fails before it calls its sink, leaves the earlier deliveries as they were.
 2. The pipeline-output connector's tests check that it says so.
 3. The runner's other tests pass unchanged, apart from the shared fixture.
 
