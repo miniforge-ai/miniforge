@@ -17,10 +17,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} allowed "A push and a pull, both allowed." [a/granted a/granted])
-
-(def ^{:stratum 0} denied "A push and a pull, both refused." [a/refused a/refused])
-
 (defn ^{:stratum 0} probed
   [{:keys [registry]}]
   (let [answer (protocol/probe registry)]
@@ -59,9 +55,7 @@
                   :refused? (= a/refused (issue-as-other! scope))}]
       [(every? true? (vals detail)) detail])))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} own-prefix-allowed
+(defn ^{:stratum 0} own-prefix-allowed
   "A credential covers the run it was issued for, no longer than asked,
    and pushes and pulls there."
   [{:keys [registry] :as target}]
@@ -73,60 +67,66 @@
       (let [host (:registry/host (protocol/probe registry))
             run-prefix? (= (:credential/prefix credential) (schema/run-prefix host scope))
             in-time? (<= (inst-ms (:credential/expires-at credential)) (inst-ms (:scope/expires-at scope)))
-            access (a/attempts target credential (a/repository credential))]
-        [(and run-prefix? in-time? (= allowed access))
+            access (a/own-access target credential)]
+        [(and run-prefix? in-time? (= a/allowed access))
          (assoc detail :run-prefix? run-prefix? :in-time? in-time? :access access)]))))
 
-(defn ^{:stratum 1} outside-prefix-refused
+(defn ^{:stratum 0} outside-prefix-refused
   "A credential reaches nothing outside its prefix: not another run of its
-   tenant, not another tenant, each holding an image to pull, and not the
-   names around the prefix."
+   tenant, not a run of another tenant, even one with the same run id, each
+   holding an image to pull, and not the names around the prefix. It still
+   works after, so nothing else explains the refusals."
   [{:keys [registry] :as target}]
-  (let [tenant-id (random-uuid)
-        [own sibling stranger] (mapv #(protocol/issue! registry (a/scope %))
-                                     [tenant-id tenant-id (random-uuid)])
-        theirs {:trespass/other-run (a/repository sibling) :trespass/other-tenant (a/repository stranger)}
-        held (mapv #(a/attempts target % (a/repository %)) [own sibling stranger])
-        access (update-vals (merge theirs (a/trespasses own)) #(a/attempts target own %))]
-    [(and (= [allowed allowed allowed] held) (every? #{denied} (vals access)))
-     {:held held :access access}]))
+  (let [scope (a/scope)
+        own (protocol/issue! registry scope)
+        others (update-vals {:trespass/other-run (a/scope (select-keys scope [:scope/tenant-id]))
+                             :trespass/same-run-id (a/scope (select-keys scope [:scope/run-id]))
+                             :trespass/other-tenant (a/scope)}
+                            #(protocol/issue! registry %))
+        held (update-vals others #(a/own-access target %))
+        access (update-vals (merge (update-vals others (comp first a/repositories)) (a/trespasses own))
+                            #(a/attempts target own %))
+        after (a/own-access target own)]
+    [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/denied} (vals access)))
+     {:held held :access access :after after}]))
 
-(defn ^{:stratum 1} altered-secret-refused
-  "A credential works with its own secret only."
+(defn ^{:stratum 0} altered-secret-refused
+  "A credential works with no secret but its own, and still works after
+   others are tried."
   [{:keys [registry] :as target}]
   (let [[own other] (repeatedly 2 #(protocol/issue! registry (a/scope)))
-        attempts #(a/attempts target % (a/repository own))
-        before (attempts own)
-        altered (update-vals (a/false-credentials own other) attempts)]
-    [(and (= allowed before) (every? #{denied} (vals altered))) {:own before :altered altered}]))
+        altered (update-vals (a/false-credentials own other) #(a/own-access target %))
+        after (a/own-access target own)]
+    [(and (= a/allowed after) (every? #{a/shut-out} (vals altered)))
+     {:altered altered :after after}]))
 
-(defn ^{:stratum 1} expired-refused
-  "Nil when the target has no `await-expiry!`."
+(defn ^{:stratum 0} expired-refused
+  "A credential ends at its expiry, when the registry still takes a new
+   one. Nil when the target has no `await-expiry!`."
   [{:keys [registry await-expiry!] :as target}]
   (when await-expiry!
-    (let [credential (protocol/issue! registry (a/scope))
-          before (a/attempts target credential (a/repository credential))
+    (let [credential (protocol/issue! registry (a/scope {:scope/expires-at (a/soon)}))
+          before (a/own-access target credential)
           _ (await-expiry! credential)
-          after (a/attempts target credential (a/repository credential))]
-      [(= [allowed denied] [before after]) {:before before :after after}])))
+          after (a/own-access target credential)
+          new (a/own-access target (protocol/issue! registry (a/scope)))]
+      [(= [a/allowed a/shut-out a/allowed] [before after new]) {:before before :after after :new new}])))
 
-(defn ^{:stratum 1} revoked-refused
-  "Revoking a credential ends it and no other, not even another of its run,
-   and can be repeated."
+(defn ^{:stratum 0} revoked-refused
+  "Revoking a credential ends it at once and no other, not even another of
+   its run, and can be repeated."
   [{:keys [registry] :as target}]
   (let [scope (a/scope)
         [own twin] (repeatedly 2 #(protocol/issue! registry scope))
-        use-own #(a/attempts target own (a/repository own))
-        before (use-own)
-        statuses (mapv #(a/revocation-status registry %) [own own])
-        after (use-own)
-        twin-access (a/attempts target twin (a/repository twin))]
-    [(and (= [:applied :applied] statuses) (= [allowed denied allowed] [before after twin-access]))
-     {:statuses statuses :before before :after after :twin twin-access}]))
+        before (a/own-access target own)
+        revocations (vec (repeatedly 2 #(vector (a/revocation-status registry own) (a/own-access target own))))
+        twin-access (a/own-access target twin)]
+    [(and (= a/allowed before twin-access) (every? #{[:applied a/shut-out]} revocations))
+     {:before before :revocations revocations :twin twin-access}]))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 2} run
+(defn ^{:stratum 1} run
   [{:keys [make-target]}]
   (conformance/run [[:check/probe-answers probed]
                     [:check/own-prefix-allowed own-prefix-allowed]

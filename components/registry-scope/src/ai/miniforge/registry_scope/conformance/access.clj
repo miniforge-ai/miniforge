@@ -21,15 +21,20 @@
   "What an access hook returns when the registry refused the attempt."
   :access/refused)
 
-(def ^{:stratum 0} credential-seconds
-  "How long the checks ask for a credential to last. Long enough to push
-   with, short enough for a real target to wait out."
+(def ^{:stratum 0} lifetime-seconds
+  "How long a check asks for a credential to last, so that no expiry
+   explains a refusal."
+  3600)
+
+(def ^{:stratum 0} short-lifetime-seconds
+  "How long the expiry check asks for a credential to last. Long enough to
+   push with, short enough for a real target to wait out."
   30)
 
-(defn ^{:stratum 0} repository
-  "A repository of the run `credential` is for."
-  [credential]
-  (str (:credential/prefix credential) "app"))
+(defn ^{:stratum 0} repositories
+  "Two repositories of the run `credential` is for, one of them nested."
+  [{:credential/keys [prefix]}]
+  [(str prefix "app") (str prefix "group/tool")])
 
 (defn ^{:stratum 0} trespasses
   "Repositories just outside `credential`'s prefix, which no run owns: one
@@ -53,8 +58,12 @@
   (str (subs secret 0 i) (if (= \0 (nth secret i)) \1 \0) (subs secret (inc i))))
 
 (defn ^{:stratum 0} revocation-status
+  "What revoking `credential` answered, or `:revocation/unknown` for an
+   answer the port does not have, which may quote the credential."
   [registry credential]
-  (:revocation/status (protocol/revoke! registry (:credential/id credential))))
+  (get #{:applied :uncertain}
+       (:revocation/status (protocol/revoke! registry (:credential/id credential)))
+       :revocation/unknown))
 
 (defn ^{:stratum 0} refused-scope?
   "True when `answer` is the anomaly for a scope that cannot be used."
@@ -63,15 +72,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} outcomes #{granted refused})
-
 (defn ^{:stratum 1} scope
-  "A scope for a run of `tenant-id`, a new tenant unless given."
-  ([] (scope (random-uuid)))
-  ([tenant-id]
-   {:scope/tenant-id tenant-id
-    :scope/run-id (random-uuid)
-    :scope/expires-at (.plusSeconds (Instant/now) credential-seconds)}))
+  "A scope for a new run of a new tenant, but for what `given` holds."
+  ([] (scope {}))
+  ([given]
+   (merge {:scope/tenant-id (random-uuid)
+           :scope/run-id (random-uuid)
+           :scope/expires-at (.plusSeconds (Instant/now) lifetime-seconds)}
+          given)))
+
+(defn ^{:stratum 1} soon
+  "The expiry of a credential the target waits out."
+  []
+  (.plusSeconds (Instant/now) short-lifetime-seconds))
 
 (defn ^{:stratum 1} false-credentials
   "Credentials the registry did not give: `credential` with another secret,
@@ -84,13 +97,30 @@
                 :secret/anothers (:credential/secret other)}
                #(assoc credential :credential/secret %)))
 
-;------------------------------------------------------------------------------ Layer 2
+(def ^{:stratum 1} denied
+  "`attempts` on a repository the registry refuses."
+  [refused refused])
 
-(defn ^{:stratum 2} attempts
+(defn ^{:stratum 1} attempts
   "What pushing to and then pulling `repository` with `credential` gave, or
    `:access/unknown` for an answer that is neither outcome."
   [{:keys [push! pull]} credential repository]
-  (mapv #(get outcomes (% credential repository) :access/unknown) [push! pull]))
+  (mapv #(get #{granted refused} (% credential repository) :access/unknown) [push! pull]))
+
+(def ^{:stratum 1} allowed
+  "`own-access` of a credential that works."
+  [[granted granted] [granted granted]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} shut-out
+  "`own-access` of a credential that does not."
+  [denied denied])
+
+(defn ^{:stratum 2} own-access
+  "`attempts` on each of `credential`'s own repositories with it."
+  [target credential]
+  (mapv #(attempts target credential %) (repositories credential)))
 
 (comment
   (trespasses {:credential/prefix "registry.invalid/t/r/"}))
