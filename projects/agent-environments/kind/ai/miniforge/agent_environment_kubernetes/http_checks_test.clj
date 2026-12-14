@@ -51,6 +51,11 @@
 
 (defn- ^{:stratum 0} parsed [result] (json/parse-string (str (:kubectl/out result)) true))
 
+(defn- ^{:stratum 0} running?
+  "True once a container of `pod`, as the API returns it, is running."
+  [pod]
+  (boolean (some (comp :running :state) (get-in pod [:status :containerStatuses]))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} admin (partial cluster-target/pinned-run kubernetes/kubectl-run kind-cluster))
@@ -76,11 +81,12 @@
     (parsed (as-admin (into ["-n" (:target/namespace target) "-o" "json"] args) nil))))
 
 (defn- ^{:stratum 1} check-pods
-  "The names of the check pods now in the room."
-  []
-  (let [{:keys [as-admin target]} *room*
-        args ["get" "pods" "-n" (:target/namespace target) "-l" (str manifests/check-label "=true") "-o" "json"]]
-    (mapv #(get-in % [:metadata :name]) (:items (parsed (as-admin args nil))))))
+  "The names of the check pods now in the room, or of those for which `keep?` holds."
+  ([] (check-pods any?))
+  ([keep?]
+   (let [{:keys [as-admin target]} *room*
+         args ["get" "pods" "-n" (:target/namespace target) "-l" (str manifests/check-label "=true") "-o" "json"]]
+     (into [] (comp (filter keep?) (map #(get-in % [:metadata :name]))) (:items (parsed (as-admin args nil)))))))
 
 (defn- ^{:stratum 1} in-room!
   "Apply `objects` in the room's namespace as an administrator."
@@ -215,7 +221,7 @@
   (when kind-cluster
     (let [{:keys [provider target]} *room*
           running (future (checked (room/http-check "hang" "/") 30000))]
-      (is (seq (polled 30 seq check-pods)))
+      (is (seq (polled 30 seq #(check-pods running?))) "a check pod's container running before the cancel")
       (testing "given a check pod running → both cancel steps applied, and the check pod gone"
         (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider target)))))
         (is (= [] (check-pods))))

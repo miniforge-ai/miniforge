@@ -64,8 +64,8 @@ minor the install accepts; see Testing Plan.
       lists that pod, by its `targetRef`, as not ready;
    4. with a ResourceQuota whose pod count is used up, the check ends as `check-pod-refused`, with
       kubectl's error naming the quota; with the quota removed, the check answers again;
-   5. a cancel while a check runs applies both of its steps, leaves no check pod, and the check ends
-      early with an anomaly;
+   5. a cancel once the check pod's container runs applies both of its steps, leaves no check pod, and
+      the check ends early with an anomaly;
    6. a stand-in room policy (see below): a pod in another namespace fetches the room's web Service
       before it; with it, the fetch fails three times in a row, the negative control, and checks from
       the room's own check pods still answer; once it is deleted, the fetch succeeds again before the
@@ -120,21 +120,30 @@ v1.30.13, pinned by digest), each with only images already on its node.
 2. `http_checks_test` alone, at 6c9b1d6a0, after the review fixes and the merge of #2840's head: 6
    tests, 44 assertions, no failures, on each cluster (about 4 minutes each). The other kind
    namespaces do not load `http_room`, and the review fixes touch nothing else.
-3. Kind mutants on 1.37, each reverted byte-identical, 3 of 3 killed:
+3. The whole kind suite at 780be57ac, after merging main with #2829 and #2840 (02d5dbd14): 35 tests,
+   315 assertions on each cluster (about 21 minutes each). The only failures, 9 on each cluster, were
+   in `room_key_test`'s leased-key test, which came with main (#2866). That test copies a Linux kubectl
+   into the workload, from `MINIFORGE_ROOM_TEST_KUBECTL` or the PATH, and the runs had neither: the
+   host's kubectl is a macOS binary. Its first failure says so; the 8 after it are the access checks
+   that need the binary. Rerun alone at 780be57ac with each kind node's own `/usr/bin/kubectl`, copied
+   out of the node's container: 1 test, 33 assertions, no failures, on 1.37 and on 1.30.
+4. `http_checks_test` with the cancel case waiting for the check pod's container to run (Copilot
+   review), the last commit here: 6 tests, 44 assertions, no failures, on 1.37. The 1.30 cluster was
+   removed after the runs above, so this change ran on 1.37 only.
+5. Kind mutants on 1.37, each reverted byte-identical, 4 of 4 killed:
    1. the watchdog firing after 1 s whatever the timeout: `slow` times out, `frag` and `hang` end
       before their 3 s timeout, and the cancel finds no running check (4 failures);
    2. the query cut from the request line: `host` answers 421 in the status and policy cases (2);
-   3. the check pod without its readiness gate: its endpoint reads as ready (1).
-4. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
+   3. the check pod without its readiness gate: its endpoint reads as ready (1);
+   4. with the cancel fix, the cancel deleting no check pod: the pod stays and the check runs its full
+      timeout (3).
+6. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
    matched any endpoint, not the running check pod; the negative control passed on one failed fetch;
    the policy's removal was not awaited; LF-only, late and closed-fragment answers, and the request
    line, were not exercised; bounds of 10 s were tight against a 20 s failure; the doc claimed a
    "no pod made" and an image on every node that the cases do not show. Not changed: the `frag` and
    `hang` lower bound, which the `slow` case now backs, and the vacuous pass without a cluster, which
    all kind namespaces share (Known Limits).
-
-The suite runs on merged main on both clusters once #2829 and #2840 merge; the counts will be added
-here.
 
 ## Deployment Plan
 
@@ -149,5 +158,5 @@ onto the check pod, then image checks (3c).
 
 - [x] HTTP checks through the provider on kind, as the provider's account
 - [x] The kind suite on Kubernetes 1.37 and 1.30
-- [ ] The kind suite on merged main, after #2829 and #2840
+- [x] The kind suite on merged main, after #2829 and #2840
 - [ ] CI green, Copilot threads resolved, squash-merged
