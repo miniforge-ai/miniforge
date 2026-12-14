@@ -29,7 +29,8 @@ only by the opt-in `agent-environments` project.
 
 1. `registry-scope`, `interface/protocol.clj`: the `RegistryScope` protocol.
    1. `issue!`: a credential for a tenant id, a run id and an expiry. It
-      covers `<registry>/<tenant>/<run>/` and nothing else.
+      covers `<registry>/<tenant>/<run>/` and nothing else. Each call issues
+      another credential.
    2. `revoke!`: `:applied` once the registry confirmed it, `:uncertain`
       when that could not be confirmed.
    3. `probe`: the registry's host, or an anomaly.
@@ -39,23 +40,25 @@ only by the opt-in `agent-environments` project.
    each push and pull.
 4. `conformance.clj` and `conformance/access.clj`: the fixture, nine checks.
    1. `:check/probe-answers`: the registry names its host.
-   2. `:check/own-prefix-allowed`: a credential is for the run asked for, no
-      longer than asked, and it pushes and pulls there.
+   2. `:check/own-prefix-allowed`: a credential is for the run asked for, on
+      the host that `probe` names, no longer than asked. It pushes and pulls
+      there.
    3. `:check/outside-prefix-refused`: it reaches no other run of its tenant
       and no other tenant, each holding an image. Nor does it reach the
       tenant's level, the top level, or a name that begins with the prefix's
       text.
-   4. `:check/altered-secret-refused`: the same credential with another
-      secret is refused.
+   4. `:check/altered-secret-refused`: the same credential is refused with
+      another secret. Five are tried: one changed at the start, one changed
+      near the end, a longer one, none, and another credential's.
    5. `:check/expired-credential-refused`: it stops working at its expiry.
    6. `:check/revoked-credential-refused`: revoking ends it, can be
-      repeated, and leaves another run's credential working.
+      repeated, and leaves the run's other credential working.
    7. `:check/unconfirmed-revocation-is-uncertain`: with the registry cut
       off, a revocation is not called applied.
    8. `:check/invalid-scope-refused`: no credential without a run, with a
       path for a tenant, without an expiry, or with one that has passed.
    9. `:check/issue-refused-to-others`: an identity that is not miniforge's
-      gets no credential.
+      gets no credential for a scope that gets miniforge one.
 5. The hosting-target contract describes the port, its checks and what the
    adapter's owner supplies.
 
@@ -66,15 +69,18 @@ only by the opt-in `agent-environments` project.
    the registry does not enforce.
 2. A push or pull that fails for another reason, such as a timeout, passes
    no check. Otherwise an unreachable registry would pass every refusal.
+3. The secret changed "near the end" is changed four characters from it.
+   Base64 text can decode to the same bytes when only its last character
+   changes, so a correct registry could accept that one.
 
 ## Testing Plan
 
 1. The fake passes all nine checks.
 2. Broken registries each fail the checks that cover their fault, and no
-   others. The table in `conformance_test.clj` lists them.
+   others. Two tables in `conformance_test.clj` list them.
 3. A target without the three optional hooks leaves three checks unrun.
 4. No result quotes a secret.
-5. 35 deliberate changes to the new code, one at a time, were each caught by
+5. 45 deliberate changes to the new code, one at a time, were each caught by
    a test.
 
 ## Deployment Plan

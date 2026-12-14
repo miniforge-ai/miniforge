@@ -15,7 +15,8 @@
      `Credential`, or an anomaly: `:invalid-input` when `scope` is not a
      `Scope` or its expiry has passed. The credential pushes and pulls
      repositories under its prefix and no others, and stops working at its
-     expiry, which is never later than the scope's.")
+     expiry, which is never later than the scope's. Each call issues another
+     credential, and revoking one leaves the rest.")
   (revoke! [registry credential-id]
     "End a credential. `{:revocation/status :applied}` once the registry has
      confirmed that it refuses the credential, however often it is asked.

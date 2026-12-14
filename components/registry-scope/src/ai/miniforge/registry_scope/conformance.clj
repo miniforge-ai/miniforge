@@ -11,8 +11,7 @@
    [ai.miniforge.conformance.interface :as conformance]
    [ai.miniforge.registry-scope.conformance.access :as a]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
-   [ai.miniforge.registry-scope.schema :as schema]
-   [clojure.string :as str])
+   [ai.miniforge.registry-scope.schema :as schema])
   (:import
    [java.time Instant]))
 
@@ -51,11 +50,14 @@
         [(and (schema/credential? credential) (= :uncertain status)) {:status status}]))))
 
 (defn ^{:stratum 0} issue-refused-to-others
-  "Nil when the target has no `issue-as-other!`."
-  [{:keys [issue-as-other!]}]
+  "Another identity gets no credential for a scope that gets miniforge one.
+   Nil when the target has no `issue-as-other!`."
+  [{:keys [registry issue-as-other!]}]
   (when issue-as-other!
-    (let [refused? (= a/refused (issue-as-other! (a/scope)))]
-      [refused? {:refused? refused?}])))
+    (let [scope (a/scope)
+          detail {:issued? (schema/credential? (protocol/issue! registry scope))
+                  :refused? (= a/refused (issue-as-other! scope))}]
+      [(every? true? (vals detail)) detail])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -68,7 +70,8 @@
         detail {:credential? (schema/credential? credential)}]
     (if-not (:credential? detail)
       [false detail]
-      (let [run-prefix? (str/ends-with? (:credential/prefix credential) (schema/run-prefix "" scope))
+      (let [host (:registry/host (protocol/probe registry))
+            run-prefix? (= (:credential/prefix credential) (schema/run-prefix host scope))
             in-time? (<= (inst-ms (:credential/expires-at credential)) (inst-ms (:scope/expires-at scope)))
             access (a/attempts target credential (a/repository credential))]
         [(and run-prefix? in-time? (= allowed access))
@@ -91,10 +94,11 @@
 (defn ^{:stratum 1} altered-secret-refused
   "A credential works with its own secret only."
   [{:keys [registry] :as target}]
-  (let [credential (protocol/issue! registry (a/scope))
-        access (mapv #(a/attempts target % (a/repository credential))
-                     [credential (update credential :credential/secret str "0")])]
-    [(= [allowed denied] access) {:own-and-altered access}]))
+  (let [[own other] (repeatedly 2 #(protocol/issue! registry (a/scope)))
+        attempts #(a/attempts target % (a/repository own))
+        before (attempts own)
+        altered (update-vals (a/false-credentials own other) attempts)]
+    [(and (= allowed before) (every? #{denied} (vals altered))) {:own before :altered altered}]))
 
 (defn ^{:stratum 1} expired-refused
   "Nil when the target has no `await-expiry!`."
@@ -107,16 +111,18 @@
       [(= [allowed denied] [before after]) {:before before :after after}])))
 
 (defn ^{:stratum 1} revoked-refused
-  "Revoking a credential ends it and no other, and can be repeated."
+  "Revoking a credential ends it and no other, not even another of its run,
+   and can be repeated."
   [{:keys [registry] :as target}]
-  (let [[own other] (mapv #(protocol/issue! registry (a/scope %)) (repeat 2 (random-uuid)))
+  (let [scope (a/scope)
+        [own twin] (repeatedly 2 #(protocol/issue! registry scope))
         use-own #(a/attempts target own (a/repository own))
         before (use-own)
         statuses (mapv #(a/revocation-status registry %) [own own])
         after (use-own)
-        other-run (a/attempts target other (a/repository other))]
-    [(and (= [:applied :applied] statuses) (= [allowed denied allowed] [before after other-run]))
-     {:statuses statuses :before before :after after :other-run other-run}]))
+        twin-access (a/attempts target twin (a/repository twin))]
+    [(and (= [:applied :applied] statuses) (= [allowed denied allowed] [before after twin-access]))
+     {:statuses statuses :before before :after after :twin twin-access}]))
 
 ;------------------------------------------------------------------------------ Layer 2
 

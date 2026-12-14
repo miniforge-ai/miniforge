@@ -41,6 +41,17 @@
      :trespass/tenant-level (str (str/join "/" (butlast parts)) "/app")
      :trespass/top-level (str (first parts) "/app")}))
 
+(def ^{:private true :stratum 0} near-end
+  "How far from its end a secret is altered. Base64 text can decode to the
+   same bytes when only its last character changes, so alter one that
+   counts."
+  4)
+
+(defn- ^{:stratum 0} altered
+  "`secret` with the character at `i` changed, so its length stays the same."
+  [secret i]
+  (str (subs secret 0 i) (if (= \0 (nth secret i)) \1 \0) (subs secret (inc i))))
+
 (defn ^{:stratum 0} revocation-status
   [registry credential]
   (:revocation/status (protocol/revoke! registry (:credential/id credential))))
@@ -61,6 +72,17 @@
    {:scope/tenant-id tenant-id
     :scope/run-id (random-uuid)
     :scope/expires-at (.plusSeconds (Instant/now) credential-seconds)}))
+
+(defn ^{:stratum 1} false-credentials
+  "Credentials the registry did not give: `credential` with another secret,
+   that of `other` included."
+  [{:credential/keys [secret] :as credential} other]
+  (update-vals {:secret/first-altered (altered secret 0)
+                :secret/end-altered (altered secret (max 0 (- (count secret) near-end)))
+                :secret/longer (str secret "0")
+                :secret/empty ""
+                :secret/anothers (:credential/secret other)}
+               #(assoc credential :credential/secret %)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -4,6 +4,7 @@
 (ns ai.miniforge.registry-scope.conformance-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.registry-scope.conformance.access :as a]
    [ai.miniforge.registry-scope.interface :as sut]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [ai.miniforge.registry-scope.memory :as memory]
@@ -29,15 +30,16 @@
   (if allowed? sut/access-granted sut/access-refused))
 
 (defn- ^{:stratum 0} answering
-  "`target`, whose registry is asked for `(ask scope)` and whose `issue!`,
-   `revoke!` and `probe` answers pass through the functions of those names."
+  "`target`, whose registry is asked for `(ask scope)`, whose `issue!` and
+   `probe` answers pass through the functions of those names, and whose
+   `revoke!` is `revoke`."
   [target {:keys [ask issue revoke probe]
-           :or {ask identity issue identity revoke identity probe identity}}]
+           :or {ask identity issue identity revoke protocol/revoke! probe identity}}]
   (update target :registry
           (fn [registry]
             (reify protocol/RegistryScope
               (issue! [_ scope] (issue (protocol/issue! registry (ask scope))))
-              (revoke! [_ id] (revoke (protocol/revoke! registry id)))
+              (revoke! [_ id] (revoke registry id))
               (probe [_] (probe (protocol/probe registry)))))))
 
 (defn- ^{:stratum 0} also-allowing
@@ -62,6 +64,29 @@
 (defn- ^{:stratum 0} outcomes [make-target]
   (update-vals (group-by :check/outcome (sut/run-conformance {:make-target make-target}))
                #(set (map :check/id %))))
+
+(defn- ^{:stratum 0} accepting
+  "`target`, whose registry also accepts a secret that `takes?` does, given
+   the known one, the secret and the set of every credential's secret."
+  [{:keys [registry] :as target} takes?]
+  (let [loosely (fn [use!]
+                  (fn [{:credential/keys [id secret] :as claimed} repository]
+                    (let [secrets (update-vals (:credentials @(:state registry)) :credential/secret)
+                          known (get secrets id)]
+                      (use! (cond-> claimed (takes? known secret (set (vals secrets))) (assoc :credential/secret known))
+                            repository))))]
+    (-> target (update :push! loosely) (update :pull loosely))))
+
+(defn- ^{:stratum 0} end-run!
+  "Revoke every credential of the run that `id` is for."
+  [{:keys [state] :as registry} id]
+  (let [prefix (get-in @state [:credentials id :credential/prefix])]
+    (run! (partial protocol/revoke! registry)
+          (keys (filter (comp #{prefix} :credential/prefix val) (:credentials @state))))
+    (protocol/revoke! registry id)))
+
+(deftest ^{:stratum 0} an-altered-secret-is-never-the-secret-test
+  (is (not-any? #{"0"} (map :credential/secret (vals (a/false-credentials {:credential/secret "0"} {}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -108,7 +133,7 @@
             #(let [t (target)
                    live (comp (partial map :credential/prefix) vals :credentials deref :state)]
                (also-allowing t (fn [_ r] (some (partial str/starts-with? r) (live (:registry t))))))
-            (disj refusal-checks :check/revoked-credential-refused)]
+            refusal-checks]
            ["opens a tenant's runs to each other"
             #(also-allowing (target) (another-run true))
             #{:check/outside-prefix-refused}]
@@ -119,20 +144,17 @@
             #(assoc (target) :pull (constantly sut/access-granted))
             refusal-checks]
            ["says a revocation applied, and keeps the credential"
-            #(let [t (target)]
-               (update t :registry (fn [registry]
-                                     (reify protocol/RegistryScope
-                                       (issue! [_ scope] (protocol/issue! registry scope))
-                                       (revoke! [_ _] {:revocation/status :applied})
-                                       (probe [_] (protocol/probe registry))))))
+            #(answering (target) {:revoke (constantly {:revocation/status :applied})})
             #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}]
            ["is never certain of a revocation"
-            #(answering (target) {:revoke (constantly {:revocation/status :uncertain})})
+            #(answering (target) {:revoke (fn [registry id] (assoc (protocol/revoke! registry id) :revocation/status :uncertain))})
             #{:check/revoked-credential-refused}]
-           ["ends every credential when one is revoked"
-            #(let [t (target)]
-               (answering t {:revoke (fn [answer] (swap! (:state (:registry t)) dissoc :credentials) answer)}))
+           ["ends a run's every credential when one is revoked"
+            #(answering (target) {:revoke end-run!})
             #{:check/revoked-credential-refused}]
+           ["answers for another host"
+            #(answering (target) {:probe (constantly {:registry/host "other.invalid"})})
+            #{:check/own-prefix-allowed}]
            ["gives a credential that outlasts its scope"
             #(answering (target) {:ask (fn [scope] (later scope 1))})
             #{:check/own-prefix-allowed}]
@@ -151,13 +173,24 @@
             #{:check/invalid-scope-refused}]
            ["cannot be reached"
             #(let [t (target)] ((:disconnect! t)) t)
-            (disj every-check :check/invalid-scope-refused :check/issue-refused-to-others)]
+            (disj every-check :check/invalid-scope-refused)]
            ["issues to anyone"
             #(assoc (target) :issue-as-other! (constantly {}))
             #{:check/issue-refused-to-others}]
            ["throws" #(throw (ex-info "down" {})) every-check]]]
     (testing broken
       (is (= failed (:check/failed (outcomes make-target)))))))
+
+(deftest ^{:stratum 2} a-registry-that-takes-a-wrong-secret-fails-test
+  (doseq [[takes takes?]
+          [["any with the right start and length"
+            (fn [known secret _] (and (= (count known) (count secret)) (= (take 60 known) (take 60 secret))))]
+           ["any with the right end" (fn [known secret _] (= (drop 4 known) (drop 4 secret)))]
+           ["any that begins with the right one" (fn [known secret _] (str/starts-with? secret (str known)))]
+           ["none at all" (fn [_ secret _] (empty? secret))]
+           ["another credential's" (fn [_ secret secrets] (contains? secrets secret))]]]
+    (testing takes
+      (is (= #{:check/altered-secret-refused} (:check/failed (outcomes #(accepting (target) takes?))))))))
 
 (deftest ^{:stratum 2} a-check-without-its-hook-is-unrun-test
   (is (= #{:check/expired-credential-refused :check/unconfirmed-revocation-is-uncertain :check/issue-refused-to-others}
