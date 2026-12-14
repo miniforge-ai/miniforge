@@ -54,11 +54,17 @@
     of the terminal :workflow/failed event, publish-completion-event and
     publish-failure-event!, gain the class, from the failure-classifier
     interface applied to the run's failure.
-  - SLI-4: the first :gate/passed or :gate/failed for each pair of workflow
-    id and gate id adds a :gate-metrics entry {:gate, :passed?, :timestamp}.
-    N1 counts first-attempt passes per gate type, so later evaluations of
-    that gate for that workflow id add nothing; each DAG task's first
-    evaluation counts.
+  - SLI-4: the first :gate/passed or :gate/failed for each workflow id,
+    phase and gate id adds a :gate-metrics entry {:gate, :passed?,
+    :timestamp}. N1 counts first-attempt passes, so later evaluations of
+    that gate in that phase for that workflow id add nothing; each DAG
+    task's first evaluation counts. A gate can run in more than one phase
+    (phase-software-factory runs :lint in implement and verify, and
+    :codex-consultation in plan and implement), and each phase's first
+    evaluation is its own first attempt. Gate events do not name their
+    phase: it is the phase of the latest :workflow/phase-started with the
+    same workflow id, since a phase's gate events come after its
+    phase-started event and before the next phase starts.
 
   Not in scope, because no event carries the observation yet; each needs an
   N3 event change first, and until then compute-all-slis leaves it out:
@@ -130,7 +136,7 @@
  :dag/blocks [:rn-05 :rn-07 :rn-08 :rn-10]
 
  :spec/constraints
- ["Translate an event to a metrics entry with a pure function (event in, entry or nil out), testable without a stream."
+ ["Translate events to metrics entries with a pure function of the subscription's state and an event, returning the new state and an entry or nil, testable without a stream. The state holds what SLI-4 needs: each workflow id's current phase and the gate evaluations already counted."
   "Entries use the shapes components/reliability sli.clj reads. :timestamp is the event's :event/timestamp as a java.util.Date, because sli.clj filters windows with Date comparisons."
   "Subscribe with the event-stream interface's subscribe!, and unsubscribe when the run ends, so a finished run's stream is not held."
   "Count each spec-driven run once: the subscription replaces run-workflow-from-spec!'s direct record-workflow-outcome! call. The runner still runs a meta-loop cycle after each such run."
@@ -143,8 +149,8 @@
    :verification "Publish the event on an attached run stream; the store holds one entry with the run's status, and compute-cycle! reports SLI-1"}
   {:criterion "A failed spec-driven run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
    :verification "A runner invocation whose pipeline returns a failed result, and one whose pipeline throws, each publish :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from them"}
-  {:criterion "The first :gate/passed or :gate/failed for a workflow id and gate id adds one :gate-metrics entry, and later evaluations of that pair add none"
-   :verification "A run whose only gate fails and then passes gives SLI-4 of 0.0; two workflow ids that each pass the same gate first add two entries"}
+  {:criterion "The first :gate/passed or :gate/failed for a workflow id, phase and gate id adds one :gate-metrics entry, and later evaluations of that gate in that phase add none"
+   :verification "A run whose only gate fails and then passes in one phase gives SLI-4 of 0.0; a workflow whose :lint passes in implement and fails its first evaluation in verify adds two entries and gives SLI-4 of 0.5; two workflow ids that each pass the same gate first add two entries"}
   {:criterion "Each spec-driven run is counted once: workflow_runner no longer calls record-workflow-outcome! directly"
    :verification "A runner test finishes one run and finds one workflow entry in the store"}
   {:criterion "A run's stream is unsubscribed when the run ends"

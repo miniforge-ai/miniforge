@@ -50,9 +50,15 @@ The description states what exists, what is missing, and the three feeds:
 |---|---|---|
 | SLI-1 | `:workflow/completed`, `:workflow/failed` | `:workflow-metrics` |
 | SLI-6 | `:workflow/failed` with `:failure/class` | `:failure-events` |
-| SLI-4 | first `:gate/passed` or `:gate/failed` per workflow id and gate id | `:gate-metrics` |
+| SLI-4 | first `:gate/passed` or `:gate/failed` per workflow id, phase and gate id | `:gate-metrics` |
 
 `:workflow/cancelled` adds nothing, as N3 §3.21 requires.
+
+SLI-4 counts a gate's first evaluation in each phase. `:lint` runs in both
+implement and verify, so keying on workflow id and gate id alone would let an
+implement pass hide a verify failure. Gate events do not name their phase, so
+the subscription takes it from the latest `:workflow/phase-started` for the
+same workflow id.
 
 SLI-6 also needs a producer change. A spec-driven run's terminal
 `:workflow/failed` event carries no `:failure/class` today, so the spec has
@@ -89,7 +95,9 @@ resume command's DAG resume. The spec names them, so an agent does not read
 
 The constraints keep the change small:
 
-- The event-to-entry translation is a pure function.
+- The event-to-entry translation is a pure function of the subscription's
+  state and an event; the state holds each workflow id's current phase and
+  the gate evaluations already counted.
 - Entries use the shapes `sli.clj` reads, with `java.util.Date` timestamps.
 - The subscription replaces the runner's direct `record-workflow-outcome!`
   call, so each spec-driven run is counted once.
@@ -150,7 +158,12 @@ Each statement in the spec was traced to code or to a normative spec:
   again. Other phases publish it only from the runner. In dogfood run 73 the
   one plan attempt published it twice, 20 ms apart, both with
   `:phase/duration-ms 302371`. In a canonical DAG task's log, all 12 phase
-  attempts did the same. Gate events carry `:gate/id`.
+  attempts did the same.
+- Gate events carry `:gate/id` and the workflow id, not the phase.
+  `phase-software-factory`'s phase defaults run `:lint` in implement and
+  verify, and `:codex-consultation` in plan and implement. In the same DAG
+  task's log, all 44 gate events fell between their own phase's
+  `:workflow/phase-started` and `:workflow/phase-completed`.
 - The CLI calls the meta loop as `agent/record-workflow-outcome!`, defined in
   `agent/interface.clj` and delegating to `agent/interface/meta.clj`. No CLI
   namespace requires an agent namespace outside the interface.
