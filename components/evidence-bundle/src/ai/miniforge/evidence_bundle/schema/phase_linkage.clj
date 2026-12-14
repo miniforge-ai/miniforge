@@ -11,7 +11,7 @@
   [:evidence/plan :evidence/design :evidence/implement :evidence/verify
    :evidence/review :evidence/release :evidence/observe])
 
-(defn- ^{:stratum 0} workflow-link? [workflow-id link]
+(defn ^{:stratum 0} workflow-link? [workflow-id link]
   (and (= :workflow (:event-links/scope-type link))
        (= workflow-id (:event-links/scope-id link))))
 
