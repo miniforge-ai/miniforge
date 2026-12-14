@@ -83,7 +83,8 @@
 
 (defn ^{:stratum 0} end-run
   "`state` ended with `:status`, one of `:completed`, `:partial`, `:failed`
-   and `:cancelled`. Refused while a stage is pending or running."
+   and `:cancelled`. Refused while a stage is pending or running, and as
+   `:completed` or `:partial` unless every stage completed."
   [state end]
   (transition/end-run state end))
 

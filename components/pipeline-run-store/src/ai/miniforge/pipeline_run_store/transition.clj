@@ -195,12 +195,17 @@
                                   (= :completed status) (with-children stage-id children))))))))
 
 (defn ^{:stratum 2} end-run
-  "`state` ended with `status`. Refused while a stage is pending or running."
+  "`state` ended with `status`. Refused while a stage is pending or running,
+   and as :completed or :partial unless every stage completed."
   [state {:keys [status at]}]
-  (let [[stage-id stage] (first (filter (comp #{:pending :running} :stage/status val) (:run/stages state)))]
+  (let [prevents?        (if (#{:completed :partial} status)
+                           (complement #{:completed})
+                           #{:pending :running})
+        [stage-id stage] (first (filter (comp prevents? :stage/status val) (:run/stages state)))]
     (or (ended-refusal state)
         (if stage
           (refusal :state/run-unfinished {:run    (:run/execution-id state)
+                                          :end    status
                                           :stage  stage-id
                                           :status (:stage/status stage)})
           (assoc state :run/status status :run/ended-at at)))))

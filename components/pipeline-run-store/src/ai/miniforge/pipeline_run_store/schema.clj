@@ -41,8 +41,6 @@
    [:owner/pid pos-int?]
    [:owner/claimed-at stage/InstantValue]])
 
-(def ^{:stratum 0} valid-plan? (m/validator plan/AdmittedPlan))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} RunState

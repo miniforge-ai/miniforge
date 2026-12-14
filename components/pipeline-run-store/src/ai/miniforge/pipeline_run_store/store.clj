@@ -26,11 +26,11 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.pipeline-plan.interface :as plan]
    [ai.miniforge.pipeline-run-store.owner-lock :as owner-lock]
    [ai.miniforge.pipeline-run-store.record :as record]
    [ai.miniforge.pipeline-run-store.refusal :refer [refusal]]
    [ai.miniforge.pipeline-run-store.result :as result]
-   [ai.miniforge.pipeline-run-store.schema :as schema]
    [ai.miniforge.pipeline-run-store.transition :as transition]
    [clojure.java.io :as io])
   (:import
@@ -79,9 +79,10 @@
 (defn- ^{:stratum 0} claimed
   "The run of `plan` as this process owns it, once `(next-state state)` is
    stored; or the anomaly that stopped it, with the claim given up. A value
-   that is not an admitted plan is refused before its run id names a file."
+   that is not an admitted plan is refused before its run id names a file:
+   `plan/encode` takes only one that admission builds."
   [{:store/keys [owners results runs]} {:plan/keys [run-id] :as plan} next-state]
-  (anomaly/let-ok [_    (when-not (schema/valid-plan? plan)
+  (anomaly/let-ok [_    (when (anomaly/anomaly? (plan/encode plan))
                           (refusal :invalid-input :store/not-a-plan {}))
                    lock (owner-lock/claim! owners run-id)]
     (let [current (try
