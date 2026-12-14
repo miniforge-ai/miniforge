@@ -31,6 +31,7 @@
    - Hub: Structure note organizing related zettels
    - Dewey: Optional classification using Dewey-style codes"
   (:require
+   [ai.miniforge.knowledge.file-tree :as file-tree]
    [ai.miniforge.knowledge.schema :as schema]
    [ai.miniforge.knowledge.zettel :as zettel]
    [ai.miniforge.knowledge.store :as store]
@@ -537,6 +538,12 @@
    Example:
      (load-rules-from-directory store \".cursor/rules\")"
   loader/load-rules-from-directory)
+
+(def ^{:stratum 0} files-under
+  "The files under a directory, a path or a File, as a vector in the order
+   `file-seq` finds them. Links are followed, each real directory read once.
+   Empty when it is not a directory."
+  file-tree/files-under)
 
 (def ^{:stratum 0} load-project-docs
   "Load project instruction files (AGENTS.md, CLAUDE.md, .claude/CLAUDE.md,

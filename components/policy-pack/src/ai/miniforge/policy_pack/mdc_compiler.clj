@@ -51,8 +51,8 @@
      components/policy-pack/src/.../schema.clj  — Rule schema (target format)
      .standards/                                 — source .mdc files (input)"
   (:require
-   [ai.miniforge.algorithms.interface :as algorithms]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
@@ -433,7 +433,7 @@
                        (t :mdc/standards-dir-not-found {:dir dir-name})
                        {:standards-dir dir-name})
 
-      (let [mdc-files (->> (algorithms/files-under dir)
+      (let [mdc-files (->> (knowledge/files-under dir)
                            (filter #(str/ends-with? (.getName %) ".mdc"))
                            (sort-by #(.getName %)))
 

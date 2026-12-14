@@ -20,15 +20,13 @@ sees every file many times and refuses the directory for duplicate names.
 
 ## Layer
 
-Domain: `algorithms` and `policy-pack`.
+`knowledge` and `policy-pack`, where each reads rule files from disk.
 
 ## Changes in Detail
 
-1. `algorithms`: new `files-under`. It walks a directory in path order, follows links,
-   and skips a directory whose real path it has read.
+1. `knowledge`: new `files-under`. It follows links, and skips a directory whose real path
+   it has read. It finds files in the same order as `file-seq`.
 2. `policy-pack`: `compile-standards-pack` and `find-rule-files` use it.
-3. `algorithms/interface.clj`: the layer headings and metadata the hook adds on a file's
-   first edit, in a commit of their own.
 
 ### Decisions
 
@@ -37,14 +35,19 @@ Domain: `algorithms` and `policy-pack`.
    out would drop its rules without a word.
 2. **Linked files are unchanged.** Two files with one name are still refused, links
    included.
+3. **The order is unchanged.** When two rules of a pack have one id, the last one found
+   counts. Sorting the files could change which one that is.
+4. **The walk is in `knowledge`.** That component already reads rule files, has the same
+   walk to fix next, and `policy-pack` already depends on it.
 
 ## Testing Plan
 
-1. `file_tree_test.clj`: path order, loops to the directory itself and to a parent, one
-   folder linked twice, a linked file, a broken link, and a link as the start.
+1. `file_tree_test.clj`: the order of `file-seq`, loops to the directory itself and to a
+   parent, one folder linked twice, a linked file, a broken link, and a link as the start.
 2. `looping_links_test.clj`: a standards directory and a pack's `rules/`, each with a link
    to itself. Both tests fail on the old walk.
-3. 7 mutations of the changed lines, all caught.
+3. 12 mutations of the changed lines. 11 were caught; the other changes nothing, since a
+   file has no files under it either way.
 
 ## Deployment Plan
 

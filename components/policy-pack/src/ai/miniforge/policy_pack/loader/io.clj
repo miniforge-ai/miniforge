@@ -21,7 +21,7 @@
    directory. Extracted from `ai.miniforge.policy-pack.loader` (rule 210:
    the combined namespace measured 5 real layers, max 3)."
   (:require
-   [ai.miniforge.algorithms.interface :as algorithms]
+   [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.policy-pack.loader.normalize :as normalize]
    [ai.miniforge.policy-pack.loader.timestamps :as timestamps]
    [ai.miniforge.policy-pack.schema-validation :as schema-validation]
@@ -37,7 +37,7 @@
   "Find all rule .edn files in a rules/ directory, recursive. Links are
    followed, each real directory once."
   [rules-dir]
-  (filter #(str/ends-with? (.getName %) ".edn") (algorithms/files-under rules-dir)))
+  (filter #(str/ends-with? (.getName %) ".edn") (knowledge/files-under rules-dir)))
 
 (defn ^{:stratum 0} pack-file?
   "Check if a file is a pack file (pack.edn or *.pack.edn)."
