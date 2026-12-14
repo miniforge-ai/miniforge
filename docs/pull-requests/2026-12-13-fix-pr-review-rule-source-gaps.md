@@ -57,6 +57,8 @@ so the next review's check reads that PR's tree.
 Its third review found that a PR could delete a file named for a bundled pack, such as
 `kubernetes-1.0.0`, that the base held. `resolve-pack` then reads the bundled pack, and the check saw
 only the bundled file, which the PR did not change.
+Its fourth found that `pr review --url` with `--repo` but no `--base` checked the pack for links in
+`--repo`, while it reviewed the working directory.
 
 ## Motivation
 
@@ -109,8 +111,11 @@ Application: the `cli` base only. Base branch: `main`.
        after the change check, whether or not the rule path lies in the worktree.
    11. `through-link-refusal` builds the refusal for `linked-ancestor`'s link. `link-refusal` is the
        links half of `pr-rules-refusal`, for a check made before the PR's changes are known.
-4. `pr.clj`: `pr review`'s check before checkout runs `link-refusal` on the pack's file, in the
-   `--repo` worktree or the working directory, before `pack-refusal` reads it. `pr review-monitor`'s
+4. `pr.clj`: `pr review`'s check before checkout runs `link-refusal` on the pack's file, before
+   `pack-refusal` reads it. It looks in the tree the review reads, chosen as the command chooses its
+   flow: the `--repo` worktree when `--base` is given too, else the working directory
+   (`working-dir`). With `--url` and `--repo` but no `--base`, it had looked in `--repo` while the
+   URL flow reviewed the working directory, so a link there went unchecked. `pr review-monitor`'s
    check is unchanged: it reads the operator's base repo, and each PR is reviewed in its own worktree,
    so no PR's tree is checked out there.
 5. Messages: `:pr/review-rules-linked`, `:pr/review-repo-unknown`, `:pr/review-rules-through-link`.
@@ -218,17 +223,19 @@ path given nil content):
 16. `rules-the-pr-links-elsewhere-are-refused-before-they-are-read-test`: a pack the PR replaces with a
     link, a pack reached through a link on the base, and standards the PR adds as a link are refused,
     with `resolve-pack` and `standards-dir-refusal` stubbed to count calls. No call is made. For the
-    two packs, `pr review --repo` exits 1 before checkout, with no call either. The links point at a
+    two packs, `pr review --repo` exits 1 before checkout, with no call either, and so does
+    `pr review --url` with a `--repo` outside the PR's worktree and no `--base`, run from that
+    worktree (`working-dir` stubbed). The links point at a
     small file the test owns, not `/dev/zero`, so a check that ran late reads a bounded file.
 
 ### Results
 
-The full `cli` test suite (109 namespaces): 728 tests, 2847 assertions, 0 failures, 0 errors.
+The full `cli` test suite (109 namespaces): 728 tests, 2851 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
 Each mutant was applied in memory and `rule-source-test`, `default-standards-test` and `pr-review-test` were run
-(baseline: 32 tests, 204 assertions, all passing). Each was killed:
+(baseline: 32 tests, 208 assertions, all passing). Each was killed:
 
 1. T2a, the review checks a bundled pack's name, not its file: 2 failures.
 2. J1, a bundled pack in a jar not checked: 3 failures.
@@ -241,18 +248,19 @@ Each mutant was applied in memory and `rule-source-test`, `default-standards-tes
 9. T7, case folded in the default locale: 1 failure.
 10. T6, a bundled pack read before a file of its name: 1 failure.
 11. U1, the repo path taken as the worktree root: 4 failures, 1 error.
-12. P1, the worktree top spelled from a linked repo path: 44 failures, 1 error.
+12. P1, the worktree top spelled from a linked repo path: 48 failures, 1 error.
 13. P2, the written top kept when it names another directory: 1 failure.
 14. U2, no refusal when git finds no worktree: 1 error.
 15. U3, a Windows path kept with backslashes: 1 failure.
 16. U4, git diff inherits the repository variables: 1 failure.
 17. U5, git rev-parse inherits the repository variables: 2 failures.
-18. A1, a link on the way to the rules not refused: 6 failures.
+18. A1, a link on the way to the rules not refused: 7 failures.
 19. A2, a link above the worktree refused too: 40 failures.
-20. R1, the pack read before the rule-source check: 4 failures.
+20. R1, the pack read before the rule-source check: 6 failures.
 21. R2, the standards compiled before the rule-source check: 1 failure.
-22. R3, the check before checkout reads the pack before its links: 3 failures.
+22. R3, the check before checkout reads the pack before its links: 7 failures.
 23. R4, the pack's path as given not checked, only the file it resolves to: 2 failures.
+24. G1, the check before checkout looks in --repo when the URL flow reviews the working directory: 4 failures.
 
 ## Deployment Plan
 
@@ -270,7 +278,7 @@ None.
 - [x] A bundled pack read from the repo, or from a jar in it, is checked, and so is a file of its
       name that the PR deletes
 - [x] A link under the standards directory is refused, before the standards compile
-- [x] A link in the worktree on the way to the rules is refused
+- [x] A link in the worktree on the way to the rules is refused, in the tree the command reviews
 - [x] Renames, quoted names and an ignored submodule re-pin are listed as changes
 - [x] A changed path is matched to the rule path without case, in any locale
 - [x] The rule path is compared with the worktree's physical root, in git's form, by a git that ignores
