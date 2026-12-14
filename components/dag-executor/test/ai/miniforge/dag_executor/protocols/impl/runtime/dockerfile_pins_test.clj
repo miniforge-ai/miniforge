@@ -4,9 +4,11 @@
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.dockerfile-pins-test
   "Every bundled task-image Dockerfile pins what it downloads: each image it
    names by registry, tag and digest, and each file it fetches by a sha256
-   checked after the fetch in the same RUN, against a sum the Dockerfile
-   gives. Nothing is piped into a shell or an interpreter, and nothing is
-   fetched by a package manager outside the signed OS repositories."
+   checked right after the fetch in the same RUN, against a sum the
+   Dockerfile gives. Nothing is piped into a shell or an interpreter, and no
+   package manager this test names fetches outside the signed OS
+   repositories. It reads the shapes Dockerfiles are written in, to catch a
+   mistake; a command written to hide from it is left to review."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [clojure.java.io :as io]
@@ -22,17 +24,22 @@
 
 (def ^{:stratum 0} download
   "A curl or wget in command position (after RUN and its flags, an operator,
-   `!`, `(`, `{ `, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
+   `!`, `(`, a backtick, `{ `, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
    or a `-c` string), through sudo, env, busybox, timeout or xargs (by path
    or name, with their flags, arguments and assignments) or a path, up to
    the end of its command. A
    package list that names curl is not one; a URL held in a variable, or
    after the options, still is; a script named after curl is not."
-  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|\{\s+|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\s-\w*c\s+['\"]|\b(?:if|then|do|else|until)\s+)(?:(?:\S*/)?(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
+  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|`\s*|\{\s+|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\s-\w*c\s+['\"]|\b(?:if|then|do|else|until)\s+)(?:(?:\S*/)?(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
 
 (def ^{:stratum 0} check
   "A sha256 check: `sha256sum -c` or `--check`."
   #"\bsha256sum\s+(?:-c|--check)\b")
+
+(def ^{:stratum 0} checked-next
+  "What must follow a download at once: `&&`, then a sum echoed into a
+   check, so nothing uses the file before it is checked."
+  #"^\s*&&\s*echo\s[^|;&]*\|\s*sha256sum\s+(?:-c|--check)\b")
 
 (def ^{:stratum 0} pinned-check
   "A check whose failure fails the step, of a sum the Dockerfile gives: a
@@ -57,7 +64,7 @@
 
 (def ^{:stratum 0} package-fetch
   "A fetch by a package manager with no sum in the Dockerfile."
-  #"\b(?:(?:npm|pnpm|yarn)\s+(?:install|i|add)|pip\d*\s+install|gem\s+install|go\s+install|cargo\s+install|git\s+clone)\b")
+  #"\b(?:(?:npm|pnpm|yarn)\s+(?:install|i|add)|(?:pnpm|yarn)\s+dlx|npx|pip\d*\s+install|pipx|uvx|uv\s+tool\s+install|gem\s+install|go\s+(?:install|get)|cargo\s+install|git\s+clone|(?:clojure|clj)\s[^;&|]*-(?:P|Sdeps)|add-apt-repository|apk\s[^;&|]*\s(?:-X|--repository|--allow-untrusted))\b|\[trusted=yes\]")
 
 (def ^{:stratum 0} checked-fetch
   "A fetch checked after it, the shape each bundled download uses."
@@ -66,9 +73,16 @@
 (def ^{:stratum 0} masked
   "What masks a failed check in a RUN: `||`, or a `;` or a lone `&` after
    the check, which makes the step's status the last command's (sh reads
-   `&>` as `&`). A `;` before it, as in a `case` that picks the sum, is not
-   one, nor `&&` or a `>&` redirect."
-  #"\|\||\bsha256sum\s+(?:-c|--check)\b.*(?:;|(?<![&>])&(?!&))")
+   `&>` as `&`); a check inside `$(` or backticks, whose status the command
+   around them drops; or one after a ` #`, which makes it a comment. A `;`
+   before it, as in a `case` that picks the sum, is not one, nor `&&` or a
+   `>&` redirect."
+  #"\|\||\bsha256sum\s+(?:-c|--check)\b.*(?:;|(?<![&>])&(?!&))|(?:\$\([^)]*|`[^`]*|\s#.*)\bsha256sum\s+(?:-c|--check)\b")
+
+(def ^{:stratum 0} parser-directive
+  "A `syntax` or `escape` parser directive: the first names a frontend image
+   the builder pulls, the second changes how lines continue."
+  #"^\s*#\s*(?:syntax|escape)\s*=")
 
 (def ^{:stratum 0} digest
   "64 hex digits, a digest for the examples."
@@ -107,15 +121,14 @@
   (for [[image-key {:keys [dockerfile]}] (images/task-runner-images)]
     [image-key (slurp (io/resource dockerfile))]))
 
-(defn- ^{:stratum 0} unmatched?
-  "True when some download has no check after it to match it, given the
-   download count of each piece a RUN's checks split it into: counting
-   from the end, the downloads outnumber the checks after them."
-  [downloads-per-piece]
-  (->> (reverse downloads-per-piece)
-       (reductions +)
-       (map-indexed (fn [checks-after downloads] (> downloads checks-after)))
-       (some true?)))
+(defn- ^{:stratum 0} unchecked?
+  "True when some match of `fetch` in `run` is not followed at once by
+   `next-step` (in `violations`, a download and its check)."
+  [fetch next-step run]
+  (let [found (re-matcher fetch run)]
+    (loop []
+      (when (.find found)
+        (or (not (re-find next-step (subs run (.end found)))) (recur))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -132,13 +145,14 @@
         runs  (filter #(str/starts-with? % "RUN ") steps)
         fetch (filter #(re-find download %) runs)]
     (concat
+     (for [line (str/split-lines text) :when (re-find parser-directive line)]
+       [:parser-directive line])
      (for [ref (image-refs steps) :when (not (re-matches pinned-ref ref))] [:unpinned-image ref])
      (for [s steps :when (re-find remote-add s)] [:remote-add s])
      (for [r runs :when (re-find heredoc r)] [:heredoc r])
      (for [r runs :when (re-find package-fetch r)] [:package-fetch r])
      (for [s steps :when (re-find piped-to-interpreter s)] [:piped s])
-     (for [r fetch :when (unmatched? (map #(count (re-seq download %)) (str/split r check -1)))]
-       [:unchecked-download r])
+     (for [r fetch :when (unchecked? download checked-next r)] [:unchecked-download r])
      (for [r fetch :when (not= (count (re-seq check r)) (count (re-seq pinned-check r)))]
        [:loose-check r])
      (for [r fetch :when (re-find masked r)] [:masked-check r]))))
@@ -195,6 +209,24 @@
            ["a go install" :package-fetch "RUN go install example.test/cli@v1\n"]
            ["a cargo install" :package-fetch "RUN cargo install some-cli\n"]
            ["a git clone" :package-fetch "RUN git clone https://example.test/r.git /r\n"]
+           ["an npx run" :package-fetch "RUN npx some-cli@1.0.0\n"]
+           ["a pnpm dlx" :package-fetch "RUN pnpm dlx some-cli\n"]
+           ["a yarn dlx" :package-fetch "RUN yarn dlx some-cli\n"]
+           ["a pipx install" :package-fetch "RUN pipx install some-cli\n"]
+           ["a uvx run" :package-fetch "RUN uvx some-cli\n"]
+           ["a uv tool install" :package-fetch "RUN uv tool install some-cli\n"]
+           ["a uv pip install" :package-fetch "RUN uv pip install some-cli\n"]
+           ["a go get" :package-fetch "RUN go get example.test/cli@v1\n"]
+           ["a Clojure dependency prefetch" :package-fetch "RUN clj -P -M:dev\n"]
+           ["a Clojure -Sdeps" :package-fetch "RUN clojure -Sdeps '{:deps {a/b {:mvn/version \"1\"}}}' -M -e 1\n"]
+           ["an apt repository added" :package-fetch "RUN add-apt-repository ppa:o/p\n"]
+           ["an apt source marked trusted" :package-fetch
+            "RUN echo 'deb [trusted=yes] http://example.test/ x main' > /etc/apt/sources.list.d/x.list\n"]
+           ["an apk add from an unsigned repository" :package-fetch "RUN apk add -X http://example.test/r some-cli\n"]
+           ["an apk add from a named repository" :package-fetch "RUN apk add --repository http://example.test/r some-cli\n"]
+           ["an apk add of an unsigned package" :package-fetch "RUN apk add --allow-untrusted /x.apk\n"]
+           ["a syntax directive" :parser-directive "# syntax=docker/dockerfile:1\nFROM scratch\n"]
+           ["an escape directive" :parser-directive "# escape=`\nFROM scratch\n"]
            ["a file piped to bash" :piped "RUN cat /i.sh | bash -\n"]
            ["a file piped to bash with no space" :piped "RUN cat /i.sh |bash\n"]
            ["a file piped to sudo -E /bin/sh" :piped "RUN cat /i.sh | sudo -E /bin/sh\n"]
@@ -243,6 +275,12 @@
            ["an exec-form sh -c curl" :unchecked-download "RUN [\"sh\", \"-c\", \"curl -fsSLo /x https://example.test/x\"]\n"]
            ["an exec-form sh -ec curl" :unchecked-download "RUN [\"sh\", \"-ec\", \"curl -fsSLo /x https://example.test/x\"]\n"]
            ["a curl on a continuation line" :unchecked-download "RUN true && \\ \n\n    curl -fsSLo /x https://example.test/x\n"]
+           ["a fetched file used before its check" :unchecked-download
+            (str/replace checked-fetch "&& echo" "&& tar -xf /x && echo")]
+           ["a fetched file used after an echo, before its check" :unchecked-download
+            (str/replace checked-fetch "&& echo" "&& echo ok && tar -xf /x && echo")]
+           ["a second fetch, unchecked" :unchecked-download
+            (str/replace checked-fetch "-c -" "-c - && curl -fsSLo /y https://example.test/y")]
            ["a check before the fetch" :unchecked-download
             "RUN echo \"$s  /x\" | sha256sum -c - && curl -fsSLo /x https://example.test/x\n"]
            ["two fetches, one check" :unchecked-download
@@ -263,7 +301,12 @@
            ["a --check that a later ; ignores" :masked-check
             (str/replace checked-fetch "-c -" "--check - && tar -xf /x; rm -f /y")]
            ["a step that & sends to the background" :masked-check
-            (str/replace checked-fetch "-c -" "-c - && tar -xf /x & wait")]]]
+            (str/replace checked-fetch "-c -" "-c - && tar -xf /x & wait")]
+           ["a check inverted by !" :unchecked-download (str/replace checked-fetch "&& echo" "&& ! echo")]
+           ["a fetch and check inside $( )" :masked-check (str "RUN : $(" (subs checked-fetch 4 (dec (count checked-fetch))) ")\n")]
+           ["a fetch and check inside backticks" #{:loose-check :masked-check}
+            (str "RUN : `" (subs checked-fetch 4 (dec (count checked-fetch))) "`\n")]
+           ["a check commented out" :masked-check (str/replace checked-fetch "&& echo" "# && echo")]]]
     (testing (str "given " label " → only " (if (set? kind) (str/join " and " (map name kind)) (name kind)) " violations")
       (is (= (if (set? kind) kind #{kind}) (set (map first (violations text)))) text))))
 
