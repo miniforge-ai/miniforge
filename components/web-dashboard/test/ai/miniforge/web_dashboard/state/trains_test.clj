@@ -645,12 +645,12 @@
 (deftest ^{:stratum 0} train-action-no-manager-test
   (testing "No manager returns nil"
     (let [state (atom {})]
-      (is (nil? (sut/train-action! state (str (random-uuid)) "pause"))))))
+      (is (nil? (sut/train-action! state (str (random-uuid)) "pause" nil))))))
 
 (deftest ^{:stratum 0} train-action-invalid-id-test
   (testing "Invalid train id returns nil"
     (let [state (atom {:pr-train-manager :mgr})]
-      (is (nil? (sut/train-action! state "not-a-uuid" "pause"))))))
+      (is (nil? (sut/train-action! state "not-a-uuid" "pause" nil))))))
 
 (deftest ^{:stratum 0} train-action-manager-exception-test
   (testing "Manager exceptions return nil"
@@ -658,7 +658,7 @@
       (with-redefs-fn {#'pr-train/pause-train
                        (fn [& _] (throw (ex-info "boom" {})))}
         (fn []
-          (is (nil? (sut/train-action! state (str (random-uuid)) "pause"))))))))
+          (is (nil? (sut/train-action! state (str (random-uuid)) "pause" nil))))))))
 
 (deftest ^{:stratum 0} train-action-keyword-action-test
   (testing "Keyword actions are dispatched internally"
@@ -670,13 +670,29 @@
                          (reset! captured [mgr tid])
                          :resumed)}
         (fn []
-          (is (= :resumed (sut/train-action! state (str train-id) :resume)))
+          (is (= :resumed (sut/train-action! state (str train-id) :resume nil)))
           (is (= [:mgr train-id] @captured)))))))
+
+(deftest ^{:stratum 0} merge-next-acts-only-on-the-confirmed-pr-test
+  (let [state    (atom {:pr-train-manager :mgr})
+        train-id (str (random-uuid))
+        merged   (atom 0)]
+    (with-redefs-fn {#'pr-train/get-ready-to-merge (fn [_ _] [12 13])
+                     #'pr-train/merge-next (fn [_ _] (swap! merged inc) {:pr-number 12})}
+      (fn []
+        (testing "given the confirmed PR is still next → it is marked merging"
+          (is (= {:pr-number 12} (sut/train-action! state train-id "merge-next" 12))))
+        (testing "given another PR is now next → nothing changes"
+          (is (nil? (sut/train-action! state train-id "merge-next" 13))))
+        (testing "given no confirmed PR → nothing changes"
+          (is (nil? (sut/train-action! state train-id "merge-next" nil))))
+        (testing "only the confirmed call reached the manager"
+          (is (= 1 @merged)))))))
 
 (deftest ^{:stratum 0} train-action-unknown-action-test
   (testing "Unknown action returns nil"
     (let [state (atom {:pr-train-manager :mgr})]
-      (is (nil? (sut/train-action! state (str (random-uuid)) "unknown"))))))
+      (is (nil? (sut/train-action! state (str (random-uuid)) "unknown" nil))))))
 
 (deftest ^{:stratum 0} get-dags-manager-exception-test
   (testing "Manager exceptions return an empty DAG list"

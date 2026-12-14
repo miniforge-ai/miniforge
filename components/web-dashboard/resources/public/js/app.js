@@ -285,18 +285,18 @@ function fleetDiscoverAndSync() {
 
 function workflowCommand(el) {
   const { workflowId, command } = el.dataset;
-  // JS-007: cancelling a run needs confirmation; pause and resume do not.
-  if (command === 'cancel' && !window.confirm(t('workflow/cancel-confirm'))) {
-    return;
-  }
   postWorkflowCommand(workflowId, command);
 }
 
 // The server answers success only when the train changed, so the toast
-// names the button the operator pressed.
+// names the button the operator pressed. Merge Next also sends the PR its
+// confirmation named; the server acts only while that PR is next.
 function trainAction(el) {
-  const { trainId, trainAction: action } = el.dataset;
+  const { trainId, trainAction: action, prNumber } = el.dataset;
   const query = new URLSearchParams({ 'train-id': trainId, action });
+  if (prNumber) {
+    query.set('pr-number', prNumber);
+  }
   postJson('/api/train/action?' + query)
     .then((res) => {
       if (!res.success) {
@@ -348,12 +348,18 @@ const changeActions = {
   'toggle-filter': (el) => filters.toggleFilter(el.dataset.filterId, el.hasAttribute('value') ? el.value : true, el.dataset.scope, el.checked)
 };
 
+// JS-007: a control whose action cannot be taken back carries the question
+// in data-confirm, and its action runs only if the operator agrees.
 function dispatchAction(actions, event) {
   const el = event.target instanceof Element ? event.target.closest('[data-action]') : null;
   const action = el && el.dataset.action;
-  if (action && Object.hasOwn(actions, action)) {
-    actions[action](el, event);
+  if (!action || !Object.hasOwn(actions, action)) {
+    return;
   }
+  if (el.dataset.confirm && !window.confirm(el.dataset.confirm)) {
+    return;
+  }
+  actions[action](el, event);
 }
 
 document.addEventListener('click', (event) => dispatchAction(clickActions, event));
