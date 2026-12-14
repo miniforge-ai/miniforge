@@ -89,15 +89,14 @@
       lines)))
 
 (defn- ^{:stratum 1} trickling
-  "Send `text` again and again, with a pause each time, until the client
-   goes away."
-  [text]
-  (fn [socket]
-    (try
-      (doseq [part (repeat text)]
-        (send-text socket part)
-        (Thread/sleep (quot short-timeout-ms 4)))
-      (catch java.io.IOException _ :client-gone))))
+  "Send an interim answer, then parts of a status line, with a pause after
+   each, until the client goes away."
+  [socket]
+  (try
+    (doseq [part (cons "HTTP/1.1 103 Early Hints\r\n\r\n" (cycle "HTTP/1.1 "))]
+      (send-text socket (str part))
+      (Thread/sleep (quot short-timeout-ms 4)))
+    (catch java.io.IOException _ :client-gone)))
 
 (deftest ^{:stratum 1} a-proxy-that-cannot-be-reached-is-an-error-test
   (let [port (with-open [server (loopback-server)] (.getLocalPort server))]
@@ -138,10 +137,8 @@
       "the connection is closed at the deadline"))
 
 (deftest ^{:stratum 2} one-deadline-covers-the-exchange-test
-  (doseq [[sends text] {"part of a status" "HTTP/1.1 "
-                        "interim answers and no final one" "HTTP/1.1 103 Early Hints\r\n\r\n"}]
-    (testing (str "a proxy whose every byte comes before the deadline, but that sends " sends)
-      (is (= {} (:response (ask (trickling text) {:url plain-url :timeout short-timeout-ms})))))))
+  (testing "a proxy whose every byte comes before the deadline, but whose final status does not"
+    (is (= {} (:response (ask trickling {:url plain-url :timeout short-timeout-ms}))))))
 
 (deftest ^{:stratum 2} an-https-proxy-is-asked-over-tls-test
   (let [{:keys [response served]} (ask (fn [^Socket socket]
