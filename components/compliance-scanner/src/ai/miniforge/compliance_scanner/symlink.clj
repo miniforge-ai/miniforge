@@ -131,7 +131,7 @@
   [path text]
   (Files/write (.toPath (io/file path)) (.getBytes ^String text "UTF-8") nofollow-create))
 
-(defn- ^{:stratum 1} create-refusal
+(defn ^{:stratum 1} create-refusal
   "The anomaly when `rel-path` under `repo-root` may not be created: the
    `outside-refusal` when it leaves the root, the `refusal` when it, or a
    directory between the root and it, is a symbolic link. Nil otherwise."
