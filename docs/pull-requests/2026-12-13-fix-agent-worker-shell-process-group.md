@@ -33,9 +33,11 @@ kernel. The local `miniforge/task-runner` and `miniforge/task-runner-clojure` im
 1. A turn's identity is `<pid>.<start time>`: the wrapper's pid and field 22 of its
    `/proc/<pid>/stat`, in clock ticks since boot. The wrapper records it before it runs the harness
    and prints it to the launch call through its stdout. It ignores PIPE until then, so a launch call
-   that died does not stop it.
+   that died does not stop it. The call keeps the turn's claim when it got the identity, even if the
+   harness has deleted the record since, or when the record exists without it.
 2. The launch line exports the turn's mark, `MINIFORGE_WORKER_TURN=<turn directory>`, and the harness
-   and its tools inherit it.
+   and its tools inherit it. The directory is URL-encoded, so the mark holds no whitespace and the
+   check can compare environments line by line.
 3. Status and cancel share one check, `group-check`. A live member of the group with the wrapper's
    pid as its id counts as the turn's when:
    1. a process with the wrapper's pid still exists and has the recorded start time, or
@@ -74,15 +76,16 @@ mark. With the Python helper it was reported as gone and could not be cancelled.
 
 ## Testing Plan
 
-1. `shell_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 17 tests,
-   85 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
-   without the mark, look-alikes of the mark, a launch call killed before its wrapper reports, threads
-   that outlive their leading thread, names that hold a newline, and tasks and stats that cannot be read.
-2. Each of eleven changes to the shell lines makes those tests fail: ignoring the start time, ignoring
+1. `shell_test.clj` on Linux, as root and as uid 1000, in a container with dash and bash: 18 tests,
+   93 assertions, no failures. They cover a reused number, a tool that outlives its wrapper with and
+   without the mark, look-alikes of the mark, a turn directory that holds a newline and a space,
+   a launch call killed before its wrapper reports, a record the harness deletes, threads that outlive
+   their leading thread, names that hold a newline, and tasks and stats that cannot be read.
+2. Each of fourteen changes to the shell lines makes those tests fail: ignoring the start time, ignoring
    the mark, matching it anywhere in an environment, not telling a newline from a NUL, counting an
    unmarked member as none, skipping tasks that cannot be listed, skipping a stat that cannot be read,
-   counting a zombie as live, cancelling without the check, not exporting the mark, and not ignoring
-   PIPE.
+   counting a zombie as live, cancelling without the check, not exporting the mark, not encoding it,
+   not ignoring PIPE, and keeping the claim by only the identity or only the record.
 3. The generated lines also ran in busybox and Alpine containers as uid 1000: a completed turn, a
    cancel, a marked and an unmarked survivor, and a reused number. A cancel sent as soon as the
    launch returned ended the turn with 143 in 150 of 150 runs, under busybox and under dash.

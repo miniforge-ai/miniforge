@@ -52,7 +52,7 @@
 
 (def ^{:stratum 0} launch-line
   "What only a launch line holds: the wrapper started in the background."
-  "2>/dev/null &); if [ -e ")
+  "2>/dev/null &); if [ ")
 
 (def ^{:stratum 0} turn-dir "/work/.miniforge/worker/1-1")
 

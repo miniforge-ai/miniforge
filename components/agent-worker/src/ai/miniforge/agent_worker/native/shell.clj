@@ -21,7 +21,8 @@
    command line."
   (:require
    [ai.miniforge.agent-worker.messages :as msg]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import [java.net URLEncoder]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,7 +66,9 @@
 
 (def ^{:stratum 0} group-scans
   "How many scans of the process table a status or cancel line makes
-   before it gives up on one that settles whether the turn's group lives."
+   before it gives up on one that settles whether the turn's group lives.
+   A busy environment may never settle, and the line runs under the
+   caller's timeout, so a few tries stand in for waiting."
   5)
 
 (def ^{:stratum 0} claimed-exit
@@ -82,9 +85,11 @@
 
 (defn ^{:stratum 0} turn-mark
   "The environment entry every process a turn starts inherits, so one whose
-   group leader has gone can still be told from a later group's."
+   group leader has gone can still be told from a later group's. The
+   directory is URL-encoded: `group-check` reads entries as lines, so a
+   newline in one would break it."
   [dir]
-  (str "MINIFORGE_WORKER_TURN=" dir))
+  (str "MINIFORGE_WORKER_TURN=" (URLEncoder/encode dir "UTF-8")))
 
 (defn ^{:stratum 0} split-ref
   "`[dir id]` from a process reference; the id follows the last `#`, so a
@@ -192,7 +197,8 @@
    none yet, and 1, the claim released, when nothing started.
    The wrapper ignores TERM until its identity is recorded and sent, so no
    cancel can stop it unrecorded. It sends the identity itself, since the
-   harness can write the file, and ignores PIPE so a dead call cannot stop it."
+   harness can write or delete the file, and ignores PIPE so a dead call
+   cannot stop it."
   [workdir dir staging argv]
   (let [pid-file (turn-file dir launch-pid)
         mark (quote-arg (turn-file dir cancel-mark))
@@ -208,7 +214,9 @@
         release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
     (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
          (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then export " (quote-arg (turn-mark dir)) "; p=$("
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null &); if [ -e "
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null &); if [ -n \"$p\" ] || [ -e "
          (quote-arg pid-file) " ]; then echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
          discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
          " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi")))
+
+(comment (status-script "/work/.miniforge/worker/1-1" "4242.100"))

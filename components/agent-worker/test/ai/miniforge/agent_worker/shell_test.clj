@@ -59,6 +59,20 @@
           (is (zero? (:exit (sh/sh "sh" "-c" (str/replace (shell/launch-script root dir2 staging2 ["true"]) "c=0; trap"
                                                          "c=0; sleep 1; trap")))))
           (is (.exists (io/file dir2 "launch/pid")))))
+      (doseq [[n given harness [from to] printed recorded]
+              [[4 "a harness that deletes the record before the call looks for it → the identity is printed"
+                ["rm" (str root "/1-4/launch/pid")] ["&); if" "&); sleep 1; if"] shell/process-identity []]
+               [5 "a wrapper whose identity never reaches the call → nothing is printed"
+                ["true"] ["echo \"$r\"; exec" "exec"] #"" ["pid"]]]]
+        (testing (str "given " given ", and the claim is kept")
+          (let [dir (str root "/1-" n)
+                staging (str dir "/inputs-1")
+                _ (.mkdirs (io/file staging))
+                _ (spit (io/file staging "prompt.txt") "hi")
+                launched (sh/sh "sh" "-c" (str/replace (shell/launch-script root dir staging harness) from to))]
+            (is (zero? (:exit launched)))
+            (is (re-matches printed (str/trim (:out launched))))
+            (is (= recorded (vec (.list (io/file dir "launch"))))))))
       (testing "given a call killed before its wrapper reports → the wrapper still records itself and runs the harness"
         (let [dir3 (str root "/1-3")
               staging3 (str dir3 "/inputs-1")
@@ -152,6 +166,11 @@
 
 (deftest ^{:stratum 0} test-a-process-ref-splits-at-its-last-hash
   (is (= ["/work#1/.miniforge/worker/1-1" "4242.7"] (shell/split-ref (shell/process-ref "/work#1/.miniforge/worker/1-1" "4242.7")))))
+
+(deftest ^{:stratum 0} test-a-turns-mark-names-one-directory-without-whitespace
+  (let [marks (map shell/turn-mark ["/w/a b" "/w/a\nb" "/w/a+b" "/w/a%0Ab"])]
+    (is (apply distinct? marks))
+    (is (every? #(re-matches #"\S+" %) marks))))
 
 (deftest ^{:stratum 0} test-status-output-maps-to-states
   (testing "given an exit status file → completed, failed, or cancelled by SIGTERM"
@@ -292,7 +311,7 @@
   (when (linux?)
     (doseq [[given tool marked?] [["a tool that inherited the turn's environment" "sleep 30" true]
                                   ["a tool started with an empty environment" "env -i sleep 30" false]]]
-      (let [root (str (Files/createTempDirectory "outlives" (make-array FileAttribute 0)))
+      (let [root (str (Files/createTempDirectory "outlives" (make-array FileAttribute 0)) "/a\nb c")
             dir (str root "/1-1")
             staging (str dir "/inputs-1")
             line #(sh/sh "sh" "-c" %)
