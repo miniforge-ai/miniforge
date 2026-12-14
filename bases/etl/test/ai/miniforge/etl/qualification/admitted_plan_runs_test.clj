@@ -21,11 +21,13 @@
    second submission runs nothing. The fresh JVM has its own test in
    projects/data-foundry."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.qualification.admitted-plan-fixtures :as fx]
    [ai.miniforge.etl.qualification.admitted-plan-runs :as runs]
    [ai.miniforge.etl.qualification.admitted-plan-worker :as worker]
    [ai.miniforge.etl.qualification.files :as files]
    [ai.miniforge.pipeline-plan.interface :as plan]
+   [ai.miniforge.pipeline-runner.interface.backend :as backend]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,7 +40,40 @@
 (defn- ^{:stratum 0} in-temp-dir [run-fn & args]
   (files/with-temp-dir #(apply run-fn (conj (vec args) %))))
 
+(defn- ^{:stratum 0} unfinished-backend
+  "A backend whose run never ends. It logs each call to `calls`, with
+   whether the calling thread was interrupted then."
+  [calls unfinished]
+  (let [log! #(swap! calls conj [% (.isInterrupted (Thread/currentThread))])]
+    (reify backend/ExecutionBackend
+      (submit [_ plan]
+        {:execution/id (:plan/run-id plan)})
+      (status [_ id]
+        {:execution/id id :execution/status :executing})
+      (await-result [_ _id _timeout-ms]
+        (log! :await-result)
+        unfinished)
+      (cancel [_ id]
+        (log! :cancel)
+        {:execution/id id :execution/status :executing}))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-an-unfinished-run-is-cancelled-and-drained
+  (testing "given a wait that timed out → the run is cancelled and waited for again, and the caller gets the anomaly"
+    (let [calls   (atom [])
+          timeout (anomaly/anomaly :timeout "still going" {})]
+      (is (= timeout (runs/await-run (unfinished-backend calls timeout) (:plan/run-id admitted))))
+      (is (= [[:await-result false] [:cancel false] [:await-result false]] @calls))))
+  (testing "given an interrupted wait → the second wait starts without the flag, which is set again for the caller"
+    (let [calls       (atom [])
+          interrupted (anomaly/anomaly :unavailable "interrupted" {})
+          _           (.interrupt (Thread/currentThread))
+          result      (runs/await-run (unfinished-backend calls interrupted) (:plan/run-id admitted))
+          flag        (Thread/interrupted)]
+      (is (= interrupted result))
+      (is (true? flag))
+      (is (= [[:await-result true] [:cancel false] [:await-result false]] @calls)))))
 
 (defn- ^{:stratum 1} stage-named [run stage-name]
   (get-in run [:stages (id-named run stage-name)]))
@@ -73,9 +108,11 @@
       (is (= (:plan/run-id admitted) (:run-id run)))
       (is (= :completed (:status run)))
       (is (= {:succeeded 6} (frequencies (map :outcome (vals (:stages run)))))))
-    (testing "the children → named in the parent's result, and in the graph below it"
+    (testing "the children → named in the parent's result; in the graph, they wait for it and Check waits for them"
       (is (= notes-ids (:children (stage-named run "Issues"))))
-      (is (= [#{issues-id} #{issues-id}] (map (:graph run) notes-ids))))
+      (is (= [#{issues-id} #{issues-id}] (map (:graph run) notes-ids)))
+      (is (= (into #{issues-id (id-named run "Users")} notes-ids)
+             (get (:graph run) (id-named run "Check")))))
     (testing "the record without a title → rejected by the quality rule, and everything else published"
       (is (= {:total 6 :rejected 1 :violations [{:record-index 3 :rule-id :required-title}]}
              (:quality (stage-named run "Check"))))

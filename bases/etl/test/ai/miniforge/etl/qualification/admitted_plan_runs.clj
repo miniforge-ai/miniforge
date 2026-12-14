@@ -21,6 +21,7 @@
    in a fresh JVM that gets only the plan's JSON. Each run is recorded with
    `admitted-plan-summary/summary`."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.qualification.admitted-plan-fixtures :as fx]
    [ai.miniforge.etl.qualification.admitted-plan-registry :as registry]
    [ai.miniforge.etl.qualification.admitted-plan-summary :as summary]
@@ -49,32 +50,29 @@
 (defn ^{:stratum 0} run-through-local-api
   "Bind `admitted` and run it with `execute-pipeline`, publishing in `dir`."
   [admitted dir]
-  (let [calls    (atom [])
+  (let [calls  (atom [])
         {:keys [bind connectors context]} (registry/worker calls dir)
-        pipeline (:pipeline (bind admitted))
-        result   (pr-run/execute-pipeline pipeline connectors context)]
-    (summary/summary (:pipeline/stages pipeline) result @calls dir)))
+        result (pr-run/execute-pipeline (:pipeline (bind admitted)) connectors context)]
+    (summary/summary result @calls dir)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run-through-backend
-  "Submit `admitted` twice to the recording backend over a local one and
-   await it, publishing in `dir`. :submitted holds both answers, :json the
-   plan as it crossed, and :run the summary, whose graph comes from that
-   JSON."
-  [admitted dir]
-  (let [calls     (atom [])
-        log       (atom [])
-        backend   (pr-run/recording-backend (pr-run/local-backend (registry/worker calls dir)) log)
-        submitted [(pr-run/submit backend admitted) (pr-run/submit backend admitted)]
-        result    (pr-run/await-result backend (:plan/run-id admitted) run-timeout-ms)
-        json      (:recorded/plan (first @log))
-        stages    (:plan/stages (plan/decode json))]
-    {:submitted    submitted
-     :execution-id (:execution/id result)
-     :json         json
-     :operations   (mapv :recorded/op @log)
-     :run          (summary/summary stages result @calls dir)}))
+(defn ^{:stratum 1} await-run
+  "The result of run `run-id` on `backend`, or the anomaly when the run was
+   still going after `run-timeout-ms` or the wait was interrupted. The run
+   is then cancelled and waited for once more, so it does not publish into
+   a directory its caller is about to delete. An interrupt would end that
+   wait at once, so the flag is clear during it and set again after. A
+   stage that never returns cannot be stopped."
+  [backend run-id]
+  (let [result (pr-run/await-result backend run-id run-timeout-ms)]
+    (when (anomaly/anomaly? result)
+      (let [interrupted? (Thread/interrupted)]
+        (pr-run/cancel-execution backend run-id)
+        (pr-run/await-result backend run-id run-timeout-ms)
+        (when interrupted?
+          (.interrupt (Thread/currentThread)))))
+    result))
 
 (defn ^{:stratum 1} run-in-fresh-jvm
   "Run the plan in `json` in a new JVM that has the gate's credential set,
@@ -93,6 +91,24 @@
       (if (and (= 0 (:exit ended)) (.isFile report-file))
         (edn/read-string (slurp report-file))
         {:failed ended}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-through-backend
+  "Submit `admitted` twice to the recording backend over a local one and
+   await it, publishing in `dir`. :submitted holds both answers, :json the
+   plan as it crossed, and :run the summary."
+  [admitted dir]
+  (let [calls     (atom [])
+        log       (atom [])
+        backend   (pr-run/recording-backend (pr-run/local-backend (registry/worker calls dir)) log)
+        submitted [(pr-run/submit backend admitted) (pr-run/submit backend admitted)]
+        result    (await-run backend (:plan/run-id admitted))]
+    {:submitted    submitted
+     :execution-id (:execution/id result)
+     :json         (:recorded/plan (first @log))
+     :operations   (mapv :recorded/op @log)
+     :run          (summary/summary result @calls dir)}))
 
 (comment
   (run-through-local-api (plan/admit fx/request nil) "target"))
