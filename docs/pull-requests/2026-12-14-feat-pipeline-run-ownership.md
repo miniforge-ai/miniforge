@@ -35,7 +35,8 @@ Second part of #2424. A run must survive its process, and two processes must nev
       environment as written and the inputs.
    3. An owner that released the run, or lost it, gets a `:conflict` for every later change. A change under way keeps
       the claim until it ends.
-   4. Both claims refuse a value that is not an admitted plan, before its run id names a file.
+   4. Both claims refuse a value that is not what `pipeline-plan` admits, before its run id names a file. A plan whose
+      run id was changed would otherwise have a lock of its own.
 4. The directories are created private to their owner.
 5. `ledger-store` leaves the list in `opt-in-profile-test`. It was on it because only opt-in projects used it, and
    Data Foundry will keep its runs there. The component deploys nothing and adds no library to a default project.

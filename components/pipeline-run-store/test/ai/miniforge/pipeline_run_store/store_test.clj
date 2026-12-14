@@ -83,7 +83,10 @@
   (run-store/release-run! (run-store/start-run! (store) wanted))
   (let [files #(set (map str (file-seq *dir*)))
         before (files)]
-    (doseq [plan  [nil {} (assoc admitted :plan/run-id (str "../owners/" run-id))]
+    (doseq [plan  [nil {}
+                   (assoc admitted :plan/run-id (str "../owners/" run-id))
+                   (assoc admitted :plan/run-id (random-uuid))
+                   (assoc-in admitted [:plan/stages 0 :stage/name] "Other")]
             claim [run-store/start-run! run-store/resume-run!]]
       (is (= [:invalid-input :store/not-a-plan] (reason (claim (store) (assoc wanted :plan plan))))))
     (is (= before (files)))))
