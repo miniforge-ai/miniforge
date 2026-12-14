@@ -37,14 +37,17 @@ send the other ninety a second time.
       whole target replaces its earlier deliveries only when it called its sink.
    4. `rejections-not-lifted`: a record that a rule rejected then, and that this run has not read, is still rejected.
       Under `:require-complete` nothing is published until the source returns it corrected.
-   5. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a record
+   5. A rejected record keeps its outcome when an overwriting stage writes its target again without it.
+   6. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a record
       id. It also refuses outcomes that are damaged, as a file's may be. Otherwise a lost delivery state would send
       the record again.
 2. `connector-stage` sends the sink only the due records, in `:publish/datasets` too. A stage with nothing due does
    not open its connector.
 3. `delivery` counts the kept deliveries as the stage's own. Under `:require-complete` a recovery therefore completes
    only when every delivery of both runs succeeded.
-4. `run` puts the earlier run's id in the new run, under `:pipeline-run/recovers`.
+4. `run` puts the earlier run's id in the new run, under `:pipeline-run/recovers`. It fails a run whose outcomes show
+   too few deliveries at some publish stage. That happens when a spawn function asked for the stage in the earlier run
+   only.
 
 A run without an earlier one behaves as before.
 
@@ -59,6 +62,8 @@ A run without an earlier one behaves as before.
    6. A stage that overwrites gets every accepted record, and so does a sink that writes a whole output each time.
    7. A rejected record the source no longer returns is still counted. Under `:require-complete` it stops publication.
    8. A stage that overwrites, but fails before it calls its sink, leaves the earlier deliveries as they were.
+   9. A recovery that reads only rejected records fails, unless the earlier run had published some.
+   10. A publish stage that is not spawned again leaves its failed record open, so the run fails and names the stage.
 2. The pipeline-output connector's tests check that it says so.
 3. The runner's other tests pass unchanged, apart from the shared fixture.
 

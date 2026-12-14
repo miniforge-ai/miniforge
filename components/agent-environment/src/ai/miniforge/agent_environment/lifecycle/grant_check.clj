@@ -41,7 +41,7 @@
   [result]
   (::thrown (meta result)))
 
-(defn ^{:stratum 0} suppress!
+(defn- ^{:stratum 0} suppress!
   "Attach `failure` to `t` as suppressed, unless it is `t` itself, which
    `addSuppressed` refuses with an IllegalArgumentException."
   [^Throwable t failure]

@@ -96,6 +96,10 @@ pass-through conflict or an unregistered transform. So does one with an empty or
 malformed quality pack, or a rule with no check fn. As with any failed stage, the run
 halts and the stages still pending are skipped.
 
+A stage that depends on the spawning stage also waits for its children. Each
+stage run lists the stages it waited for, children included, under
+`:stage/dependencies`.
+
 ## Publishing: one receipt per record
 
 A publish stage gives its sink the records and, under `:publish/record-ids`
@@ -185,7 +189,9 @@ Deliveries are listed by stage name, so with a declaration each publish stage
 needs a name of its own. A pipeline in which two share one is refused, and a
 stage that spawns a publish stage with a taken name fails.
 
-When a stage's spawn function fails, the records it read are `:failed`.
+When a stage's spawn function fails, the records it read are `:failed`. So are
+those that a stage produced beside a record without an id. The record without
+one cannot be listed; the stage's error says how many there were.
 
 `:delivery/errors` adds what a sink said of a record it did not take.
 
@@ -200,7 +206,7 @@ out:
 | Policy | A rule rejected a record | Some records were not delivered |
 |--------|--------------------------|---------------------------------|
 | `:require-complete`, the default | The publish stages after that rule fail before they open their sink | The run fails |
-| `:allow-partial` | The accepted records are published and the run ends `:partial` | The run ends `:partial`, or fails when nothing was delivered |
+| `:allow-partial` | The accepted records are published and the run ends `:partial`. With none left to publish, the stage fails and its sink is not opened | The run ends `:partial`, or fails when nothing was delivered |
 
 `:allow-partial` needs a `:pipeline/record-id`. The run's record outcomes then
 name each record that was left out, and why.
@@ -208,8 +214,8 @@ name each record that was left out, and why.
 An incremental pipeline keeps its previous cursor when a delivery failed or is
 unknown, so the next run reads those records again. A plain run also publishes
 again the records that were delivered; to send only the others, recover the
-run. A run
-that only rejected records moves its cursor on.
+run. A run that rejected some records and delivered the rest moves its cursor
+on.
 
 ## What a run leaves on disk
 
@@ -280,7 +286,11 @@ records whose delivery is unknown.
 6. Under `:require-complete`, a record that a rule rejected still stops
    publication when the source no longer returns it. Return it corrected, or
    start a new run without `--recover`.
-7. Earlier deliveries are found by the stage's name. Do not rename a publish
+7. A publish stage that a spawn function asked for then, and not now, cannot
+   send what it left open. The run fails and names the stage. Under
+   `:allow-partial` it ends `:partial` when the stage had delivered some of
+   its records.
+8. Earlier deliveries are found by the stage's name. Do not rename a publish
    stage before you recover a run: it would send every record again.
 
 The command refuses to recover a run of another pipeline or of another

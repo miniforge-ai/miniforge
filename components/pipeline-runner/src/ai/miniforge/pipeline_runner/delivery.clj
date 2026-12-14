@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.messages :as msg]
+   [ai.miniforge.pipeline-runner.publication :as publication]
    [ai.miniforge.pipeline-runner.stage-result :refer [exception-context anomaly-context]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -55,11 +56,9 @@
    its records: :completed when the sink has them all, or some of them under
    the :allow-partial policy; :failed otherwise."
   [stage-name policy deliveries]
-  (let [counts     (delivery-counts deliveries)
-        params     (assoc counts :name stage-name :records (count deliveries))
-        complete?  (= (count deliveries) (:delivered counts))
-        allowed?   (and (= :allow-partial policy) (pos? (:delivered counts)))]
-    (if (or complete? allowed?)
+  (let [counts (delivery-counts deliveries)
+        params (assoc counts :name stage-name :records (count deliveries))]
+    (if (publication/enough? policy counts)
       {:status :completed :publish/deliveries deliveries}
       {:status             :failed
        :error-kind         :delivery

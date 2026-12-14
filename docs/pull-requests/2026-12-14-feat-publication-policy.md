@@ -40,7 +40,8 @@ published all of them.
    2. `scheduler` gives each stage the rejections of the stages it depends on. A check on another branch does not stop
       a publish stage that never waited for it.
    3. `delivery`: under `:allow-partial` a publish stage completes when some records were delivered. It fails when none
-      were, or when the receipts do not account for every record.
+      were, or when the receipts do not account for every record. When rules rejected every record it fails before it
+      opens its sink, so an overwriting stage does not empty its target.
    4. `run-statuses` has one definition, in `core`.
 3. `etl.cursors`: the rule in point 4 above.
 4. `docs/user-guide/pipeline-stages.md`: a section on the two policies.
@@ -52,6 +53,7 @@ published all of them.
    2. A check on another branch does not count. One behind a pass-through stage does.
    3. Under `:allow-partial`, a rejected, failed or unknown record gives `:partial`, and none gives `:completed`. No
       delivery at all gives `:failed`.
+   4. So does a run in which every record was rejected. One whose source had no record completes.
 2. `record-id-test`: each policy with and without a record id.
 3. `cursors-test`: a partial run moves the cursor only when every record it did not reject was delivered.
 4. One control pipeline of the preflight gate and the runner test's ratio pack reject a record on purpose, so both now

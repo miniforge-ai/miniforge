@@ -35,6 +35,7 @@ Other pipelines run as before.
    with a record id in which two share a name. A stage that spawns a publish stage with a taken name fails.
 4. A stage whose spawn function fails keeps the ids of the records it read, under `:stage/read-ids`. Its records are
    gone from the result, and the outcomes would have missed them.
+   A stage that produced a record without an id keeps the ids of the others there.
 5. `docs/user-guide/pipeline-stages.md` describes all this.
 
 ## Testing Plan
@@ -48,6 +49,7 @@ Other pipelines run as before.
 5. A spawned publish stage with a taken name fails the stage that spawns it. `record-id-test` covers the definition.
 6. An ingest stage that waits for another neither consumes nor fails that one's records.
 7. Records read before a spawn function failed are listed as failed.
+8. So is a record read beside one without an id.
 
 ## Deployment Plan
 

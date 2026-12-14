@@ -23,6 +23,7 @@
             [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-runner.delivery :as delivery]
             [ai.miniforge.pipeline-runner.messages :as msg]
+            [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.recovery :as recovery]
             [ai.miniforge.pipeline-runner.stage-result
@@ -158,6 +159,8 @@
    the context's :pipeline/publication is :allow-partial; its result lists
    each record's delivery under :publish/deliveries. A stage whose connector
    is missing or does not connect has no deliveries: no record was sent.
+   Nor is one when rules rejected every record: the stage fails, and what its
+   target holds stays.
 
    When the run goes on from an earlier one, the context's
    :pipeline-run/recovers, the sink is given only the records still due,
@@ -167,11 +170,13 @@
         ids       (record-ids (:pipeline/record-id context) input-records)
         earlier   (when-not (recovery/rewrites? connector stage-def)
                     (get-in context [:pipeline-run/recovers :pipeline-run/record-outcomes]))
-        {:publish/keys [due kept] :as work} (recovery/due earlier stage-def ids)]
+        {:publish/keys [due kept] :as work} (recovery/due earlier stage-def ids)
+        refused   (cond
+                    (nil? connector) {:error-message (msg/t :run/connector-not-found {:ref connector-ref})}
+                    (empty? kept)    (publication/nothing-left name (:quality/rejections context) due))]
     (cond
-      (nil? connector)
-      (stage-result id name :failed
-                    {:error-message (msg/t :run/connector-not-found {:ref connector-ref})})
+      refused
+      (stage-result id name :failed refused)
 
       (and earlier (empty? due))
       (let [outcome (delivery/accounted name (:pipeline/publication context) kept)]

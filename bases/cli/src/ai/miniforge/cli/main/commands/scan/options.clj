@@ -25,9 +25,10 @@
 
    Layer 0: file and EDN reading, the pack shape check, the rules
             selector, the `--standards` check, the name of a pack with no
-            rules, the text of a rule-source refusal
-   Layer 1: one pack by name or path, the repo config, the check of the
-            standards directory a scan with no pack compiles
+            rules, the text of a rule-source refusal, a bundled pack's URL
+   Layer 1: one pack by name or path, the file it is read from, the repo
+            config, the check of the standards directory a scan with no
+            pack compiles
    Layer 2: the packs a repo config declares, the `--pack` check"
   (:require
    [babashka.fs :as fs]
@@ -140,6 +141,11 @@
                                        :message (get refusal :anomaly/message)})
     (get refusal :anomaly/message)))
 
+(defn ^{:stratum 0} bundled-pack-url
+  "The classpath URL of the bundled pack named `pack-ref`, or nil."
+  [pack-ref]
+  (io/resource (str "policy_pack/packs/" pack-ref ".pack.edn")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolve-pack
@@ -159,11 +165,28 @@
 
     :else
     (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
-      (if-let [url (io/resource resource-path)]
+      (if-let [url (bundled-pack-url pack-ref)]
         (pack-or-refusal pack-ref (safe-read-edn resource-path (read-source resource-path url)))
         (anomaly/sub-anomaly :not-found :anomalies.scan/pack-not-found
                              (messages/t :scan/pack-not-found {:pack pack-ref})
                              {:pack pack-ref})))))
+
+(defn ^{:stratum 1} pack-source
+  "The file `resolve-pack` reads for `pack-ref`: the path when it exists,
+   else the bundled pack's file when that lies on the filesystem, as it
+   does when the CLI runs from source, or the jar that holds it, which
+   may lie in the repo under review too. Nil for a bundled pack with no
+   local file, or for a reference that resolves to nothing."
+  [pack-ref]
+  (if (fs/exists? pack-ref)
+    (str pack-ref)
+    (when-let [^java.net.URL url (bundled-pack-url pack-ref)]
+      (let [file (case (.getProtocol url)
+                   "file" url
+                   "jar"  (.getJarFileURL ^java.net.JarURLConnection (.openConnection url))
+                   nil)]
+        (when (= "file" (some-> ^java.net.URL file .getProtocol))
+          (str (io/file file)))))))
 
 (defn ^{:stratum 1} standards-dir-refusal
   "The anomaly when `path`, the standards directory a scan with no pack

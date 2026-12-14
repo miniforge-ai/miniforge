@@ -29,6 +29,10 @@
   :run/recovery-of-another-pipeline "Run {run} cannot be recovered: it ran another pipeline, or another version of this one"
   :run/recovery-without-outcomes    "Run {run} cannot be recovered: it has no record outcomes"
   :run/recovery-outcomes-malformed  "Run {run} cannot be recovered: its record outcomes are damaged, so they do not say which records were delivered"
+  :run/deliveries-left-open
+  "The run it recovers left records undelivered at publish stages that this run does not have: {stages}"
+  :run/nothing-left-to-publish
+  "Stage {name} published nothing: quality rules left it no record, and rejected {count}"
   :run/publication-refused
   "Stage {name} published nothing: {count} record(s) were rejected by a quality rule, and the pipeline does not allow partial publication"
   :run/preflight-failed     "Preflight refused the pipeline before any connector opened: {problems}"

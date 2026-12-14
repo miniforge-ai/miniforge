@@ -24,6 +24,7 @@
    summary of the call go to `:spans!` after its receipt."
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.judge-settings :as settings]
    [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
@@ -75,10 +76,7 @@
   (let [answer (when (seq spans)
                  (try ((:controller/spans! c) spans)
                       (catch Throwable t (refusal/thrown-anomaly :anomalies.agent-environment/spans-refused {} t))))]
-    (when (anomaly/anomaly? answer)
-      (swap! (:controller/telemetry-failures c)
-             #(-> % (update :telemetry/failures inc) (assoc :telemetry/last answer))))
-    nil))
+    (when (anomaly/anomaly? answer) (controller/telemetry-failed! c answer))))
 
 ;; Plain try: this component has no slingshot dependency (rule 211). A throw is caught only to name it in
 ;; the call's spans as `leased` receipts it, then thrown on to `leased`.
@@ -90,21 +88,6 @@
        (catch Throwable t
          (vreset! result (refusal/reason-anomaly (support/thrown-reason t) {}))
          (throw t))))
-
-;; Plain try: this component has no slingshot dependency (rule 211). Only a span that fails to close
-;; after the call returned a grant lookup's throwable is caught, so that throwable stays primary.
-(defn- ^{:stratum 0} span-closed
-  "`(timed)`'s value: the call, timed as a span, its value kept in
-   `result`. When the span fails to close after the call returned a grant
-   lookup's throwable, the call's value instead, with the failure attached
-   to that throwable as suppressed, so `leased` settles the call and
-   throws the throwable on. Any other failure goes on."
-  [result timed]
-  (try (timed)
-       (catch Throwable failure
-         (if-let [t (grant-check/lookup-throwable @result)]
-           (do (grant-check/suppress! t failure) @result)
-           (throw failure)))))
 
 (defn- ^{:stratum 0} verdict-call
   "A verdict as the call's value, its reason on the receipt; an anomaly as is."
@@ -152,16 +135,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} timer
-  "Times a thunk as the span `fields` on `c`'s clock, for snapshot `attempt`;
-   keeps the span in `spans` as it ends, a part that threw too, and returns
-   the thunk's value or throws what it threw. Without `:spans!` nothing is
-   timed: the thunk runs as it is."
-  [c spans attempt]
+  "Times a thunk as the span `fields`, with `attributes` added, on `c`'s
+   clock: hands the span to `keep!` as it ends, that of a part that threw
+   too, and returns the thunk's value or throws what it threw. A span that
+   cannot be timed is counted in the telemetry failures and changes
+   nothing else. An interrupt that kept it from being timed is set again
+   at once, so it stops the judge as it would have without the span.
+   Without `:spans!` nothing is timed: the thunk runs as it is."
+  [c keep! attributes]
   (if-not (:controller/spans! c)
     untimed
     (fn [fields thunk]
-      (latency/timed #(inst-ms (support/now c)) #(vswap! spans conj %)
-                     (assoc-in fields [:span/attributes :judge/attempt] attempt) thunk))))
+      (let [lost! (fn [t]
+                    (when (instance? InterruptedException t) (.interrupt (Thread/currentThread)))
+                    (controller/telemetry-failed!
+                     c (refusal/thrown-anomaly :anomalies.agent-environment/span-lost (select-keys fields [:span/name]) t)))]
+        (latency/timed #(inst-ms (support/now c)) keep! lost! (update fields :span/attributes merge attributes) thunk)))))
 
 (defn- ^{:stratum 1} after-pause
   "Nil to take another snapshot after the pause; else what ends the call:
@@ -202,28 +191,26 @@
    and the part that threw, with the spans around it, ends at the throw
    marked `:span/outcome :threw`. The call span and summary name the
    reason `leased` receipts the throw under. The throw then goes on to
-   `leased`."
+   `leased`. A span that cannot be timed is missing from them, and with
+   the call's own there is nothing to send."
   [c acting lease target declaration exit-code telemetry]
   (let [cap (get-in c [:controller/judge :judge/max-timeout-seconds])
         seconds (min (:declaration/timeout-seconds declaration) cap)
         start (inst-ms (support/now c))
         deadline (+ start (settings/millis seconds (- Long/MAX_VALUE start)))
         spans (volatile! [])
+        result (volatile! nil)
+        time-call! (timer c #(vreset! telemetry (batch % @spans @result)) nil)
         run (fn []
               (loop [attempt 1]
-                (let [time! (timer c spans attempt)
+                (let [time! (timer c #(vswap! spans conj %) {:judge/attempt attempt})
                       verdict (time! {:span/name :judge/snapshot :span/parent :judge/call}
                                      #(snapshot c time! lease target declaration exit-code deadline))
                       ended (if (retry? c deadline exit-code verdict attempt)
                               (after-pause c time! acting lease deadline verdict)
                               verdict)]
                   (if ended ended (recur (inc attempt))))))]
-    (if (:controller/spans! c)
-      (let [result (volatile! nil)]
-        (verdict-call (span-closed result (fn [] (latency/timed #(inst-ms (support/now c))
-                                                                #(vreset! telemetry (batch % @spans @result))
-                                                                {:span/name :judge/call} #(recorded result run))))))
-      (verdict-call (run)))))
+    (verdict-call (time-call! {:span/name :judge/call} #(recorded result run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

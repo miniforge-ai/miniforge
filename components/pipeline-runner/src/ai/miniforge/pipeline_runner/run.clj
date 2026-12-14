@@ -29,7 +29,8 @@
             [ai.miniforge.pipeline-runner.scheduler
              :refer [skip-remaining-tasks! step-pipeline]]
             [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.schema.interface :as schema])
+            [ai.miniforge.schema.interface :as schema]
+            [clojure.string :as str])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -103,8 +104,9 @@
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed; a run that left records out, as its publication
-   policy allows, ends :partial."
+   stage ends :failed, as does one that leaves open what a publish stage of
+   the run it recovers did not deliver; a run that left records out, as its
+   publication policy allows, ends :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-result   (core/create-pipeline-run
@@ -124,11 +126,16 @@
         outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
+        left-open    (when-not failed?
+                       (seq (publication/left-open policy (:pipeline-run/record-outcomes outcomes))))
         status       (cond
-                       cancelled? :cancelled
-                       failed?    :failed
-                       :else      (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
-        message-key  (if cancelled? :run/stage-cancelled :run/stage-failed)
+                       cancelled?             :cancelled
+                       (or failed? left-open) :failed
+                       :else                  (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
+        error        (cond
+                       cancelled? (msg/t :run/stage-cancelled {:name (:stage/name stopped)})
+                       failed?    (msg/t :run/stage-failed {:name (:stage/name stopped)})
+                       left-open  (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)}))
         final-run    (merge pipeline-run
                             {:pipeline-run/status            status
                              :pipeline-run/stage-runs        stage-runs
@@ -136,10 +143,8 @@
                              :pipeline-run/started-at        (:pipeline-run/created-at pipeline-run)
                              :pipeline-run/completed-at      (Instant/now)}
                             outcomes)]
-    (if failed?
-      (schema/failure :pipeline-run
-                      (msg/t message-key {:name (:stage/name stopped)})
-                      {:pipeline-run final-run})
+    (if error
+      (schema/failure :pipeline-run error {:pipeline-run final-run})
       (schema/success :pipeline-run final-run))))
 
 ;------------------------------------------------------------------------------ Layer 2
