@@ -21,6 +21,7 @@
    Provides canonical implementations of common algorithms used across
    miniforge components, including graph traversal and data structures."
   (:require
+   [ai.miniforge.algorithms.file-tree :as file-tree]
    [ai.miniforge.algorithms.graph :as graph]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -55,3 +56,9 @@
 
    See ai.miniforge.algorithms.graph/reachable-count for full documentation."
   graph/reachable-count)
+
+(def ^{:stratum 0} files-under
+  "The files under a directory, through links, each real directory once.
+
+   See ai.miniforge.algorithms.file-tree/files-under for full documentation."
+  file-tree/files-under)

@@ -1,0 +1,67 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(policy-pack): directory links that loop end when rules are read
+
+## Overview
+
+Compiling a standards directory, or loading a pack's `rules/`, now reads each real
+directory once. Closes #2982.
+
+## Motivation
+
+Both used `file-seq`, which follows directory links. With two links back into the
+directory, the tree doubles at each level, so the walk does not finish in practice. With
+one such link, the walk ends at the operating system's link limit. The compiler then
+sees every file many times and refuses the directory for duplicate names.
+
+## Layer
+
+Domain: `algorithms` and `policy-pack`.
+
+## Changes in Detail
+
+1. `algorithms`: new `files-under`. It walks a directory in path order, follows links,
+   and skips a directory whose real path it has read.
+2. `policy-pack`: `compile-standards-pack` and `find-rule-files` use it.
+3. `algorithms/interface.clj`: the layer headings and metadata the hook adds on a file's
+   first edit, in a commit of their own.
+
+### Decisions
+
+1. **Links are still followed.** The issue offers not following them, or refusing them. A
+   standards directory may link a shared folder of rules, which works today. Leaving it
+   out would drop its rules without a word.
+2. **Linked files are unchanged.** Two files with one name are still refused, links
+   included.
+
+## Testing Plan
+
+1. `file_tree_test.clj`: path order, loops to the directory itself and to a parent, one
+   folder linked twice, a linked file, a broken link, and a link as the start.
+2. `looping_links_test.clj`: a standards directory and a pack's `rules/`, each with a link
+   to itself. Both tests fail on the old walk.
+3. 7 mutations of the changed lines, all caught.
+
+## Deployment Plan
+
+Merge to main. A directory without links gives the same rules as before.
+
+## Known Limits
+
+The knowledge store's rule loader (`knowledge/loader.clj`) has the same walk. That file is
+over the layer limit, so the hook refuses edits to it. It needs a split first, which
+follows this PR.
+
+## Related Issues/PRs
+
+1. #2982: the issue.
+2. #2978: `pr review` refuses standards from a PR that hold a link. That is unchanged.
+
+## Checklist
+
+- [x] Added or updated tests.
+- [x] No change for a directory without links.
