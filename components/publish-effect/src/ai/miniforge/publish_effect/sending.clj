@@ -44,14 +44,14 @@
 (defn- ^{:stratum 0} ended
   "The outcome of `operation` after its commit returned `committed`. When
    that is an anomaly, the attempt's record says whether the write was still
-   only proposed, and so not sent."
+   only proposed, and so not sent, or what somebody else settled it as."
   [{:keys [directory]} operation effect-id committed]
-  (let [attempt (if (anomaly/anomaly? committed) (fx/read-record directory effect-id) committed)
-        error   (or (:effect/failure attempt) (:anomaly/message committed))]
-    (case (:effect/state attempt)
-      :succeeded          (outcome/outcome operation :applied)
-      (:proposed :failed) (outcome/outcome operation :refused error)
-      (outcome/outcome operation :unknown error))))
+  (let [{:effect/keys [state failure] :as attempt}
+        (if (anomaly/anomaly? committed) (fx/read-record directory effect-id) committed)]
+    (or (outcome/known operation attempt)
+        (outcome/outcome operation
+                         (if (#{:proposed :failed} state) :refused :unknown)
+                         (or failure (:anomaly/message committed))))))
 
 (defn- ^{:stratum 0} propose!
   "Grant the next attempt at `operation` and put its intent on disk. Returns

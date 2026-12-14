@@ -43,7 +43,7 @@
 (defn- ^{:stratum 1} deliver-once!
   "Deliver `operation`, given the records of the attempts `made` so far."
   [effects service operation made]
-  (or (outcome/other-write operation (peek made))
+  (or (when (seq made) (outcome/other-write operation (peek made)))
       (let [attempt (settled effects service operation (peek made))]
         (if (anomaly/anomaly? attempt)
           (outcome/unresolved operation (:anomaly/message attempt))

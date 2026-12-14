@@ -103,6 +103,17 @@
     (is (= 0 (:requests @docs)))
     (is (= :applied (status known (service docs) (write))))))
 
+(deftest ^{:stratum 1} test-an-attempt-that-is-settled-while-it-is-sent
+  (doseq [[observed expected] {{:operation/status :applied} :applied, {:operation/status :absent} :unknown}]
+    (let [docs    (documents)
+          known   (effects)
+          settle! #(fx/reconcile! (:directory known)
+                                  (first (fx/list-records (:directory known)))
+                                  (constantly {:effect/observed observed :effect/matched? (= :applied expected)})
+                                  now)]
+      (is (= expected (status known (before (service docs) :write! settle!) (write))))
+      (is (= :applied (status known (service docs) (write)))))))
+
 (deftest ^{:stratum 1} test-a-grant-revoked-while-the-revision-is-read
   (let [docs   (documents)
         grants (new-directory)

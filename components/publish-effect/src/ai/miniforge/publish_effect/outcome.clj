@@ -32,13 +32,6 @@
   ([operation status error]
    (assoc (outcome operation status) :operation/error error)))
 
-(defn- ^{:stratum 0} applied?
-  "Whether the service applied settled `attempt`, by its answer to the write
-   or by what it said later."
-  [{:effect/keys [state observed]}]
-  (or (= :succeeded state)
-      (and (= :reconciled state) (= :applied (:operation/status observed)))))
-
 (def ^{:stratum 0} ^:private write-of
   "What a proposal writes. The run and the stage may differ between the
    attempts at one write."
@@ -60,18 +53,18 @@
 (defn ^{:stratum 2} other-write
   "The conflict when `attempt` at `operation` was to write something else,
    whatever became of it, or nil."
-  [operation {:effect/keys [proposal] :as attempt}]
-  (when (and attempt (not= (write-of (operation/proposal operation)) (write-of proposal)))
+  [operation {:effect/keys [proposal]}]
+  (when (not= (write-of (operation/proposal operation)) (write-of proposal))
     (conflict operation)))
 
 (defn ^{:stratum 2} known
-  "What settled `attempt` says of `operation`, or nil when the service has
-   not applied it, so that it can be sent."
-  [operation {:effect/keys [matched?] :as attempt}]
-  (when (applied? attempt)
+  "What the service said of `operation` in `answered`, an attempt's record or
+   an observation, or nil unless it has applied the key."
+  [operation {:effect/keys [observed matched?]}]
+  (when (= :applied (:operation/status observed))
     (if (false? matched?)
       (conflict operation)
       (outcome operation :applied))))
 
 (comment
-  (known {:operation/key (random-uuid)} {:effect/state :succeeded}))
+  (known {:operation/key (random-uuid)} {:effect/observed {:operation/status :applied}}))
