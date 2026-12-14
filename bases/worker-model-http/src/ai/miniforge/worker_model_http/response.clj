@@ -40,6 +40,9 @@
     ("function_call" "custom_tool_call") (wire/tool-call? item)
     false))
 
+(defn- ^{:stratum 0} measured-usage? [usage]
+  (every? nat-int? (map #(get usage %) ["input_tokens" "output_tokens" "total_tokens"])))
+
 (defn ^{:stratum 0} error [status code]
   {:status status
    :headers {"content-type" "application/json" "cache-control" "no-store"}
@@ -51,13 +54,14 @@
   (let [{:strs [id status output usage]} body]
     (when (and (string? id) (not (str/blank? id)))
       (cond-> {:model/provider-id id}
-        (and (= "completed" status) (vector? output) (seq output) (every? output-item? output))
+        (and (= "completed" status) (vector? output) (seq output)
+             (every? output-item? output) (measured-usage? usage))
         (assoc :model/output (json/encode {"output" output "usage" usage}))))))
 
 (defn ^{:stratum 1} stream [provider-id output]
   (let [{:strs [output usage]} (json/decode output)
         result {"id" provider-id "status" "completed" "usage" usage}]
-    (when (and (vector? output) (seq output) (every? output-item? output))
+    (when (and (vector? output) (seq output) (every? output-item? output) (measured-usage? usage))
       (str (event "response.created" {"response" (select-keys result ["id"])})
            (apply str (map-indexed #(event "response.output_item.done" {"output_index" %1 "item" %2}) output))
            (event "response.completed" {"response" result})))))
