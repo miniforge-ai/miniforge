@@ -31,12 +31,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} answer
-  "The cluster's answer in kubectl's `result`: unknown when the request may
-   not have reached it."
-  [result]
+  "The cluster's answer in kubectl's `result`. A refusal is by permission,
+   by an admission policy, or by a webhook, which need not give a reason.
+   Unknown when the request may not have reached the cluster, or failed for
+   what it was and not for who asked."
+  [{:kubectl/keys [err] :as result}]
   (cond
     (cluster/ok? result) :answer/admitted
-    (cluster/refused? result) :answer/refused
+    (re-find #"\(Forbidden\)|denied (the )?request" (str err)) :answer/refused
     :else :answer/unknown))
 
 (defn ^{:stratum 0} permitted
@@ -85,12 +87,19 @@
   [{:keys [run]} namespace]
   (answer (run ["delete" "namespace" namespace "--dry-run=server" "--wait=false"] nil)))
 
+(defn ^{:stratum 1} own-deleted
+  "The answer to deleting the namespace made for the checks as the provider
+   does it, under its UID, in a dry run."
+  [{:keys [run placed]}]
+  (answer (run ["delete" "--raw" (release/namespace-path (:target/namespace placed)) "-f" "-"]
+               (json/generate-string (assoc (release/delete-options (:target/uid placed)) :dryRun ["All"])))))
+
 (defn ^{:stratum 1} connected
   "The answer to running a command in a pod of `namespace`, for each verb a
-   client may use. The pod does not exist, so nothing runs: the API server
+   client may use. No pod has the name, so nothing runs: the API server
    looks for it only once the request was admitted."
   [{:keys [run]} namespace]
-  (let [path (str "/api/v1/namespaces/" namespace "/pods/none/exec?command=true&stdout=true")
+  (let [path (str (release/namespace-path namespace) "/pods/none-" (random-uuid) "/exec?command=true&stdout=true")
         answered #(if (cluster/not-found? %) :answer/admitted (answer %))]
     {:exec/get (answered (run ["get" "--raw" path] nil))
      :exec/create (answered (run ["create" "--raw" path "-f" "-"] "{}"))}))
@@ -111,18 +120,21 @@
 
 (defn ^{:stratum 2} with-target
   "`(f target)` with a namespace made as the provider makes one. Deletes it
-   afterwards, under its UID."
+   afterwards, under its UID. The anomaly, with nothing made, when the
+   cluster's UID cannot be read, as no namespace is deleted without it."
   [settings run f]
   (let [named {:target/namespace (str "mf-env-refusals-" (subs (str (random-uuid)) 0 8)) :target/generation 1}
-        about (request (key (first (:kubernetes/runtimes settings))))
-        cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace named)))
-        made (cluster/create! run (manifests/namespace-manifest named about nil))
-        uid (get-in (cluster/parsed made) [:metadata :uid])
-        placed (assoc named :target/uid uid)]
-    (try
-      (f {:settings settings :run run :placed placed :own (own-objects settings placed)})
-      (finally
-        (when uid
-          (release/delete-namespace! run (:target/namespace placed)
-                                     (handle/parts (handle/environment-uid cluster-uid uid))
-                                     (:kubernetes/delete-timeout-seconds settings)))))))
+        {cluster-uid :cluster/uid :as known} (cluster/namespace-identity run (:target/namespace named))]
+    (if (anomaly/anomaly? known)
+      known
+      (let [about (request (key (first (:kubernetes/runtimes settings))))
+            made (cluster/create! run (manifests/namespace-manifest named about nil))
+            uid (get-in (cluster/parsed made) [:metadata :uid])
+            placed (assoc named :target/uid uid)]
+        (try
+          (f {:settings settings :run run :placed placed :own (own-objects settings placed)})
+          (finally
+            (when uid
+              (release/delete-namespace! run (:target/namespace placed)
+                                         (handle/parts (handle/environment-uid cluster-uid uid))
+                                         (:kubernetes/delete-timeout-seconds settings)))))))))

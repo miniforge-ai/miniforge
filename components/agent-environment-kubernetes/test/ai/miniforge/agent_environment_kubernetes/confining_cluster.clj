@@ -42,7 +42,10 @@
 
 (defn ^{:stratum 0} permission? [{:keys [args]}] (= ["auth" "can-i"] (take 2 args)))
 
-(defn ^{:stratum 0} dry-run? [{:keys [args]}] (boolean (some #{"--dry-run=server"} args)))
+(defn ^{:stratum 0} dry-run? [{:keys [args manifest]}]
+  (or (= ["All"] (:dryRun manifest)) (boolean (some #{"--dry-run=server"} args))))
+
+(defn ^{:stratum 0} raw-delete? [{:keys [args]}] (= ["delete" "--raw"] (take 2 args)))
 
 (defn- ^{:stratum 0} as-read [manifest] (json/parse-string (json/generate-string manifest) true))
 
@@ -65,7 +68,8 @@
       "Pod" (and runtime
                  (= namespace (:namespace metadata))
                  (= (spec-of (as-read (manifests/pod-manifest (fx/settings) runtime placed fx/request)))
-                    (spec-of manifest))))))
+                    (spec-of manifest)))
+      "DeleteOptions" (= {:uid fx/uid} (:preconditions manifest)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -91,5 +95,5 @@
           (= "Namespace" kind) (do (reset! made {:name (:name metadata) :uid fx/uid}) (fx/created fx/uid))
           (= "RoleBinding" kind) (do (swap! made assoc :bound? true) admitted)
           (= ["get" "namespace"] (take 2 args)) (fx/result 0 (fx/listing fx/cluster-uid @made))
-          (= ["delete" "--raw"] (take 2 args)) (do (reset! made nil) admitted)
+          (raw-delete? call) (do (reset! made nil) admitted)
           :else admitted)))))
