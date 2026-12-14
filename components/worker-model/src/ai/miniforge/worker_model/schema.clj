@@ -22,7 +22,8 @@
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.tenancy.interface :as tenancy]
    [clojure.string :as str])
-  (:import [java.time Instant]))
+  (:import [java.nio.charset StandardCharsets]
+           [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,8 +40,8 @@
    [:model/acting tenancy/ActingContext]
    [:model/binding worker/Binding]])
 
-(def ^{:stratum 0} request
-  [:map {:closed true} [:model/effect-id :uuid] [:model/input :string]])
+(defn- ^{:stratum 0} utf8-text? [x]
+  (and (string? x) (.canEncode (.newEncoder StandardCharsets/UTF_8) ^String x)))
 
 (def ^{:stratum 0} ports
   [:map {:closed true}
@@ -54,6 +55,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} request
+  [:map {:closed true} [:model/effect-id :uuid] [:model/input [:fn utf8-text?]]])
+
 (def ^{:stratum 1} profile
   [:map {:closed true}
    [:model/profile [:= :native-codex]]
@@ -65,6 +69,6 @@
 (def ^{:stratum 1} result
   [:map {:closed true}
    [:model/provider-id nonblank]
-   [:model/output :string]])
+   [:model/output [:fn utf8-text?]]])
 
 (comment ::native-codex-text-invocation)

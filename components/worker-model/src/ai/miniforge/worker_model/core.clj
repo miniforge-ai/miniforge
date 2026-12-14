@@ -45,8 +45,8 @@
   [ports profile auth proposal input id output record]
   (if (and (exact? (get-in auth [:model/binding :worker/grant-id]) proposal record)
            (authority/allowed? ports auth proposal input id))
-    (let [result (authority/port-call (:generate! ports) (assoc (select-keys profile [:model/destination :model/id])
-                                                  :model/input input))]
+    (let [call (assoc (select-keys profile [:model/destination :model/id]) :model/input input)
+          result (authority/port-call (:generate! ports) call)]
       (if (m/validate schema/result result)
         (do (vreset! output result)
             {:effect/outcome :succeeded
