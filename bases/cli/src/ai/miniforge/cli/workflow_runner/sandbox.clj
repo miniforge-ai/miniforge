@@ -54,17 +54,16 @@
 ;; it with a credential and records the remote that persist/restore and
 ;; release authenticate against; a separate clone after acquisition left
 ;; both without one. A branch the remote lacks now fails acquisition rather
-;; than silently leaving the default branch checked out.
+;; than silently leaving the default branch checked out. The run was refused
+;; before this when the spec has no repository to clone.
 (defn ^{:stratum 0} prepare-sandbox [spec enriched-spec]
   (let [prep-result (dag/prepare-runtime-executor!
                      (runtime-env/selection-config {:image-type :clojure}))]
     (if-not (dag/ok? prep-result)
       prep-result
       (let [executor   (:executor (dag/unwrap prep-result))
-            repo-url   (clone-target/infer-repo-url spec enriched-spec)
-            env-config (cond-> {}
-                         repo-url (assoc :repo-url repo-url
-                                         :branch (clone-target/infer-branch spec enriched-spec)))
+            env-config {:repo-url (clone-target/infer-repo-url spec enriched-spec)
+                        :branch (clone-target/infer-branch spec enriched-spec)}
             env-result (dag/acquire-environment! executor (random-uuid) env-config)]
         (if-not (dag/ok? env-result)
           env-result
