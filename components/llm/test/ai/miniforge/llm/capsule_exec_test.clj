@@ -8,9 +8,11 @@
   (:require
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.progress-monitor :as pm]
+   [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as sut]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [clojure.java.io :as io]
@@ -61,7 +63,9 @@
           (let [{:keys [exit out]} (apply shell/sh (sut/capsule-command (str dir "/missing") prompt-path
                                                                         ["sh" "-c" "echo ran"]))]
             (is (= 1 exit) (pr-str prompt-path))
-            (is (not (str/includes? out "ran")) (pr-str prompt-path))))
+            (is (not (str/includes? out "ran")) (pr-str prompt-path))
+            (when prompt-path
+              (is (not (.exists prompt)) "the prompt is removed though the command did not run"))))
         (.delete prompt))
       (.delete dir))))
 
@@ -84,8 +88,9 @@
     (let [calls (atom [])
           result ((sut/capsule-exec-fn (capsule calls)) ["codex" "exec" "-"] {:stdin "the prompt"})
           [[_ _ _ local remote text]] (calls-of calls :copy-to!)
-          [[_ executor env-id cmd]] (calls-of calls :execute!)]
+          [[_ executor env-id cmd opts]] (calls-of calls :execute!)]
       (is (= {:out "out" :err "err" :exit 3} result))
+      (is (= {:timeout-ms (completion/default-exec-timeout-ms)} opts) "bounded as the host call is")
       (is (= "the prompt" text))
       (is (not (.exists (io/file local))) "the host copy is removed")
       (is (str/starts-with? remote "/tmp/miniforge-prompt-"))
@@ -105,6 +110,11 @@
       (is (= (msg/t :capsule/prompt-copy-failed {:reason "disk full"}) (:err result)))
       (is (not (.exists (io/file (nth (first (calls-of calls :copy-to!)) 3)))) "the host copy is removed")
       (is (empty? (calls-of calls :execute!)))))
+  (testing "given a success with no exit code, or one that is not an integer → a failed result naming it"
+    (doseq [reply [{:ok? true :data {:stdout "out"}} {:ok? true :data {:stdout "out" :exit-code "0"}}]]
+      (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result reply)) ["claude" "-p" "x"])]
+        (is (= [1 (msg/t :capsule/exec-result-malformed {:result (pr-str reply)})] [(:exit result) (:err result)])
+            (pr-str reply)))))
   (testing "given an executor error → a failed result naming it"
     (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result {:ok? false :error {:message "gone"}}))
                   ["claude" "-p" "x"])]
@@ -188,6 +198,23 @@
                                                         {:runtime-exec runtime-exec :stdin "p"}))))
           (is (= [({:host (into {} (System/getenv)) :agent agent-env} env-of) writes] [@env @stdin-writes])
               (pr-str runtime-exec)))))))
+
+(deftest ^{:stratum 1} test-the-host-and-capsule-calls-share-one-limit
+  (is (pos-int? (completion/default-exec-timeout-ms)))
+  (testing "given the client defaults → the limit is their [:exec :default-timeout-ms]"
+    (with-redefs [settings/client-default (fn [path] (when (= [:exec :default-timeout-ms] path) 777))]
+      (is (= 777 (completion/default-exec-timeout-ms)))))
+  (with-redefs [completion/default-exec-timeout-ms (constantly 4321)]
+    (testing "given a capsule call → its execute! gets the limit"
+      (let [calls (atom [])]
+        ((sut/capsule-exec-fn (capsule calls)) ["claude" "-p" "x"])
+        (is (= {:timeout-ms 4321} (nth (first (calls-of calls :execute!)) 4)))))
+    (testing "given a host call → its process is stopped at the same limit"
+      (let [stopped (atom nil)]
+        (with-redefs-fn {#'llm-client/start-capture-process! (fn [& _] ::process)
+                         #'llm-client/stop-capture-process! (fn [_ timeout-ms] (reset! stopped timeout-ms) {:exit 0})}
+          #(llm-client/default-exec-fn ["true"]))
+        (is (= 4321 @stopped))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

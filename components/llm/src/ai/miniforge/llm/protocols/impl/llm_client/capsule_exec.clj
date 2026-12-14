@@ -47,8 +47,9 @@
 (def ^{:stratum 0} run-in-workdir-reading
   "POSIX sh, run as `sh -c <script> sh <workdir> <prompt-file> <argv>`: the
    argv in the workdir, with the prompt file as its stdin. The file is
-   removed once it is open, so no prompt stays in the capsule."
-  "cd \"$1\" || exit 1; p=$2; shift 2; { rm -f \"$p\"; exec \"$@\"; } < \"$p\"")
+   removed once it is open, or when the workdir is missing and the argv does
+   not run."
+  "p=$2; cd \"$1\" || { rm -f \"$p\"; exit 1; }; shift 2; { rm -f \"$p\"; exec \"$@\"; } < \"$p\"")
 
 (def ^{:stratum 0} capsule-meta
   "The metadata `completion/capsule-exec?` reads."
@@ -110,7 +111,10 @@
 
 (defn ^{:stratum 2} capsule-exec-fn
   "An exec function that runs each buffered CLI call in the `capsule`
-   through its `execute!`, in its `:workdir`, the `:stdin` as a prompt file.
+   through its `execute!`, in its `:workdir`, the `:stdin` as a prompt file,
+   bounded by `completion/default-exec-timeout-ms` as the host call is. A
+   result the executor reports as a success with no integer exit code is a
+   failure.
    Marked (`completion/capsule-exec?`) so no caller hands the CLI a path to a
    host file, which need not exist in the capsule."
   [{:keys [executor env-id workdir execute!] :as capsule}]
@@ -121,12 +125,18 @@
       (let [path (prompt-path stdin)]
         (or (env-refusal env)
             (copy-prompt! capsule stdin path)
-            (let [result (execute! executor env-id (capsule-command workdir path cmd) {})]
-              (if (:ok? result)
-                {:out (get-in result [:data :stdout] "")
-                 :err (get-in result [:data :stderr] "")
-                 :exit (get-in result [:data :exit-code] 0)}
-                (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})))))))
+            (let [result (execute! executor env-id (capsule-command workdir path cmd)
+                                   {:timeout-ms (completion/default-exec-timeout-ms)})
+                  exit (get-in result [:data :exit-code])]
+              (cond
+                (not (:ok? result))
+                (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
+
+                (not (int? exit))
+                (failure :capsule/exec-result-malformed {:result (pr-str result)})
+
+                :else
+                {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit}))))))
    capsule-meta))
 
 (defn ^{:stratum 2} capsule-stream-exec-fn

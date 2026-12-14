@@ -94,7 +94,7 @@
   (let [seen (atom nil)
         exec (impl/capsule-exec-fn {:execute! (fn [_executor _env-id cmd opts]
                                                 (reset! seen (assoc opts :cmd cmd))
-                                                {:ok? true :data {:stdout "ok"}})
+                                                {:ok? true :data {:stdout "ok" :exit-code 0}})
                                     :copy-to! (fn [& _] {:ok? true :data {}})
                                     :executor :executor :env-id "env-1" :workdir "/workspace"})]
     (testing "a call carrying env entries is refused, not run without its permissions or with them in argv"

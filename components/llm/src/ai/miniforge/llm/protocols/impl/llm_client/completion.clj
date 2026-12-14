@@ -27,9 +27,15 @@
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.http-backend :as http-backend]
    [ai.miniforge.llm.protocols.impl.llm-client.prompts :as prompts]
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} default-exec-timeout-ms
+  "How long a buffered CLI call may run, on the host or in a task capsule."
+  []
+  (settings/client-default [:exec :default-timeout-ms]))
 
 (defn ^{:stratum 0} with-client-config
   "`request` with the client's per-call settings: the model, the Ollama

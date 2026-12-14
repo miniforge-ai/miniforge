@@ -32,7 +32,8 @@ stop when the host process is stopped.
    not depend on dag-executor.
 2. Both functions wrap the CLI in `sh -c` that changes to the capsule workdir first. With a prompt on stdin,
    the prompt is copied into the capsule as `/tmp/miniforge-prompt-<uuid>.txt` (the host copy is owner-only
-   and removed after the copy), and the wrapper opens it as the CLI's stdin and removes it. Before this, the
+   and removed after the copy), and the wrapper opens it as the CLI's stdin and removes it, or removes it
+   when the workdir is missing and the CLI does not run. Before this, the
    buffered capsule function dropped `:stdin`, so a Codex call (prompt on stdin) got no prompt; and the
    Kubernetes executor ignores `:workdir`, so a buffered call there ran in the pod's default directory.
 3. `capsule-stream-exec-fn` gets the argv from `exec-argv` with the stream's own total deadline (the progress
@@ -56,8 +57,17 @@ stop when the host process is stopped.
    `completion/capsule-exec?` still reads the mark. The one `src` caller,
    `runner-preparation/assemble-initial-context`, passes `dag-exec/execute!` and `dag-exec/copy-to!`. Nothing
    in `src` reads the `:execution/exec-fn` it builds, so no run changes.
-6. Catalog keys `:capsule/env-refused`, `:capsule/prompt-copy-failed`, `:capsule/exec-failed` and
-   `:capsule/exec-argv-failed`. A failed call returns `{:exit 1 :err <message>}`, as the exec functions do.
+6. `capsule-exec-fn` passes `:timeout-ms` to `execute!`: the new setting `[:exec :default-timeout-ms]` in
+   `llm/client-defaults.edn` (600000, read by `completion/default-exec-timeout-ms`). The host
+   `default-exec-fn` now reads the same setting in place of its `600000` literal, so a buffered call stops at
+   the same limit on the host and in the capsule. Without it, each executor used its own default: none on
+   Kubernetes (a week on the host), so a CLI that hung in the pod blocked the run, and 300000 ms on OCI. So a
+   buffered capsule call on OCI now stops at 10 minutes, not 5.
+7. An `execute!` result marked `:ok?` with no integer `:exit-code` is a failure (`:capsule/exec-result-malformed`),
+   not exit 0.
+8. Catalog keys `:capsule/env-refused`, `:capsule/prompt-copy-failed`, `:capsule/exec-failed`,
+   `:capsule/exec-result-malformed` and `:capsule/exec-argv-failed`. A failed call returns
+   `{:exit 1 :err <message>}`, as the exec functions do.
 
 ## Known Limits
 
@@ -76,6 +86,10 @@ stop when the host process is stopped.
    would give it this process's environment; the one caller names the first element of the executor's
    exec argv.
 
+5. The wrapper removes the prompt file from the capsule's `/tmp` once `sh` runs it. If the call fails
+   before that, because `execute!` fails or the stream's exec process does not start, the file stays in the
+   capsule's `/tmp` until the capsule is released. It holds the prompt the agent would have read.
+
 ## Testing Plan
 
 ### New tests
@@ -85,11 +99,12 @@ stop when the host process is stopped.
 1. Buffered: the prompt is copied (text checked), the host copy is removed, and `execute!` gets the wrapper
    with the workdir, the prompt path and the CLI; without stdin nothing is copied; a failed copy runs nothing and
    removes the host copy;
-   an executor error is a failed result with the catalog message.
+   an executor error is a failed result with the catalog message; `execute!` gets the shared limit as
+   `:timeout-ms`; a success with no exit code, or a non-integer one, is a failed result naming it.
 2. `:env` entries are refused before any executor function is called, buffered and streaming, with the
    catalog message.
 3. The wrapper run by the host's `sh`: the command runs in the workdir with the prompt file as stdin, and the
-   file is gone afterwards; a missing workdir runs nothing, with or without a prompt file.
+   file is gone afterwards; a missing workdir runs nothing, with or without a prompt file, and removes the prompt file.
 4. The capsule deadline: the monitor's `:max-total-ms`; the default with no monitor, or a nil or zero one.
 5. Streaming, with `agent-processes/start!` recording each `ProcessBuilder`: the host starts only the exec
    argv, with this process's environment, `.directory` nil, and nothing written to its stdin; `exec-argv` gets
@@ -103,17 +118,21 @@ stop when the host process is stopped.
 7. Streaming with no argv from the executor, or with a failed prompt copy: a failed result with the catalog
    message, and no host start; with no argv the prompt is not copied, so no file is left in the capsule.
 8. Both functions carry the capsule mark.
+9. With `completion/default-exec-timeout-ms` redefined, a capsule call's `execute!` and the host
+   `default-exec-fn` both use the redefined limit; the limit is the client defaults'
+   `[:exec :default-timeout-ms]`, a positive integer.
 
 ### Updated tests
 
-The tests that build a capsule exec function pass the capsule map: `agent-env-test`, `system-prompt-test`,
+The tests that build a capsule exec function pass the capsule map: `agent-env-test` (whose stand-in
+executor now reports an exit code), `system-prompt-test`,
 `governed-client-test` (which now finds the CLI name in the wrapped command) and
 `workflow.runner-preparation-test`, which now sends a prompt on stdin: it is copied into the capsule's
 environment, and the command ends with the capsule workdir, the copied prompt and the CLI.
 
 ### Counts and mutants
 
-The llm brick suite (344 tests, 2052 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
+The llm brick suite (345 tests, 2060 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
 the final head. Their only failures (5 failures, 1 error) are in tests this PR does not change:
 `probe-through-local-proxy-test`, `probe-through-proxy-that-cannot-reach-provider-test`,
 `the-announced-path-is-absolute-for-a-relative-root`. The same two suites on main (`a235fba21`), run the same way on
@@ -136,6 +155,12 @@ the new tests, and each made them fail:
 11. `assemble-initial-context` building the capsule without `:copy-to!`.
 12. The stream path copying the prompt before it checks the exec argv.
 13. `copy-prompt!` that removes the host copy only after a copy that worked.
+14. `capsule-exec-fn` passing `{}` to `execute!`, with no limit.
+15. `capsule-exec-fn` reading a missing exit code as 0.
+16. `default-exec-fn` with its `600000` literal back in place of the setting.
+17. The wrapper leaving the prompt file in place when the workdir is missing.
+18. `capsule-exec-fn` failing only a nil exit code, not a non-integer one.
+19. `completion/default-exec-timeout-ms` returning `600000` without reading the setting.
 
 ## Deployment Plan
 

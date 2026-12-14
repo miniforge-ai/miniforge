@@ -611,7 +611,7 @@
    - `:env`    — entries added to the agent environment"
   ([cmd] (default-exec-fn cmd {}))
   ([cmd {:keys [stdin workdir env]}]
-   (let [timeout-ms 600000
+   (let [timeout-ms (completion/default-exec-timeout-ms)
          process (start-capture-process! cmd {:stdin stdin
                                               :workdir workdir
                                               :env env})]
