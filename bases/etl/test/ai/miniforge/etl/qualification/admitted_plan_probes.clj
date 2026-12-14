@@ -57,6 +57,15 @@
   (let [bound (registry/bind (plan/admit fx/request nil))]
     (into {} (map (juxt :stage/name identity)) (get-in bound [:pipeline :pipeline/stages]))))
 
+(defn- ^{:stratum 0} artifact-of
+  "An artifact reference with the name of the stage that owns it, among
+   `stages`, for that stage's id."
+  [stages {:artifact/keys [stage-id] :as reference}]
+  (let [owner (some #(when (= stage-id (:stage/id %)) (:stage/name %)) (vals stages))]
+    (-> reference
+        (dissoc :artifact/stage-id)
+        (assoc :artifact/stage owner))))
+
 (defn- ^{:stratum 0} decode-altered
   "How decoding answers the plan's JSON with one edit: an anomaly type, or
    nil when it decoded."
@@ -103,7 +112,8 @@
   "Run one stage case on its own and keep how it ended and what it called."
   [{:case/keys [stage source cancelled?]}]
   (let [calls      (atom [])
-        stage-def  (get (bound-stages) stage)
+        stages     (bound-stages)
+        stage-def  (get stages stage)
         worker     (registry/worker calls nil)
         connectors (if (= :records source)
                      (:connectors worker)
@@ -114,7 +124,7 @@
         outcome    (:stage/outcome result)]
     {:outcome   (:stage.outcome/kind outcome)
      :rejected  (:stage.outcome/rejected outcome)
-     :artifacts (mapv :artifact/count (:stage.outcome/artifacts outcome))
+     :artifacts (mapv (partial artifact-of stages) (:stage.outcome/artifacts outcome))
      :calls     (mapv :call @calls)}))
 
 (defn- ^{:stratum 1} spawned-ids

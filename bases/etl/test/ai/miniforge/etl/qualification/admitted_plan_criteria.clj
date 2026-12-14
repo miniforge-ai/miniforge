@@ -51,6 +51,13 @@
   (and (some? (:run-id a))
        (= (dissoc a :credentials) (dissoc b :credentials))))
 
+(defn- ^{:stratum 0} completed?
+  "The run and every stage of it completed. Two runs can agree on anything
+   else."
+  [{:keys [status stages]}]
+  (and (= :completed status)
+       (every? #(= [:completed :succeeded] ((juxt :status :outcome) %)) (vals stages))))
+
 (defn- ^{:stratum 0} refused-first?
   "Admitted, then refused by the worker with no connector call, no stage
    run and nothing published."
@@ -101,7 +108,7 @@
 
 (defn ^{:stratum 1} stage-outcomes
   "Each single-stage case ended as the fixture says: its outcome, rejected
-   records, artifacts and connector calls."
+   records, artifact references and connector calls."
   [{:keys [stages]}]
   (let [expected (into {} (map (juxt :case/id :case/expect)) faults/stage-cases)]
     (result :admitted-plan/stage-outcomes (= expected stages) :reason/stage-outcomes
@@ -125,7 +132,8 @@
 (defn ^{:stratum 1} parity
   "The recording backend gave the local API's result: records, quality,
    delivery, graph and file. Submitted twice, the plan ran once. The run
-   itself published exactly the records that pass the quality rule."
+   itself completed, as did every stage, and it published exactly the
+   records that pass the quality rule."
   [{:keys [local backend]}]
   (let [{:keys [published artifact]} local
         run-id     (:run-id local)
@@ -137,7 +145,7 @@
         once?      (and (= [{:execution/id run-id}] (distinct (:submitted backend)))
                         (= run-id (:execution-id backend))
                         (= [:submit :submit :await-result] (:operations backend)))
-        pass?      (and (same-run? local (:run backend)) (seq published) delivered? once?)]
+        pass?      (and (same-run? local (:run backend)) (completed? local) delivered? once?)]
     (result :admitted-plan/parity (boolean pass?) :reason/parity []
             {:local local :backend (dissoc backend :json)})))
 

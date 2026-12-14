@@ -50,8 +50,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} issues-id []
-  (some (fn [[id stage]] (when (= "Issues" (:name stage)) id)) (get-in @observed [:local :stages])))
+(defn- ^{:stratum 1} stage-id [stage-name]
+  (some (fn [[id stage]] (when (= stage-name (:name stage)) id)) (get-in @observed [:local :stages])))
 
 (deftest ^{:stratum 1} test-gate-passes-through-the-harness
   (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
@@ -91,11 +91,13 @@
              [criteria/fresh-jvm [:backend :json] (constantly nil) "no JSON recorded"]
              [criteria/stage-outcomes [:stages :source-unavailable :outcome] (constantly :permanent-failure) "transient reported as permanent"]
              [criteria/stage-outcomes [:stages :rejects-a-record :rejected] (constantly 0) "rejection not counted"]
+             [criteria/stage-outcomes [:stages :succeeds :artifacts 0 :artifact/stage] (constantly nil) "an artifact of no stage"]
+             [criteria/stage-outcomes [:stages :succeeds :artifacts 0 :artifact/kind] (constantly :rows) "another kind of artifact"]
              [criteria/stage-outcomes [:stages :cancelled :calls] (constantly [:connect]) "cancelled stage connected"]
              [criteria/stage-outcomes [:stages] #(dissoc % :succeeds) "a case missing"]
              [criteria/stable-children [:spawned :attempts 1 0] (constantly (random-uuid)) "another child on replay"]
              [criteria/stable-children [:spawned] (constantly {:attempts [[] []] :derived []}) "no children"]
-             [criteria/stable-children [:fresh :backend :run :stages (issues-id) :children] drop-last-child "a child missing there"]
+             [criteria/stable-children [:fresh :backend :run :stages (stage-id "Issues") :children] drop-last-child "a child missing there"]
              [criteria/stable-children [:backend :run :graph] (constantly {}) "children not in the graph"]
              [criteria/parity [:backend :run :artifact :sha256] (constantly "0") "another file"]
              [criteria/parity [:backend :run :graph] empty "another graph"]
@@ -116,6 +118,10 @@
         (is (string? (:criterion/reason r)) label))))
   (testing "given both runs wrong in the same way → parity still fails"
     (doseq [[tamper label] [[#(update % :published twice) "published twice"]
-                            [without-artifact "no file"]]]
+                            [without-artifact "no file"]
+                            [#(assoc % :status :failed) "the run failed"]
+                            [#(assoc-in % [:stages (stage-id "Publish") :status] :failed) "a stage failed"]
+                            [#(assoc-in % [:stages (stage-id "Publish") :outcome] :permanent-failure)
+                             "a stage's outcome is a failure"]]]
       (let [r (criteria/parity (-> @observed (update :local tamper) (update-in [:backend :run] tamper)))]
         (is (= :status/fail (:criterion/status r)) label)))))
