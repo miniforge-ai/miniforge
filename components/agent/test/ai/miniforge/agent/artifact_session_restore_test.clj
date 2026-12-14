@@ -58,6 +58,19 @@
         (is (= ["implement.edn"] (mapv (comp str fs/file-name) (fs/list-dir (fs/path worktree ".miniforge"))))))
       (finally (fs/delete-tree base)))))
 
+(deftest ^{:stratum 1} a-session-role-file-is-read-before-it-is-put-back-test
+  (testing "a session that rewrites an earlier role file: run-session returns the new file, then cleanup puts the old bytes back"
+    (let [{:keys [base worktree]} (layout!)
+          f (fs/file worktree ".miniforge" "implement.edn")]
+      (try
+        (fs/create-dirs (fs/parent f))
+        (spit f "{:status :old}\n")
+        (let [result (session/with-session {:execution/worktree-path (str worktree)}
+                       (fn [_] (spit f "{:status :new}\n") :done))]
+          (is (= :new (get-in result [:worktree-artifacts :implement :status])))
+          (is (= "{:status :old}\n" (slurp f))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} a-linked-role-file-is-left-alone-test
   (testing "implement.edn replaced by a link to an outside file: nothing is written through it"
     (let [{:keys [base worktree outside-file]} (layout!)
