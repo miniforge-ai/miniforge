@@ -56,7 +56,9 @@ The cli change depends on the component change; both are small, so they ship tog
    `:reason :return-failed`, with catalog message `:execute/return-failed`.
 3. `scan.clj`: `run-scan` runs `execute-if-requested` first, which now returns the `execute!` result.
    The linter fixes run after it, and only when that result holds no `:return-failed` refusal
-   (`back-at-start?`); otherwise the scan prints `:scan/linter-fix-skipped` and runs none.
+   (`return-failed?`); otherwise the scan prints `:scan/linter-fix-skipped` and runs none. `run-scan`
+   then returns that refusal, unless a refused rule comes first, so `scan-cmd` exits 1. `scan-cmd`
+   does not print it again, since `execute-if-requested` already did.
 
 ## Behavior Changes
 
@@ -64,7 +66,9 @@ The cli change depends on the component change; both are small, so they ship tog
    `compliance-execute` workflow ends with that phase, so no later phase reads the branch.
 2. `scan --execute` commits no linter edit into a policy PR. The linter edits land on the start branch
    uncommitted.
-3. When `execute!` cannot switch back, the scan runs no linter fix and says so.
+3. When `execute!` cannot switch back, the scan runs no linter fix, says so, and exits 1, whether or
+   not linting is on. Automation that checks the exit code stops there, with the repo on a policy
+   branch.
 
 ## Known Limits
 
@@ -92,29 +96,33 @@ The cli change depends on the component change; both are small, so they ship tog
    policy rule patches:
    1. One PR opens, and its branch holds only the policy fix.
    2. The repo ends on `work`, and the file holds the linter edit, uncommitted.
-   3. When `execute!` reports a failed return, no linter fix runs.
+   3. When `execute!` reports a failed return, no linter fix runs, the scan exits 1, and the return
+      failure's message prints once.
 3. `symlink_test.clj` records `execute!`'s git calls with `git!` stubbed; it now stubs `start-ref` and
    `return-to!` too, as it already stubs the per-rule branch setup.
 
 ### Results
 
 The `cli`, `compliance-scanner` and `workflow-compliance-scanner` test suites (130 namespaces): 873 tests, 3297
-assertions, 0 failures, 0 errors. That run predates the tag fix in `start-ref` and the merge of main. After
-both, the `compliance-scanner` suite and `scan-execute-test` gave 144 tests, 488 assertions, 0 failures, 0 errors.
+assertions, 0 failures, 0 errors. That run predates the tag fix in `start-ref`, the merge of main and the exit
+code fix. After all three, the `compliance-scanner` suite and `scan-execute-test` gave 144 tests, 489 assertions, 0
+failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `scan-execute-test` and `execute-repo-config-test` were run (baseline: 4 tests, 18
+Each mutant was applied in memory and `scan-execute-test` and `execute-repo-config-test` were run (baseline: 4 tests, 19
 assertions, all passing). Each was killed:
 
 1. O1, the linter fixes run before the policy fixes, as on main: 4 failures.
 2. O2, the linter fixes run after a failed return: 1 failure.
-3. R1, `execute!` never switching back: 7 failures.
-4. R2, a failed switch not reported: 1 failure.
-5. R3, a detached start switched to as a branch: 2 failures.
-6. R4, a branch start not read: 8 failures.
-7. R5, the branch name read with `rev-parse --abbrev-ref`: 4 failures.
-8. R6, a detached start not read: 2 failures.
+3. O3, a failed return exits 0: 1 failure.
+4. O4, a failed return's message printed twice: 1 failure.
+5. R1, `execute!` never switching back: 7 failures.
+6. R2, a failed switch not reported: 1 failure.
+7. R3, a detached start switched to as a branch: 2 failures.
+8. R4, a branch start not read: 9 failures.
+9. R5, the branch name read with `rev-parse --abbrev-ref`: 4 failures.
+10. R6, a detached start not read: 2 failures.
 
 ## Deployment Plan
 
@@ -129,4 +137,5 @@ None.
 
 - [x] Policy fixes run before linter fixes
 - [x] `execute!` returns to the start branch or commit, and reports when it cannot
+- [x] A failed return exits 1
 - [x] One mutant per change, each killed
