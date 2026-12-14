@@ -25,6 +25,7 @@
   (:require
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [ai.miniforge.agent.tool-policy :as tool-policy]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
    [cheshire.core :as json]
@@ -178,12 +179,46 @@
    `.git` and for each path that no other listed path lies under. A
    directory the policy lists only so the Claude hook follows a link on
    it, like `.cursor`, adds no rule. Cursor matches a rule against the
-   absolute path, so each glob starts with `**/`; it matches
-   case-sensitively and follows no link."
+   absolute path, so each glob starts with `**/`. It matches letter case
+   exactly, and its globs have no character classes (the bundle's
+   `matchGlob` escapes every regex character but `*`), so each path also
+   gets the spellings with each component capitalized or upper-cased
+   (`.Git`, `.GIT`, `.Cursor/CLI.JSON`), which name the same file on a
+   case-insensitive volume. A mixed spelling such as `.gIt` still passes.
+   Links: `cursor-linked-path-deny`."
   [managed-config-paths]
-  (let [leaf? (fn [p] (not-any? #(str/starts-with? % (str p "/")) managed-config-paths))]
+  (let [leaf?    (fn [p] (not-any? #(str/starts-with? % (str p "/")) managed-config-paths))
+        spell    (fn [part] (distinct [part (str/replace-first part #"[a-z]" str/upper-case) (str/upper-case part)]))
+        variants (fn [p] (let [[head & more] (str/split p #"/")]
+                           (reduce (fn [acc part] (for [a acc s (spell part)] (str a "/" s))) (spell head) more)))]
     (->> (cons ".git" (filter leaf? managed-config-paths))
+         (mapcat variants)
          (mapcat (fn [p] [(str "Write(**/" p ")") (str "Write(**/" p "/**)")]))
+         distinct
+         vec)))
+
+(defn ^{:stratum 0} cursor-linked-path-deny
+  "Cursor `deny` rules for where links under `root` lead from the paths
+   `cursor-protected-path-deny` covers, and from each direct entry of those
+   that are directories (`tool-policy/with-children`, which the Claude
+   hook applies to the managed paths). Cursor matches a rule against the
+   path written, with no link followed, so a write to a link's target by
+   the target's own name passes the `**/P` rules. For each such path whose
+   resolved form (`tool-policy/follow-links`) is not the path itself:
+   `Write(T)` and `Write(T/**)` for that form and for its canonical form,
+   or that form alone when a link loop leaves no canonical form. Only
+   links on disk now count: a link made after this file is written, or a
+   hard link, gets no rule."
+  [root managed-config-paths]
+  (let [leaf?   (fn [p] (not-any? #(str/starts-with? % (str p "/")) managed-config-paths))
+        lexical (fn [p] (.normalize (.toPath (io/file (str root) p))))
+        targets (fn [p] (let [^java.nio.file.Path t (.normalize ^java.nio.file.Path (tool-policy/follow-links root p))]
+                          (when (not= (lexical p) t)
+                            (distinct [(str t) (try+ (str (.getCanonicalFile (.toFile t)))
+                                                     (catch java.io.IOException _ (str t)))]))))]
+    (->> (tool-policy/with-children root (cons ".git" (filter leaf? managed-config-paths)))
+         (mapcat targets)
+         (mapcat (fn [t] [(str "Write(" t ")") (str "Write(" t "/**)")]))
          distinct
          vec)))
 
@@ -594,8 +629,9 @@
    rule blocks, so a role's restrictions are deny rules: one for each
    native tool it drops (`cursor-permission-role-deny`) and one for each
    MCP tool its tool policy does not list (`cursor-mcp-role-deny`), next
-   to the project's deny rules and the managed ones
-   (`cursor-managed-deny`). A rewrite keeps the denies already in
+   to the project's deny rules, the managed ones (`cursor-managed-deny`)
+   and those for where links lead from the managed paths
+   (`cursor-linked-path-deny`). A rewrite keeps the denies already in
    the file, so within a session they only grow. The allow list is
    `cursor-permission-allow` of `allowed-tools` and `disallowed-tools`
    only; the project's allows are not carried in.
@@ -615,13 +651,14 @@
         role-deny     (cursor-permission-role-deny disallowed-tools)
         mcp-deny      (cursor-mcp-role-deny (role-allowed-tools role))
         managed-deny  (cursor-managed-deny)
+        linked-deny   (cursor-linked-path-deny root (:tool/managed-config-paths @tool-supervisor/tool-policy))
         existing      (when (.exists config-file)
                         (try (json/parse-string (slurp config-file))
                              (catch Exception _ {})))
         user-deny     (remove (set managed-deny) (get-in existing ["permissions" "deny"] []))
         config        {"permissions" {"allow" allow
                                       "deny" (vec (distinct (concat user-deny role-deny mcp-deny
-                                                                    managed-deny)))}}]
+                                                                    managed-deny linked-deny)))}}]
     (.mkdirs dir)
     (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))

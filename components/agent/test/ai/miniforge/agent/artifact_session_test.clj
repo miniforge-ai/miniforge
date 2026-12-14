@@ -302,7 +302,7 @@
                  "opencode.json" "opencode.jsonc" ".miniforge-session"]]
         (is (contains? deny (str "Write(**/" p ")")) p)
         (is (contains? deny (str "Write(**/" p "/**)")) p))
-      (is (= 24 (count deny)))
+      (is (= 156 (count deny)) "12 paths in all their spellings, 78, each as **/P and **/P/**")
       (is (not-any? deny ["Write(**/.cursor)" "Write(**/.cursor/**)" "Write(**/.claude/**)" "Write(**/.codex/**)"]))))
   (testing "every session gets them, before the secret-file denies"
     (is (= (into (cli-config/cursor-protected-path-deny
