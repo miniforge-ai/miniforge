@@ -46,6 +46,7 @@
           nth-write [1 2]]
     (testing (str "given one append and " failure " for write " nth-write ", in every order → its record is stored once")
       (let [found (take most-orders (orderings/every-order (partial orderings/problems {:records (take 1 two) :faults {nth-write failure}})))]
+        (is (< (count found) most-orders))
         (is (= #{[]} (set found)))
         (is (or (not= :write/late failure) (< 1 (count found))) "the next append meets the write before, during and after")))))
 
