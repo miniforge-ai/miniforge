@@ -33,7 +33,34 @@
           :failure/message "rate limit"}
          overrides))
 
+(defn- ^{:stratum 0} counting-hook
+  "A degradation hook that counts its calls in `counter`."
+  [counter]
+  (fn [_signal] (swap! counter inc)))
+
+(defn- ^{:stratum 0} one-completed-workflow
+  "Metrics as the meta loop holds them after one completed run: only
+   record-workflow-outcome! feeds it."
+  []
+  {:workflow-metrics [{:status :completed :timestamp (java.util.Date.)}]})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} compute-cycle-leaves-out-slis-with-no-observations
+  ;; Only a workflow outcome is recorded, as in the meta loop. Read as 0.0,
+  ;; the SLIs with no observations would exhaust the critical budgets of
+  ;; SLI-3 and SLI-5 and send the manager to safe-mode, calling its hook.
+  (let [event-stream (stream/create-event-stream {:sinks []})
+        engine (rel/create-engine event-stream)
+        stops (atom 0)
+        manager (rel/create-degradation-manager event-stream
+                                                {:before-safe-mode! (counting-hook stops)})
+        result (rel/compute-cycle! engine (one-completed-workflow))]
+    (is (= [:SLI-1] (distinct (map :sli/name (:slis result)))))
+    (is (empty? (:breaches result)))
+    (is (= :nominal (:recommendation result)))
+    (is (= :nominal (rel/evaluate-degradation! manager (:budgets result))))
+    (is (zero? @stops) "the stop hook is not called")))
 
 (deftest ^{:stratum 1} compute-cycle-emits-dependency-health-updated-events
   (let [event-stream (stream/create-event-stream {:sinks []})

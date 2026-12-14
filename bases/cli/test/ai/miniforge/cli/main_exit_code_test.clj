@@ -138,7 +138,7 @@
           (resume-failure-output
            #(throw (ex-info "handoff failed for agent implementer" {})))]
       (is (= 1 exit))
-      (is (str/includes? err "Agent System Error"))
+      (is (str/includes? err "Agent system error"))
       (is (str/includes? err "handoff failed for agent implementer"))
       (is (= "" out))))
 

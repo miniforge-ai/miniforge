@@ -30,7 +30,7 @@
 (deftest ^{:stratum 0} page-uses-localized-title-test
   (testing "the dashboard page title comes from the message catalog"
     (let [html (sut/page [:div "body"])]
-      (is (str/includes? html "<title>Miniforge Fleet Dashboard</title>")))))
+      (is (str/includes? html "<title>Miniforge fleet dashboard</title>")))))
 
 (deftest ^{:stratum 0} workflow-status-renders-localized-summary-test
   (testing "workflow status renders counts and the empty-state copy"
@@ -39,7 +39,7 @@
                                                          :succeeded 3
                                                          :runs []})]
       (let [html (str (sut/workflow-status ["miniforge"]))]
-        (is (str/includes? html "Workflow Status"))
+        (is (str/includes? html "Workflow status"))
         (is (str/includes? html "1 ⏳"))
         (is (str/includes? html "2 ✗"))
         (is (str/includes? html "3 ✓"))

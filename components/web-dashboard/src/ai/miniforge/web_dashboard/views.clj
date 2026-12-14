@@ -71,17 +71,6 @@
    {:pane :workflows     :href "/workflows"     :label-key :layout/nav-workflows}
    {:pane :control-plane :href "/control-plane" :label-key :layout/nav-control-plane}])
 
-(defn ^{:stratum 0} title->pane
-  "Convert page title to pane keyword for filter context."
-  [title]
-  (case title
-    "Task Status" :task-status
-    "PR Fleet" :fleet
-    "Evidence" :evidence
-    "Workflows" :workflows
-    "Dashboard" :dashboard
-    :task-status))
-
 (defn- ^{:stratum 0} banner-left
   []
   [:div.banner-left
@@ -246,11 +235,10 @@
    (refresh-button)])
 
 (defn- ^{:stratum 2} dashboard-shell
-  [title body]
-  (let [current-pane (title->pane title)]
-    [:div.dashboard
-     (sidebar-nav current-pane)
-     (page-main title body)]))
+  [pane title body]
+  [:div.dashboard
+   (sidebar-nav pane)
+   (page-main title body)])
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -264,23 +252,24 @@
 ;------------------------------------------------------------------------------ Layer 4
 
 (defn- ^{:stratum 4} page-body
-  [title body]
-  (let [current-pane-name (name (title->pane title))]
-    (into [:body {:data-current-pane current-pane-name}
-           (top-banner)
-           (global-filter-bar)
-           (dashboard-shell title body)
-           (filter-modal-container)]
-          (footer-scripts))))
+  [pane title body]
+  (into [:body {:data-current-pane (name pane)}
+         (top-banner)
+         (global-filter-bar)
+         (dashboard-shell pane title body)
+         (filter-modal-container)]
+        (footer-scripts)))
 
 ;------------------------------------------------------------------------------ Layer 5
 
 (defn ^{:stratum 5} layout
-  "Main page layout with htmx and WebSocket."
-  [title & body]
+  "Main page layout with htmx and WebSocket. `pane` is the sidebar pane the
+   page belongs to: it marks the active nav item and sets the filter
+   context. A detail page belongs to the pane of its list."
+  [pane title & body]
   (page/html5
    (page-head title)
-   (page-body title body)))
+   (page-body pane title body)))
 
 ;------------------------------------------------------------------------------ Layer 6
 
@@ -306,5 +295,5 @@
   (workflows/workflow-detail-view layout workflow events))
 
 (defn ^{:stratum 6} control-plane-view [agents decisions stats]
-  (layout "Control Plane"
+  (layout :control-plane (messages/t :layout/nav-control-plane)
           (control-plane/control-plane-content agents decisions stats)))
