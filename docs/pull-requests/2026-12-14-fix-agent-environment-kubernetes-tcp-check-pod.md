@@ -14,13 +14,12 @@ workload container, so a workload image without `nc` (a Debian base image, for o
 check as not connected, whatever the Service did.
 
 API surface class 1: in-process EDN. Cluster access: none new; the check pod is the one HTTP checks
-already create. Base branch: `feat/agent-environment-kubernetes-http-checks-kind` (3b's kind tests),
-whose room the kind cases here use.
+already create. The kind cases use the room from 3b's kind tests (#2933).
 
 ## Layer
 
-Provider adapter: `components/agent-environment-kubernetes` (`checks`, messages), and the kind tests in
-`projects/agent-environments/kind`.
+Provider adapter: `components/agent-environment-kubernetes` (`checks`, the `provider` namespace doc,
+messages), the kind tests in `projects/agent-environments/kind`, and one line of #2933's PR doc.
 
 ## Motivation
 
@@ -44,8 +43,9 @@ image removes the workload image from the answer.
    of `checks/result`, which read an exec's exit as connected, is removed: only command checks exec.
 4. Messages: `check-unsupported` names the check image's programs for a TCP check, and no longer the
    workload's; `check-probe-failed` names any check's pod, not only an HTTP check's.
-5. Docstrings: the `checks` namespace doc, `unanswered-marker`, `probe-failed`, `result` and `ran` say
-   where each kind of check runs.
+5. Docstrings: the `checks` and `provider` namespace docs, `unanswered-marker`, `probe-failed`, `result`
+   and `ran` say where each kind of check runs: TCP and HTTP checks in check pods, command checks in the
+   workload container.
 6. Tests:
    1. unit: a TCP check makes one check pod create and no exec, with the pinned image and argv
       `sh -c tcp-script sh <seconds> <cluster IP> <port>`; the connected and unanswered markers read
@@ -60,6 +60,13 @@ image removes the workload image from the answer.
       timeout, between 6 s and 18 s; the policy is deleted; and no check pod is left. The bounds
       fail a watchdog that fires early and one that never fires, which would end at the pod's 21 s
       deadline.
+7. Corrections to #2933, which merged first:
+   1. its PR doc's case 3 line said the check pod's endpoint reads as not ready in every read; the case
+      checks that it reads as not ready in at least one read and as ready in none, and the line now
+      says so;
+   2. in `http_checks_test`, the `sampled` docstring says the second's pause comes after each sample,
+      and the local `running?` in `started-check-endpoints`, which keeps endpoints whose pod has a ready
+      container, is renamed `ready?`.
 
 ## Design Notes
 
@@ -84,10 +91,6 @@ the `sleep` half of the preflight matters only for another `:kubernetes/check-im
    workload image from the answer.
 3. Script edits are caught only by the kind cases, which CI does not run; the unit tests compare the
    pod's argv with `tcp-script` itself.
-4. The `provider` namespace doc still says checks other than HTTP run in the workload container. This
-   PR leaves `provider.clj` alone: on main, `pod-steps` calls `bootstrap!` in the same layer, so
-   staging any edit to the file makes the stratum autofix move forms into a fourth layer (SL003).
-   Fixing that needs its own change.
 
 ## Testing Plan
 
@@ -103,8 +106,9 @@ the `sleep` half of the preflight matters only for another `:kubernetes/check-im
 5. A fresh reviewer read the diff before the first push. Fixed from its findings: the `drop` case had
    no control, did not show a check pod, and had a lower bound that pod start could satisfy; no unit
    case read the connected marker with a non-zero exit; two docstrings overstated what
-   `unanswered-marker` and the cluster IP mean. Not changed: the stale `provider` namespace doc (Known
-   Limits). It found no fault in the code path or the script.
+   `unanswered-marker` and the cluster IP mean. It also found the `provider` namespace doc stale; that
+   fix waited for #2942, which removed the stratum hazard an edit to `provider.clj` set off, and is in
+   item 5. It found no fault in the code path or the script.
 
 ## Deployment Plan
 
@@ -112,8 +116,8 @@ Nothing to deploy. Each TCP check makes one short-lived pod in the environment's
 
 ## Related Issues/PRs
 
-Issue #2511; parent tracker issue #2439. Follows #2829 and #2840 (check pods) and 3b's kind tests.
-Next: image checks (3c).
+Issue #2511; parent tracker issue #2439. Follows #2829 and #2840 (check pods), #2942 (`room-setup`)
+and #2933 (3b's kind tests). Next: image checks (3c).
 
 ## Checklist
 

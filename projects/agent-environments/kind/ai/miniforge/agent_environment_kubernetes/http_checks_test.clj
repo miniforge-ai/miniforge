@@ -50,7 +50,7 @@
       (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
 
 (defn- ^{:stratum 0} sampled
-  "Each `(sample)`, taken a second apart, until `(done?)` holds."
+  "Each `(sample)`, with a second's pause after each, until `(done?)` holds."
   [done? sample]
   (loop [samples []]
     (if (done?) samples (let [taken (sample)] (Thread/sleep 1000) (recur (conj samples taken))))))
@@ -128,8 +128,8 @@
   (let [{:keys [as-admin target]} *room*
         listed #(:items (parsed (as-admin ["get" %1 "-n" (:target/namespace target) "-l" %2 "-o" "json"] nil)))
         pods (into {} (map (juxt (comp :name :metadata) identity)) (listed "pods" (str manifests/check-label "=true")))
-        running? #(some (comp true? :ready) (get-in (get pods (get-in % [:targetRef :name])) [:status :containerStatuses]))]
-    (filterv running? (mapcat :endpoints (listed "endpointslices" "kubernetes.io/service-name=checks")))))
+        ready? #(some (comp true? :ready) (get-in (get pods (get-in % [:targetRef :name])) [:status :containerStatuses]))]
+    (filterv ready? (mapcat :endpoints (listed "endpointslices" "kubernetes.io/service-name=checks")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
