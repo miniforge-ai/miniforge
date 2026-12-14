@@ -1,0 +1,67 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under Apache 2.0.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-safe-workdir-test
+  "A capsule given a repo URL marks its workdir, and nothing wider, safe for
+   git, in an entry numbered after the git config the caller or the image
+   already sets."
+  (:require
+   [ai.miniforge.dag-executor.workspace :as workspace]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private digest (str "sha256:" (apply str (repeat 64 \a))))
+
+(defn- ^{:stratum 0} entry [i dir]
+  {(str "GIT_CONFIG_KEY_" i) "safe.directory" (str "GIT_CONFIG_VALUE_" i) dir})
+
+(defn- ^{:stratum 0} git-config [env]
+  (into {} (filter #(str/starts-with? (key %) "GIT_CONFIG")) env))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-workdir-entry-follows-the-git-config-already-set
+  (testing "given no git config → entry 0, the rest of the env kept"
+    (is (= (merge {"A" "1" "GIT_CONFIG_COUNT" "1"} (entry 0 "/workspace"))
+           (workspace/safe-workdir-env {"A" "1"} {} "/workspace"))))
+  (testing "given two entries of the caller's → entry 2, theirs kept"
+    (let [caller {"GIT_CONFIG_COUNT" "2" "GIT_CONFIG_KEY_0" "a.b" "GIT_CONFIG_VALUE_0" "1"
+                  "GIT_CONFIG_KEY_1" "c.d" "GIT_CONFIG_VALUE_1" "2"}]
+      (is (= (merge caller {"GIT_CONFIG_COUNT" "3"} (entry 2 "/w"))
+             (workspace/safe-workdir-env caller {"GIT_CONFIG_COUNT" "5"} "/w")))))
+  (testing "given only the image's entry → entry 1, the image's left to its ENV"
+    (is (= (merge {"GIT_CONFIG_COUNT" "2"} (entry 1 "/w"))
+           (workspace/safe-workdir-env {} {"GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "http.proxy"
+                                     "GIT_CONFIG_VALUE_0" "http://p:3128"} "/w"))))
+  (testing "given the image's count blanked, as for an untrusted capsule → entry 0"
+    (is (= (merge {"GIT_CONFIG_COUNT" "1"} (entry 0 "/w"))
+           (workspace/safe-workdir-env {"GIT_CONFIG_COUNT" ""} {"GIT_CONFIG_COUNT" "3"} "/w")))))
+
+(deftest ^{:stratum 1} test-only-a-capsule-given-a-repo-gets-the-entry
+  (testing "given a repo URL → the plan marks its workdir, at either trust level"
+    (doseq [trust [:trusted :untrusted]]
+      (is (= (merge {"GIT_CONFIG_COUNT" "1"} (entry 0 "/src"))
+             (git-config (:env (launch/build-launch-plan digest {:repo-url "https://h/r.git" :workdir "/src"
+                                                                 :trust-level trust :agent-backend :claude}
+                                                         {}))))
+          (str trust))))
+  (testing "given no workdir → the default one"
+    (is (= "/workspace" (get-in (launch/build-launch-plan digest {:repo-url "https://h/r.git" :agent-backend :claude} {})
+                                [:env "GIT_CONFIG_VALUE_0"]))))
+  (testing "given an untrusted capsule's dropped git config → the entry kept"
+    (is (= (merge {"GIT_CONFIG_COUNT" "1"} (entry 0 "/workspace"))
+           (git-config (:env (launch/build-launch-plan digest {:repo-url "https://h/r.git" :agent-backend :claude
+                                                               :env {"GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "a.b"
+                                                                     "GIT_CONFIG_VALUE_0" "Authorization: x"}}
+                                                       {}))))))
+  (testing "given no repo URL → no git config"
+    (is (= {} (git-config (:env (launch/build-launch-plan digest {:workdir "/src" :trust-level :trusted
+                                                                  :agent-backend :claude} {})))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-safe-workdir-test)
+  :leave-this-here)
