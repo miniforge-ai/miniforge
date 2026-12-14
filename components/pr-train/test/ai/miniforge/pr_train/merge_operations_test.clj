@@ -23,6 +23,29 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private concurrent-callers
+  "Threads that call merge-next at the same moment in the atomicity tests."
+  16)
+
+(def ^{:stratum 0} ^:private race-attempts
+  "Fresh trains each atomicity test races on; one lost update fails it."
+  50)
+
+(defn- ^{:stratum 0} approve-and-pass!
+  "Move PR `pr-number` of train `train-id` to approved, with CI passed."
+  [mgr train-id pr-number]
+  (doseq [status [:open :reviewing :approved]]
+    (train/update-pr-status mgr train-id pr-number status))
+  (train/update-pr-ci-status mgr train-id pr-number :passed))
+
+(defn- ^{:stratum 0} concurrently
+  "The results of calling `f` from `n` threads released at the same moment."
+  [n f]
+  (let [gate    (promise)
+        callers (doall (repeatedly n #(future @gate (f))))]
+    (deliver gate :go)
+    (mapv deref callers)))
+
 ;; ============================================================================
 ;; State management tests
 ;; ============================================================================
@@ -186,3 +209,56 @@
       (let [updated (train/fail-merge mgr train-id 100 "Merge conflict")]
         (is (= :failed (:pr/status (train/get-pr-from-train mgr train-id 100))))
         (is (some? (:train/rollback-plan updated)))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} ready-train
+  "[manager train-id] for a train whose PRs `pr-numbers` are all approved
+   with CI passed. `linked?` chains them in merge order."
+  [pr-numbers linked?]
+  (let [mgr      (train/create-manager)
+        train-id (train/create-train mgr "Test" (random-uuid) nil)]
+    (doseq [n pr-numbers]
+      (train/add-pr mgr train-id "acme/a" n (str "url" n) "branch" (str "PR " n)))
+    (when linked?
+      (train/link-prs mgr train-id))
+    (doseq [n pr-numbers]
+      (approve-and-pass! mgr train-id n))
+    [mgr train-id]))
+
+(defn- ^{:stratum 1} race-merge-next
+  "The PR numbers marked when `concurrent-callers` threads call
+   `merge-next` with `args` on one train at once."
+  [mgr train-id & args]
+  (->> (concurrently concurrent-callers #(apply train/merge-next mgr train-id args))
+       (keep :pr-number)
+       sort))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} merge-next-with-expected-pr-test
+  (testing "given the expected PR is not the next ready one → nothing is marked"
+    (let [[mgr train-id] (ready-train [100 200] false)]
+      (is (nil? (train/merge-next mgr train-id 200)))
+      (is (= [100 200] (train/get-ready-to-merge mgr train-id)))))
+  (testing "given the expected PR is the next ready one → it is marked merging"
+    (let [[mgr train-id] (ready-train [100 200] false)
+          result         (train/merge-next mgr train-id 100)]
+      (is (= 100 (:pr-number result)))
+      (is (= :merging (:pr/status (train/get-pr-from-train mgr train-id 100))))))
+  (testing "given a train that does not exist → nothing is marked"
+    (is (nil? (train/merge-next (train/create-manager) (random-uuid) 100)))))
+
+(deftest ^{:stratum 2} merge-next-marks-each-pr-once-test
+  (testing "given concurrent calls on a linked train → only the first PR is marked, once"
+    (dotimes [_ race-attempts]
+      (let [[mgr train-id] (ready-train [100 200] true)]
+        (is (= [100] (race-merge-next mgr train-id))))))
+  (testing "given concurrent calls on independent PRs → each is marked once"
+    (dotimes [_ race-attempts]
+      (let [[mgr train-id] (ready-train [100 200 300] false)]
+        (is (= [100 200 300] (race-merge-next mgr train-id))))))
+  (testing "given concurrent calls that all expect the same PR → it is marked once"
+    (dotimes [_ race-attempts]
+      (let [[mgr train-id] (ready-train [100 200] false)]
+        (is (= [100] (race-merge-next mgr train-id 100)))))))

@@ -86,9 +86,11 @@
      Returns {:total :merged :approved :pending :failed}.")
 
   ;; Actions
-  (merge-next [this train-id]
-    "Mark the next ready PR as merging.
-     Returns {:pr-number :train} or nil if none ready.
+  (merge-next [this train-id] [this train-id expected-pr]
+    "Mark the next ready PR as merging; with `expected-pr`, only when that
+     PR is the next ready one. Reading the next PR and marking it are one
+     atomic update, so concurrent calls never mark the same PR.
+     Returns {:pr-number :train} or nil if no PR was marked.
      NOTE: Actual merge is performed by adapter.")
 
   (complete-merge [this train-id pr-number]
@@ -178,6 +180,31 @@
   [manager train-id pr-number]
   (when-let [train (get-train manager train-id)]
     (state/find-pr train pr-number)))
+
+(defn- ^{:stratum 0} mark-next-merging
+  "`trains` with the next ready PR of train `train-id` marked merging, when
+   `accept?` holds for that PR's number; otherwise `trains` unchanged. Pure,
+   so it can run inside `swap-vals!`."
+  [trains train-id accept?]
+  (let [train     (get trains train-id)
+        pr-number (first (:train/ready-to-merge train))
+        updated   (when (and pr-number (accept? pr-number))
+                    (state/transition-pr-status train pr-number :merging))]
+    (cond-> trains
+      updated (assoc train-id (-> updated
+                                  state/recompute-train-state
+                                  state/auto-transition-train)))))
+
+(defn- ^{:stratum 0} merge-result
+  "The merge-next result for train `train-id` from the [before after] pair
+   `swap-vals!` returns: the PR marked merging and the train after, or nil
+   when the train did not change."
+  [[before after] train-id]
+  (let [train-before (get before train-id)
+        train-after  (get after train-id)]
+    (when-not (identical? train-before train-after)
+      {:pr-number (first (:train/ready-to-merge train-before))
+       :train     train-after})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -302,14 +329,11 @@
 
   ;; Actions
   (merge-next [_this train-id]
-    (when-let [train (get @trains train-id)]
-      (when-let [pr-number (first (:train/ready-to-merge train))]
-        (when-let [updated (state/transition-pr-status train pr-number :merging)]
-          (let [final (-> updated
-                          state/recompute-train-state
-                          state/auto-transition-train)]
-            (swap! trains assoc train-id final)
-            {:pr-number pr-number :train final})))))
+    (merge-result (swap-vals! trains mark-next-merging train-id any?) train-id))
+
+  (merge-next [_this train-id expected-pr]
+    (merge-result (swap-vals! trains mark-next-merging train-id #{expected-pr})
+                  train-id))
 
   (complete-merge [_this train-id pr-number]
     (when-let [train (get @trains train-id)]
