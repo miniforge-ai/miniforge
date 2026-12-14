@@ -159,8 +159,8 @@
                         llm-client
                         {:worktree-path "/tmp/runtime-worktree"}))))]
       (is (str/includes? output "Backend: claude"))
-      (is (str/includes? output "Backend Path: /Users/chris/.local/bin/claude"))
-      (is (str/includes? output "Backend Version: 2.1.126"))
+      (is (str/includes? output "Backend path: /Users/chris/.local/bin/claude"))
+      (is (str/includes? output "Backend version: 2.1.126"))
       (is (nil? @preflight-client)))))
 
 (deftest ^{:stratum 0} run-backend-preflight-accepts-claude-result-wrapper-test
@@ -179,8 +179,8 @@
                         llm-client
                         {:worktree-path "/tmp/runtime-worktree"}))))]
       (is (str/includes? output "Backend: claude"))
-      (is (str/includes? output "Backend Path: /opt/homebrew/bin/claude"))
-      (is (str/includes? output "Backend Version: 2.1.118 (Claude Code)")))))
+      (is (str/includes? output "Backend path: /opt/homebrew/bin/claude"))
+      (is (str/includes? output "Backend version: 2.1.118 (Claude Code)")))))
 
 (deftest ^{:stratum 0} run-backend-preflight-rejects-claude-error-wrapper-test
   (testing "Claude preflight rejects wrapped payloads when the outer result envelope is not successful"
@@ -227,8 +227,8 @@
                         {:worktree-path "/tmp/runtime-worktree"}))))
           {:keys [cmd timeout-ms workdir stdin]} @seen]
       (is (str/includes? output "Backend: codex"))
-      (is (str/includes? output "Backend Path: /Users/chris/.local/bin/codex"))
-      (is (str/includes? output "Backend Version: 1.2.3"))
+      (is (str/includes? output "Backend path: /Users/chris/.local/bin/codex"))
+      (is (str/includes? output "Backend version: 1.2.3"))
       (is (= "/Users/chris/.local/bin/codex" (first cmd)))
       (is (= ["exec" "--json"] (take 2 (rest cmd))))
       (is (= 30000 timeout-ms))
