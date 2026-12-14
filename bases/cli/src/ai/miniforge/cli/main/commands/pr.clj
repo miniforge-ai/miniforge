@@ -38,6 +38,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} working-dir
+  "The directory the URL flow checks the PR out in and reviews."
+  []
+  (System/getProperty "user.dir"))
+
 ;; Shell helpers
 (defn- ^{:stratum 0} sh! [& args]
   (apply process/sh args))
@@ -178,7 +183,7 @@
   [opts]
   (let [{:keys [url repo base]} opts
         refusal (or (options/standards-refusal opts)
-                    (rule-source/link-refusal (or repo (System/getProperty "user.dir"))
+                    (rule-source/link-refusal (if (and repo base) repo (working-dir))
                                               (some-> (:pack opts) options/pack-source))
                     (options/pack-refusal opts))]
     (cond
@@ -214,7 +219,7 @@
                     (shared/exit! 1))
 
                 :else
-                (let [cwd (System/getProperty "user.dir")]
+                (let [cwd (working-dir)]
                   (display/print-info
                    (messages/t :pr/respond-on-branch {:branch branch}))
                   (when (anomaly/anomaly?

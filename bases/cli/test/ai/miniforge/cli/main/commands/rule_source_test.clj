@@ -227,14 +227,15 @@
                   (is (str/includes? output expected))
                   (is (= [] @reads) "refused before the rules are read")
                   (is (zero? scans)))
-                (when (:pack rules)
+                ;; By path, and by URL with a --repo but no --base, which reviews the working directory
+                (doseq [opts (when (:pack rules) [{:repo root :base base} {:url "https://github.com/o/r/pull/7" :repo outside}])]
                   (let [exits  (atom [])
                         output (with-out-str
                                  (binding [*err* *out*]
-                                   (with-redefs [shared/exit! #(swap! exits conj %)]
-                                     (pr/pr-review-cmd {:repo root :base base
-                                                        :pack (str root "/" (:pack rules))}))))]
-                    (testing ", and the command's check before checkout reads nothing either"
+                                   (with-redefs-fn {#'shared/exit! #(swap! exits conj %) #'pr/working-dir (constantly root)
+                                                    #'pr/gh-pr-base-ref (constantly nil) #'pr/checkout-pr! (constantly nil)}
+                                     #(pr/pr-review-cmd (assoc opts :pack (str root "/" (:pack rules)))))))]
+                    (testing (str ", and the command's check before checkout reads nothing either " (keys opts))
                       (is (= [[] [1]] [@reads @exits]))
                       (is (str/includes? output ", a link in the PR's worktree"))))))))))
       (finally (fs/delete-tree outside)))))
