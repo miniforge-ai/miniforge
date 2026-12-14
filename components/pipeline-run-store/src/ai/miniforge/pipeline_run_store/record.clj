@@ -34,12 +34,13 @@
   [runs run-id]
   (anomaly/let-ok [found (ledger/read-entry runs [run-id])]
     (let [{:ledger/keys [entry revision]} found
-          version (:run/state-version entry)]
+          version  (:run/state-version entry)
+          absent?  (and (nil? entry) (nil? revision))]
       (cond
-        (or (nil? entry) (schema/valid-state? entry))
+        (or absent? (schema/valid-state? entry))
         {:state entry :revision revision}
 
-        (not= schema/state-version version)
+        (and version (not= schema/state-version version))
         (refusal :unsupported :record/other-version
                  {:run run-id :version version :supported schema/state-version})
 
