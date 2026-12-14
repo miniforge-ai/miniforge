@@ -97,12 +97,12 @@
           [one two] (t/write-all! store k [a b])
           restarted (reopen)
           read (ledger/read-entry restarted k)
-          listed (keys (t/rows restarted [k]))
+          listed (t/rows restarted [k])
           stale (t/outcome (ledger/write-entry! restarted k one c))
           answer (ledger/write-entry! restarted k two c)
           newest {:ledger/entry c :ledger/revision (:ledger/revision answer)}
-          detail {:read? (= {:ledger/entry b :ledger/revision two} read)
-                  :listed? (= [k] listed)
+          kept {:ledger/entry b :ledger/revision two}
+          detail {:read? (= kept read) :listed? (= {k kept} listed)
                   :stale stale
                   :later? (and (= :written (t/outcome answer)) (< two (:ledger/revision answer)))
                   :kept? (every? #(= newest (ledger/read-entry % k) (get (t/rows % [k]) k)) [restarted (reopen)])}]

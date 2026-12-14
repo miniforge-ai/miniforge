@@ -45,8 +45,8 @@ Application: a test fixture, and a one-function fix in the file lookup. The
       writes and seven conflict, for a first write and for a second. Half
       of them use a reopened store when the target has one. Writers that do
       not answer within a minute are stopped, and the check fails.
-   6. `:check/writes-survive-a-restart`: a reopened store has the entry. It
-      takes the next write and gives it a later revision. That write is there
+   6. `:check/writes-survive-a-restart`: a reopened store reads and lists the
+      entry at its revision. It takes the next write and gives it a later revision. That write is there
       too, in that store and in one opened after it.
    7. `:check/cut-off-store-is-unavailable`: a store that cannot reach its
       storage says so for a read, a write and a listing.
@@ -73,7 +73,7 @@ where the new check failed.
    three that need a hook are unrun.
 2. Broken stores each fail the checks that cover their fault, and no others.
    The two tables in `broken_ledgers_test.clj` list them.
-3. 53 deliberate changes to the new code, one at a time, were each caught by
+3. 54 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not tried: without the latch that lets the writers
    go together, the race only becomes less likely.
 4. The lookup fix has no test that fails on Java 21, where the old code was

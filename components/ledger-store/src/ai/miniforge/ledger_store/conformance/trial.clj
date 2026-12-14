@@ -67,13 +67,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} race
+(defn ^{:stratum 1} answers-in-time
+  "What each of a race's futures gave within the race's time, or nil."
+  [contests]
+  (let [deadline (+ (System/currentTimeMillis) race-timeout-ms)]
+    (mapv #(deref % (max 0 (- deadline (System/currentTimeMillis))) nil) contests)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} race
   "Every writer writes its own entry under `k` at `revision`, all let go at
    once, over each of `stores` in turn. `[entry answer]` for each, where a
    writer stopped at the deadline has neither."
   [stores k revision]
   (let [ready (CountDownLatch. writers)
-        deadline (+ (System/currentTimeMillis) race-timeout-ms)
         contest (fn [n store]
                   (let [mine (entry n)]
                     (future
@@ -82,7 +89,7 @@
                       [mine (ledger/write-entry! store k revision mine)])))
         contests (mapv contest (range writers) (cycle stores))]
     (try
-      (mapv #(deref % (max 0 (- deadline (System/currentTimeMillis))) nil) contests)
+      (answers-in-time contests)
       (finally (run! future-cancel contests)))))
 
 (comment

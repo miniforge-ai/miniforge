@@ -55,12 +55,17 @@
   (testing "given a store that never answers two writers at once → that check fails, the others run, its writers are stopped, and it gets no second race"
     (let [runner (Thread/currentThread)
           stopped (atom 0)
-          all-stopped (CountDownLatch. trial/writers)
+          [all-writing all-stopped] (repeatedly #(CountDownLatch. trial/writers))
+          answers-in-time trial/answers-in-time
           write (fn [store k revision entry]
                   (if (= runner (Thread/currentThread))
                     (ledger/write-entry! store k revision entry)
-                    (try @(promise) (finally (swap! stopped inc) (.countDown all-stopped)))))]
-      (with-redefs [trial/race-timeout-ms 20]
+                    (try (.countDown all-writing)
+                         @(promise) (finally (swap! stopped inc) (.countDown all-stopped)))))]
+      (with-redefs [trial/race-timeout-ms 20
+                    trial/answers-in-time (fn [contests]
+                                            (is (.await all-writing 10 TimeUnit/SECONDS) "its time starts once every writer writes")
+                                            (answers-in-time contests))]
         (is (= #{:check/one-writer-wins} (:check/failed (outcomes #(target {:write write}))))))
       (is (.await all-stopped 10 TimeUnit/SECONDS))
       (is (= trial/writers @stopped)))))
@@ -77,6 +82,13 @@
     (fn [{:keys [store] :as t}]
       (assoc t :reopen #(answering store {:write (fn [s k revision entry]
                                                    (if (= 2 revision) {} (ledger/write-entry! s k revision entry)))})))
+    #{:check/writes-survive-a-restart}]
+   ["lists a key at an earlier revision after a restart, until its next write"
+    (fn [{:keys [store] :as t}]
+      (let [written? (atom false)]
+        (assoc t :reopen #(answering store {:write (fn [& args] (reset! written? true) (apply ledger/write-entry! args))
+                                            :entries (comp (listing (partial mapv (fn [row] (cond-> row (not @written?) (assoc :ledger/revision 1)))))
+                                                           ledger/entries)}))))
     #{:check/writes-survive-a-restart}]
    ["is never reachable"
     (fn [{:keys [disconnect!] :as t}] (disconnect!) t)
