@@ -73,6 +73,11 @@
       (.interrupt (Thread/currentThread))
       false)))
 
+(defn- ^{:stratum 0} unseen
+  "`answer` marked `:call/may-still-run?`: a check pod may still run."
+  [answer]
+  (assoc-in answer [:anomaly/data :call/may-still-run?] true))
+
 (defn ^{:stratum 0} cleared!
   "Delete every check pod in `namespace` through `run`, by its label, and
    wait until each is gone. kubectl's result, or the runner's anomaly."
@@ -101,12 +106,23 @@
 
 (defn- ^{:stratum 1} refusal
   "The API's refusal of the check pod, on quota, admission or any other
-   reason, or its failure to create it, with kubectl's error; the runner's
-   anomaly as it is."
+   reason, with kubectl's error; the runner's anomaly as it is."
   [result]
   (if (anomaly/anomaly? result)
     result
     (failed :anomalies.agent-environment-kubernetes/check-pod-refused (kubectl-error result))))
+
+(defn- ^{:stratum 1} unconfirmed!
+  "Delete `pod`, whose create the API did not confirm and did not refuse,
+   whatever the delete answers, then give that create's `result` marked,
+   since the pod may already exist or be made after the delete, and run
+   until its deadline: the runner's anomaly, or `check-pod-unconfirmed`
+   with kubectl's error."
+  [run namespace pod result]
+  (removed! run namespace pod)
+  (unseen (if (anomaly/anomaly? result)
+            result
+            (failed :anomalies.agent-environment-kubernetes/check-pod-unconfirmed (kubectl-error result)))))
 
 (defn- ^{:stratum 1} settled
   "`answer` once its container had ended, or once the delete returned
@@ -116,8 +132,7 @@
    `check-pod-interrupted` for a delete that did not wait, or
    `check-pod-undeleted` given instead, marked so."
   [answer removed]
-  (let [unseen #(assoc-in % [:anomaly/data :call/may-still-run?] true)
-        gone? (and (cluster/ok? removed) (not (.isInterrupted (Thread/currentThread))))]
+  (let [gone? (and (cluster/ok? removed) (not (.isInterrupted (Thread/currentThread))))]
     (cond
       (or (contains? answer :pod/exit-code) gone?) answer
       (anomaly/anomaly? answer) (unseen answer)
@@ -130,8 +145,8 @@
    nanoseconds on `clock`, has passed, pausing through `clock`. The answer:
    `{:pod/timed-out? true}` once the pod's deadline or `until` passed; its
    container's end; `check-pod-unstarted` while the container waits on an
-   image error; a failed read's anomaly; or `check-pod-interrupted` once an
-   interrupt ended a pause."
+   image error; a failed or unparseable read's anomaly; or
+   `check-pod-interrupted` once an interrupt ended a pause."
   [run namespace pod poll-ms until {:clock/keys [now-ns pause!]}]
   (loop []
     (let [read (run ["get" "pod" pod "-n" namespace "-o" "json"] nil)
@@ -141,6 +156,7 @@
           left-ms (quot (- until (now-ns)) nanos-per-ms)]
       (cond
         (not (cluster/ok? read)) (cluster/unreadable read)
+        (anomaly/anomaly? read-pod) read-pod
         (= deadline-reason (get-in read-pod [:status :reason])) {:pod/timed-out? true}
         terminated {:pod/exit-code (:exitCode terminated)
                     :pod/message message
@@ -159,10 +175,11 @@
    delete the pod. How its container ended, `{:pod/exit-code :pod/message
    :pod/reason}`; `{:pod/timed-out? true}`; `check-pod-refused` when the
    API refused the pod, and nothing ran; `check-pod-unstarted`; or a read's
-   anomaly. A create whose answer was lost, or that failed in another way,
-   is deleted too, and its anomaly given. `placed` is the target with its
-   namespace UID and the isolation level its namespace records; `clock`,
-   as `system-clock` is, times the wait."
+   anomaly. A create `cluster/created-outcome` reads as uncertain, its
+   answer lost, unparseable or not a refusal, is `unconfirmed!`: deleted
+   too, then marked.
+   `placed` is the target with its namespace UID and the isolation level
+   its namespace records; `clock`, as `system-clock` is, times the wait."
   [run settings placed spec timeout-ms clock]
   (let [namespace (:target/namespace placed)
         pod (str manifests/check-pod-prefix (random-uuid))
@@ -171,14 +188,15 @@
         deadline-seconds (quot (+ window-ms 999) 1000)
         runtime (get-in settings [:kubernetes/runtimes (keyword "isolation" (str (:target/isolation placed)))])
         manifest (manifests/check-pod-manifest settings runtime placed pod spec deadline-seconds)
-        created (cluster/create! run manifest)
+        answer (cluster/create! run manifest)
+        object (cluster/parsed answer)
+        created (if (anomaly/anomaly? object) object answer)
         outcome (cluster/created-outcome created)]
-    (if (= :outcome/failed outcome)
-      (refusal created)
-      (settled (if (= :outcome/applied outcome)
-                 (awaited run namespace pod (:kubernetes/check-poll-ms settings) until clock)
-                 (refusal created))
-               (removed! run namespace pod)))))
+    (case outcome
+      :outcome/failed (refusal created)
+      :outcome/applied (settled (awaited run namespace pod (:kubernetes/check-poll-ms settings) until clock)
+                                (removed! run namespace pod))
+      (unconfirmed! run namespace pod created))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
