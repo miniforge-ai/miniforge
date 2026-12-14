@@ -229,20 +229,27 @@
    files). A nil `:artifact` combined with an empty `:worktree-artifacts`
    is the machine-readable signal that no artifact was produced. Callers
    that key on phase output MUST treat this combination as a workflow fault
-   - no artifact means the implementing agent did not deliver work product."
+   - no artifact means the implementing agent did not deliver work product.
+
+   A Cursor allowlist refusal (`readers/allowlist-refused?`) is terminal: Cursor
+   never ran, so nothing is read from the session or the worktree, and an
+   artifact already there, such as an old `.miniforge/plan.edn`, is never
+   returned with the refusal."
   [session body-fn read-outputs-fn cleanup-fn mode]
   (try
     (let [result              (body-fn session)
+          refused?            (readers/allowlist-refused? result)
+          collect?            (and (:explicit-workdir? session) (not refused?))
           workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
           stale-roles         (readers/stale-roles workdir (:pre-session-role-files session)
                                                    (:pre-session-role-bytes session))
-          worktree-artifacts  (if (:explicit-workdir? session)
+          worktree-artifacts  (if collect?
                                 (readers/collect-worktree-artifacts read-role-artifact workdir
                                                                     stale-roles)
                                 {})
           {:keys [artifact context-misses context-reads codex-answers
-                  codex-answer-log]} (read-outputs-fn session)
+                  codex-answer-log]} (when-not refused? (read-outputs-fn session))
           ;; Track whether any .miniforge/<role>.edn files existed on disk,
           ;; independent of parse success. A file that exists but contains
           ;; malformed EDN returns nil from read-role-artifact (and emits
@@ -252,7 +259,7 @@
           ;; :warn/no-artifact-found fires on top of the parse WARN.
           ;; Host-mode only: capsule mode defers existence probing to a future
           ;; iteration to avoid extra executor round-trips per role.
-          any-file-existed?   (and (:explicit-workdir? session)
+          any-file-existed?   (and collect?
                                    (= mode :host)
                                    (readers/any-worktree-files-exist? workdir stale-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
@@ -278,7 +285,7 @@
       ;; Accepted trade-off for now; future work can either lift existence
       ;; probing into capsule mode or thread parse-failure signals back out
       ;; of `read-capsule-worktree-artifact`.
-      (when (and (:explicit-workdir? session)
+      (when (and collect?
                  (nil? artifact)
                  (empty? worktree-artifacts)
                  (not any-file-existed?))
@@ -322,10 +329,9 @@
   [session]
   (not= (:config-root-id session) (readers/path-identity (:config-root session))))
 
-(defn ^{:stratum 0} allowlist-refused?
-  "True when `response` is `cursor-allowlist-refusal`'s."
-  [response]
-  (= "cursor-allowlist-refused" (get-in response [:error :type])))
+(def ^{:stratum 0} allowlist-refused?
+  "Alias of `readers/allowlist-refused?`."
+  readers/allowlist-refused?)
 
 (defn ^{:stratum 0} launch-dir
   "The directory an agent CLI started with LLM `opts` runs in: their
@@ -574,8 +580,9 @@
    When the config root itself was moved or swapped for a link since the
    session was created (`config-root-moved?`), no config or role file is
    touched, and a session directory that is that root is removed only
-   when it is a link or empty: the message is printed on stderr and
-   returned as a `:conflict` anomaly. Returns nil otherwise.
+   when it is a link or empty, whether or not the session wrote any
+   file: the message is printed on stderr and returned as a `:conflict`
+   anomaly. Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"
@@ -598,7 +605,7 @@
     ;; A moved root that is the session directory is no longer ours: a
     ;; link or an empty directory there is removed, any other is left.
     (try+
-     (if (and moved? (= (:dir session) (:config-root session)))
+     (if (and (= (:dir session) (:config-root session)) (config-root-moved? session))
        (fs/delete-if-exists (:dir session))
        (fs/delete-tree (:dir session)))
      (catch Object _ nil))

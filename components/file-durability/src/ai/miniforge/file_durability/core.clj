@@ -11,9 +11,14 @@
             [ai.miniforge.file-durability.boundary.runtime-locks :as locks]
             [ai.miniforge.file-durability.boundary.publication-probe :as publication-probe]
             [ai.miniforge.file-durability.boundary.qualified-root :as qualified-root]
+            [ai.miniforge.file-durability.boundary.record-call :as record-call]
             [ai.miniforge.file-durability.boundary.root-qualification :as qualification]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} operate-record! [root request budget]
+  (boundary/call-with-exception-handling :record-operation nil
+                                        (partial record-call/operate! root request budget) identity))
 
 (defn ^{:stratum 0} prepare-protected-directory! [file]
   (boundary/call-with-exception-handling :prepare-directory file (partial directory/prepare! file) identity))
