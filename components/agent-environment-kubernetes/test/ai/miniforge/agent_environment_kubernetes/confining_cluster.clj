@@ -57,6 +57,8 @@
 (defn ^{:stratum 0} dry-run? [{:keys [args manifest]}]
   (or (= ["All"] (:dryRun manifest)) (boolean (some #{"--dry-run=server"} args))))
 
+(defn- ^{:stratum 0} one-namespace? [{[verb kind _ output] :args}] (= ["get" "namespace" "-o"] [verb kind output]))
+
 (defn ^{:stratum 0} raw-delete? [{:keys [args]}] (= ["delete" "--raw"] (take 2 args)))
 
 (defn- ^{:stratum 0} as-read [manifest] (json/parse-string (json/generate-string manifest) true))
@@ -66,11 +68,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} providers-own?
-  "True for an object just as the provider makes it in `namespace`."
-  [namespace {:keys [kind metadata] :as manifest}]
+  "True for an object just as the provider makes it, by `settings`, in
+   `namespace`."
+  [settings namespace {:keys [kind metadata] :as manifest}]
   (let [placed {:target/namespace namespace :target/uid fx/uid}
         level (keyword "isolation" (get-in metadata [:labels :miniforge.ai/isolation] "none"))
-        runtime (get-in (fx/settings) [:kubernetes/runtimes level])
+        runtime (get-in settings [:kubernetes/runtimes level])
         own-labels (assoc manifests/pod-security-labels "app.kubernetes.io/managed-by" manifests/managed-by)
         own-binding (as-read (manifests/pod-access-binding namespace {}))]
     (case kind
@@ -80,7 +83,7 @@
       "Pod" (and runtime
                  (= namespace (:namespace metadata))
                  (empty? (:annotations metadata))
-                 (= (spec-of (as-read (manifests/pod-manifest (fx/settings) runtime placed fx/request)))
+                 (= (spec-of (as-read (manifests/pod-manifest settings runtime placed fx/request)))
                     (spec-of manifest)))
       "DeleteOptions" (= {:uid fx/uid} (:preconditions manifest)))))
 
@@ -88,8 +91,9 @@
 
 (defn ^{:stratum 2} runner
   "A runner for the provider account. Each answer to a dry run, an exec or
-   a question about permissions or grants goes through `change`, a function of the call
-   `{:args :manifest :server}` and that answer. Records every call in `calls`."
+   a question about permissions, grants or one namespace goes through
+   `change`, a function of the call `{:args :manifest :server}` and that
+   answer. Records every call in `calls`."
   [calls change]
   (let [made (atom nil)]
     (fn [settings args stdin]
@@ -100,15 +104,16 @@
         (swap! calls conj call)
         (cond
           (permission? call) (change call (if (own-verb? (drop 2 args)) permitted not-permitted))
-          (and (dry-run? call) (= "RoleBinding" kind) (:bound? @made)) (fx/refusal "AlreadyExists")
+          (and (dry-run? call) (= "RoleBinding" kind) (= (:name metadata) (:bound @made))) (fx/refusal "AlreadyExists")
           (listing? call) (change call (granting (cond->> own-grants
                                                    (not= namespace (get-in manifest [:spec :namespace])) (filter :resourceNames))))
-          (dry-run? call) (change call (if (and manifest (providers-own? namespace manifest)) admitted refused))
+          (dry-run? call) (change call (if (and manifest (providers-own? settings namespace manifest)) admitted refused))
           (exec? call) (change call (if (str/includes? (nth args 2) (str "/" namespace "/")) missing refused))
           (= "config" (first args)) (fx/result 0 fx/server)
           (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 (json/generate-string {:kind "RuntimeClass"}))
           (= "Namespace" kind) (do (reset! made {:name (:name metadata) :uid fx/uid}) (fx/created fx/uid))
-          (= "RoleBinding" kind) (do (swap! made assoc :bound? true) admitted)
+          (= "RoleBinding" kind) (do (swap! made assoc :bound (:name metadata)) admitted)
+          (one-namespace? call) (change call missing)
           (= ["get" "namespace"] (take 2 args)) (fx/result 0 (fx/listing fx/cluster-uid @made))
           (raw-delete? call) (do (reset! made nil) admitted)
           :else admitted)))))

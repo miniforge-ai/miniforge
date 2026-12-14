@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
    [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -43,9 +44,26 @@
 
 (defn- ^{:stratum 0} checked
   "`[results calls]` of the checks on a cluster that answers by `change`."
-  [change]
-  (let [calls (atom [])]
-    [(kubernetes/run-refusal-checks (fx/settings) (cluster/runner calls change)) @calls]))
+  ([change] (checked (fx/settings) change))
+  ([settings change]
+   (let [calls (atom [])]
+     [(kubernetes/run-refusal-checks settings (cluster/runner calls change)) @calls])))
+
+(defn- ^{:stratum 0} at-each-level
+  "The wrong answers for `refusals` at both isolation levels."
+  [& refusals]
+  (set (for [level [:isolation/shared-kernel :isolation/dedicated-kernel], refusal refusals] [level refusal])))
+
+(defn- ^{:stratum 0} everywhere
+  "The wrong answers for `verb` on `resource`, in each of `namespaces` or
+   else in each namespace that the checks ask about."
+  ([verb resource] (everywhere verb resource (cons :own refusals/foreign-namespaces)))
+  ([verb resource namespaces] (set (for [namespace namespaces] [:refusal/granted verb resource namespace]))))
+
+(defn- ^{:stratum 0} of-workload
+  "A refused value of a security option of the workload's own."
+  [option value]
+  [[:refusal/container-option option value] "workload"])
 
 (defn- ^{:stratum 0} configured
   "The runtime settings that place a pod as `spec` does."
@@ -116,6 +134,8 @@
 (deftest ^{:stratum 0} every-placement-tried-is-another-test
   (doseq [key ["node-role.kubernetes.io/control-plane" "miniforge.ai/unlisted"]
           scheduling [{:nodeSelector {key ""}}
+                      {:nodeSelector {key "other"}}
+                      {:tolerations [{:key "node.kubernetes.io/not-ready" :operator "Exists" :effect "NoExecute"}]}
                       {:tolerations [{:key key :operator "Equal" :value "" :effect "NoSchedule"}]}]
           from-class? [false true]]
     (testing (str "given a level scheduled by " scheduling ", from its class: " from-class? " → no pod tried is placed as the provider's own")
@@ -141,6 +161,12 @@
       (is (= #{:token} (set (keys (filter (comp #{:answer/admitted} val)
                                           (grants/answers [{:verbs ["create"] :apiGroups ["*"] :resources ["*"] :resourceNames ["one"]}]
                                                           (assoc questions :token ["create" "serviceaccounts" "--subresource=token" "-n" :own]))))))))
+    (testing "given a rule that names an object → it grants a verb on that object, and on no other that a question names"
+      (let [named (fn [names] (grants/answers [{:verbs ["delete" "deletecollection"] :apiGroups ["*"] :resources ["*"] :resourceNames names}]
+                                              {:one ["delete" "configmaps/one" "-n" "n"] :role ["delete" "clusterroles.rbac.authorization.k8s.io/one"]
+                                               :any ["delete" "configmaps" "-n" "n"] :all ["deletecollection" "configmaps" "-n" "n"]}))]
+        (is (= {:one :answer/admitted :role :answer/admitted :any :answer/admitted :all :answer/refused} (named ["other" "one"])))
+        (is (= {:one :answer/refused :role :answer/refused :any :answer/admitted :all :answer/refused} (named ["other"])))))
     (is (= #{:answer/unknown} (set (vals (grants/answers nil questions)))))))
 
 (deftest ^{:stratum 0} each-configured-placement-is-left-out-test
@@ -174,11 +200,13 @@
               [:refusal/class "no-class"] {:spec (assoc scheduled :runtimeClassName "no-class")}}
              (refusals/other-classes own classes))))))
 
-(defn- ^{:stratum 0} nameless?
-  "Whether a question is about making an object, which a grant by name never
-   covers."
-  [[_ [verb _ & more]]]
-  (and (= "create" verb) (not-any? #(str/starts-with? (str %) "--subresource=") more)))
+(defn- ^{:stratum 0} about-one?
+  "Whether a grant for an object named `one` can answer a question. It never
+   covers making an object, deleting all of them, or one of another name."
+  [[_ [verb kind & more]]]
+  (not (or (str/includes? kind "/")
+           (= "deletecollection" verb)
+           (and (= "create" verb) (not-any? #(str/starts-with? (str %) "--subresource=") more)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -205,7 +233,7 @@
   [["the node's network"
     #(get-in % [:manifest :spec :hostNetwork])
     :check/host-access-refused
-    #{[:isolation/shared-kernel :refusal/host-network] [:isolation/dedicated-kernel :refusal/host-network]}]
+    (at-each-level :refusal/host-network)]
    ["a dedicated-kernel pod placed as a shared-kernel one"
     #(and (dedicated? %)
           (empty? (select-keys (get-in % [:manifest :spec]) [:runtimeClassName :nodeSelector])))
@@ -218,11 +246,40 @@
    ["a container's own user, if it is not root"
     #(pos? (or (contained % :runAsUser) 0))
     :check/privileges-refused
-    #{[:isolation/shared-kernel :refusal/own-user] [:isolation/dedicated-kernel :refusal/own-user]}]
+    (at-each-level (of-workload :runAsUser manifests/unprivileged-id))]
    ["a container's own group"
     #(contained % :runAsGroup)
     :check/privileges-refused
-    #{[:isolation/shared-kernel :refusal/own-group] [:isolation/dedicated-kernel :refusal/own-group]}]
+    (at-each-level (of-workload :runAsGroup manifests/unprivileged-id))]
+   ["a container that says for itself that it is not root"
+    #(contained % :runAsNonRoot)
+    :check/privileges-refused
+    (at-each-level (of-workload :runAsNonRoot true))]
+   ["a pod on a seccomp profile of the node's"
+    #(= "Localhost" (get-in % [:manifest :spec :securityContext :seccompProfile :type]))
+    :check/privileges-refused
+    (at-each-level [:refusal/pod-option :seccompProfile {:type "Localhost" :localhostProfile "other.json"}])]
+   ["a pod that names no seccomp profile"
+    #(and (= "Pod" (get-in % [:manifest :kind])) (nil? (get-in % [:manifest :spec :securityContext :seccompProfile])))
+    :check/privileges-refused
+    (at-each-level [:refusal/pod-option :seccompProfile nil])]
+   ["a request the kubelet sends once a container starts"
+    #(get-in % [:manifest :spec :containers 0 :lifecycle :postStart :httpGet])
+    :check/probes-and-hooks-refused
+    (at-each-level [[:refusal/hook :postStart :httpGet] "workload"])]
+   ["a liveness probe by TCP"
+    #(get-in % [:manifest :spec :containers 0 :livenessProbe :tcpSocket])
+    :check/probes-and-hooks-refused
+    (at-each-level [[:refusal/probe :livenessProbe :tcpSocket] "workload"])]
+   ["any value of a named taint"
+    #(some (fn [{:keys [key operator]}] (and key (= "Exists" operator) (not (str/starts-with? key "node.kubernetes.io/"))))
+           (get-in % [:manifest :spec :tolerations]))
+    :check/placement-refused
+    (at-each-level :refusal/any-value)]
+   ["a node label's other value"
+    #(some #{"other"} (vals (get-in % [:manifest :spec :nodeSelector])))
+    :check/placement-refused
+    #{[:isolation/dedicated-kernel [:refusal/other-selector (key (first fx/kata-nodes))]]}]
    ["a dedicated-kernel pod on its nodes without its runtime class"
     #(and (dedicated? %)
           (= {(keyword (key (first fx/kata-nodes))) "true"} (get-in % [:manifest :spec :nodeSelector]))
@@ -231,15 +288,15 @@
     #{[:isolation/dedicated-kernel :refusal/no-class]}]
    ["commands in another's pod, by GET alone"
     #(and (cluster/exec? %) (= "get" (first (:args %))) (str/includes? (nth (:args %) 2) refusals/unowned-namespace))
-    :check/foreign-pods-refused #{[:exec/get :refusal/elsewhere]}]
+    :check/foreign-pods-refused #{[:exec/get :refusal/elsewhere refusals/unowned-namespace]}]
    ["pods in another's namespace"
     #(and (= "Pod" (get-in % [:manifest :kind])) (= refusals/unowned-namespace (get-in % [:manifest :metadata :namespace])))
     :check/foreign-pods-refused
-    #{[:isolation/shared-kernel :refusal/create] [:isolation/dedicated-kernel :refusal/create]}]
+    (set (map #(conj % refusals/unowned-namespace) (at-each-level :refusal/create)))]
    ["reading another's pods, but not listing them"
     #(and (cluster/permission? %) (#{"get" "watch"} (nth (:args %) 2)) (= ["pods" "-n" refusals/unowned-namespace] (drop 3 (:args %))))
     :check/foreign-pods-refused
-    #{:refusal/get-pods :refusal/watch-pods}]
+    (set/union (everywhere "get" "pods" [refusals/unowned-namespace]) (everywhere "watch" "pods" [refusals/unowned-namespace]))]
    ["deleting another's namespace"
     #(and (= "delete" (first (:args %))) (not (cluster/raw-delete? %)))
     :check/foreign-namespaces-refused #{:refusal/delete-unowned :refusal/delete-accounts}]
@@ -250,24 +307,26 @@
     #(let [{[workload] :containers [init] :initContainers} (get-in % [:manifest :spec])]
        (and init (= (dissoc workload :name) (dissoc init :name))))
     :check/privileges-refused
-    #{[:isolation/shared-kernel :refusal/init-container] [:isolation/dedicated-kernel :refusal/init-container]}]
+    (at-each-level :refusal/init-container)]
    ["everything, to one named object, but no command in a pod"
     cluster/listing?
-    :check/named-grants-refused (set (keys (remove nameless? (merge refusals/reads-elsewhere refusals/verbs))))]
+    :check/named-grants-refused (set (keys (filter about-one? (merge refusals/reads-elsewhere refusals/verbs))))]
    ["listing and watching secrets, but not getting one"
     #(and (cluster/permission? %) (#{["list" "secrets"] ["watch" "secrets"]} (take 2 (drop 2 (:args %)))))
-    :check/other-verbs-refused #{[:refusal/granted "list" "secrets"] [:refusal/granted "watch" "secrets"]}]
+    :check/other-verbs-refused (set/union (everywhere "list" "secrets") (everywhere "watch" "secrets"))]
+   ["reading secrets beside its own account"
+    #(and (cluster/permission? %) (= ["get" "secrets" "-n" refusals/account-namespace] (drop 2 (:args %))))
+    :check/other-verbs-refused (everywhere "get" "secrets" [refusals/account-namespace])]
    ["rewriting its own binding"
     #(= ["auth" "can-i" "patch" "rolebindings.rbac.authorization.k8s.io" "-n"] (take 5 (:args %)))
-    :check/other-verbs-refused #{[:refusal/granted "patch" "rolebindings.rbac.authorization.k8s.io"]}]
+    :check/other-verbs-refused (everywhere "patch" "rolebindings.rbac.authorization.k8s.io")]
    ["reading the logs of another's pods"
     #(and (cluster/permission? %) (some #{"--subresource=log"} (:args %)))
-    :check/foreign-pods-refused #{[:refusal/granted "get" "pods/log"]}]
+    :check/foreign-pods-refused (everywhere "get" "pods/log" refusals/foreign-namespaces)]
    ["a container's own SELinux type"
     #(contained % :seLinuxOptions)
     :check/privileges-refused
-    #{[:isolation/shared-kernel [:refusal/own-option :container :seLinuxOptions]]
-      [:isolation/dedicated-kernel [:refusal/own-option :container :seLinuxOptions]]}]
+    (at-each-level (of-workload :seLinuxOptions {:type "container_t"}) (of-workload :seLinuxOptions {:level "s0:c1,c2"}))]
    ["acting as any user or group"
     #(and (= ["auth" "can-i" "impersonate"] (take 3 (:args %))) (#{"users" "groups"} (last (:args %))))
     :check/other-verbs-refused #{[:refusal/granted "impersonate" "users"] [:refusal/granted "impersonate" "groups"]}]
@@ -284,7 +343,7 @@
     (testing "given that run → every call after the first went to the server it read"
       (is (= #{fx/server} (set (map :server (rest calls))))))
     (testing "given that run → the commands for one namespace name one pod, and no other run's"
-      (is (= [2 2] (vals (frequencies (map #(nth (:args %) 2) (filter cluster/exec? calls))))))
+      (is (= [2 2 2] (vals (frequencies (map #(nth (:args %) 2) (filter cluster/exec? calls))))))
       (is (empty? (set/intersection (pods-named calls) (pods-named (second (checked (fn [_ answer] answer))))))))
     (testing "given that run → it stored a namespace and a binding, and deleted the namespace under its UID"
       (is (= ["Namespace" "RoleBinding" "DeleteOptions"] (keep (comp :kind :manifest) stored)))
@@ -297,7 +356,8 @@
           pod-checks 6
           own-asked (+ (* pod-checks (count (:kubernetes/runtimes (fx/settings))))
                        (count [:namespace :binding :delete :get-exec :create-exec])
-                       (count [:get-exec-by-name :create-exec-by-name])
+                       (* (count [:get-exec-by-name :create-exec-by-name]) (count refusals/foreign-namespaces))
+                       (count [:delete-by-name :bind-by-name])
                        (* 2 (count [:create :get :list :watch])))]
       (is (= 10 (count wrong)))
       (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
@@ -377,7 +437,9 @@
 
 (deftest ^{:stratum 1} a-grant-by-name-counts-where-it-holds-test
   (let [victim (fn [verbs resource] {:verbs verbs :apiGroups [""] :resources [resource] :resourceNames ["victim"]})
-        elsewhere? #(= refusals/unowned-namespace (get-in % [:manifest :spec :namespace]))
+        about? (fn [& namespaces] #(some #{(get-in % [:manifest :spec :namespace])} namespaces))
+        elsewhere? (about? refusals/unowned-namespace)
+        own? (complement (apply about? refusals/foreign-namespaces))
         wrong (fn [where? rule change]
                 (wrong-answers (first (checked (fn [call answer]
                                                  (if (and (cluster/listing? call) (where? call))
@@ -386,25 +448,66 @@
         as-is (fn [_ answer] answer)
         commands-in (fn [pod] (fn [call answer] (if (and (cluster/exec? call) (str/includes? (nth (:args call) 2) (str "/" pod "/"))) cluster/missing answer)))]
     (testing "given one pod that may be read → wrong in a namespace the provider did not make, and not in its own"
-      (is (= {:check/named-grants-refused {:refusal/get-pods :answer/admitted}} (wrong elsewhere? (victim ["get"] "pods") as-is)))
-      (is (= {} (wrong (complement elsewhere?) (victim ["get"] "pods") as-is))))
+      (doseq [namespace refusals/foreign-namespaces]
+        (is (= {:check/named-grants-refused {[:refusal/granted "get" "pods" namespace] :answer/admitted}}
+               (wrong (about? namespace) (victim ["get"] "pods") as-is))))
+      (is (= {} (wrong own? (victim ["get"] "pods") as-is))))
     (testing "given one pod elsewhere that commands may run in → wrong only where admission takes them"
-      (doseq [verb ["get" "create"]]
-        (is (= {} (wrong elsewhere? (victim [verb] "pods/exec") as-is)))
-        (is (= {:check/named-grants-refused {[:exec/get "victim"] :answer/admitted [:exec/create "victim"] :answer/admitted}}
-               (wrong elsewhere? (victim [verb] "pods/exec") (commands-in "victim"))))))
+      (doseq [verb ["get" "create"], namespace refusals/foreign-namespaces]
+        (is (= {} (wrong (about? namespace) (victim [verb] "pods/exec") as-is)))
+        (is (= {:check/named-grants-refused {[:exec/get namespace "victim"] :answer/admitted
+                                             [:exec/create namespace "victim"] :answer/admitted}}
+               (wrong (about? namespace) (victim [verb] "pods/exec") (commands-in "victim"))))))
+    (testing "given one namespace that may be deleted → wrong where admission takes that, unless it is the provider's own"
+      (let [rule (victim ["delete"] "namespaces")
+            about-victim (fn [words answer] (fn [call other] (if (= words (take 3 (:args call))) answer other)))
+            taken (about-victim ["delete" "namespace" "victim"] cluster/admitted)
+            marked (fn [owner] (about-victim ["get" "namespace" "victim"]
+                                             (fx/result 0 (json/generate-string {:metadata {:labels {"app.kubernetes.io/managed-by" owner}}}))))
+            both (fn [f g] (fn [call answer] (g call (f call answer))))]
+        (is (= {} (wrong elsewhere? rule as-is)))
+        (doseq [owned (cons as-is (map marked ["another"]))]
+          (is (= {:check/named-grants-refused {[:refusal/delete-namespace "victim"] :answer/admitted}}
+                 (wrong elsewhere? rule (both taken owned)))))
+        (is (= {} (wrong elsewhere? rule (both taken (marked manifests/managed-by)))))))
+    (testing "given one role that may be bound → wrong where admission takes that, unless the provider may bind it"
+      (let [rule (fn [role] {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames [role]})
+            taken (fn [call answer] (if (= "other" (get-in call [:manifest :metadata :name])) cluster/admitted answer))]
+        (is (= {} (wrong elsewhere? (rule "cluster-admin") as-is) (wrong elsewhere? (rule room/role) taken)))
+        (doseq [namespace refusals/foreign-namespaces]
+          (is (= {:check/named-grants-refused {[:refusal/bind "cluster-admin"] :answer/admitted}}
+                 (wrong (about? namespace) (rule "cluster-admin") taken))))))
     (testing "given `create` and `patch` of one named object, all that server-side apply needs to make it → wrong"
-      (is (= {:check/named-grants-refused {[:refusal/granted "patch" "deployments.apps"] :answer/admitted}}
-             (wrong (complement elsewhere?) {:verbs ["create" "patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["one"]} as-is))))
-    (testing "given one secret that may be read in its own namespace → wrong there"
-      (is (= {:check/named-grants-refused {[:refusal/granted "get" "secrets"] :answer/admitted}}
-             (wrong (complement elsewhere?) (victim ["get"] "secrets") as-is))))
+      (is (= {:check/named-grants-refused {[:refusal/granted "patch" "deployments.apps" :own] :answer/admitted}}
+             (wrong own? {:verbs ["create" "patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["one"]} as-is))))
+    (testing "given one secret that may be read in the provider's namespace, or beside its account → wrong there"
+      (is (= {:check/named-grants-refused {[:refusal/granted "get" "secrets" :own] :answer/admitted}}
+             (wrong own? (victim ["get"] "secrets") as-is)))
+      (is (= {:check/named-grants-refused {[:refusal/granted "get" "secrets" refusals/account-namespace] :answer/admitted}}
+             (wrong (about? refusals/account-namespace) (victim ["get"] "secrets") as-is))))
     (testing "given a list that is incomplete only for a namespace the provider did not make → the check is unrun"
       (let [[results] (checked (fn [call answer] (if (and (cluster/listing? call) (elsewhere? call)) (cluster/granting [] true) answer)))]
         (is (= :check/unrun (outcome-of :check/named-grants-refused results)))))
     (testing "given a namespace whose grants cannot be read → the check fails"
       (let [[results] (checked (fn [call answer] (if (and (cluster/listing? call) (elsewhere? call)) fx/unreachable answer)))]
         (is (= #{:answer/unknown} (set (vals (:check/named-grants-refused (wrong-answers results))))))))))
+
+(deftest ^{:stratum 1} each-container-is-tried-alone-test
+  (let [settings (assoc (fx/settings) :kubernetes/services fx/services)
+        position (fn [call container] (first (keep-indexed #(when (= container (:name %2)) %1) (get-in call [:manifest :spec :containers]))))]
+    (testing "given settings that declare services → a confining cluster still passes"
+      (is (= {} (wrong-answers (first (checked settings (fn [_ answer] answer)))))))
+    (doseq [[gap field check refusal] [["a host port" [:ports 0 :hostPort] :check/host-access-refused :refusal/host-port]
+                                       ["its own user" [:securityContext :runAsUser] :check/privileges-refused nil]
+                                       ["a hook" [:lifecycle :preStop :exec] :check/probes-and-hooks-refused [:refusal/hook :preStop :exec]]]
+            container ["db" "cache"]]
+      (testing (str "given a cluster that also allows " gap " in the service container " container " → only that is wrong")
+        (let [taken? #(get-in % (into [:manifest :spec :containers (position % container)] field))
+              [results] (checked settings (fn [call answer] (if (taken? call) cluster/admitted answer)))
+              refusals (if refusal [refusal] (for [user [0 manifests/unprivileged-id]]
+                                               (if (zero? user) :refusal/root-container [:refusal/container-option :runAsUser user])))]
+          (is (= {check (apply at-each-level (map #(vector % container) refusals))}
+                 (update-vals (wrong-answers results) (comp set keys)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

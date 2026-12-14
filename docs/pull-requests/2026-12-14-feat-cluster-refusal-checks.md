@@ -47,25 +47,32 @@ the opt-in `agent-environments` project uses it.
       namespace the provider did not make.
    3. `:check/foreign-pods-refused`: creating a pod, running a command in
       one, connecting to one, or reading one, in a namespace the provider
-      did not make.
-   4. `:check/host-access-refused`: host namespaces and ports, each kind of
-      volume but `emptyDir` that `restricted` pod security allows, service
-      account tokens, high priority, and a long time to stop.
-   5. `:check/privileges-refused`: root, no seccomp, capabilities, privilege
+      did not make. Two are tried: `kube-node-lease` and the account's own.
+   4. `:check/host-access-refused`: host namespaces and ports, host and
+      network volumes, each kind of volume but `emptyDir` that `restricted`
+      pod security allows, service account tokens, high priority, and a long
+      time to stop.
+   5. `:check/privileges-refused`: root, or whatever user the image names,
+      any seccomp profile but the runtime's, capabilities, privilege
       escalation, init containers, kernel parameters, and SELinux, AppArmor,
       Windows, user or group options of a pod's or container's own.
    6. `:check/probes-and-hooks-refused`: each probe and hook the kubelet
-      would send from the node.
+      would send from the node, by each kind of handler.
    7. `:check/runtime-class-refused`: an isolation level's pod on another
       RuntimeClass, or on none, with its scheduling kept.
    8. `:check/placement-refused`: a node, a scheduler, a node selector or a
-      toleration other than the configured ones, or one of those left out.
+      toleration other than the configured ones, or one of those left out or
+      given another value.
    9. `:check/other-verbs-refused`: secrets, acting as someone else, a change
       to any object `install-access!` makes, and the other ways to more
       access in Kubernetes' RBAC good practices.
    10. `:check/named-grants-refused`: the same verbs, granted for single
-       objects by name (`grants.clj`).
-4. The pod checks run at each isolation level in the settings.
+       objects by name (`grants.clj`). Deleting a namespace that is not the
+       provider's, and binding another role, are tried for each one that a
+       grant names. Both checks of verbs ask in the namespace they made and
+       in those two.
+4. The pod checks run at each isolation level in the settings. A change to a
+   container is tried on each container alone, declared services included.
 5. `run-refusal-checks` in the interface validates the settings and pins the
    API server, as `create-provider` does.
 6. The kind tests run the ten checks on the confined fixture.
@@ -112,16 +119,27 @@ the opt-in `agent-environments` project uses it.
 14. RBAC grants no plain `create` by name. Server-side apply makes a missing
     object with `create` and `patch` of its name. So `patch` is asked about
     wherever `create` is.
+15. Admission cannot answer for a namespace that does not exist. A grant to
+    delete one by name therefore fails its check, which names it.
+16. Three limits in the shipped policy are not tried:
+    1. `procMount`: a cluster without that feature drops the field and takes
+       the pod.
+    2. Another service account: a pod that names one is refused everywhere,
+       as the namespace has none.
+    3. The objects of a keyed room, which the contract's list leaves out.
 
 ## Testing Plan
 
-1. Sixteen unit tests run the checks against a scripted API server that takes
-   only what the provider makes. One with any of 19 gaps fails that check
-   alone. The list of installed objects is compared with the manifest.
+1. Seventeen unit tests run the checks against a scripted API server that
+   takes only what the provider makes. One with any of 27 gaps fails that
+   check alone. So does one that takes a forbidden port, user or hook in a
+   service container only. The list of installed objects is compared with
+   the manifest.
 2. On a kind cluster (Kubernetes 1.37) with the provider's access installed,
-   all ten checks pass.
+   all ten checks pass. They pass with a declared service too.
 3. On the same cluster as a cluster administrator, the first nine fail, and
-   all 267 refusals show as admitted. So no shape is refused for a reason
+   all 408 refusals show as admitted, 484 with a service. So no shape is
+   refused for a reason
    other than the confinement. The tenth passes, as an administrator holds no
    grant by name.
 4. On that cluster the account was then granted pods and commands in a
@@ -140,10 +158,16 @@ the opt-in `agent-environments` project uses it.
 10. The account was then granted `create` and `patch` of one named deployment.
     Server-side apply took it. `:check/named-grants-refused` alone fails, and
     names it.
-11. 160 deliberate changes to the code were tried one at a time. The unit
-    tests caught 158, and the cluster one, the bound on the time to stop. The
+11. The account was then allowed to delete one foreign namespace, and to bind
+    `cluster-admin`, each by name. All ten checks pass, as admission refused
+    both. With a grant to delete a namespace that does not exist,
+    `:check/named-grants-refused` alone fails, and names it. It does the same
+    with a grant to read one named secret beside the account.
+12. Items 4 to 10 were run on earlier commits of this PR, with fewer shapes.
+13. 201 deliberate changes to the code were tried one at a time. The unit
+    tests caught 199, and the cluster one, the bound on the time to stop. The
     other takes one resource out of the list of those refused.
-12. The new kind test was run on that cluster on its own. The rest of
+14. The new kind test was run on that cluster on its own. The rest of
     `bb test:kind` was not.
 
 ## Deployment Plan
