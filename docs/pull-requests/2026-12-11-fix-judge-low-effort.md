@@ -9,7 +9,7 @@
 
 Every policy-judge call now sets `:effort` on its LLM request, from
 `:judge-effort` in `config/semantic-analyzer/limits.edn` (default `:low`).
-Stacked on the PR that lets a request carry `:effort`.
+Builds on #2791, which lets a request carry `:effort`.
 
 ## Motivation
 
@@ -41,10 +41,14 @@ all.
 
 1. `judge-calls-request-the-configured-effort-test`: `analyze-file` and
    `analyze-file-batched` both send `:effort :low`.
-2. All six semantic-analyzer test namespaces pass: 22 tests, 114
-   assertions.
+2. All six semantic-analyzer test namespaces pass on the tree merged with
+   `main`: 32 tests, 165 assertions.
 3. By hand: the judge prompt above, sent through `claude -p` with
    miniforge's isolation flags and `--effort low`, answered in 50 seconds.
+4. By hand: `analyze-rules-on-files` with a real `claude-sonnet-4-6` client,
+   on run 5's version of `workflow_runner.clj` and the 8 blocking rules of the
+   verify phase. One call, sent with `:effort :low`, answered in 62 seconds
+   with 6 findings and no judge failure.
 
 ## Deployment
 
@@ -54,6 +58,7 @@ ignore it. An operator who wants a more thorough judge can raise
 
 ## Related
 
-1. Depends on `feat(llm): a request can set the model's reasoning effort`.
+1. Depends on #2791, `feat(llm): a request can set the model's reasoning
+   effort` (merged).
 2. Run 5's other finding, `context_read` dropping a file's first line, is
    fixed by #2786 and #2787.
