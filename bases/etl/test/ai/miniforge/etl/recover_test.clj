@@ -115,6 +115,18 @@
              recovered (run-in! dir "archive.edn" {:outcomes/recover (get-in failed [:pipeline-run :pipeline-run/id])})]
          (is (schema/succeeded? recovered) (pr-str (:error recovered))))))))
 
+(deftest ^{:stratum 2} test-a-file-with-damaged-outcomes-is-refused
+  (testing "the file is a run's, but its outcomes say nothing → refused, or every record would be sent again"
+    (in-temp-dir
+     (fn [dir]
+       (let [run-id (get-in (run-in! dir nil {}) [:pipeline-run :pipeline-run/id])
+             file   (io/file dir ".outcomes" "pipeline.edn" (str run-id ".edn"))
+             _      (write-edn! file (assoc (read-edn file) :pipeline-run/record-outcomes [{}]))
+             result (run-in! dir "archive.edn" {:outcomes/recover run-id})]
+         (is (schema/failed? result))
+         (is (nil? (:pipeline-run result)))
+         (is (nil? (read-edn (io/file dir "archive.edn")))))))))
+
 (deftest ^{:stratum 2} test-a-run-that-cannot-be-found-is-refused
   (in-temp-dir
    (fn [dir]

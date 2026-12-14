@@ -27,7 +27,8 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
       that is missing, unreadable or holds no run is refused.
    2. The file now holds the request key the run was admitted under.
 2. `etl.runner` takes the id under `:outcomes/recover` in its context. It admits the pipeline under the earlier run's
-   request key. The default key is the pipeline's path as typed, and another spelling would give the pipeline another id.
+   request key. The default key is the pipeline's path as typed, and another spelling would give the pipeline another
+   id.
 3. `etl.report` ends the summary with the option and the id when some record can be sent again.
 4. `bases/cli` passes `--recover` to the JVM command.
 5. `docs/user-guide/pipeline-stages.md`: a section on recovering a run.
@@ -35,18 +36,18 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
 ## Testing Plan
 
 1. `recover-test`, through `run-pack` on local files:
-   1. One sink takes the records and the second cannot be opened. After a recovery, the first file has each record once
-      and the second has them all. The cursor moves only then.
+   1. One sink takes the records and the second cannot be opened. After a recovery, the first file has each record
+      once and the second has them all. The cursor moves only then.
    2. An earlier run with its own request key is found again.
-   3. Text that is no id, a run without a file, a file cut short and one that holds no run are each refused. Nothing is
-      published.
+   3. Text that is no id, a run without a file, a file cut short, one that holds no run and one whose outcomes are
+      damaged are each refused. Nothing is published.
 2. `report-test`: the hint appears when a record can be sent again, and not when the only open delivery is unknown.
 3. `etl-run-test`: the CLI passes the option and returns the JVM command's exit status.
 
 ## Deployment Plan
 
-None. Files written before this change have no request key; recovering them works when the pipeline's path is typed the
-same way.
+None. Files written before this change have no request key; recovering them works when the pipeline's path is typed
+the same way.
 
 ## Related Issues/PRs
 
