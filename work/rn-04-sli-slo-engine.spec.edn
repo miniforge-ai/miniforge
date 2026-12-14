@@ -54,8 +54,6 @@
     of the terminal :workflow/failed event, publish-completion-event and
     publish-failure-event!, gain the class, from the failure-classifier
     interface applied to the run's failure.
-  - SLI-2: a :workflow/phase-completed event that carries :phase/duration-ms
-    adds a :phase-metrics entry {:phase, :metrics {:duration-ms}, :timestamp}.
   - SLI-4: the first :gate/passed or :gate/failed for each pair of workflow
     id and gate id adds a :gate-metrics entry {:gate, :passed?, :timestamp}.
     N1 counts first-attempt passes per gate type, so later evaluations of
@@ -78,6 +76,17 @@
   tool-event vocabularies and says one must be withdrawn. Feeding SLI-5 from
   :tool/call-completed would make that choice in passing, so it waits for
   N3, and until then compute-all-slis leaves SLI-5 out.
+
+  SLI-2 (phase latency) is not in scope either: each attempt of a
+  phase-software-factory phase (plan, implement, verify, review, release)
+  publishes :workflow/phase-completed twice, with the same
+  :phase/duration-ms. The phase's :leave publishes it through the phase
+  telemetry function emit-phase-completed!, and the workflow runner's phase
+  callback (runner_callbacks.clj complete-phase!) publishes it again; other
+  phases publish it once, from the runner. Counting every event would count
+  those attempts twice, and telling the copies apart would rest on which
+  optional fields each carries. Leaving one publisher is a separate change;
+  until then compute-all-slis leaves SLI-2 out.
 
   Also not in scope: CLI runs that record no outcome in the meta loop today.
   A named workflow run (workflow_runner run-workflow!) publishes the
@@ -111,7 +120,7 @@
 
  :normative-refs
  {:primary "N1 §5.5.2 — SLI Definitions"
-  :secondary ["N3 §3.1 — workflow/completed, workflow/failed, workflow/phase-completed"
+  :secondary ["N3 §3.1 — workflow/completed, workflow/failed"
               "N3 §3.9 — gate/passed, gate/failed"
               "N3 §3.21 — workflow/cancelled: consumers that count failures MUST NOT count it"]}
 
@@ -125,7 +134,7 @@
   "Entries use the shapes components/reliability sli.clj reads. :timestamp is the event's :event/timestamp as a java.util.Date, because sli.clj filters windows with Date comparisons."
   "Subscribe with the event-stream interface's subscribe!, and unsubscribe when the run ends, so a finished run's stream is not held."
   "Count each spec-driven run once: the subscription replaces run-workflow-from-spec!'s direct record-workflow-outcome! call. The runner still runs a meta-loop cycle after each such run."
-  "The store keeps only entries inside the longest configured SLI window. Gate and phase events arrive many times per run, and a long-lived process must not grow without bound."
+  "The store keeps only entries inside the longest configured SLI window. Gate events arrive many times per run, and a long-lived process must not grow without bound."
   "Follow Polylith interface-only deps: the CLI reaches the new meta-loop operation through the agent interface, and classifies failures through the failure-classifier interface."
   "Do not change components/reliability, and do not add events or event fields: the SLIs no event feeds stay out of scope. :failure/class is an existing optional field of :workflow/failed."]
 
@@ -134,8 +143,6 @@
    :verification "Publish the event on an attached run stream; the store holds one entry with the run's status, and compute-cycle! reports SLI-1"}
   {:criterion "A failed spec-driven run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
    :verification "A runner invocation whose pipeline returns a failed result, and one whose pipeline throws, each publish :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from them"}
-  {:criterion "A :workflow/phase-completed event with :phase/duration-ms adds one :phase-metrics entry"
-   :verification "compute-cycle! reports SLI-2 from it"}
   {:criterion "The first :gate/passed or :gate/failed for a workflow id and gate id adds one :gate-metrics entry, and later evaluations of that pair add none"
    :verification "A run whose only gate fails and then passes gives SLI-4 of 0.0; two workflow ids that each pass the same gate first add two entries"}
   {:criterion "Each spec-driven run is counted once: workflow_runner no longer calls record-workflow-outcome! directly"

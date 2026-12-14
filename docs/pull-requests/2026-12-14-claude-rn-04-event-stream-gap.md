@@ -15,8 +15,8 @@ emits the N3 §3.17 reliability events. The meta loop runs it every cycle.
 
 What the engine lacks is input. This PR rewrites rn-04 to cover only that gap:
 feeding the meta loop's metrics store from each spec-driven run's event
-stream, for the four SLIs whose observations the events already carry
-(SLI-1, SLI-2, SLI-4 and SLI-6).
+stream, for the three SLIs whose observations the events already carry, once
+each (SLI-1, SLI-4 and SLI-6).
 
 ## Motivation
 
@@ -44,13 +44,12 @@ Rewritten to version 2.0.0 and brought into line with rule 021
 now has `:spec/priority` (tier `:medium`, theme `:reliability-taxonomy`) and
 `:spec/workflow-type :simple`.
 
-The description states what exists, what is missing, and the four feeds:
+The description states what exists, what is missing, and the three feeds:
 
 | SLI | Event | Store entry |
 |---|---|---|
 | SLI-1 | `:workflow/completed`, `:workflow/failed` | `:workflow-metrics` |
 | SLI-6 | `:workflow/failed` with `:failure/class` | `:failure-events` |
-| SLI-2 | `:workflow/phase-completed` with `:phase/duration-ms` | `:phase-metrics` |
 | SLI-4 | first `:gate/passed` or `:gate/failed` per workflow id and gate id | `:gate-metrics` |
 
 `:workflow/cancelled` adds nothing, as N3 §3.21 requires.
@@ -74,6 +73,14 @@ provider reports the call's outcome, but N3 §3.5 specifies `tool/completed`,
 and N3 appendix A.1 says one of the two tool-event vocabularies must be
 withdrawn. Feeding SLI-5 from `:tool/call-completed` would make that choice
 in passing, so it waits for N3.
+
+SLI-2 is out of scope because its event is published twice. Each attempt of
+a phase-software-factory phase (plan, implement, verify, review, release)
+publishes `:workflow/phase-completed` from the phase's `:leave`, through
+`emit-phase-completed!` in phase telemetry, and again from the workflow
+runner's phase callback (`complete-phase!` in `runner_callbacks.clj`). Both
+copies carry the same `:phase/duration-ms`, so counting every event would
+count those attempts twice. Leaving one publisher is a separate change.
 
 CLI runs that record no meta-loop outcome today are also out of scope: a
 named workflow run (`run-workflow!`), `mf chain`, plan execution and the
@@ -137,8 +144,13 @@ Each statement in the spec was traced to code or to a normative spec:
   with `:skip-lifecycle-events true`, so a spec-driven run never publishes it.
   A named run (`run-workflow!`) runs the pipeline without that option and
   does publish it.
-- `:workflow/phase-completed` carries `:phase/duration-ms` when the phase
-  result has a duration. Gate events carry `:gate/id`.
+- `:workflow/phase-completed` is published twice per attempt of the five
+  phase-software-factory phases: their `:leave` functions call
+  `emit-phase-completed!`, and the runner's `complete-phase!` publishes it
+  again. Other phases publish it only from the runner. In dogfood run 73 the
+  one plan attempt published it twice, 20 ms apart, both with
+  `:phase/duration-ms 302371`. In a canonical DAG task's log, all 12 phase
+  attempts did the same. Gate events carry `:gate/id`.
 - The CLI calls the meta loop as `agent/record-workflow-outcome!`, defined in
   `agent/interface.clj` and delegating to `agent/interface/meta.clj`. No CLI
   namespace requires an agent namespace outside the interface.
@@ -161,7 +173,7 @@ merge after it.
 ## Testing Plan
 
 - `ai.miniforge.spec-parser.interface/parse-spec-file` parses the spec:
-  workflow type `:simple`, 7 acceptance criteria.
+  workflow type `:simple`, 6 acceptance criteria.
 - `bb work:queue` regenerates `work/QUEUE.md`; markdownlint passes on it and
   on this document.
 
