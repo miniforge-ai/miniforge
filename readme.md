@@ -20,7 +20,8 @@ request and merge it.
 1. **What may run.** Each agent role has a list of allowed tools in Claude Code
    and OpenCode, and anything not on the list is refused. Changes pass checks
    for syntax, lint, secrets, tests and policy rules. The test check fails when
-   no test ran.
+   no test ran. The one exception is a test runner that reports nothing to test
+   for the change: that passes with a warning.
 2. **Under whose authority.** A merge or a deploy that Miniforge performs needs
    a signed grant for one target and one use. A merge grant lasts 15 minutes
    and a deploy grant 30. Only a repository owner, member or collaborator can
