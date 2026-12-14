@@ -627,8 +627,9 @@
           (is (= "Reviewer LLM output could not be parsed into a review artifact"
                  (get-in result [:error :message])))
           (is (= :reviewer/parse-failed (get-in completed [:payload :data :error-code])))
-          (is (= unparseable-output-token-count
-                 (get-in result [:metrics :tokens]))))))))
+          (is (= (* 2 unparseable-output-token-count)
+                 (get-in result [:metrics :tokens]))
+              "both calls' tokens"))))))
 
 (deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
   (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"

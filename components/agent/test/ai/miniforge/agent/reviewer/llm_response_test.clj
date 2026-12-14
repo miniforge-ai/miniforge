@@ -229,8 +229,8 @@
       (with-redefs [llm/chat (fn [_client _prompt _opts]
                                (swap! calls inc)
                                {:success true :content stub})]
-        (let [recovered (llm-response/recover-review-enumeration
-                         :stub-client {} nil "orig user prompt" "prior malformed content")]
+        (let [recovered (:parsed-content (llm-response/recover-review-enumeration
+                                          :stub-client {} nil "orig user prompt" "prior malformed content"))]
           (is (= 1 @calls) "exactly one retry LLM call")
           (is (= :approved (:review/decision recovered))))))))
 
@@ -240,19 +240,21 @@
                              :review/issues [{:severity :blocking :description \"x\"}]}\n```"]
       (with-redefs [llm/chat (fn [_client _prompt _opts]
                                {:success true :content stub})]
-        (let [recovered (llm-response/recover-review-enumeration
-                         :stub-client {} nil "orig" "prior")]
+        (let [recovered (:parsed-content (llm-response/recover-review-enumeration
+                                          :stub-client {} nil "orig" "prior"))]
           (is (= :rejected (:review/decision recovered)))
           (is (= 1 (count (:review/issues recovered)))))))))
 
-(deftest ^{:stratum 0} recover-review-enumeration-returns-nil-on-still-malformed-test
+(deftest ^{:stratum 0} recover-review-enumeration-has-no-review-on-still-malformed-test
   (testing "when the retry ALSO returns a rejection with no blockers,
-            recovery returns nil (the raw rejection stands as-is, logged)"
+            recovery has no review (the raw rejection stands as-is, logged) and keeps what it spent"
     (let [stub "```clojure\n{:review/decision :rejected :review/issues []}\n```"]
       (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               {:success true :content stub})]
-        (is (nil? (llm-response/recover-review-enumeration
-                    :stub-client {} nil "orig" "prior")))))))
+                               {:success true :content stub :tokens 7})]
+        (is (= {:parsed-content nil :tokens 7}
+               (select-keys (llm-response/recover-review-enumeration
+                             :stub-client {} nil "orig" "prior")
+                            [:parsed-content :tokens])))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

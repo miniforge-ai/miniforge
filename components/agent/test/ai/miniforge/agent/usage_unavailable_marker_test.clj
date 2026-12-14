@@ -18,7 +18,8 @@
 (ns ai.miniforge.agent.usage-unavailable-marker-test
   "Every agent result path keeps the `:usage-unavailable?` mark of an LLM
    call that ran but reported no usage, so its tokens stay a lower bound
-   rather than a measured count (#2378)."
+   rather than a measured count (#2378), and reports the tokens and cost
+   of every call it made (#2945)."
   (:require
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
@@ -30,6 +31,7 @@
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.planner :as planner]
    [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
    [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
@@ -137,6 +139,32 @@
       (core/invoke (tester/create-tester {:llm-backend client})
                    {:llm-backend client}
                    {:code {:code/files [{:path "src/a.clj" :content "(ns a)"}]}}))))
+
+(def ^{:stratum 0} approval
+  "```clojure\n{:review/decision :approved :review/summary \"ok\" :review/issues []}\n```")
+
+(def ^{:stratum 0} empty-rejection
+  "A rejection that names no blocking finding, which is asked for again."
+  "```clojure\n{:review/decision :rejected :review/summary \"no\" :review/issues []}\n```")
+
+(defn- ^{:stratum 0} invoke-reviewer
+  "Run the reviewer on LLM calls that answer `responses` in order, which
+   it must use up."
+  [& responses]
+  (let [remaining (atom responses)]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                  llm/chat (fn [& _] (ffirst (swap-vals! remaining rest)))]
+      (let [result (core/invoke (reviewer/create-reviewer {:llm-backend {:type :fake} :gates []})
+                                {} {:artifact/id (random-uuid)
+                                    :task/scope ["src"]
+                                    :artifact/content {:code/files [{:path "src/a.clj" :content "(ns a)" :action :create}]}})]
+        (is (empty? @remaining) "every call was made")
+        result))))
+
+(defn- ^{:stratum 0} spend
+  "What `result` says its calls spent."
+  [result]
+  (select-keys (:metrics result) [:tokens :cost-usd :usage-unavailable? :cost-unavailable?]))
 
 (defn- ^{:stratum 0} close?
   "True when doubles `a` and `b` agree to 1e-9."
@@ -266,3 +294,30 @@
     (let [result (invoke-tester {:success true :content "" :tokens 40})]
       (is (= 40 (get-in result [:metrics :tokens])))
       (is (not (contains? (:metrics result) :usage-unavailable?))))))
+
+(deftest ^{:stratum 1} reviewer-metrics-hold-every-call-test
+  (testing "given one review → its spend, and its marks"
+    (is (= {:tokens 40 :cost-usd 0.5} (spend (invoke-reviewer {:success true :content approval :tokens 40 :cost-usd 0.5}))))
+    (is (= {:tokens 40 :cost-usd 0.5 :cost-unavailable? true}
+           (spend (invoke-reviewer {:success true :content approval :tokens 40 :cost-usd 0.5 :cost-unavailable? true}))))
+    (is (= {:tokens 0 :usage-unavailable? true :cost-unavailable? true}
+           (spend (invoke-reviewer {:success true :content approval :usage-unavailable? true})))))
+  (testing "given a review asked for again → both calls' spend and marks, whether the second review is used or not"
+    (doseq [[answer decision] [[approval :approved] [empty-rejection :rejected]]
+            :let [result (invoke-reviewer {:success true :content empty-rejection :usage-unavailable? true}
+                                          {:success true :content answer :tokens 7 :cost-usd 0.25})]]
+      (is (= decision (get-in result [:output :review/decision])))
+      (is (= {:tokens 7 :cost-usd 0.25 :usage-unavailable? true :cost-unavailable? true} (spend result)))))
+  (testing "given two answers that do not parse → the error holds both calls' spend"
+    (let [result (invoke-reviewer {:success true :content "prose" :tokens 5 :cost-usd 0.5}
+                                  {:success true :content "prose" :usage-unavailable? true})]
+      (is (= :error (:status result)))
+      (is (= {:tokens 5 :cost-usd 0.5 :usage-unavailable? true :cost-unavailable? true} (spend result))))))
+
+(deftest ^{:stratum 1} a-split-review-asked-for-again-keeps-its-spend-test
+  (testing "given a second rejection that names no finding → no review, and what every session spent"
+    (with-redefs [llm/chat (fn [& _] {:success true :content empty-rejection :tokens 7 :cost-usd 0.25})]
+      (is (= {:parsed-content nil :tokens 14 :cost-usd 0.5}
+             (select-keys (@#'reviewer/recover-review-enumeration-across-sessions
+                           {:type :fake} ["s1" "s2"] nil nil "prompt" "prior")
+                          [:parsed-content :tokens :cost-usd]))))))
