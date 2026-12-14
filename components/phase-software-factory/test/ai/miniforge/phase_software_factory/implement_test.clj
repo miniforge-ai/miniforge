@@ -322,6 +322,7 @@
                  "Backend at capacity"
                  "Request was throttled"
                  "You\u2019ve hit your usage limit"       ; curly apostrophe
+                 "You've hit your weekly limit · resets Dec 13, 3pm (UTC)"
                  "Please try again in 30 seconds"]]
       (is (rate-limit? {:error {:message msg}})
           (str "should classify as rate-limit: " msg)))))

@@ -49,4 +49,4 @@
 
 ;; Rate-limit detection (canonical pattern — use this everywhere)
 (def ^{:stratum 0} rate-limit
-  #"(?i)you've hit your limit|rate.?limit|429|quota.?exceeded|resets \d+[ap]m")
+  #"(?i)you've hit your (?:\w+ )?limit|rate.?limit|429|quota.?exceeded|resets \d+[ap]m")
