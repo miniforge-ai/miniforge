@@ -34,7 +34,6 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `agent-stream-watchdog-and-resume.spec.edn` — Resume a stalled agent session, and fail over after a second stall | tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `dogfood-handoff-redirect-loop.spec.edn` — Dogfood: stop degraded handoff redirect loops | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
-| blocker | ● | dogfood-resilience | `workflow-resume-status-handling.spec.edn` — Workflow resume — fail loud when the resumed run never enters a terminal status | observation+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |

@@ -71,7 +71,7 @@
    either successfully or definitively failed. Anything outside this set
    (`:running`, `:pending`, `:paused`, nil) means the runner returned
    without advancing the FSM to a terminal state, which is the silent
-   fast-fail blocker filed as work/workflow-resume-status-handling.spec.edn."
+   fast-fail blocker filed as work/done/workflow-resume-status-handling.spec.edn."
   #{:completed :completed-with-warnings :failed :aborted :cancelled})
 
 (defn- ^{:stratum 0} resume-phase
