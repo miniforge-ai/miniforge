@@ -15,27 +15,29 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.loader-test
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]))
 
-(def loader-support-namespace
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} loader-support-namespace
   'ai.miniforge.phase.loader-support)
 
-(def loader-test-config-resource
+(def ^{:stratum 0} loader-test-config-resource
   "config/phase/test-support-namespaces.edn")
 
-(use-fixtures :each
-  (fn [f]
-    (phase/reset-phase-loader!)
-    (binding [loader/phase-loader-config-resource loader-test-config-resource]
-      (f))
-    (phase/reset-phase-loader!)))
+(deftest ^{:stratum 0} ensure-phase-implementations-loaded-test
+  (testing "loading configured phase implementations registers their phase defaults"
+    (phase/ensure-phase-implementations-loaded!)
+    (let [phases (phase/list-phases)]
+      (is (contains? phases :loader-test-phase)))))
 
-(deftest configured-phase-namespaces-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} configured-phase-namespaces-test
   (testing "phase implementation namespaces are discovered from composed resources"
     (let [phase-namespaces (loader/configured-phase-namespaces)]
       (is (some #{loader-support-namespace} phase-namespaces))
@@ -43,8 +45,25 @@
       (is (= (count phase-namespaces)
              (count (distinct phase-namespaces)))))))
 
-(deftest ensure-phase-implementations-loaded-test
-  (testing "loading configured phase implementations registers their phase defaults"
-    (phase/ensure-phase-implementations-loaded!)
-    (let [phases (phase/list-phases)]
-      (is (contains? phases :loader-test-phase)))))
+(deftest ^{:stratum 1} concurrent-first-calls-load-once-test
+  (testing "given two first callers at once → one loads, the other waits and gets the same namespaces"
+    (let [loads (atom 0)
+          second-load (promise)
+          namespaces [loader-support-namespace]
+          ;; Holds the first load open until a second one starts, or 500 ms.
+          slow-config (fn []
+                        (when (< 1 (swap! loads inc))
+                          (deliver second-load true))
+                        (deref second-load 500 nil)
+                        namespaces)]
+      (with-redefs [loader/configured-phase-namespaces slow-config]
+        (let [callers (doall (repeatedly 2 #(future (phase/ensure-phase-implementations-loaded!))))]
+          (is (= [namespaces namespaces] (mapv deref callers)))
+          (is (= 1 @loads)))))))
+
+(use-fixtures :each
+  (fn [f]
+    (phase/reset-phase-loader!)
+    (binding [loader/phase-loader-config-resource loader-test-config-resource]
+      (f))
+    (phase/reset-phase-loader!)))
