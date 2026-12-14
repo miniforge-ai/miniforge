@@ -63,6 +63,11 @@
   (git! repo-path "branch" "-D" branch)  ;; safe to fail if absent
   (git! repo-path "checkout" "-b" branch "origin/main"))
 
+(defn ^{:stratum 1} in-head?
+  "True when HEAD in repo-path tracks `path`, a repo-relative file path."
+  [repo-path path]
+  (zero? (:exit (git! repo-path "cat-file" "-e" (str "HEAD:" path)))))
+
 (defn ^{:stratum 1} clean-tree?
   "True when `git status` runs in repo-path and shows no change to a
    tracked file, staged or not, and no untracked file. A staged change

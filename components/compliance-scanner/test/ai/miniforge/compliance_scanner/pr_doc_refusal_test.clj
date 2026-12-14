@@ -159,10 +159,10 @@
       (spit (io/file repo "later.clj") fx/source)
       (let [write  symlink/write-in-repo!
             gits   (atom [])
-            ;; `add` fails, as for an ignored file, and HEAD has no PR doc to check out
+            ;; `add` fails, as for an ignored file
             no-add {#'git/git! (fn [_ & args]
                                  (swap! gits conj (first args))
-                                 {:exit (if (some #{"add" "checkout"} (take 2 args)) 1 0) :out ""})}
+                                 {:exit (if (some #{"add"} (take 2 args)) 1 0) :out ""})}
             tasks  [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
             docs   (mapv #(str "docs/pull-requests/2026-01-01-fix-210-" % ".md") ["first-rule" "later-rule"])]
         (testing "each rule's files are put back, its PR doc deleted, its refusal kept, and nothing pushed"
@@ -180,6 +180,46 @@
             (is (= [["regular.clj" :symlink] [(first docs) :commit-failed] ["." :rollback-failed]]
                    (refused-as result)))
             (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))))
+
+(deftest ^{:stratum 1} an-index-git-does-not-reset-ends-the-run-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (spit (io/file repo "later.clj") fx/source)
+      (let [stubs {#'git/git! (fn [_ & args] {:exit (if (some #{"add" "reset"} (take 2 args)) 1 0) :out ""})}
+            tasks [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
+            result (:result (run-execute repo tasks stubs))]
+        (is (= [["docs/pull-requests/2026-01-01-fix-210-first-rule.md" :commit-failed] ["." :rollback-failed]]
+               (refused-as result)))
+        (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))
+
+(deftest ^{:stratum 1} a-pr-doc-head-tracks-is-put-back-after-a-failed-commit-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (let [doc    "docs/pull-requests/2026-01-01-fix-210-nil-safe-map-access.md"
+            no-add {#'git/git! (fn [_ & args] {:exit (if (some #{"add"} (take 2 args)) 1 0) :out ""})}]
+        (io/make-parents (io/file repo doc))
+        (spit (io/file repo doc) "tracked")
+        (let [{:keys [result]} (run-execute repo [(task "210" "Nil-safe map access")] no-add)]
+          (is (= [[doc :commit-failed]] (refused-as result)))
+          (is (= "tracked" (slurp (io/file repo doc))) "written back, not deleted")
+          (is (= fx/source (slurp (io/file repo "regular.clj")))))
+        (testing "a doc not put back ends the run"
+          (let [write symlink/write-in-repo!
+                stubs (assoc no-add #'symlink/write-in-repo!
+                             (fn [root file text] (if (= "tracked" text) (symlink/refusal file) (write root file text))))]
+            (is (= [[doc :symlink] [doc :commit-failed] ["." :rollback-failed]]
+                   (refused-as (:result (run-execute repo [(task "210" "Nil-safe map access")] stubs)))))))))))
+
+(deftest ^{:stratum 1} a-pr-doc-path-that-cannot-be-read-is-refused-before-patching-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (let [doc "docs/pull-requests/2026-01-01-fix-210-nil-safe-map-access.md"]
+        (.mkdirs (io/file repo doc))
+        (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")]
+                                                  {#'git/git! (fn [& _] {:exit 1 :out ""})})]
+          (is (= [[doc :io-error]] (refused-as result)))
+          (is (= [] calls) "no file patched, nothing staged")
+          (is (= fx/source (slurp (io/file repo "regular.clj")))))))))
 
 (deftest ^{:stratum 1} a-pr-gh-does-not-open-is-refused-test
   (fx/with-fixture

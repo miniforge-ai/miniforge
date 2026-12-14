@@ -47,6 +47,7 @@
   ;; Execute phase — a rule's PR doc whose path leaves the repo is not written
   :execute/outside-repo-refused "{file}: not written, because its path leads outside the repo"
   :execute/dirty-tree-refused "{repo}: no fix applied, because the tree has uncommitted changes or untracked files, which a fix could commit or delete"
+  :execute/doc-exists-refused "{file}: no fix applied, because a file git does not track is already there, which the rule's PR doc would overwrite"
   :execute/commit-failed "{rule}: no PR opened, because git did not commit the fix, as when a patched file is one git ignores"
   :execute/push-failed "{rule}: no PR opened, because git did not push branch {branch}; the fix is committed on that local branch"
   :execute/pr-failed "{rule}: no PR opened, because gh pr create printed no PR URL; branch {branch} was pushed and stays on the remote"

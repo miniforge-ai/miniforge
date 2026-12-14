@@ -79,6 +79,28 @@
   [repo-path patched]
   (into [] (keep #(symlink/write-in-repo! repo-path (:file %) (:original %))) patched))
 
+(defn- ^{:stratum 0} doc-before
+  "The text of the file at `pr-doc-path` before the run writes its PR doc
+   there, for `restore-doc!`: nil when there is none, or the anomaly when
+   it cannot be read, as for a directory."
+  [repo-path pr-doc-path]
+  (when (.exists (io/file (str repo-path) pr-doc-path))
+    (symlink/read-in-repo repo-path pr-doc-path)))
+
+(defn- ^{:stratum 0} restore-doc!
+  "Put the PR doc path back as it was before the run wrote it: `before`'s
+   text, which HEAD tracks, or no file when `before` is nil, so only a doc
+   this run created is deleted. Written back rather than checked out, it
+   does not depend on the index. Returns the anomaly when it is not put
+   back."
+  [repo-path pr-doc-path before]
+  (if before
+    (symlink/write-in-repo! repo-path pr-doc-path before)
+    (try (io/delete-file (io/file (str repo-path) pr-doc-path)) nil
+         (catch java.io.IOException e
+           (anomaly/anomaly :fault (msg/t :file/io-failed {:file pr-doc-path :error (ex-message e)})
+                            {:file pr-doc-path :reason :io-error})))))
+
 (defn- ^{:stratum 0} rollback-refusal
   "The `:fault` anomaly for rule `rule-id`, a fix of which was not undone:
    `execute!` runs no later rule, which could commit that fix."
@@ -98,6 +120,14 @@
   (anomaly/anomaly :conflict (msg/t :execute/dirty-tree-refused {:repo repo-path})
                    {:file "." :reason :dirty-tree}))
 
+(defn- ^{:stratum 0} doc-exists-refusal
+  "The `:conflict` anomaly for a PR doc path that holds a file HEAD does
+   not track: after a clean tree, one git ignores. The run would overwrite
+   it, and could not commit it."
+  [pr-doc-path]
+  (anomaly/anomaly :conflict (msg/t :execute/doc-exists-refused {:file pr-doc-path})
+                   {:file pr-doc-path :reason :doc-exists}))
+
 (defn- ^{:stratum 0} commit-refusal
   "The `:fault` anomaly for rule `rule-id`, whose fix git did not commit,
    as when a patched file is one git ignores: no push or PR is made."
@@ -111,26 +141,28 @@
    anything else staged stays out of the PR. Each is a literal path, after
    `--` and under `--literal-pathspecs`: the scanned repo names its files,
    and a name such as `-f` or `*` would otherwise act as an option or a
-   pattern. True when git did both. When it did not, the index is reset
-   to HEAD and the PR doc put back as HEAD has it, or deleted, so only the
-   patched files are left for `restore-patched!`."
+   pattern. Returns :committed when git did both. When it did not, the
+   index is reset to HEAD and :failed returned, or :index-left when that
+   reset fails too; the files are left for `restore-patched!` and
+   `restore-doc!`."
   [repo-path category title patched pr-doc-path]
   (let [files (conj (mapv :file patched) pr-doc-path)
         n     (count patched)]
-    (or (and (zero? (:exit (apply git/git! repo-path "--literal-pathspecs" "add" "--" files)))
-             ;; Skip the pre-commit hook; changes are mechanically verified by the scanner.
-             ;; Signing off for this commit only (1Password agent blocks in subprocess
-             ;; contexts). `-c`, not `git config`: a config write lands in the shared
-             ;; config of the user's checkout and turns signing off for every commit there.
-             (zero? (:exit (apply git/git! repo-path "--literal-pathspecs" "-c" "commit.gpgsign=false"
-                                  "commit" "--no-verify" "-m"
-                                  (str "fix: [" category "] " title " compliance pass ("
-                                       n " file" (when (> n 1) "s") ")")
-                                  "--" files))))
-        (do (git/git! repo-path "reset" "--quiet")
-            (when-not (zero? (:exit (git/git! repo-path "checkout" "--quiet" "HEAD" "--" pr-doc-path)))
-              (io/delete-file (io/file (str repo-path) pr-doc-path) true))
-            false))))
+    (cond
+      (and (zero? (:exit (apply git/git! repo-path "--literal-pathspecs" "add" "--" files)))
+           ;; Skip the pre-commit hook; changes are mechanically verified by the scanner.
+           ;; Signing off for this commit only (1Password agent blocks in subprocess
+           ;; contexts). `-c`, not `git config`: a config write lands in the shared
+           ;; config of the user's checkout and turns signing off for every commit there.
+           (zero? (:exit (apply git/git! repo-path "--literal-pathspecs" "-c" "commit.gpgsign=false"
+                                "commit" "--no-verify" "-m"
+                                (str "fix: [" category "] " title " compliance pass ("
+                                     n " file" (when (> n 1) "s") ")")
+                                "--" files))))
+      :committed
+
+      (zero? (:exit (git/git! repo-path "reset" "--quiet"))) :failed
+      :else                                                  :index-left)))
 
 (defn- ^{:stratum 0} push-and-open-pr!
   "Push `branch`, which holds rule `rule-id`'s commit of `patched`, one
@@ -178,12 +210,15 @@
    sits under, a symbolic link, or could not be read or written. A refused
    file, or one none of whose fixes applied, is not staged or counted, and
    when no file is patched no commit, push or PR is made. The PR doc's path
-   is checked before any file is patched (`symlink/create-refusal`): when
-   it may not be written, its anomaly joins :files-refused and no file is
-   patched. When the write itself fails after patching, or git does not
-   commit the fix (`commit-rule!`), as for a patched file git ignores, its
-   anomaly joins :files-refused and each patched file is restored
-   (`restore-patched!`); a file not restored is refused too, with a
+   is checked before any file is patched: when it may not be written
+   (`symlink/create-refusal`), holds a file that cannot be read, or holds
+   one HEAD does not track (`doc-exists-refusal`), its anomaly joins
+   :files-refused and no file is patched. When the write itself fails after
+   patching, or git does not commit the fix (`commit-rule!`), as for a
+   patched file git ignores, its anomaly joins :files-refused and each
+   patched file is restored (`restore-patched!`), and after a failed commit
+   the PR doc path too (`restore-doc!`, from `doc-before`). A file not
+   restored is refused too, and it or an index git did not reset adds a
    `rollback-refusal` on which `execute!` stops. Either way no push or PR
    is made, so nothing is counted as fixed. A branch git did not push, or
    whose PR `gh pr create` did not open, adds its refusal and counts
@@ -193,22 +228,30 @@
     (git/reset-to-origin-main! repo-path)
     (git/create-rule-branch! repo-path branch)
     (let [pr-doc-path (pr-doc/pr-doc-filename category title)
-          unwritable  (symlink/create-refusal repo-path pr-doc-path)
+          created     (symlink/create-refusal repo-path pr-doc-path)
+          before      (when-not created (doc-before repo-path pr-doc-path))
+          unwritable  (or created
+                          (when (anomaly/anomaly? before) before)
+                          (when (and before (not (git/in-head? repo-path pr-doc-path)))
+                            (doc-exists-refusal pr-doc-path)))
           auto-tasks  (when-not unwritable (filter #(some :auto-fixable? (get % :task/violations)) tasks))
           {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
           written     (when (seq patched)
                         (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
           doc-refused (or unwritable (when (anomaly/anomaly? written) written))
-          committed?  (and (string? written) (commit-rule! repo-path category title patched pr-doc-path))
-          failed      (or doc-refused
-                          (when (and (string? written) (not committed?)) (commit-refusal rule-id pr-doc-path)))
-          unrestored  (when (and failed (seq patched)) (restore-patched! repo-path patched))
+          commit      (when (string? written) (commit-rule! repo-path category title patched pr-doc-path))
+          committed?  (= :committed commit)
+          failed      (or doc-refused (when (and commit (not committed?)) (commit-refusal rule-id pr-doc-path)))
+          unrestored  (when failed
+                        (cond-> (restore-patched! repo-path patched)
+                          commit (into (keep identity) [(restore-doc! repo-path pr-doc-path before)])))
+          halted?     (or (seq unrestored) (= :index-left commit))
           opened      (when committed?
                         (push-and-open-pr! repo-path rule-id branch category title patched pr-doc-path))
           refusals    (cond-> (into refused unrestored)
-                        failed                     (conj failed)
-                        (seq unrestored)           (conj (rollback-refusal rule-id))
-                        (anomaly/anomaly? opened)  (conj opened))]
+                        failed                    (conj failed)
+                        halted?                   (conj (rollback-refusal rule-id))
+                        (anomaly/anomaly? opened) (conj opened))]
       (merge {:rule/id          rule-id
               :branch           branch
               :violations-fixed 0

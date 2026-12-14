@@ -304,3 +304,21 @@
            (is (= [:commit-failed] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
            (is (= "refs/heads/main\n" (:out (git! env origin "for-each-ref" "--format=%(refname)"))))
            (is (= "" (:out (git! env repo "ls-files" "--" "ignored.clj"))))))))))
+
+(deftest ^{:stratum 2} test-execute-refuses-a-pr-doc-path-head-does-not-track
+  (call-with-sandbox
+   (fn [{:keys [env repo]}]
+     (let [doc (pr-doc/pr-doc-filename "210" "Sample rule")]
+       (spit (File. repo ".gitignore") "docs/pull-requests/\n")
+       (git! env repo "add" ".gitignore")
+       (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "ignore docs")
+       (git! env repo "push" "--quiet" "origin" "main")
+       (.mkdirs (.getParentFile (File. repo doc)))
+       (spit (File. repo doc) "kept")
+       (let [result (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                      (scanner/execute! (scanner/plan [(sample-violation)] repo) repo))]
+         (testing "given an ignored file at the PR doc path → the rule is refused before any write"
+           (is (= [:doc-exists] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
+           (is (empty? (:prs result)))
+           (is (= "kept" (slurp (File. repo doc))))
+           (is (= original-content (slurp (File. repo target-file))))))))))
