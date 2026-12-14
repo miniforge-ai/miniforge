@@ -20,6 +20,7 @@
    I/O, connector calls, stage receipts and rule errors, shipped-pack
    validation, and the files the config hash pins."
   (:require
+   [ai.miniforge.etl.qualification.files :as files]
    [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
    [ai.miniforge.etl.qualification.preflight-observe :as observe]
    [ai.miniforge.etl.qualification.preflight-runs :as runs]
@@ -28,7 +29,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private observed (delay (observe/observe (runs/workspace-root))))
+(def ^{:stratum 0} ^:private observed (delay (observe/observe (files/workspace-root))))
 
 (defn- ^{:stratum 0} stage-named [run stage-name]
   (some #(when (= stage-name (:stage/name %)) %) (:stage-runs run)))
@@ -41,7 +42,7 @@
 
 (deftest ^{:stratum 1} test-temp-dir-is-removed
   (testing "with-temp-dir → the directory and its files are gone afterwards"
-    (is (not (.exists (runs/with-temp-dir write-a-file))))))
+    (is (not (.exists (files/with-temp-dir write-a-file))))))
 
 (deftest ^{:stratum 1} test-refusal-is-recorded-before-io
   (testing "an unresolved transform through the runner → refused with its problem by stage id, nothing scheduled, no connector call"
@@ -67,7 +68,7 @@
 (deftest ^{:stratum 1} test-workspace-files-are-read
   (testing "this workspace → every shipped pack validates, none is unlisted, and the config pins each pack's and the guide's text"
     (let [{:keys [packs unlisted-packs]} @observed
-          config                         (runs/config (runs/workspace-root))]
+          config                         (runs/config (files/workspace-root))]
       (is (= (count fx/shipped-packs) (count packs)))
       (is (every? :valid? packs))
       (is (= [] unlisted-packs))
