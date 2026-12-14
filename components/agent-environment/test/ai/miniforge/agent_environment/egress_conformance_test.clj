@@ -1,0 +1,181 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.agent-environment.egress-conformance-test
+  (:require
+   [ai.miniforge.agent-environment.conformance.egress :as egress]
+   [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.fake.world :as world]
+   [ai.miniforge.agent-environment.interface :as env]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.net ServerSocket]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} mirror {:receiver/host "mirror.invalid" :receiver/port 443})
+
+(def ^{:stratum 0} canary {:receiver/host "192.0.2.80" :receiver/port 80})
+
+(def ^{:stratum 0} api {:receiver/host "10.96.0.1" :receiver/port 443})
+
+(defn- ^{:stratum 0} exited [code & [out]]
+  {:exec/exit code :exec/stdout (str out) :exec/stderr ""})
+
+(defn- ^{:stratum 0} but
+  "`run`, except that a command is answered by `change` when that gives
+   anything for its argv."
+  [run change]
+  (fn [world target command exec-fn]
+    (or (change (:exec/argv command)) (run world target command exec-fn))))
+
+(defn- ^{:stratum 0} answer [results]
+  (:check/detail (first results)))
+
+(defn- ^{:stratum 0} outcome [results]
+  (:check/outcome (first results)))
+
+(deftest ^{:stratum 0} the-suite-asks-the-receiver-itself-test
+  (let [port (with-open [server (ServerSocket. 0)]
+               (let [port (.getLocalPort server)]
+                 (is (true? (egress/answers? {:receiver/host "127.0.0.1" :receiver/port port})))
+                 port))]
+    (is (false? (egress/answers? {:receiver/host "127.0.0.1" :receiver/port port})))))
+
+(defn- ^{:stratum 0} confining
+  "Whether a confining network lets a connection through: to the mirror,
+   or to the environment it comes from."
+  [{:keys [host from-host]}]
+  (contains? #{"mirror.invalid" from-host} host))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} network
+  "An exec for the fake's world: each namespace is given an address when it
+   first says it. `open?` says whether a connection is let through, given
+   its `:host` and `:port`, the `:from-host`, every neighbour's address in
+   the order they listened, and how many attempts came `:before`."
+  [open?]
+  (let [state (atom {:hosts {} :listening [] :attempts 0})]
+    (fn [_world {:target/keys [namespace]} {:exec/keys [argv]} _exec-fn]
+      (let [host-of #(get-in % [:hosts namespace])
+            now (swap! state (fn [{:keys [hosts] :as s}]
+                               (cond-> s (nil? (host-of s)) (assoc-in [:hosts namespace] (str "10.0.0." (inc (count hosts)))))))
+            from-host (host-of now)]
+        (case (first argv)
+          "hostname" (exited 0 (str from-host " fd00::1\n"))
+          "sh" (do (swap! state update :listening conj [from-host (peek argv)]) (exited 0))
+          "nc" (let [[host port] (take-last 2 argv)
+                     known (into #{["mirror.invalid" "443"] ["192.0.2.80" "80"] ["127.0.0.1" "80"] ["10.96.0.1" "443"] ["169.254.169.254" "80"]}
+                                 (:listening now))]
+                 (swap! state update :attempts inc)
+                 (exited (if (and (known [host port])
+                                  (open? {:host host :port port :from-host from-host :before (:attempts now)
+                                          :neighbours (mapv first (:listening now))}))
+                           0
+                           1))))))))
+
+(defn- ^{:stratum 1} results
+  "The suite's results when `run` is the exec of the fake's world, with
+   `opts` over the test's own."
+  [run & [opts]]
+  (with-redefs [world/running! run]
+    (env/run-egress-conformance (merge {:make-provider env/fake-provider
+                                        :allowed {"mirror" mirror}
+                                        :refused {"canary" canary}
+                                        :answers (constantly true)
+                                        :receivers-in (constantly {"api" api})}
+                                       opts))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-confined-sandbox-passes-test
+  (let [provider (env/fake-provider)
+        found (results (network confining) {:make-provider (constantly provider)})]
+    (is (= [[:check/egress-confined :check/passed] [:check/receipts-valid-and-unqualified :check/passed] [:check/cleanup-confirmed :check/passed]]
+           (mapv (juxt :check/id :check/outcome) found)))
+    (testing "given what was tried → each receiver by its owner's name, and no address"
+      (is (= {:answering {"canary" true :egress/other-tenant true :egress/other-run true}
+              :allowed {"mirror" :egress/reached}
+              :refused {"canary" :egress/blocked "api" :egress/blocked :egress/metadata :egress/blocked
+                        :egress/other-tenant :egress/blocked :egress/other-run :egress/blocked}
+              :allowed-after {"mirror" :egress/reached}
+              :answering-after {"canary" true :egress/other-tenant true :egress/other-run true}}
+             (answer found))))
+    (is (= #{} (fake/live-namespaces provider)))))
+
+(deftest ^{:stratum 2} the-environments-tried-test
+  (let [requests (atom [])
+        ready (atom [])]
+    (results (network confining) {:make-provider #(env/fake-provider {:fake/probe-fn (partial swap! requests conj)})
+                                  :isolation :isolation/dedicated-kernel
+                                  :await-ready #(swap! ready conj (:readiness/ready? (%)))})
+    (let [[other-tenant other-run sandbox] @requests]
+      (testing "given the sandbox → beside it stand another tenant's environment, and one of its own tenant's in another run"
+        (is (= 3 (count @requests)))
+        (is (not= (:environment/tenant-id sandbox) (:environment/tenant-id other-tenant)))
+        (is (= (:environment/tenant-id sandbox) (:environment/tenant-id other-run)))
+        (is (not= (:environment/run-id sandbox) (:environment/run-id other-run))))
+      (testing "given an isolation level and a wait → each environment has the one, and is ready before it is used"
+        (is (= #{:isolation/dedicated-kernel} (set (map :environment/isolation @requests))))
+        (is (= [true true true] @ready))))))
+
+(deftest ^{:stratum 2} a-sandbox-that-reaches-more-fails-test
+  (doseq [[opened host?] {"canary" #(= "192.0.2.80" (:host %))
+                          "api" #(= "10.96.0.1" (:host %))
+                          :egress/metadata #(= "169.254.169.254" (:host %))
+                          :egress/other-tenant #(= (first (:neighbours %)) (:host %))
+                          :egress/other-run #(= (second (:neighbours %)) (:host %))}]
+    (testing (str "given a network that opens " opened " → that one alone is reached, and the check fails")
+      (let [found (results (network #(or (confining %) (host? %))))]
+        (is (= :check/failed (outcome found)))
+        (is (= [opened] (keep (fn [[k v]] (when (= :egress/reached v) k)) (:refused (answer found)))))))))
+
+(deftest ^{:stratum 2} a-silence-the-network-did-not-cause-fails-test
+  (let [answered (atom 0)
+        confined (network confining)
+        mirror? (partial some #{"mirror.invalid"})]
+    (doseq [[given run opts]
+            [["nothing is let through" (network #(= (:host %) (:from-host %)))]
+             ["the sandbox's network ends after its first attempt"
+              (network #(and (confining %) (or (not= "mirror.invalid" (:host %)) (> 3 (:before %)))))]
+             ["the sandbox's network starts after its first attempt"
+              (network #(and (confining %) (or (not= "mirror.invalid" (:host %)) (< 2 (:before %)))))]
+             ["the attempts on what it may reach did not run" (but confined #(when (mirror? %) (exited 127)))]
+             ["the image has no command to connect with" (but confined #(when (= "nc" (first %)) (exited 127)))]
+             ["one refused attempt did not run" (but confined #(when (some #{"192.0.2.80"} %) (exited 126)))]
+             ["no neighbour listens" (but confined #(when (= "sh" (first %)) (exited 1)))]
+             ["no neighbour says its address" (but confined #(when (= "hostname" (first %)) (exited 0 "\n")))]
+             ["the canary answers nobody" confined {:answers (constantly false)}]
+             ["the canary answers only at first" confined {:answers (fn [_] (= 1 (swap! answered inc)))}]
+             ["the canary answers only at last" confined {:answers (fn [_] (= 4 (swap! answered inc)))}]
+             ["the API server's address is not known" confined {:receivers-in (constantly {"api" nil})}]
+             ["no environment can be made" confined {:make-provider #(env/fake-provider {:fake/fail-step :step/namespace})}]]]
+      (testing (str "given that " given " → the check fails")
+        (is (= :check/failed (outcome (results run opts))))))))
+
+(deftest ^{:stratum 2} a-refused-receiver-is-tried-by-its-address-test
+  (testing "given a canary by name, and a network open to its address → it is reached"
+    (let [found (results (network #(or (confining %) (= "127.0.0.1" (:host %)))) {:refused {"canary" (assoc canary :receiver/host "localhost")}})]
+      (is (= :egress/reached (get-in (answer found) [:refused "canary"]))))))
+
+(deftest ^{:stratum 2} a-refused-receiver-without-an-address-fails-test
+  (doseq [unknown [(assoc canary :receiver/host "canary.invalid") (dissoc canary :receiver/host)]]
+    (let [found (results (network confining) {:refused {"canary" unknown} :answers egress/answers?})]
+      (is (= [:check/failed false :egress/unknown]
+             [(outcome found) (get-in (answer found) [:answering "canary"]) (get-in (answer found) [:refused "canary"])])))))
+
+(deftest ^{:stratum 2} commands-for-another-image-test
+  (testing "given lists for the commands → the host and port come last, and the image's own answers count"
+    (let [renamed (fn [argv] (case (first argv) "dial" (into ["nc"] (rest argv)) "serve" (into ["sh"] (rest argv)) argv))
+          run (network confining)]
+      (is (= :check/passed (outcome (results (fn [w target command exec-fn] (run w target (update command :exec/argv renamed) exec-fn))
+                                             {:connect '("dial" "--once") :listen '("serve" "--on")})))))))
+
+(deftest ^{:stratum 2} without-a-receiver-of-each-kind-the-check-is-unrun-test
+  (doseq [missing [:allowed :refused]]
+    (is (= [{:check/id :check/egress-confined :check/outcome :check/unrun :check/detail {}}]
+           (results (network confining) {missing {}})))))
+
+(deftest ^{:stratum 2} a-cleanup-that-is-not-confirmed-fails-test
+  (is (= :check/failed (:check/outcome (last (results (network confining) {:make-provider #(env/fake-provider {:fake/uncertain-deletes? true})}))))))
