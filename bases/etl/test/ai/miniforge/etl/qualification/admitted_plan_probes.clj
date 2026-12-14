@@ -72,7 +72,7 @@
         backend  (pr-run/local-backend (registry/worker calls dir))
         admitted (plan/admit request nil)
         _        (pr-run/submit backend admitted)
-        result   (pr-run/await-result backend (:plan/run-id admitted) runs/run-timeout-ms)]
+        result   (runs/await-run backend (:plan/run-id admitted))]
     {:admitted?  (m/validate plan/AdmittedPlan admitted)
      :success?   (:success? result)
      :error      (:error result)

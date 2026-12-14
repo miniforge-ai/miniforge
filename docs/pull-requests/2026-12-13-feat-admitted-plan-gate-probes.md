@@ -12,9 +12,9 @@ Test code: the ETL base's qualification scenarios.
 
 ## Overview
 
-The admitted-plan gate (#2435) runs one plan three ways. Some acceptance rows ask what those runs cannot show: what
-admission refuses, how one stage ends on its own, and what a worker does with a plan it cannot run. These probes
-answer that, each as plain data. The PR after this one judges the answers and registers the gate.
+The admitted-plan gate (#2435) runs one plan three ways. Some acceptance rows ask what those runs cannot show. What
+does admission refuse? How does one stage end on its own? What does a worker do with a plan it cannot run? These
+probes answer that, each as plain data. The PR after this one judges the answers and registers the gate.
 
 ## Motivation
 
@@ -24,9 +24,10 @@ Split from the criteria to keep each PR under the 600-line budget.
 
 In `bases/etl/test/ai/miniforge/etl/qualification/`:
 
-1. `admitted-plan-faults`: what the gate injects, as data its report can hash: a request that reuses the key with
-   other inputs, six edits to the plan's JSON, two requests no worker can run, and five single-stage cases with the
-   outcome each must have. Two of the JSON edits hold a form that `clojure.core/read-string` would run as it reads
+1. `admitted-plan-faults`: what the gate injects, as data its report can hash. They are a request that reuses the
+   key with other inputs, six edits to the plan's JSON and two requests no worker can run. Five single-stage cases
+   each name the outcome they must have. Two of the JSON edits hold a form that `clojure.core/read-string` would run as
+   it reads
    it. The form sets a system property, so a decoder that runs it is seen.
 2. `admitted-plan-probes`:
    1. `admission` admits the request, admits it again and with other inputs, and decodes each altered JSON.
