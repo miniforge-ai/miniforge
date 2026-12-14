@@ -761,14 +761,35 @@
                                        :machine-snapshot {:execution/id (random-uuid)
                                                           :execution/current-phase :verify
                                                           :execution/fsm-state {:_state :running}}}
-                                      {::pipeline five-phase-pipeline :from-phase :plan})))))
-  (testing "given every phase completed in a run not marked completed → the last phase, so the
-            run still starts as a resume and never as :workflow/started"
-    (let [facts (resume-facts (resume-with {:completed-phases [:plan :implement :verify]
-                                            :phase-results {:plan {} :implement {} :verify {}}}
-                                           {}))]
-      (is (= {:from-state :checkpointed :from-phase :verify :skipping [:plan :implement]} facts))
-      (is (valid-resume-facts? facts)))))
+                                      {::pipeline five-phase-pipeline :from-phase :plan}))))))
+
+(deftest ^{:stratum 1} a-run-with-no-phase-left-is-refused-test
+  (let [every-phase {:completed-phases [:plan :implement :verify]
+                     :phase-results {:plan {} :implement {} :verify {}}}
+        with-status (fn [status]
+                      (assoc every-phase :failed? (= :failed status)
+                             :machine-snapshot {:execution/id (random-uuid) :execution/status status}))
+        attempt     (fn [history opts]
+                      (let [{:keys [opts thrown printed]} (resume-with history (merge {::status :completed} opts))
+                            data (ex-data thrown)]
+                        {:started? (some? opts) :resumes-from (get-in opts [:resume-from :from-phase])
+                         :refusal (select-keys data [:anomaly/category :phases])
+                         :message (:anomaly/message data) :printed printed}))]
+    (testing "given every phase completed in a run not recorded as completed → no attempt starts, and
+              the refusal says what to pass to run a phase again"
+      (doseq [history [every-phase (with-status :failed)]]
+        (let [{:keys [started? refusal message]} (attempt history {})]
+          (is (false? started?))
+          (is (= {:anomaly/category :anomalies/conflict :phases [:plan :implement :verify]} refusal))
+          (is (str/includes? message "--from-phase")))))
+    (testing "given that run and --from-phase → an attempt from that phase"
+      (is (= [true :verify]
+             ((juxt :started? :resumes-from) (attempt (with-status :failed) {:from-phase :verify})))))
+    (testing "given a running snapshot of a workflow that defines no pipeline → it resumes, and no
+              count of its phases is printed"
+      (let [{:keys [started? printed]} (attempt (with-status :running) {::pipeline nil :quiet false})]
+        (is (true? started?))
+        (is (not-any? #(re-find #"phases remaining|every phase" %) printed))))))
 
 (deftest ^{:stratum 1} a-resume-continues-the-runs-sequence-test
   (let [run-id (random-uuid)

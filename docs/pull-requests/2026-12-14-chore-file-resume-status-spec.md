@@ -20,7 +20,7 @@ at. The message gave only the status and the workflow id, and `--quiet` hides
 the separate `Resuming from phase` line, so a quiet resume never said where it
 started.
 
-What the command did report was wrong in seven cases:
+What the command did report was wrong in eight cases:
 
 1. The count of remaining phases included the ones before the snapshot's phase.
 2. A retry of a failed run starts at the first phase that has to run again, but
@@ -36,6 +36,9 @@ What the command did report was wrong in seven cases:
    then failed.
 7. A run that returned no status at all left a blank where the failure names the
    status.
+8. With every phase complete in a run not recorded as completed, it printed `All
+   phases already completed.`, published a resume at the last phase, and failed
+   on an empty pipeline without running anything.
 
 The rest of the spec was already on main. Agents read `work/` as the list of
 open work, so a `blocker` spec left there could be picked up and implemented
@@ -55,7 +58,10 @@ again.
 4. The non-terminal failure's message and data carry the phase and the attempt's
    run id. The message no longer states a cause, and it says `(none)` when there
    is no status. The completion line is printed only for a run that finished.
-5. The spec moves to `work/done/`, the `terminal-statuses` docstring points at
+5. `refuse-nothing-left!` refuses a run with no phase left before an attempt
+   starts, and names `--from-phase`. It still exits non-zero, as before. A
+   workflow that defines no pipeline runs its legacy phases and is not refused.
+6. The spec moves to `work/done/`, the `terminal-statuses` docstring points at
    its new path, and `work/QUEUE.md` is regenerated. The criteria that were
    already met:
    1. A resume that ends in a non-terminal status exits non-zero
@@ -71,7 +77,7 @@ snapshot, has its own spec in `work/`:
 
 ## Testing Plan
 
-1. The five resume test namespaces pass: 45 tests, 185 assertions.
+1. The five resume test namespaces pass: 46 tests, 192 assertions.
 2. `a-resume-reports-the-phase-it-starts-at-test` runs the resume command and
    checks the printed line and the event's facts for a snapshot past the first
    phase, a namespaced phase, a failed run, a repeated phase, and an index that
@@ -82,4 +88,7 @@ snapshot, has its own spec in `work/`:
    line or fails, never both, and the failure of a run with no status.
 5. `a-new-attempt-carries-the-runs-workspaces-test` now has a workspace from a
    phase that never completed, which a plain retry must keep.
-6. Undoing each change on its own fails at least one of these tests.
+6. `a-run-with-no-phase-left-is-refused-test` covers such a run with and without
+   a failed snapshot, the same run with `--from-phase`, and a workflow with no
+   pipeline.
+7. Undoing each change on its own fails at least one of these tests.

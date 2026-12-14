@@ -796,7 +796,7 @@
   :resume/resuming-from-phase "Resuming from phase: {phase} ({count} phases remaining)"
   :resume/non-terminal-status "Resume from phase {phase} returned non-terminal status {status}; treating as failure. The events log of run {run-id} shows how far it got."
   :resume/status-missing "(none)"
-  :resume/all-phases-completed "All phases already completed."
+  :resume/no-phase-left "Cannot resume run {run-id}: every phase is complete, but the run is not recorded as completed. To run it again from a phase, pass --from-phase."
   :resume/new-workflow-id "New workflow ID: {workflow-id}"
   :resume/restored-workflow-id "Restored workflow ID: {workflow-id}"
   :resume/phase-starting "Phase: {phase}"

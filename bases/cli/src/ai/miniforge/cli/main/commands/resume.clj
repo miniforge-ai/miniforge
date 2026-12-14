@@ -322,6 +322,18 @@
     (resume-anomaly/throw-resume-anomaly! result)
     result))
 
+(defn- ^{:stratum 0} refuse-nothing-left!
+  "Throw when every phase of `full-pipeline` is complete, so `remaining` is
+   empty, in a run that is not recorded as completed. An attempt would have
+   nothing to run and would fail after announcing a resume. A workflow that
+   defines no pipeline runs its legacy phases and is not refused."
+  [workflow-id full-pipeline remaining]
+  (when (and (seq full-pipeline) (empty? remaining))
+    (response/throw-anomaly! :anomalies/conflict
+                             (messages/t :resume/no-phase-left {:run-id workflow-id})
+                             {:workflow-id workflow-id
+                              :phases (mapv :phase full-pipeline)})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refuse-live-run!
@@ -364,13 +376,11 @@
   "The `:resume-from` facts the runner publishes as the resume's
    :workflow/resumed: the state and phase it continues from and the
    `pipeline` phases before that phase. `live-snapshot` is the snapshot the
-   run continues, nil when it starts a fresh machine. With no phase left to
-   run, the run continues from the pipeline's last phase."
+   run continues, nil when it starts a fresh machine."
   [live-snapshot pipeline resumed-at]
-  (let [phase (or resumed-at (:phase (last pipeline)))]
-    {:from-state (resumed-from-state live-snapshot)
-     :from-phase phase
-     :skipping (skipped-phases live-snapshot pipeline phase)}))
+  {:from-state (resumed-from-state live-snapshot)
+   :from-phase resumed-at
+   :skipping (skipped-phases live-snapshot pipeline resumed-at)})
 
 (defn- ^{:stratum 1} apply-from-phase
   "Rewind to `from-phase` when one was requested. A phase the run never
@@ -551,6 +561,7 @@
             ;; Skipped phases come from the full pipeline: the trimmed one
             ;; no longer holds them.
             full-pipeline (:workflow/pipeline workflow)
+            _ (refuse-nothing-left! workflow-id full-pipeline remaining-pipeline)
             facts (resume-facts live-snapshot full-pipeline
                                 (resume-phase live-snapshot remaining-pipeline))
             start-phase (:from-phase facts)
@@ -562,12 +573,11 @@
                   (display/print-info
                     (messages/t :resume/new-workflow-id
                                 {:workflow-id resume-run-id})))
-                (if (seq remaining-pipeline)
+                (when (seq remaining-pipeline)
                   (display/print-info
                     (messages/t :resume/resuming-from-phase
                                 {:phase (phase-label start-phase)
-                                 :count (- (count full-pipeline) (count (:skipping facts)))}))
-                  (display/print-info (messages/t :resume/all-phases-completed))))
+                                 :count (- (count full-pipeline) (count (:skipping facts)))}))))
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
