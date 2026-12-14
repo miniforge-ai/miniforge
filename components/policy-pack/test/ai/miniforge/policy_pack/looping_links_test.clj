@@ -28,4 +28,7 @@
                      :pack/created-at #inst "2026-12-13" :pack/updated-at #inst "2026-12-13"}))
       (spit (str (fs/path rules "broken.edn")) "{")
       (fs/create-sym-link (fs/path rules "loop") ".")
-      (is (= 1 (count (:errors (sut/load-pack-from-directory (str pack)))))))))
+      (let [{:keys [success? pack errors]} (sut/load-pack-from-directory (str pack))]
+        (is success?)
+        (is (= "looped" (:pack/id pack)))
+        (is (= 1 (count errors)) "the broken rule, read once")))))

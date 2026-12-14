@@ -24,8 +24,8 @@ sees every file many times and refuses the directory for duplicate names.
 
 ## Changes in Detail
 
-1. `knowledge`: new `files-under`. It follows links, and skips a directory whose real path
-   it has read. It finds files in the same order as `file-seq`.
+1. `knowledge`: new `files-under`. It follows links, and skips a directory it has read
+   under another path. It finds files in the same order as `file-seq`.
 2. `policy-pack`: `compile-standards-pack` and `find-rule-files` use it.
 3. `algorithms/interface.clj`: layer headings and metadata only, which the commit hook
    adds. An earlier commit of this PR had the walk there.
@@ -39,17 +39,24 @@ sees every file many times and refuses the directory for duplicate names.
    included.
 3. **The order is unchanged.** When two rules of a pack have one id, the last one found
    counts. Sorting the files could change which one that is.
-4. **The walk is in `knowledge`.** That component already reads rule files, has the same
+4. **A directory is known by the system's key for it** (device and inode), as Java's own
+   tree walk does. Its real path is used where there is no key, as on Windows.
+5. **Long chains of links hide nothing.** A system follows at most 40 links in one path on
+   Linux, and 32 on macOS. A name that cannot be reached that way is tried under its
+   directory's real path.
+6. **The walk is in `knowledge`.** That component already reads rule files, has the same
    walk to fix next, and `policy-pack` already depends on it.
 
 ## Testing Plan
 
 1. `file_tree_test.clj`: the order of `file-seq`, loops to the directory itself and to a
-   parent, one folder linked twice, a linked file, a broken link, and a link as the start.
+   parent, one folder linked twice, a linked file, a broken link, a link as the start, and
+   a chain of 45 links.
 2. `looping_links_test.clj`: a standards directory and a pack's `rules/`, each with a link
    to itself. Both tests fail on the old walk.
-3. 12 mutations of the changed lines. 11 were caught; the other changes nothing, since a
-   file has no files under it either way.
+3. 13 mutations of the changed lines. 12 were caught. The other always uses the real path.
+   It gives the same files unless a path is too long for the system.
+4. Not run on Windows.
 
 ## Deployment Plan
 

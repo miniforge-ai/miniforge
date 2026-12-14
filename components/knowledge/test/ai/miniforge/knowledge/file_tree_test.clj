@@ -10,6 +10,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:private true :stratum 0} links-in-chain
+  "More links than a system follows in one path: Linux takes 40, macOS 32."
+  45)
+
 (defn- ^{:stratum 0} names-under
   "The files under `dir`, sorted, as paths relative to `root` with `/`
    between their names on every system."
@@ -35,14 +39,32 @@
       (is (= ["b/one" "b/two"] (names-under root (str (fs/path root "b")))))
       (is (= [[] []] (map sut/files-under [(str (fs/path root "c")) (str (fs/path root "none"))]))))))
 
+(deftest ^{:stratum 1} a-link-back-into-the-tree-ends-there-test
+  (doseq [[link target] [["tree/to-itself" "."] ["tree/real/to-its-parent" ".."]]]
+    (fs/with-temp-dir [root {}]
+      (write-files! root ["tree/own" "tree/real/inner"])
+      (fs/create-sym-link (fs/path root link) target)
+      (testing (str link " → each file is listed once")
+        (is (= ["tree/own" "tree/real/inner"] (names-under root (fs/path root "tree"))))))))
+
 (deftest ^{:stratum 1} links-are-followed-once-test
   (fs/with-temp-dir [root {}]
-    (write-files! root ["tree/own" "tree/real/inner" "shared/kept"])
-    (doseq [[link target] [["tree/to-itself" "."] ["tree/real/to-its-parent" ".."] ["tree/shared" "../shared"]
-                           ["tree/shared-again" "../shared"] ["tree/to-a-file" "own"] ["tree/to-nothing" "none"]]]
+    (write-files! root ["tree/own" "shared/kept"])
+    (doseq [[link target] [["tree/shared" "../shared"] ["tree/shared-again" "../shared"]
+                           ["tree/to-a-file" "own"] ["tree/to-nothing" "none"]]]
       (fs/create-sym-link (fs/path root link) target))
-    (testing "given links that loop, and two to one directory → each file is listed once, under whichever link came first"
-      (is (= ["inner" "kept" "own" "to-a-file"] (sort (map fs/file-name (names-under root (fs/path root "tree")))))))
+    (testing "given two links to one directory → its file is listed once, under whichever came first"
+      (is (= ["kept" "own" "to-a-file"] (sort (map fs/file-name (names-under root (fs/path root "tree")))))))
     (testing "the directory itself can be a link"
       (fs/create-sym-link (fs/path root "entry") "shared")
       (is (= ["entry/kept"] (names-under root (fs/path root "entry")))))))
+
+(deftest ^{:stratum 1} a-long-chain-of-links-hides-no-file-test
+  (testing "given a directory behind as many links as a system follows → a link in it is still followed"
+    (fs/with-temp-dir [root {}]
+      (write-files! root ["kept"])
+      (run! #(fs/create-dir (fs/path root (str %))) (range (inc links-in-chain)))
+      (run! #(fs/create-sym-link (fs/path root (str %) "next") (str "../" (inc %))) (range links-in-chain))
+      (run! #(fs/create-sym-link (fs/path root (str %) (str "rule-" %)) "../kept") (range (inc links-in-chain)))
+      (is (= (set (map #(str "rule-" %) (range (inc links-in-chain))))
+             (set (map fs/file-name (sut/files-under (fs/file root "0")))))))))
