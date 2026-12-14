@@ -62,6 +62,8 @@ over the port. No new component and no new dependency.
 4. A create whose temporary file cannot be deleted is still an anomaly that
    names the published artifact, as before. The adapter's anomaly carries
    `:publication/stored`, so `publish!` knows the record is there.
+5. Reading does not rely on the adapter either. A record over 16 MiB is not
+   parsed, and a listing that is not a vector is a fault, not an empty one.
 
 ## Testing Plan
 
@@ -69,11 +71,12 @@ over the port. No new component and no new dependency.
    `publication_fixtures.clj`.
 2. `publication_storage_test.clj` runs one sequence over the fake, a path
    and the directory adapter. It also gives `publish!` storage that answers
-   wrongly, throws, or loses the record.
+   wrongly, throws, or loses the record. Listings that are not a vector and
+   records over the limit are faults.
 3. `publication_directory_test.clj` covers the adapter's own answers:
    created once, unsafe paths, a symlink in a record's place, and a record
    file that names no id.
-4. 35 deliberate changes to the code were made one at a time, and 34 were
+4. 39 deliberate changes to the code were made one at a time, and 38 were
    caught. The one left is a check that the read itself repeats: opening a
    symlink is refused either way.
 

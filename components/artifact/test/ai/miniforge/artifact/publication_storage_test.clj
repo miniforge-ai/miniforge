@@ -7,6 +7,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
+            [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-fixtures :refer [with-directory]]
             [ai.miniforge.artifact.publication-record :as record-codec]
             [clojure.test :refer [deftest is testing]]))
@@ -90,6 +91,20 @@
     (let [listed #(artifact/list-published (answering {:ids (constantly [(random-uuid)]) :read %}))]
       (is (= :fault (:anomaly/type (listed (constantly nil)))))
       (is (= down (listed (constantly down)))))))
+
+(deftest ^{:stratum 1} a-listing-the-port-does-not-define-is-a-fault-test
+  (doseq [ids [nil #{} {} () :none]]
+    (testing (str "given " (pr-str ids) " for the stored ids → a fault, not a target without records")
+      (is (= :fault (:anomaly/type (artifact/list-published (answering {:ids (constantly ids)}))))))))
+
+(deftest ^{:stratum 1} a-record-over-the-limit-is-not-parsed-test
+  (let [value (record {}) id (:artifact/id value)
+        encoded (record-codec/encode value)
+        padded (byte-array (concat encoded (repeat 64 (byte 32))))
+        read-at (fn [limit] (with-redefs [codec/maximum-bytes limit] (artifact/read-published (answering {:read (constantly padded)}) id)))]
+    (testing "given a whole record with white space after it → read up to the limit, and a fault over it"
+      (is (= value (read-at (alength padded))))
+      (is (= :fault (:anomaly/type (read-at (dec (alength padded)))))))))
 
 (deftest ^{:stratum 1} only-a-path-or-a-storage-is-a-target-test
   (doseq [target [nil "" 42 {} (Object.)]]

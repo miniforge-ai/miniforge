@@ -21,9 +21,10 @@
 
 (defn ^{:stratum 1} read-records [storage]
   (let [ids (storage/record-ids storage)]
-    (if (anomaly/anomaly? ids)
-      ids
-      (reduce (partial collect-record storage) [] ids))))
+    (cond
+      (anomaly/anomaly? ids) ids
+      (vector? ids) (reduce (partial collect-record storage) [] ids)
+      :else (boundary/failure :fault :publication/read-failed nil))))
 
 (comment
   ::immutable-inventory)
