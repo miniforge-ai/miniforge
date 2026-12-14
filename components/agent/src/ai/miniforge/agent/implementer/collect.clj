@@ -22,7 +22,8 @@
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.implementer.session :as impl-session]
-   [ai.miniforge.agent.result-boundary :as result-boundary]))
+   [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,22 +41,38 @@
          base-refs))
       (file-artifacts/collect-worktree-files working-dir base-refs))))
 
+(defn- ^{:stratum 0} collect-written-artifact
+  "Collect the files this session wrote, measured against its pre-session
+   snapshot."
+  [context session-mode working-dir pre-session-snapshot]
+  (if (= :capsule session-mode)
+    (when-let [exec! (:execution/execute-fn context)]
+      (file-artifacts/collect-written-files-via-executor
+       pre-session-snapshot
+       exec!
+       (:execution/executor context)
+       (:execution/environment-id context)
+       working-dir))
+    (file-artifacts/collect-written-files pre-session-snapshot
+                                          working-dir)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} collect-session-artifact
-  "Collect a file artifact from the promoted or written working tree."
-  [context session-mode working-dir pre-session-snapshot]
-  (or (collect-promoted-artifact context session-mode working-dir)
-      (if (= :capsule session-mode)
-        (when-let [exec! (:execution/execute-fn context)]
-          (file-artifacts/collect-written-files-via-executor
-           pre-session-snapshot
-           exec!
-           (:execution/executor context)
-           (:execution/environment-id context)
-           working-dir))
-        (file-artifacts/collect-written-files pre-session-snapshot
-                                              working-dir))))
+  "Collect a file artifact from the promoted or written working tree.
+
+   The promoted tree holds every change since the task base, earlier
+   rounds' included. When the call failed, nothing is collected unless
+   this session wrote files itself."
+  [context session-mode working-dir pre-session-snapshot call-succeeded?]
+  (if call-succeeded?
+    (or (collect-promoted-artifact context session-mode working-dir)
+        (collect-written-artifact context session-mode working-dir
+                                  pre-session-snapshot))
+    (when-let [written (collect-written-artifact context session-mode working-dir
+                                                 pre-session-snapshot)]
+      (or (collect-promoted-artifact context session-mode working-dir)
+          written))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -67,7 +84,8 @@
   [{:keys [llm-result artifact worktree-artifacts pre-session-snapshot session-mode]}
    context working-dir]
   (let [file-artifact (collect-session-artifact context session-mode working-dir
-                                                pre-session-snapshot)]
+                                                pre-session-snapshot
+                                                (llm/success? llm-result))]
     (result-boundary/normalize-llm-result
      {:role :implement
       :response llm-result
