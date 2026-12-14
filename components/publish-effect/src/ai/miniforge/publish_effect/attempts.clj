@@ -61,12 +61,10 @@
         :else                      (recur (conj found attempt))))))
 
 (defn ^{:stratum 1} next-id
-  "The id of the attempt at `operation` that follows `made` others, or an
-   anomaly when it has had as many as it may. Another process may have made
-   that attempt by now; its record then shows it."
-  [{:keys [directory]} operation made]
-  (anomaly/let-ok [_ (fx/free-attempt-id directory (basis operation))]
-    (fx/attempt-id (basis operation) made)))
+  "The id of the next attempt at `operation`, or an anomaly when it has had
+   as many as it may."
+  [{:keys [directory]} operation]
+  (fx/free-attempt-id directory (basis operation)))
 
 (comment
   (history {:directory "/tmp/effects"} {:operation/key (random-uuid)}))

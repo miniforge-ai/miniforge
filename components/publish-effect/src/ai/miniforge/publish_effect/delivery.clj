@@ -25,7 +25,8 @@
    [ai.miniforge.publish-effect.attempts :as attempts]
    [ai.miniforge.publish-effect.messages :as msg]
    [ai.miniforge.publish-effect.outcome :as outcome]
-   [ai.miniforge.publish-effect.sending :as sending]))
+   [ai.miniforge.publish-effect.sending :as sending]
+   [ai.miniforge.publish-effect.turn :as turn]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,27 +41,26 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} deliver-once!
-  "Deliver `operation`, given the records of the attempts `made` so far. Nil
-   when another process made an attempt in the meantime."
+  "Deliver `operation`, given the records of the attempts `made` so far."
   [effects service operation made]
   (or (outcome/other-write operation (peek made))
       (let [attempt (settled effects service operation (peek made))]
         (if (anomaly/anomaly? attempt)
           (outcome/unresolved operation (:anomaly/message attempt))
           (or (outcome/known operation attempt)
-              (sending/send! effects service operation (count made)))))))
+              (sending/send! effects service operation (some? attempt)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} deliver!
   "Have `service` apply `operation` once; see the interface."
-  [effects service operation]
-  (loop []
-    (let [made (attempts/history effects operation)]
-      (or (if (anomaly/anomaly? made)
-            (outcome/unresolved operation (:anomaly/message made))
-            (deliver-once! effects service operation made))
-          (recur)))))
+  [{:keys [directory] :as effects} service {:operation/keys [key] :as operation}]
+  (let [deliver-alone! #(anomaly/let-ok [made (attempts/history effects operation)]
+                          (deliver-once! effects service operation made))
+        ended          (turn/with-turn directory key deliver-alone!)]
+    (if (anomaly/anomaly? ended)
+      (outcome/unresolved operation (:anomaly/message ended))
+      ended)))
 
 (comment
   (deliver! {} {} {:operation/key (random-uuid)}))

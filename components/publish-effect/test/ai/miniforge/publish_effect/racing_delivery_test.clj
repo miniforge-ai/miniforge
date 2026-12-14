@@ -16,14 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.publish-effect.racing-delivery-test
-  "Deliveries of one write that overlap: an earlier attempt that arrives
-   late, two that start at once, and what changes while one waits."
+  "What else happens while a write is delivered: an earlier attempt arrives
+   late, another delivery of the same write starts, or a grant is revoked."
   (:require
+   [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory now payload write]]
    [ai.miniforge.publish-effect.interface :as publish-effect]
    [ai.miniforge.publish-effect.service-fixtures
     :refer [documents effects losing-answers records refusing service silent unreachable]]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 (use-fixtures :each in-own-directory)
@@ -75,29 +77,31 @@
         (when (= :unknown expected)
           (is (= :applied (status known reach (write))) "and it is asked again later"))))))
 
-(deftest ^{:stratum 1} test-two-that-start-at-once
-  (doseq [[why other expected] [["the same write" (write) :applied]
-                                ["other content" (write {:title "Leave" :days 30}) :conflict]]]
-    (testing why
+(deftest ^{:stratum 1} test-one-delivery-of-a-key-at-a-time
+  (doseq [[why other expected] [["the same write" (write) :unknown]
+                                ["a later run that goes on with it"
+                                 (write payload {:run-id (random-uuid) :key (:operation/key (write))}) :unknown]
+                                ["another write" (write payload {:target "handbook/travel" :target-revision nil}) :applied]]
+          during               [:revision :write!]]
+    (testing (str why " starts during " during)
       (let [docs    (documents)
             known   (effects)
-            first!  (fn [& _] (publish-effect/deliver! known (losing-answers (service docs)) other))
-            overrun (update known :authorize! (fn [authorize!] (fn [& args] (first!) (apply authorize! args))))]
-        (is (= expected (status overrun (service docs) (write))))
-        (is (= 1 (:requests @docs)) "only the first one is sent")
-        (is (= 1 (count (records known))))))))
+            reach   (service docs)
+            overlap (atom nil)]
+        (is (= :applied (status known (before reach during #(reset! overlap (status known reach other))) (write))))
+        (is (= expected @overlap))
+        (is (= (if (= :applied expected) 2 1) (:requests @docs)))
+        (is (= :applied (status known reach other)) "it finds the write once the first one has ended")))))
 
-(deftest ^{:stratum 1} test-one-that-another-goes-on-with
-  (doseq [[why first-try] {"and finds it applied"   losing-answers
-                           "and sends it once more" #(assoc % :write! unreachable)}]
-    (testing (str "another process settles the open attempt first, " why)
-      (let [docs  (documents)
-            known (effects)
-            reach (service docs)
-            other #(status known (losing-answers reach) (write))]
-        (status known (first-try reach) (write))
-        (is (= :applied (status known (before reach :find-operation other) (write))))
-        (is (= 1 (:requests @docs)))))))
+(deftest ^{:stratum 1} test-a-key-that-another-process-delivers
+  (let [docs  (documents)
+        known (effects)
+        busy  (fx/with-record-lock (:directory known) (:operation/key (write))
+                                   #(publish-effect/deliver! known (service docs) (write)))]
+    (is (= :unknown (:operation/status busy)))
+    (is (str/includes? (:operation/error busy) "another delivery of it is under way"))
+    (is (= 0 (:requests @docs)))
+    (is (= :applied (status known (service docs) (write))))))
 
 (deftest ^{:stratum 1} test-a-grant-revoked-while-the-revision-is-read
   (let [docs   (documents)

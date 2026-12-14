@@ -134,6 +134,14 @@
     (is (= :applied (status known (service docs) (write))))
     (is (= [:failed :succeeded] (records known)))))
 
+(deftest ^{:stratum 1} test-nothing-is-sent-without-records
+  (let [docs  (documents)
+        known (assoc (effects) :directory "/dev/null/effects")
+        ended (publish-effect/deliver! known (service docs) (write))]
+    (is (= :unknown (:operation/status ended)) "an earlier attempt may be on record there")
+    (is (string? (:operation/error ended)))
+    (is (= [0 7] (requests docs)))))
+
 (deftest ^{:stratum 1} test-nothing-is-sent-once-a-check-fails
   (doseq [[why change] {"the target moved"           [:service {:revision (constantly "8")}]
                         "the target is gone"         [:service {:revision (constantly nil)}]
@@ -148,8 +156,7 @@
                                                           :grant/id %)}]
                         "the grant is gone"          [:effects {:current-grant (constantly nil)}]
                         "the write is not allowed"
-                        [:effects {:authorize! (constantly (anomaly/anomaly :unauthorized "not by you" {}))}]
-                        "the record cannot be kept"  [:effects {:directory "/dev/null/effects"}]}]
+                        [:effects {:authorize! (constantly (anomaly/anomaly :unauthorized "not by you" {}))}]}]
     (testing why
       (let [docs    (documents)
             [on with] change

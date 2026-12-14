@@ -55,11 +55,14 @@
      :refused   the service has not: it refused it, or a check stopped it
      :conflict  the key was used for another tenant, target, revision or
                 payload; this write was not sent
-     :unknown   nobody can say; it is not sent again until the service does
+     :unknown   nobody can say; it is not sent again until the service does.
+                Also when another delivery of the key is under way, since
+                only one runs at a time on a machine
 
    `effects` says how writes are recorded and allowed:
 
-     :directory      where the record of each attempt is kept
+     :directory      where the record of each attempt is kept, the same one
+                     for all that may deliver the write
      :authorize!     (fn [effect-id proposal now]) grants one write and
                      returns {:grant-id :envelope}, or an anomaly
      :current-grant  (fn [grant-id]) the grant as it is now

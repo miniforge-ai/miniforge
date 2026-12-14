@@ -15,6 +15,9 @@
   :operation/payload-not-edn
   "EDN cannot hold it, so other content could have the same hash"
 
+  :operation/busy
+  "another delivery of it is under way"
+
   :operation/conflict
   "Operation {key} was used for another write before, so the one to {target} was not sent."
 
@@ -26,9 +29,6 @@
 
   :write/not-owner
   "This process no longer owns the attempt that the write to {target} belongs to. Nothing was sent."
-
-  :operation/busy
-  "another delivery of it is under way"
 
   :write/target-moved
   "{target} is at revision {found}, and the write expects revision {expected}. Nothing was sent."

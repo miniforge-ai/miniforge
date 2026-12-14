@@ -54,11 +54,12 @@
       (outcome/outcome operation :unknown error))))
 
 (defn- ^{:stratum 0} propose!
-  "Grant attempt `effect-id` at `operation` and put its intent on disk.
-   Returns its record, or the anomaly that stopped it."
-  [{:keys [directory authorize! clock]} operation effect-id]
+  "Grant the next attempt at `operation` and put its intent on disk. Returns
+   its record, or the anomaly that stopped it."
+  [{:keys [directory authorize! clock] :as effects} operation]
   (let [proposal (operation/proposal operation)]
-    (anomaly/let-ok [allowed (authorize! effect-id proposal (clock))]
+    (anomaly/let-ok [effect-id (attempts/next-id effects operation)
+                     allowed   (authorize! effect-id proposal (clock))]
       (let [{:keys [grant-id envelope]} allowed]
         (fx/propose! directory
                      {:effect-id    effect-id
@@ -84,17 +85,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} send!
-  "Make the attempt at `operation` that follows `made` others, and return the
-   outcome, or nil when another process made that attempt first."
-  [{:keys [directory] :as effects} service operation made]
-  (let [effect-id (attempts/next-id effects operation made)
-        attempt   (anomaly/let-ok [id effect-id] (propose! effects operation id))]
-    (cond
-      (not (anomaly/anomaly? attempt))
-      (commit! effects service operation (pos? made) attempt)
-
-      (or (anomaly/anomaly? effect-id) (nil? (fx/read-record directory effect-id)))
-      (outcome/outcome operation :refused (:anomaly/message attempt)))))
+  "Make the next attempt at `operation`, and return the outcome. `earlier?`
+   says that there was an attempt before."
+  [effects service operation earlier?]
+  (let [attempt (propose! effects operation)]
+    (if (anomaly/anomaly? attempt)
+      (outcome/outcome operation :refused (:anomaly/message attempt))
+      (commit! effects service operation earlier? attempt))))
 
 (comment
-  (send! {} {} {:operation/key (random-uuid)} 0))
+  (send! {} {} {:operation/key (random-uuid)} false))
