@@ -77,12 +77,14 @@
 (defn- ^{:stratum 0} claimed
   "The run of `plan` as this process owns it, once `(next-state state)` is
    stored; or the anomaly that stopped it, with the claim given up. A value
-   that is not an admitted plan is refused before its run id names a file:
-   `plan/encode` takes only one that admission builds."
-  [{:store/keys [owners runs]} {:plan/keys [run-id] :as plan} next-state]
-  (anomaly/let-ok [_    (when (anomaly/anomaly? (plan/encode plan))
-                          (refusal :invalid-input :store/not-a-plan {}))
-                   lock (owner-lock/claim! owners run-id)]
+   that is not an admitted plan is refused before anything is looked up in
+   it, so before its run id names a file: `plan/encode` takes only one that
+   admission builds."
+  [{:store/keys [owners runs]} plan next-state]
+  (anomaly/let-ok [_      (when (anomaly/anomaly? (plan/encode plan))
+                            (refusal :invalid-input :store/not-a-plan {}))
+                   run-id (:plan/run-id plan)
+                   lock   (owner-lock/claim! owners run-id)]
     (let [current (try
                     (anomaly/let-ok [found (record/stored runs run-id)
                                      state (next-state (:state found))]
@@ -121,10 +123,10 @@
   "Begin a run of `plan` and own it. Refused while the store has an
    unfinished run of the same id, unless `replace?` says to give that up."
   [store {:keys [plan implementation replace?]}]
-  (let [run-id  (:plan/run-id plan)
-        started (fn [{:run/keys [status execution-id]}]
+  (let [started (fn [{:run/keys [status execution-id]}]
                   (if (and (= :running status) (not replace?))
-                    (refusal :conflict :store/run-unfinished {:run run-id :execution execution-id})
+                    (refusal :conflict :store/run-unfinished
+                             {:run (:plan/run-id plan) :execution execution-id})
                     (transition/begin (assoc (claimant)
                                              :plan           plan
                                              :execution-id   (random-uuid)
@@ -136,11 +138,10 @@
    Refused when there is none, when it has ended, and when it was started
    from another plan or by another implementation."
   [store {:keys [plan] :as wanted}]
-  (let [run-id  (:plan/run-id plan)
-        resumed (fn [state]
+  (let [resumed (fn [state]
                   (let [[reason params] (when state (changed-pin state wanted))]
                     (cond
-                      (nil? state) (refusal :not-found :store/run-unknown {:run run-id})
+                      (nil? state) (refusal :not-found :store/run-unknown {:run (:plan/run-id plan)})
                       reason       (refusal :conflict reason params)
                       :else        (transition/take-over state (claimant)))))]
     (uninterrupted #(claimed store plan resumed))))

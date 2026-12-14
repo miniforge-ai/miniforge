@@ -84,6 +84,8 @@
   (let [files #(set (map str (file-seq *dir*)))
         before (files)]
     (doseq [plan  [nil {}
+                   ;; A lookup of a keyword in this one throws.
+                   (sorted-map 0 :invalid)
                    (assoc admitted :plan/run-id (str "../owners/" run-id))
                    (assoc admitted :plan/run-id (random-uuid))
                    (assoc-in admitted [:plan/stages 0 :stage/name] "Other")]
