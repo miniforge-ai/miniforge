@@ -23,8 +23,8 @@
    `execute-semantic-repair`, and `execute-git` respectively (rule 210:
    a fifth real layer here is the signal to split it).
 
-   Layer 0: Patching a rule's files; writing its PR doc; committing them
-            and opening the PR, or restoring the files; refusals
+   Layer 0: Patching a rule's files; writing its PR doc; committing them,
+            pushing and opening the PR, or restoring the files; refusals
    Layer 1: Per-rule fix, commit, and PR orchestration
    Layer 2: Top-level execute! entry point"
   (:require [ai.miniforge.anomaly.interface                  :as anomaly]
@@ -33,6 +33,7 @@
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [ai.miniforge.compliance-scanner.messages       :as msg]
             [ai.miniforge.compliance-scanner.symlink        :as symlink]
+            [clojure.java.io                                 :as io]
             [clojure.java.shell                              :as shell]
             [clojure.string                                  :as str]))
 
@@ -97,24 +98,46 @@
   (anomaly/anomaly :conflict (msg/t :execute/dirty-tree-refused {:repo repo-path})
                    {:file "." :reason :dirty-tree}))
 
-(defn- ^{:stratum 0} commit-and-open-pr!
-  "Commit `patched`, one `{:file f :violations [...]}` per patched file,
-   with the PR doc at `pr-doc-path` on `branch`, push the branch and open a
-   PR. Returns `{:pr-url :pr-doc :violations-fixed :files-changed}`."
+(defn- ^{:stratum 0} commit-refusal
+  "The `:fault` anomaly for rule `rule-id`, whose fix git did not commit,
+   as when a patched file is one git ignores: no push or PR is made."
+  [rule-id pr-doc-path]
+  (anomaly/anomaly :fault (msg/t :execute/commit-failed {:rule rule-id})
+                   {:file pr-doc-path :reason :commit-failed :rule/id rule-id}))
+
+(defn- ^{:stratum 0} commit-rule!
+  "Stage and commit `patched`, one `{:file f :violations [...]}` per
+   patched file, and the PR doc at `pr-doc-path`, naming only those paths:
+   anything else staged stays out of the PR. True when git did both. When
+   it did not, the index is reset to HEAD and the PR doc put back as HEAD
+   has it, or deleted, so only the patched files are left for
+   `restore-patched!`."
+  [repo-path category title patched pr-doc-path]
+  (let [files (conj (mapv :file patched) pr-doc-path)
+        n     (count patched)]
+    (or (and (zero? (:exit (apply git/git! repo-path "add" files)))
+             ;; Skip the pre-commit hook; changes are mechanically verified by the scanner.
+             ;; Signing off for this commit only (1Password agent blocks in subprocess
+             ;; contexts). `-c`, not `git config`: a config write lands in the shared
+             ;; config of the user's checkout and turns signing off for every commit there.
+             (zero? (:exit (apply git/git! repo-path "-c" "commit.gpgsign=false" "commit" "--no-verify" "-m"
+                                  (str "fix: [" category "] " title " compliance pass ("
+                                       n " file" (when (> n 1) "s") ")")
+                                  "--" files))))
+        (do (git/git! repo-path "reset" "--quiet")
+            (when-not (zero? (:exit (git/git! repo-path "checkout" "--quiet" "HEAD" "--" pr-doc-path)))
+              (io/delete-file (io/file (str repo-path) pr-doc-path) true))
+            false))))
+
+(defn- ^{:stratum 0} push-and-open-pr!
+  "Push `branch`, which holds the rule's commit of `patched`, one
+   `{:file f :violations [...]}` per patched file, and the PR doc at
+   `pr-doc-path`, and open a PR. Returns `{:pr-url :pr-doc
+   :violations-fixed :files-changed}`."
   [repo-path branch category title patched pr-doc-path]
   (let [pr-title         (str "fix: [" category "] " title " compliance pass")
         patched-files    (mapv :file patched)
-        violations-fixed (count (mapcat :violations patched))
-        all-files        (conj patched-files pr-doc-path)]
-    ;; Stage changed files + PR doc
-    (apply git/git! repo-path "add" all-files)
-    ;; Commit — skip pre-commit hook; changes are mechanically verified by the scanner.
-    ;; Signing off for this commit only (1Password agent blocks in subprocess
-    ;; contexts). `-c`, not `git config`: a config write lands in the shared
-    ;; config of the user's checkout and turns signing off for every commit there.
-    (git/git! repo-path "-c" "commit.gpgsign=false" "commit" "--no-verify" "-m"
-              (str "fix: [" category "] " title " compliance pass ("
-                   (count patched-files) " file" (when (> (count patched-files) 1) "s") ")"))
+        violations-fixed (count (mapcat :violations patched))]
     ;; Push (force-with-lease in case branch already exists from a prior run)
     (git/git! repo-path "push" "origin"
               (str branch ":refs/heads/" branch) "--force-with-lease")
@@ -144,11 +167,12 @@
    when no file is patched no commit, push or PR is made. The PR doc's path
    is checked before any file is patched (`symlink/create-refusal`): when
    it may not be written, its anomaly joins :files-refused and no file is
-   patched. When the write itself fails after patching, its anomaly joins
-   :files-refused and each patched file is restored (`restore-patched!`);
-   a file not restored is refused too, with a `rollback-refusal` on which
-   `execute!` stops. Either way no commit, push or PR is made, so nothing
-   is counted as fixed."
+   patched. When the write itself fails after patching, or git does not
+   commit the fix (`commit-rule!`), as for a patched file git ignores, its
+   anomaly joins :files-refused and each patched file is restored
+   (`restore-patched!`); a file not restored is refused too, with a
+   `rollback-refusal` on which `execute!` stops. Either way no push or PR
+   is made, so nothing is counted as fixed."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
@@ -160,17 +184,20 @@
           written     (when (seq patched)
                         (write-rule-pr-doc! repo-path branch category title patched pr-doc-path))
           doc-refused (or unwritable (when (anomaly/anomaly? written) written))
-          unrestored  (when (and doc-refused (seq patched)) (restore-patched! repo-path patched))
+          committed?  (and (string? written) (commit-rule! repo-path category title patched pr-doc-path))
+          failed      (or doc-refused
+                          (when (and (string? written) (not committed?)) (commit-refusal rule-id pr-doc-path)))
+          unrestored  (when (and failed (seq patched)) (restore-patched! repo-path patched))
           refusals    (cond-> (into refused unrestored)
-                        doc-refused      (conj doc-refused)
+                        failed           (conj failed)
                         (seq unrestored) (conj (rollback-refusal rule-id)))]
       (merge {:rule/id          rule-id
               :branch           branch
               :violations-fixed 0
               :files-changed    0
               :files-refused    refusals}
-             (when (string? written)
-               (commit-and-open-pr! repo-path branch category title patched pr-doc-path))))))
+             (when committed?
+               (push-and-open-pr! repo-path branch category title patched pr-doc-path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

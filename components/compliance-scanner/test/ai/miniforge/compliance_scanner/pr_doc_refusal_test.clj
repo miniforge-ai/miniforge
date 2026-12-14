@@ -77,7 +77,7 @@
                              #'git/clean-tree?           (constantly true)
                              #'git/reset-to-origin-main! (fn [& _] nil)
                              #'git/create-rule-branch!   (fn [& _] nil)
-                             #'git/git!                  (fn [_ & args] (swap! calls conj (vec args)) "")
+                             #'git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})
                              #'shell/sh                  (fn [& args] (swap! calls conj (vec args))
                                                            {:exit 0 :out "https://example.invalid/pull/1\n"})
                              #'symlink/write-in-repo!    (fn [root file text]
@@ -87,15 +87,20 @@
        #(hash-map :result (scanner/execute! {:dag-tasks tasks} repo) :calls @calls)))))
 
 (deftest ^{:stratum 0} clean-tree-reads-changed-and-untracked-files-test
-  (doseq [[status clean?] [[{:exit 0 :out ""} true]
-                           [{:exit 0 :out " M regular.clj\n"} false]
-                           [{:exit 0 :out "?? new.clj\n"} false]
-                           [{:exit 128 :out ""} false]]]
-    (let [seen (atom nil)]
-      (with-redefs [git/git! (fn [_ & args] (reset! seen args) status)]
-        (is (= clean? (git/clean-tree? "/r")) (pr-str status))
-        (is (= ["status" "--porcelain" "--untracked-files=normal" "--"
-                ":(exclude).miniforge" ":(exclude)docs/compliance"] @seen))))))
+  (doseq [[tracked untracked clean?] [["" "" true]
+                                      [" M regular.clj\n" "" false]
+                                      ["" "?? new.clj\n" false]]]
+    (let [seen (atom [])]
+      (with-redefs [git/git! (fn [_ & args]
+                               (swap! seen conj (vec args))
+                               {:exit 0 :out (if (some #{"--untracked-files=no"} args) tracked untracked)})]
+        (is (= clean? (git/clean-tree? "/r")) (pr-str [tracked untracked]))
+        (is (= [["status" "--porcelain" "--untracked-files=no"]
+                ["status" "--porcelain" "--untracked-files=normal" "--"
+                 ":(exclude).miniforge" ":(exclude)docs/compliance"]]
+               @seen)))))
+  (with-redefs [git/git! (fn [& _] {:exit 128 :out ""})]
+    (is (false? (git/clean-tree? "/r")) "git fails")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -147,6 +152,34 @@
                 ["." :rollback-failed]]
                (refused-as result)))
         (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))
+
+(deftest ^{:stratum 1} a-fix-git-does-not-commit-is-undone-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (spit (io/file repo "later.clj") fx/source)
+      (let [write  symlink/write-in-repo!
+            gits   (atom [])
+            ;; `add` fails, as for an ignored file, and HEAD has no PR doc to check out
+            no-add {#'git/git! (fn [_ & args]
+                                 (swap! gits conj (first args))
+                                 {:exit (if (#{"add" "checkout"} (first args)) 1 0) :out ""})}
+            tasks  [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
+            docs   (mapv #(str "docs/pull-requests/2026-01-01-fix-210-" % ".md") ["first-rule" "later-rule"])]
+        (testing "each rule's files are put back, its PR doc deleted, its refusal kept, and nothing pushed"
+          (let [result (:result (run-execute repo tasks no-add))]
+            (is (= (mapv #(vector % :commit-failed) docs) (refused-as result)))
+            (is (= [] (:prs result)))
+            (is (not-any? #{"push"} @gits))
+            (is (= [fx/source fx/source] (mapv #(slurp (io/file repo %)) ["regular.clj" "later.clj"])))
+            (is (not-any? #(.exists (io/file repo %)) docs))))
+        (testing "a file not put back ends the run"
+          (let [stubs  (assoc no-add #'symlink/write-in-repo!
+                              (fn [root file text]
+                                (if (= fx/source text) (symlink/refusal file) (write root file text))))
+                result (:result (run-execute repo tasks stubs))]
+            (is (= [["regular.clj" :symlink] [(first docs) :commit-failed] ["." :rollback-failed]]
+                   (refused-as result)))
+            (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))))
 
 (deftest ^{:stratum 1} a-dirty-tree-gets-no-fix-test
   (fx/with-fixture
