@@ -1,0 +1,22 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:pipeline-run-store/messages
+ {:state/run-ended
+  "Run {run} has ended {status}; nothing more can be recorded in it."
+
+  :state/run-unfinished
+  "Run {run} cannot end {end}: stage {stage} is {status}."
+
+  :state/stage-unknown
+  "Run {run} has no stage {stage}."
+
+  :state/stage-not-ready
+  "Stage {stage} cannot start: it is {status}, or a stage it depends on has not completed."
+
+  :state/attempt-stale
+  "Attempt {attempt} of stage {stage} is not the one running now; its result is refused."
+
+  :state/child-exists
+  "Stage {stage} spawned {child}, which the run already has."}}

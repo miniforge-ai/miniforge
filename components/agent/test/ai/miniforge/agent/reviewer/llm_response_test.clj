@@ -108,8 +108,8 @@
 
 ;------------------------------------------------------------------------------ Backend-timeout detection
 (deftest ^{:stratum 0} backend-timeout-issue?-test
-  (testing "true for known timeout / stagnation patterns (case-insensitive)"
-    (is (llm-response/backend-timeout-issue? "Stagnation timeout: no progress for 120119ms"))
+  (testing "true for known timeout patterns (case-insensitive)"
+    (is (llm-response/backend-timeout-issue? "Hard timeout: exceeded 1200000ms limit"))
     (is (llm-response/backend-timeout-issue? "Adaptive timeout fired"))
     (is (llm-response/backend-timeout-issue? "STREAM-IDLE limit reached"))
     (is (llm-response/backend-timeout-issue? "request timed out"))
@@ -122,7 +122,7 @@
 
 (deftest ^{:stratum 0} timeout-only-review?-test
   (let [timeout-llm-review {:review/decision :rejected
-                            :review/blocking-issues ["Stagnation timeout fired"]
+                            :review/blocking-issues ["Hard timeout: exceeded 1200000ms limit"]
                             :review/recommendations []
                             :review/issues []}
         approved-gate-result {:decision :approved

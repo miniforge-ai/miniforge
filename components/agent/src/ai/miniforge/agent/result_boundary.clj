@@ -86,8 +86,8 @@
 ;;
 ;; `llm-client/timeout-result` packs an adaptive-timeout reason into the
 ;; LLM-error's `:timeout` field. The `:type` keyword inside that field is
-;; the canonical taxonomy: `:stream-idle`, `:stagnation`, `:hard-limit`,
-;; `:network-drop` (PR-B of network-resilience).
+;; the canonical taxonomy: `:stream-idle`, `:hard-limit`, `:network-drop`
+;; (PR-B of network-resilience).
 ;;
 ;; The reviewer's existing `timeout-only-review?` reads from the PARSED
 ;; review map, which is nil whenever the LLM call itself errored (no
@@ -103,9 +103,9 @@
    the response carries no timeout envelope.
 
    The LLM-client's `streaming-error-response` packs the timeout reason
-   produced by `stream-idle-timeout` / `stagnation-timeout` / etc. into
-   the error's `:timeout` field; this helper just pulls the canonical
-   `:type` keyword out of it.
+   produced by `stream-idle-timeout` / the progress monitor's
+   `check-timeout` / etc. into the error's `:timeout` field; this
+   helper just pulls the canonical `:type` keyword out of it.
 
    Reads `(:llm-error normalized)` (the map produced by `llm/get-error`)
    for `[:timeout :type]`. Returns nil for non-error responses, for
@@ -119,7 +119,7 @@
    a usable verdict — the provider was reachable but the turn never completed.
    `:network-drop` is excluded: it is connectivity-loss with dedicated
    retry/resume handling (PR-C auto-resumer), not a no-verdict timeout."
-  #{:stream-idle :stagnation :hard-limit})
+  #{:stream-idle :hard-limit})
 
 ;------------------------------------------------------------------------------ Phase-result-level timeout classification
 ;;
@@ -151,7 +151,7 @@
       the top-level `:error :type` / `:type` field, each checked for known
       timeout-taxonomy substrings.
 
-   Returns the canonical keyword (`:stream-idle`, `:network-drop`, `:stagnation`,
+   Returns the canonical keyword (`:stream-idle`, `:network-drop`,
    `:hard-limit`) or nil when no marker is present."
   [result]
   (let [kw-if   (fn [v] (when (keyword? v) v))
@@ -160,7 +160,6 @@
                     (cond
                       (str/includes? v "stream-idle")  :stream-idle
                       (str/includes? v "network-drop") :network-drop
-                      (str/includes? v "stagnation")   :stagnation
                       (str/includes? v "hard-limit")   :hard-limit)))
         path1 (get-in result [:error :data :timeout :type])
         path2 (get-in result [:timeout :type])]
@@ -234,11 +233,11 @@
 
 (defn ^{:stratum 1} backend-timeout-error?
   "True when the normalized boundary carries ANY adaptive LLM timeout
-   (`:stream-idle` / `:stagnation` / `:hard-limit`) — the call timed out before
+   (`:stream-idle` / `:hard-limit`) — the call timed out before
    the model produced a verdict. Callers (e.g. the reviewer) must treat this as
    an INFRA failure (a backend-timeout verdict to retry / terminate), NOT as a
    parse failure that synthesizes a content `:rejected`. Broader than
-   `stream-idle-error?`, which catches only one of the three types."
+   `stream-idle-error?`, which catches only one of the two types."
   [normalized]
   (boolean (adaptive-timeout-types (llm-timeout-type normalized))))
 

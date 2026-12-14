@@ -34,14 +34,20 @@
     (dag/transition-task! run-atom task-id :skipped nil)))
 
 (defn- ^{:stratum 0} collect-inputs
-  "Collect input datasets and flattened records produced by upstream stages."
+  "What the stages upstream of `stage-def` produced: the :records, in the
+   order the stage lists those stages, and the same records by stage name
+   under :datasets. Stages spawned by different parents may share a name, and
+   then share a dataset."
   [stage-def stage-map stage-outputs]
-  (let [dep->dataset (fn [dep-id]
-                       (when-let [recs (get stage-outputs dep-id)]
-                         [(get-in stage-map [dep-id :stage/name]) recs]))
-        datasets    (into {} (keep dep->dataset) (:stage/dependencies stage-def))]
-    {:datasets datasets
-     :records  (vec (mapcat val datasets))}))
+  (let [produced (for [dep-id (distinct (:stage/dependencies stage-def))
+                       :let   [records (get stage-outputs dep-id)]
+                       :when  records]
+                   [(get-in stage-map [dep-id :stage/name]) records])]
+    {:datasets (reduce (fn [datasets [stage-name records]]
+                         (update datasets stage-name (fnil into []) records))
+                       {}
+                       produced)
+     :records  (into [] (mapcat second) produced)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,6 +65,8 @@
 
 (defn ^{:stratum 2} step-pipeline
   "Execute the next ready stage. Returns [stage-outputs stage-runs cursors stage-map].
+   Its stage run lists the stages it waited for under :stage/dependencies,
+   children spawned during the run included.
    The children a stage's result lists under :stage/spawns are injected into
    the run-atom and stage-map before the parent is marked complete."
   [run-atom stage-map connectors context stage-outputs stage-runs cursors]
@@ -68,6 +76,7 @@
         _         (dag/transition-task! run-atom stage-id :running nil)
         inputs    (collect-inputs stage-def stage-map stage-outputs)
         result    (execute-stage stage-def connectors context inputs)
+        waited-on (vec (:stage/dependencies stage-def))
 
         ;; Inject the children the stage decided on before marking parent
         ;; terminal so they depend on parent-id and become ready once parent
@@ -78,7 +87,8 @@
                          stage-map)
         _              (apply-stage-result! run-atom stage-id result)]
     [(if (:records result) (assoc stage-outputs stage-id (:records result)) stage-outputs)
-     (conj stage-runs (dissoc result :records :cursor))
+     (conj stage-runs (-> (dissoc result :records :cursor)
+                          (assoc :stage/dependencies waited-on)))
      (if (:cursor result)
        (assoc cursors stage-id (cursor-entry stage-def (:schema-name result) (:cursor result)))
        cursors)
