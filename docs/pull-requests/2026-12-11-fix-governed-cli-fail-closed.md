@@ -55,11 +55,8 @@ Findings, checked on `origin/main` (6a7ce5f81):
    client is governed, its backend runs a CLI (not `http`), and any exec function the call may use is not
    a capsule exec function (`completion/capsule-exec?`). A buffered call may use the client's `:exec-fn`. A
    streaming call on a streaming backend may also use `:stream-exec-fn`, nil when the host default
-   applies; a stream that ends empty is retried through `:exec-fn`. `:exec-fn` counts for a streaming call
-   with that retry off (`:empty-stream-fallback? false`) too: every call places its system prompt by
-   `:exec-fn`'s capsule mark (`llm-client/call-with-system-prompt`), and with a host `:exec-fn` a Claude
-   call's system prompt goes to a host temp file, passed as `--system-prompt-file`, that the capsule does
-   not have.
+   applies; a stream that ends empty is retried through `:exec-fn`. With that retry off, `:exec-fn` still
+   counts: its capsule mark places the system prompt, in a host file for Claude when it is a host one.
 2. `CLIClient/complete*` and `complete-stream*` check `host-exec-refusal` first. A refused call writes no
    system-prompt file, starts no process, and adds nothing to the usage ledger, so it does not mark the
    run's token count unavailable.
@@ -138,15 +135,14 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
    its mode, so the resume cannot tell, and the auto-resume launcher starts `mf resume <id>` with no mode.
    This predates this PR (a silent downgrade under N11 §7.3). It needs its own fix: record the mode at
    start, and refuse or carry it on resume.
-5. `mf doctor` still runs `<cli> --version` on the host, in any mode, `--execution-mode governed` included.
-   It reads the version only, outside a run, with no model call.
+5. `mf doctor` still runs `<cli> --version` on the host in any mode. It reads the version only, outside a
+   run.
 6. Commands that are not runs make their own clients and start a host CLI whatever the config says:
    `mf tui` (chat, fleet triage, decompose), `mf web`'s ask (`web/github`) and `mf scan --semantic`.
    `[:execution :require-governed?]` governs runs, and these predate this PR. Whether the config should
    also refuse them is a separate decision.
-7. The default execution mode is still local: a run without `--execution-mode` runs its agents on the host.
-   The operator has decided governed will be the default, with local an explicit choice. The flip is its own
-   PR after the capsule PRs land, since until then a default governed run would refuse every agent call.
+7. The default mode is still local. Governed becomes the default in its own PR after the capsule PRs land;
+   until then a default governed run would refuse every agent call.
 
 ## Testing Plan
 
@@ -166,8 +162,7 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
    5. The mark: set by `governed-client`, kept by `client-with-model`; nil and a non-map are returned as is.
    6. A governed client whose stream exec function runs in the capsule but whose capture one is the host
       default: its streaming call is refused, since an empty stream retries through the capture one. With
-      that retry off it is still refused, and the test shows such a call's system prompt would go to a host
-      file.
+      that retry off it is still refused.
    7. A governed HTTP backend client is not refused; every CLI backend in `llm/backends` (claude, codex,
       cursor, echo, opencode) is.
    8. A governed cursor client with a capsule `:exec-fn` streams through the capsule: cursor does not
@@ -207,7 +202,7 @@ were killed:
    workflow tests.
 2. The check removed: 38 failures.
 3. A call refused only when none of its exec functions runs in the capsule:
-   `test-a-capsule-exec-function-runs-a-governed-call` (the streaming case).
+   `test-one-host-exec-function-refuses-a-stream` (then part of another test).
 4. The stream exec function not checked: the same test.
 5. `client-with-model` drops the mark: `test-a-role-client-keeps-the-governed-mark` and `test-the-mark`.
 6. `build-initial-context` does not mark a governed run's client:
@@ -221,7 +216,7 @@ JVM ran the four new namespaces and four related ones (122 tests, 606 assertions
 then the four mutants. All 4 were killed:
 
 1. A streaming call checks only the stream exec function, not the capture one an empty stream retries
-    through: `test-a-capsule-stream-path-alone-is-not-enough` (the call reaches the capsule function as
+    through: `test-one-host-exec-function-refuses-a-stream` (the call reaches the capsule function as
     a stream function and throws, where the real code refuses).
 2. The CLI-backend condition dropped, so an HTTP backend is refused: `test-an-http-backend-is-not-refused`.
 3. The check moved inside the system-prompt delivery: `test-a-refused-call-delivers-no-system-prompt`.
@@ -254,18 +249,10 @@ killed:
 4. The resume path's check dropped: `test-resume-and-chain-refuse-a-governed-run` (the resume case).
 5. The chain path's check dropped: the same test (the chain case).
 
-A review comment asked whether a stream with its retry off (`:empty-stream-fallback? false`) needs the
-capture exec function to be a capsule one. It does, for the system prompt (see `exec-paths`). After a test
-for that case was added, a fifth JVM ran `governed-client-test` (8 tests, 98 assertions, 0 failures) and
-five mutants. All 5 were killed:
-
-1. The check inverted: 76 failures and 1 error.
-2. A streaming call checks only the stream exec function: 1 error.
-3. Only claude, codex and cursor count as CLI backends: 20 failures.
-4. Every streaming call checks the stream exec function, even on a backend that does not stream: 2
-   failures.
-5. The system prompt placed by the stream exec function's mark instead of the capture one's:
-   `test-a-capsule-stream-path-alone-is-not-enough` (the retry-off case).
+After the retry-off case was added, `governed-client-test` ran with five mutants, all killed: the check
+inverted; a stream checks only the stream exec function; only claude, codex and cursor count as CLI
+backends; every stream checks the stream exec function; the system prompt placed by the stream exec
+function's mark. Baseline: 8 tests, 98 assertions, 0 failures.
 
 ## Deployment Plan
 
