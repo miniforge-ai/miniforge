@@ -118,6 +118,10 @@ OUT OF SCOPE: scripts/*.bb and the root build.clj."
    :task/description "Migrate tasks/release.clj to the catalog."
    :task/type :implement
    :task/dependencies []}
+  {:task/id :migrate-ci-stable-tag
+   :task/description "Migrate tasks/ci_stable_tag.clj to the catalog, including the :error and :skip reasons and the tag :message that `plan` builds with str and returns. ci_stable_tag_test pins the tag message, so it reads that text through msg/t."
+   :task/type :implement
+   :task/dependencies []}
   {:task/id :migrate-lint
    :task/description "Migrate tasks/lint.clj to the catalog."
    :task/type :implement

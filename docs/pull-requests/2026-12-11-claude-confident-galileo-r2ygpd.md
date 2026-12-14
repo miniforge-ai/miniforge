@@ -56,10 +56,10 @@ it and SL003 in `tasks/dogfood.clj`. #2831 kept the raw prose in
      inside a `println`, `print` or `printf` call;
    - `t` returns the catalog's entry.
 5. **`work/bb-task-message-catalog.spec.edn`** (new) and the regenerated
-   `work/QUEUE.md`. The spec gives the per-file conventions and 26 tasks.
+   `work/QUEUE.md`. The spec gives the per-file conventions and 27 tasks.
    Six are namespace splits: after stratum-lint `--fix`, `commit_budget`,
    `dogfood` and `harvest` reach 6 layers, `work` 5, and `gh` and `pr_budget`
-   4, and the pre-commit hook fails SL003 on any edit to them. Nineteen are
+   4, and the pre-commit hook fails SL003 on any edit to them. Twenty are
    file migrations, and one covers the inline task bodies in `bb.edn`.
    Seven task files print no authored prose and get no task, and neither
    does `stratum_lint_files_test.clj`, whose only text is test assertions
@@ -125,8 +125,8 @@ Developer tooling only. No release or migration.
   `run-fix-step!`. This branch merged main and resolved the conflict there:
   that line calls
   `(msg/t :severity/error) (msg/t :stratum/autofix-failed {:exit exit})`.
-- #2798 (open) adds `tasks/ci_stable_tag.clj`, which falls under the
-  spec's rule for task files added later.
+- #2798 (merged while this PR was open) added `tasks/ci_stable_tag.clj`
+  before the catalog existed, so the spec gives it its own migration task.
 - Rule 050: `standards/miniforge/foundations/localization.mdc`.
 - Rule 060: `standards/miniforge/foundations/ui-restraint.mdc`.
 
