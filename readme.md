@@ -47,8 +47,8 @@ the pull request that added it, and lists the work in progress.
    makes such a run refuse to start instead.
 3. Codex gets no tool list from Miniforge and relies on its own sandbox. Cursor
    gets a coarser list than Claude Code and OpenCode.
-4. Policy packs you add guide the agents. Only the pack that ships with
-   Miniforge can stop a change.
+4. Policy packs you add to a repository guide the agents. Only the pack that
+   ships with Miniforge can stop a change.
 5. Pushing a branch and opening a pull request are recorded, but need no grant.
 6. The grant signing key is a file that any process running as your user can
    read.
@@ -91,14 +91,14 @@ Clojure code only. The lint check runs the linters you declare in
 3. Three reviews in a row with no progress also end it.
 4. A failed plan or release check ends the run without a retry.
 5. An agent that goes silent, or runs past its role's time limit, is stopped.
+   Timeouts and provider errors get a limited number of retries before the run
+   fails.
 
 ### After the Pull Request Opens
 
-You review and merge it. `mf pr respond <pr-url>` checks out one pull request,
-fixes its review comments and pushes the result.
-
-Doing that without being asked is in progress. `mf pr monitor` polls open pull
-requests and sorts new comments, but it does not act on them yet
+You review it, handle the review comments and merge it. Having Miniforge do the
+last two is in progress. `mf pr monitor` polls open pull requests and sorts new
+comments, but it does not act on them yet
 ([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
 merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)).
 

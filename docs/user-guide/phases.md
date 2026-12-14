@@ -105,8 +105,7 @@ Saves the PR to a watch list, then the run ends.
 and classifies them (change request, question, approval, noise). It does not act on them yet
 ([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
 merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)). Until
-then, `mf pr respond <pr-url>` fixes the review comments on one PR, and you
-merge it.
+then, you handle the review comments and merge the PR.
 
 ## Gates
 
