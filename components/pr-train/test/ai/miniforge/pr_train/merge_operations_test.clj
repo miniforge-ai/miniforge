@@ -281,3 +281,14 @@
                            (repeat (dec concurrent-callers)
                                    #(train/update-pr-ci-status mgr train-id 200 :passed))))
         (is (= :merging (:pr/status (train/get-pr-from-train mgr train-id 100))))))))
+
+(deftest ^{:stratum 2} concurrent-adds-keep-every-pr-test
+  (testing "given concurrent add-pr calls → every PR joins, each in its own place"
+    (dotimes [_ race-attempts]
+      (let [pr-numbers     (range 1 (inc concurrent-callers))
+            [mgr train-id] (ready-train [] false)]
+        (run-at-once (map (fn [n] #(train/add-pr mgr train-id "acme/a" n (str "url" n) "branch" (str "PR " n)))
+                          pr-numbers))
+        (let [prs (:train/prs (train/get-train mgr train-id))]
+          (is (= (set pr-numbers) (set (map :pr/number prs))))
+          (is (= (set pr-numbers) (set (map :pr/merge-order prs)))))))))
