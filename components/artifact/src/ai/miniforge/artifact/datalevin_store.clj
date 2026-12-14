@@ -24,25 +24,41 @@
   (:require
    [datalevin.core :as d]
    [ai.miniforge.artifact.interface.protocols.artifact-store :as p]
+   [ai.miniforge.artifact.messages :as messages]
    [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Datalevin schema
 (def ^{:stratum 0} datalevin-schema
-  "Datalevin schema for artifact storage."
+  "Datalevin schema for artifact storage. An artifact without its links is
+   one value, `:artifact/stored`, so a save replaces it whole. Its links are
+   values of their own, so a save or a link can only add to them."
   {:artifact/id       {:db/unique :db.unique/identity}
-   :artifact/type     {}
-   :artifact/version  {}
+   :artifact/stored   {}
    :artifact/parents  {:db/cardinality :db.cardinality/many}
    :artifact/children {:db/cardinality :db.cardinality/many}})
 
+(defn- ^{:stratum 0} artifact->entity
+  [{:artifact/keys [id parents children] :as artifact}]
+  {:artifact/id id
+   :artifact/stored (dissoc artifact :artifact/parents :artifact/children)
+   :artifact/parents (vec parents)
+   :artifact/children (vec children)})
+
+(defn- ^{:stratum 0} entity->artifact
+  [{:artifact/keys [stored parents children]}]
+  (cond-> stored
+    (seq parents) (assoc :artifact/parents (vec parents))
+    (seq children) (assoc :artifact/children (vec children))))
+
+;------------------------------------------------------------------------------ Layer 1
+
 ;; DatalevinStore implementation
-(defrecord ^{:stratum 0} DatalevinStore [conn logger]
+(defrecord ^{:stratum 1} DatalevinStore [conn logger]
   p/ArtifactStore
   (save [_this artifact]
     (let [id (:artifact/id artifact)]
-      (d/transact! conn [artifact])
+      (d/transact! conn [(artifact->entity artifact)])
       (when logger
         (log/debug logger :system :artifact/saved
                    {:data {:artifact-id id
@@ -50,50 +66,46 @@
       id))
 
   (load-artifact [_this id]
-    (let [db (d/db conn)
-          result (d/entity db [:artifact/id id])]
-      (when result
-        (into {} result))))
+    (some-> (d/entity (d/db conn) [:artifact/id id]) entity->artifact))
 
   (query [_this criteria]
     (let [db (d/db conn)]
-      (if (empty? criteria)
-        ;; Return all artifacts if no criteria
-        (let [all-ids (d/q '[:find ?e :where [?e :artifact/id]] db)]
-          (mapv (fn [[eid]] (into {} (d/entity db eid))) all-ids))
-        ;; Simple filter-based query (Phase 1 - good enough)
-        (let [all-artifacts (d/q '[:find ?e :where [?e :artifact/id]] db)
-              artifacts (mapv (fn [[eid]] (into {} (d/entity db eid))) all-artifacts)]
-          (filter (fn [art]
-                    (every? (fn [[k v]] (= (get art k) v)) criteria))
-                  artifacts)))))
+      (into []
+            (comp (map (fn [[eid]] (entity->artifact (d/entity db eid))))
+                  (filter (fn [artifact] (every? (fn [[k v]] (= v (get artifact k))) criteria))))
+            (d/q '[:find ?e :where [?e :artifact/id]] db))))
 
   (link [_this parent-id child-id]
-    (try
-      ;; Add child to parent's children list
-      (d/transact! conn [[:db/add [:artifact/id parent-id] :artifact/children child-id]])
-      ;; Add parent to child's parents list
-      (d/transact! conn [[:db/add [:artifact/id child-id] :artifact/parents parent-id]])
-      (when logger
-        (log/debug logger :system :artifact/linked
-                   {:data {:parent-id parent-id
-                           :child-id child-id}}))
-      true
-      (catch Exception e
-        (when logger
-          (log/error logger :system :artifact/link-failed
-                     {:message (.getMessage e)
-                      :data {:parent-id parent-id
-                             :child-id child-id}}))
-        false)))
+    (let [refused (fn [message]
+                    (when logger
+                      (log/error logger :system :artifact/link-failed
+                                 {:message message
+                                  :data {:parent-id parent-id
+                                         :child-id child-id}}))
+                    false)]
+      (if (= parent-id child-id)
+        (refused (messages/t :link/self))
+        (try
+          ;; One transaction: a missing artifact refuses both sides.
+          (d/transact! conn [[:db/add [:artifact/id parent-id] :artifact/children child-id]
+                             [:db/add [:artifact/id child-id] :artifact/parents parent-id]])
+          (when logger
+            (log/debug logger :system :artifact/linked
+                       {:data {:parent-id parent-id
+                               :child-id child-id}}))
+          true
+          (catch Exception e
+            (refused (.getMessage e)))))))
 
   (close [_this]
-    (d/close conn)))
+    ;; A change that was not stored has thrown or returned false already.
+    (d/close conn)
+    true))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
 ;; Public API
-(defn ^{:stratum 1} create-datalevin-store
+(defn ^{:stratum 2} create-datalevin-store
   "Create a new Datalevin-based artifact store (JVM only).
 
    Options:

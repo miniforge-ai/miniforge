@@ -30,6 +30,7 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
@@ -223,10 +224,9 @@
                   final-normalized     (or (:normalized retry-result) normalized)
                   final-submitted-plan (or (:submitted-plan retry-result) submitted-plan)
                   final-parsed-plan    (or (:parsed-plan retry-result) parsed-plan)
-                  retry-tokens         (if (identical? final-llm-response llm-response)
-                                         0
-                                         (get final-llm-response :tokens 0))
-                  tokens               (+ (get llm-response :tokens 0) retry-tokens)]
+                  ;; What both turns spent, whichever of them the result
+                  ;; comes from.
+                  {:keys [tokens] :as spent} (usage/total [normalized (:normalized retry-result)])]
               (when (seq context-misses)
                 (log/info logger :planner :planner/context-cache-misses
                           {:data {:miss-count (count context-misses)
@@ -319,10 +319,8 @@
                       (artifact-session/merge-answer-logs
                        (keep identity [codex-answer-log
                                        (:codex-answer-log retry-result)])))
-               ;; A session that reported no usage makes `tokens` a lower
-               ;; bound, not a measurement, whichever path the result took.
-               (some :usage-unavailable? [normalized (:normalized retry-result)])
-               (assoc-in [:metrics :usage-unavailable?] true))))))))
+               true
+               (update :metrics usage/with-spend spent))))))))
 
       :validate-fn planner-plan/validate-plan
 

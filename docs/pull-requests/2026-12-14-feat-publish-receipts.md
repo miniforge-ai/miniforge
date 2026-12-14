@@ -43,6 +43,9 @@ records as failed still gave a completed run. Counts also cannot say which recor
    1. `delivery`: numbers the records, calls the sink and turns its answer into deliveries. Ids declared by the pipeline
       come in the next PR.
    2. `connector-stage` uses it. `stage-exec` treats a failure with deliveries as permanent.
+   3. A connector's anomaly fails its stage in either shape the repository has: with a category, or with a type.
+      Before, one with only a type counted as a connection or as extracted data.
+   4. `spawn`: a stage whose spawn function fails keeps its deliveries, so the records are not sent again.
 4. `docs/user-guide/pipeline-stages.md` describes the contract.
 
 ## Testing Plan
@@ -53,6 +56,8 @@ records as failed still gave a completed run. Counts also cannot say which recor
    2. A missing receipt, bare counts, an anomaly and an exception each leave every delivery unknown, with no retry
       suggested.
    3. A sink that does not connect has no deliveries, and the stage may be retried.
+   4. A sink that refuses an empty batch fails the stage.
+   5. A publish stage whose spawn function throws keeps its deliveries, with no retry suggested.
 3. The sinks' own tests check that they acknowledge the ids they were given.
 
 ## Deployment Plan

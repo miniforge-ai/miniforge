@@ -619,8 +619,7 @@
         {:keys [streaming? cmd]} backend-config
         progress-monitor (or (:progress-monitor request)
                              (pm/create-progress-monitor
-                              {:stagnation-threshold-ms (stream-exec/default-stagnation-threshold-ms)
-                               :max-total-ms (stream-exec/default-max-total-ms)}))]
+                              {:max-total-ms (stream-exec/default-max-total-ms)}))]
 
     ;; Handle HTTP backends
     (if (= cmd "http")

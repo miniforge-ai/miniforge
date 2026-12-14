@@ -32,6 +32,10 @@
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
   :oci/env-name-refused      "Container env names must be plain identifiers ([A-Za-z_][A-Za-z0-9_]*) and not DOCKER_CUSTOM_HEADERS; refused: {names}"
 
+  ;; exec-argv
+  :executor/exec-argv-env  "exec-argv takes no per-call environment entries ({names}): set them when the environment is acquired"
+  :executor/exec-argv-host "A worktree environment runs on this host, so it has no exec argv to give: run the command with execute!"
+
   ;; Kubernetes observations
   :kubernetes/pod-not-found "No pod found for job"
   :kubernetes/pod-not-cached "Pod not in cache"

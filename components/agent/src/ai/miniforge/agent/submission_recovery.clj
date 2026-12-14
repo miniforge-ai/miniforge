@@ -64,7 +64,7 @@
      :on-chunk         optional streaming callback (pings the watchdog)
      :mcp-opts-fn      (fn [session] -> mcp-opts) — builds the per-role session
                        opts (model, disallowed-tools, budget, turn cap, workdir),
-                       whose disallowed-tools also go into Cursor's allowlist
+                       whose disallowed-tools also become Cursor deny rules
                        (`artifact-session/cursor-allowlist-refusal`)"
   [{:keys [context llm-client retry-prompt effective-system on-chunk mcp-opts-fn]}]
   (artifact-session/with-session context
