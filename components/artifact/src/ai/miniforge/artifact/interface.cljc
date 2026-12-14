@@ -117,9 +117,8 @@
    implementations are the Datalevin store (JVM, via create-store) and the
    Transit store (Babashka compatible, via create-transit-store).
 
-   Methods: save, load-artifact, query, link, close. See the sub-namespace
-   protocol docstrings for each method's purpose and return shape (they do not
-   currently document argument contracts or failure modes)."
+   Methods: save, load-artifact, query, link, close. The protocol's
+   docstrings say what each promises."
   p/ArtifactStore)
 
 (defn- ^{:stratum 0} create-datalevin-store
