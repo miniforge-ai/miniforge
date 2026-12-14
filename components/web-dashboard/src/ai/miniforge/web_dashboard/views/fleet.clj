@@ -105,6 +105,27 @@
       (.format (SimpleDateFormat. "yyyy-MM-dd HH:mm:ss") ts)
       (catch Exception _ nil))))
 
+(defn ^{:stratum 0} merge-next-control
+  "Merge Next for `train`. A PR marked merging can then only become merged
+   or failed, so the button names that PR in its confirmation (JS-007,
+   BSEC-004) and sends its number; the server acts only while it is still
+   the next ready PR. With no PR ready, a line says so instead."
+  [train]
+  (let [number (first (:train/ready-to-merge train))
+        pr     (and number (some #(when (= number (:pr/number %)) %) (:train/prs train)))]
+    (if pr
+      (c/button (messages/t :fleet/btn-merge-next)
+                {:variant :primary
+                 :data-action "train-action"
+                 :data-train-id (str (:train/id train))
+                 :data-train-action "merge-next"
+                 :data-pr-number (str number)
+                 :data-confirm (messages/t :fleet/merge-next-confirm
+                                           {:repo (:pr/repo pr)
+                                            :number number
+                                            :title (:pr/title pr)})})
+      [:span.train-action-hint (messages/t :fleet/merge-next-none-ready)])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} sync-failure-entry
@@ -240,11 +261,7 @@
                    :data-action "train-action"
                    :data-train-id (str (:train/id train))
                    :data-train-action "pause"})
-        (c/button (messages/t :fleet/btn-merge-next)
-                  {:variant :primary
-                   :data-action "train-action"
-                   :data-train-id (str (:train/id train))
-                   :data-train-action "merge-next"})]]
+        (merge-next-control train)]]
 
       [:div.train-detail-grid
        ;; PR list

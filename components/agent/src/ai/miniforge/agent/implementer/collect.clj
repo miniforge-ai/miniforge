@@ -19,6 +19,7 @@
   "Collection of the files an implementer session wrote, and
    re-normalization of a session's result channels."
   (:require
+   [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.implementer.session :as impl-session]
@@ -80,12 +81,15 @@
   "Re-normalize a session's raw channels into the implementer result shape,
    re-collecting the file artifact from what was written this turn. Used by the
    submission-recovery turn (the main turn normalizes inline so it can also
-   surface the file artifact for its fallback log)."
+   surface the file artifact for its fallback log). A refused recovery
+   session (`artifact-session/allowlist-refused?`) collects no files: Cursor
+   never ran, so nothing in the working tree is that turn's work."
   [{:keys [llm-result artifact worktree-artifacts pre-session-snapshot session-mode]}
    context working-dir]
-  (let [file-artifact (collect-session-artifact context session-mode working-dir
-                                                pre-session-snapshot
-                                                (llm/success? llm-result))]
+  (let [file-artifact (when-not (artifact-session/allowlist-refused? llm-result)
+                        (collect-session-artifact context session-mode working-dir
+                                                  pre-session-snapshot
+                                                  (llm/success? llm-result)))]
     (result-boundary/normalize-llm-result
      {:role :implement
       :response llm-result

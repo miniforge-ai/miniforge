@@ -143,6 +143,7 @@
   ;; generic status/error labels
   :status/error                "Error"
   :status/failed-label         "Failed"
+  :status/working              "Working…"
 
   ;; table headers
   :table/status-header         "Status"
@@ -228,6 +229,8 @@
  :fleet/summary-configured      "{count} configured"
  :fleet/train-detail-title      "Train: {name}"
  :fleet/btn-merge-next          "Merge Next"
+ :fleet/merge-next-confirm      "Mark {repo}#{number} \"{title}\" as merging? It can then only be marked merged or failed."
+ :fleet/merge-next-none-ready   "No PR is ready to merge."
  :fleet/prs-heading             "Pull Requests"
  :fleet/merge-order-heading     "Merge Order"
  :fleet/pr-ci                   "CI: {status}"

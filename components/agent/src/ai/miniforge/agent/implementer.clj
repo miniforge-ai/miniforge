@@ -135,7 +135,10 @@
                                :cost-unavailable? (true? (:cost-unavailable? recovery-response))
                                :cost-usd    (:cost-usd recovery-response)}})
       (let [recovered (impl-collect/normalize-implementer-result raw context working-dir)]
+        ;; A refused recovery session stays a refusal: the caller builds the
+        ;; turn's error from it, so the refusal's type reaches the curator.
         (if (or (:structured-artifact recovered)
+                (artifact-session/allowlist-refused? recovery-response)
                 (:parsed-content recovered)
                 (:derived-artifact recovered))
           (assoc recovered
@@ -185,11 +188,15 @@
         ;; guard the container-promotion precedence below would promote
         ;; the partial files on disk.
         cut-by-max-turns? (llm/max-turns-cut? response)
-        file-artifact (impl-collect/collect-session-artifact context
-                                                session-mode
-                                                working-dir
-                                                pre-session-snapshot
-                                                (llm/success? response))
+        ;; A Cursor allowlist refusal is terminal: Cursor never ran, so
+        ;; nothing in the working tree is this turn's work to fall back on.
+        refused? (artifact-session/allowlist-refused? response)
+        file-artifact (when-not refused?
+                        (impl-collect/collect-session-artifact context
+                                                               session-mode
+                                                               working-dir
+                                                               pre-session-snapshot
+                                                               (llm/success? response)))
         normalized (result-boundary/normalize-llm-result
                     {:role :implement
                      :response response
