@@ -32,12 +32,13 @@ longer than a component's.
    or made late.
 2. `append_orderings.clj`: what a run left wrong. Each caller does as its
    answer says, `append-unknown` included. Then each record must be stored
-   once, in one chain, and each receipt must name a stored entry.
+   once, in one chain. Each receipt must name its own record's entry as
+   soon as it is given, or after the next append where the answer says so.
 3. `append_orderings_test.clj`:
    1. Two appends, no failure, in every order: 2,330 of them.
    2. Two appends with one failed write: each of the first four writes, each
       of the three ways, in 150 random orders.
-   3. Three appends with two failed writes, in 1,000 random orders.
+   3. Three appends with two different failed writes, in 1,000 random orders.
 
 ### Decisions
 
@@ -50,7 +51,7 @@ longer than a component's.
 
 1. Three tests over 2,330 orders without a failure, 1,800 random orders with one failed
    write, and 1,000 with two. Each record is stored once in all of them.
-2. Eight deliberate faults in the append and its checkpoint, each caught. Before a limit
+2. Ten deliberate faults in the append and its answers, each caught. Before a limit
    on the number of orders, one of them ran for half an hour without failing: a caller
    told to try again makes more orders than can be tried.
 

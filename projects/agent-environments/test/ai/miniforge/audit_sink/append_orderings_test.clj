@@ -23,6 +23,8 @@
 
 (def ^{:stratum 0} orders-of-three "Random orders tried of three appends with two failed writes." 1000)
 
+(def ^{:stratum 0} writes-of-three "The fewest ledger writes that three appends make." 6)
+
 (defn- ^{:stratum 0} wrong-orders
   "The problems found by seed, where `(run seed)` is ordered by `seed`."
   [seeds run]
@@ -50,5 +52,8 @@
     (is (= {} (wrong-orders orders-of-three
                             (fn [seed]
                               (let [any (orderings/random-order (- seed))
-                                    fault #(vector (inc (any 8)) (nth failures (any (count failures))))]
-                                {:records (conj two {:event :c}) :faults (into {} [(fault) (fault)])})))))))
+                                    nth-write (any writes-of-three)
+                                    another (mod (+ nth-write 1 (any (dec writes-of-three))) writes-of-three)
+                                    failure #(nth failures (any (count failures)))]
+                                {:records (conj two {:event :c})
+                                 :faults {(inc nth-write) (failure) (inc another) (failure)}})))))))

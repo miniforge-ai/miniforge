@@ -36,10 +36,11 @@
     (conj (mapv first (reverse before)) (inc choice))))
 
 (defn- ^{:stratum 0} stored?
-  "Whether `sink` holds the entry that the receipt in `answer` is for."
-  [sink answer]
+  "Whether `sink` holds `record` in the entry that the receipt in `answer`
+   names."
+  [sink record answer]
   (let [receipt (get-in answer [:anomaly/data :audit/receipt] answer)]
-    (some #(= receipt (dissoc % :audit/record)) (protocol/read-range sink 1 nil))))
+    (boolean (some #{(assoc receipt :audit/record record)} (protocol/read-range sink 1 nil)))))
 
 (defn- ^{:stratum 0} miscounted
   "How often `sink` holds each of `records` that it does not hold once."
@@ -78,23 +79,32 @@
 (defn ^{:stratum 2} problems
   "What is wrong once `records` were appended at once and each caller did
    as its answer says; empty when each record is stored once, in one chain.
+   A receipt must name its record's entry as soon as it is given, and one
+   in an anomaly after the next append, which may be what stores it.
    `faults` says how the nth write to the ledger fails: `:write/not-made`,
    `:write/answer-lost` or `:write/late`. `choose` takes the number of
    calls that could be next, and returns the index of one."
   [{:keys [records faults]} choose]
   (let [faults (atom faults)
         late (atom [])
-        sink (audit-sink/chained-sink (turns/entries (audit-sink/memory-entries))
-                                      (turns/ledger (ledger-store/memory-ledger) faults late)
-                                      "orderings")
-        answers (turns/at-once! (mapv (fn [record] #(append! sink record)) records) late choose)]
+        entries (audit-sink/memory-entries)
+        ledger (ledger-store/memory-ledger)
+        ;; It takes no turns, so reading what is stored adds no orders.
+        reader (audit-sink/chained-sink entries ledger "orderings")
+        sink (audit-sink/chained-sink (turns/entries entries) (turns/ledger ledger faults late) "orderings")
+        appended (fn [record]
+                   (let [answer (append! sink record)]
+                     {:record record :answer answer :at-once? (stored? reader record answer)}))
+        answers (turns/at-once! (mapv (fn [record] #(appended record)) records) late choose)]
     (reset! faults {})
     (append! sink {:event :began-after-every-answer})
     (run! #(%) @late)
-    (let [lost (into {} (remove (comp (partial stored? sink) val)) (zipmap records answers))
-          {unknown true untrue false} (group-by (comp #(= :anomalies.audit-sink/append-unknown %) subtype val) lost)]
-      (run! #(append! sink (key %)) unknown)
-      (into (vec untrue) (miscounted sink records)))))
+    (let [as-answered? (fn [{:keys [record answer at-once?]}]
+                         (if (subtype answer) (stored? reader record answer) at-once?))
+          {unknown true untrue false} (group-by #(= :anomalies.audit-sink/append-unknown (subtype (:answer %)))
+                                                (remove as-answered? answers))]
+      (run! #(append! sink (:record %)) unknown)
+      (into (vec untrue) (miscounted reader records)))))
 
 (comment
   (frequencies (every-order #(problems {:records [{:event :a} {:event :b}] :faults {1 :write/late}} %))))
