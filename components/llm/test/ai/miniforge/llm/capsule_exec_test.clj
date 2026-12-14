@@ -103,6 +103,7 @@
                   ["codex" "exec" "-"] {:stdin "p"})]
       (is (= 1 (:exit result)))
       (is (= (msg/t :capsule/prompt-copy-failed {:reason "disk full"}) (:err result)))
+      (is (not (.exists (io/file (nth (first (calls-of calls :copy-to!)) 3)))) "the host copy is removed")
       (is (empty? (calls-of calls :execute!)))))
   (testing "given an executor error → a failed result naming it"
     (let [result ((sut/capsule-exec-fn (capsule (atom []) :execute-result {:ok? false :error {:message "gone"}}))

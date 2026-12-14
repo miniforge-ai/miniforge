@@ -15,8 +15,8 @@ the CLI in the capsule's checkout and deliver a prompt read on stdin as a file i
 them to a governed run's client yet: that wiring, the session-file mounts and the capsule preflight come in the
 next PRs. Governed agent calls stay refused until then.
 
-Stacked on `feat/executor-exec-argv`, which adds `TaskExecutor/exec-argv`: the host argv that runs a command in
-an environment the way `execute!` runs it.
+It uses `TaskExecutor/exec-argv` from #2966 (merged): the host argv that runs a command in an environment the
+way `execute!` runs it.
 
 ## Motivation
 
@@ -83,7 +83,8 @@ stop when the host process is stopped.
 `llm.capsule-exec-test`:
 
 1. Buffered: the prompt is copied (text checked), the host copy is removed, and `execute!` gets the wrapper
-   with the workdir, the prompt path and the CLI; without stdin nothing is copied; a failed copy runs nothing;
+   with the workdir, the prompt path and the CLI; without stdin nothing is copied; a failed copy runs nothing and
+   removes the host copy;
    an executor error is a failed result with the catalog message.
 2. `:env` entries are refused before any executor function is called, buffered and streaming, with the
    catalog message.
@@ -93,7 +94,9 @@ stop when the host process is stopped.
 5. Streaming, with `agent-processes/start!` recording each `ProcessBuilder`: the host starts only the exec
    argv, with this process's environment, `.directory` nil, and nothing written to its stdin; `exec-argv` gets
    the wrapped command and the monitor's deadline. The started process prints a line, then reads one from its
-   stdin; the test writes that line when the first arrives, so the second line shows the stdin was still open.
+   stdin; the test writes that line when the first arrives, so the second line shows the stdin was not closed
+   before then. The test replaces `subprocess/write-process-stdin!` with a counter, so a writer that closed the
+   stdin itself would be caught by the nothing-written check, not by the second line.
 6. `stream-exec-fn` given `:runtime-exec`, with real `sh -c true` processes: a command that runs the named
    binary keeps this process's environment and gets nothing on its stdin; with another binary named, or
    none, it gets the agent environment (a stand-in) and its stdin.
@@ -110,8 +113,8 @@ environment, and the command ends with the capsule workdir, the copied prompt an
 
 ### Counts and mutants
 
-The llm brick suite (344 tests, 2051 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
-the final head. Their only failures (5 failures, 1 errors) are in tests this PR does not change:
+The llm brick suite (344 tests, 2052 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
+the final head. Their only failures (5 failures, 1 error) are in tests this PR does not change:
 `probe-through-local-proxy-test`, `probe-through-proxy-that-cannot-reach-provider-test`,
 `the-announced-path-is-absolute-for-a-relative-root`. The same two suites on main (`a235fba21`), run the same way on
 this machine, fail those tests too: a probe through a local proxy reports `:unreachable`; the checkpoint writer refuses
@@ -132,6 +135,7 @@ the new tests, and each made them fail:
 10. The stream path running the CLI after a failed prompt copy.
 11. `assemble-initial-context` building the capsule without `:copy-to!`.
 12. The stream path copying the prompt before it checks the exec argv.
+13. `copy-prompt!` that removes the host copy only after a copy that worked.
 
 ## Deployment Plan
 
@@ -140,7 +144,7 @@ No runtime change: the new functions are not given to any run's client yet.
 ## Related Issues/PRs
 
 1. #2847 (merged): governed runs refuse a host CLI.
-2. `feat/executor-exec-argv` (this PR is stacked on it): `TaskExecutor/exec-argv`.
+2. #2966 (merged): `TaskExecutor/exec-argv`.
 3. Next: the session-file mounts, then the governed client wiring and capsule preflight, then the image
    contract.
 
