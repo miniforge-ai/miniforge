@@ -32,7 +32,8 @@ default project contains it.
    1. Each check gets a fresh target and returns `[passed? detail]`, or nil
       when the target lacks what it needs.
    2. A nil is `:check/unrun`, never passed. A check that throws, in making
-      its target or after, is `:check/failed`, and the rest still run.
+      its target or after, is `:check/failed`, and the rest still run. That
+      includes a broken assertion, which is not an `Exception`.
 2. `audit-sink`, `conformance.clj`: `checked` and `detection` are gone, and
    `tampered` takes the target. `conformance/checks.clj` loses `result` and
    `unrun`. The four checks themselves are unchanged.

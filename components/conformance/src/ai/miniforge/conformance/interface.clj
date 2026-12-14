@@ -20,14 +20,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} checked
-  "Check `id`, run by `check`: see [[run]]."
+  "Check `id`, run by `check`: see [[run]]. A broken `assert` or
+   pre-condition throws an AssertionError, which is not an Exception."
   [id check]
-  (try
-    (if-let [[passed? detail] (check)]
-      (result id (if passed? :check/passed :check/failed) detail)
-      (result id :check/unrun {}))
-    (catch Exception e
-      (result id :check/failed {:thrown (.getName (class e))}))))
+  (let [thrown #(result id :check/failed {:thrown (.getName (class %))})]
+    (try
+      (if-let [[passed? detail] (check)]
+        (result id (if passed? :check/passed :check/failed) detail)
+        (result id :check/unrun {}))
+      (catch Exception e (thrown e))
+      (catch AssertionError e (thrown e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

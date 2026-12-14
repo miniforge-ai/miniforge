@@ -23,6 +23,13 @@
                      [:e (fn [target] [true {:target target}])]]
                     #(swap! made inc))))))
 
+(deftest ^{:stratum 0} a-broken-assertion-fails-its-own-check-test
+  (testing "given a check whose assertion breaks → it is failed, and the next check still runs"
+    (is (= [{:check/id :a :check/outcome :check/failed :check/detail {:thrown "java.lang.AssertionError"}}
+            {:check/id :b :check/outcome :check/passed :check/detail {}}]
+           (sut/run [[:a (fn [target] (assert (nil? target)))] [:b (constantly [true {}])]]
+                    (constantly {}))))))
+
 (deftest ^{:stratum 0} a-target-that-cannot-be-made-fails-every-check-test
   (testing "given a target maker that throws → each check is failed, none is skipped"
     (is (= [[:a :check/failed] [:b :check/failed]]
