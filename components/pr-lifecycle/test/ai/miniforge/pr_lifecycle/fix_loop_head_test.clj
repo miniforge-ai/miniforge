@@ -28,6 +28,7 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git!]]
+   [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -118,11 +119,24 @@
          (git! dir "status" "--porcelain")])
       (finally (fs/delete-tree dir)))))
 
+(defn- ^{:stratum 1} gate-refusal!
+  "Run one fix in `dir` whose session does `(session)`, logging to a
+   collecting logger. Returns [result gates message]: the loop's result,
+   and the gates and text of its :fix/gates-failed warnings."
+  [dir session pushed]
+  (let [[logger entries] (log/collecting-logger {:min-level :trace})
+        result (run-fix! dir session pushed {:logger logger})
+        warnings (filter #(= :fix/gates-failed (:log/event %)) @entries)]
+    [result (set (mapcat #(get-in % [:data :gates]) warnings)) (str/join "\n" (map :log/message warnings))]))
+
 (deftest ^{:stratum 1} unreadable-head-starts-no-session-test
   (testing "outside a git repository the fix is refused before any session runs"
     (let [dir (str (fs/create-temp-dir {:prefix "fix-loop-head-"}))
           sessions (atom 0)
           pushed (atom false)]
+      ;; A .git file naming no repository: git stops here instead of
+      ;; looking for one above the temporary directory.
+      (spit (io/file dir ".git") "gitdir: no-such-repository\n")
       (try
         (let [result (run-fix! dir #(do (swap! sessions inc) {:code/files []}) pushed)]
           (is (= :fix-head-unreadable (:reason result)))
@@ -149,6 +163,54 @@
           (is (zero? @sessions)))
         (finally (fs/delete-tree dir))))))
 
+(deftest ^{:stratum 2} no-branch-on-origin-starts-no-session-test
+  (testing "origin has no such branch: no tip to measure from, so no session runs"
+    (let [dir (repo! {"README" "base\n"})
+          origin (str (fs/create-temp-dir {:prefix "fix-loop-origin-"}))
+          sessions (atom 0)]
+      (try
+        (git! origin "init" "-q" "--bare")
+        (git! dir "remote" "add" "origin" origin)
+        (git! dir "branch" "-f" "fix/x")
+        (let [result (with-redefs [fix/generate-fix (fn [& _]
+                                                      (swap! sessions inc)
+                                                      {:success true :artifact {:code/files []} :metrics {}})]
+                       (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                                         {:type :review-changes} (fn [& _]) {}
+                                         :worktree-path dir :max-attempts 1))]
+          (is (= :fix-head-unreadable (:reason result)))
+          (is (re-find #"origin has no branch fix/x" (str (:error result))))
+          (is (zero? @sessions)))
+        (finally (fs/delete-tree dir) (fs/delete-tree origin))))))
+
+(deftest ^{:stratum 2} an-unreadable-file-refuses-the-fix-test
+  (testing "a file the fix names cannot be read before the apply: the fix is not applied, committed or pushed, and the loop returns"
+    (let [dir (repo! {"src/a.clj" "(ns a)\n"})
+          head (git! dir "rev-parse" "HEAD")
+          pushed (atom false)
+          resolve-path policy-fs/safe-worktree-path
+          calls (atom 0)
+          [logger entries] (log/collecting-logger {:min-level :trace})]
+      (try
+        ;; The first resolve runs inside the read before the apply. Its
+        ;; throw stands for Files/readAllBytes failing on a file the user
+        ;; cannot read, which no test can count on (root reads any file).
+        ;; Every later resolve is the real one.
+        (let [result (with-redefs [policy-fs/safe-worktree-path
+                                   (fn [& args]
+                                     (if (= 1 (swap! calls inc))
+                                       (throw (java.nio.file.AccessDeniedException. "src/a.clj"))
+                                       (apply resolve-path args)))]
+                       (run-fix! dir (constantly {:code/files [{:path "src/a.clj" :content "(ns b)\n" :action :modify}]})
+                                 pushed {:logger logger}))]
+          (is (= :max-attempts-exceeded (:reason result)))
+          (is (false? @pushed))
+          (is (= head (git! dir "rev-parse" "HEAD")) "nothing is committed")
+          (is (= "" (git! dir "status" "--porcelain")) "src/a.clj is not rewritten")
+          (is (= [["src/a.clj"]] (keep #(when (= :fix/prior-unreadable (:log/event %)) (get-in % [:data :files])) @entries))
+              "the refusal is logged with the files the fix names"))
+        (finally (fs/delete-tree dir))))))
+
 (deftest ^{:stratum 2} uncommitted-fix-is-committed-and-pushed-test
   (testing "a session that only writes files: its fix is committed on the commit it started from and pushed"
     (let [dir (repo! {"README" "base\n"})
@@ -172,9 +234,11 @@
           inherited (assoc (into {} (System/getenv))
                            "GIT_DIR" (str other "/.git") "GIT_WORK_TREE" other)]
       (try
-        (let [result (shell/with-sh-env inherited
-                       (run-fix! dir #(fix-files! dir {"settings.txt" fake-credential}) pushed))]
+        (let [[result gates message] (shell/with-sh-env inherited
+                                       (gate-refusal! dir #(fix-files! dir {"settings.txt" fake-credential}) pushed))]
           (is (false? (:success? result)))
+          (is (= #{:no-secrets} gates))
+          (is (str/includes? message "settings.txt:1") "the finding is the fix worktree's file")
           (is (= head (git! dir "rev-parse" "HEAD")))
           (is (false? @pushed)))
         (finally (fs/delete-tree dir) (fs/delete-tree other))))))
@@ -241,13 +305,15 @@
           head (git! dir "rev-parse" "HEAD")
           pushed (atom false)]
       (try
-        (let [result (run-fix! dir #(do (git! dir "checkout" "-q" "-b" "side")
-                                        (let [side (commit! dir {"settings.txt" fake-credential})]
-                                          (git! dir "checkout" "-q" "-")
-                                          (assoc (fix-files! dir {"settings.txt" fake-credential})
-                                                 :code/base-refs [side])))
-                               pushed)]
+        (let [[result gates message] (gate-refusal! dir #(do (git! dir "checkout" "-q" "-b" "side")
+                                                            (let [side (commit! dir {"settings.txt" fake-credential})]
+                                                              (git! dir "checkout" "-q" "-")
+                                                              (assoc (fix-files! dir {"settings.txt" fake-credential})
+                                                                     :code/base-refs [side])))
+                                                    pushed)]
           (is (false? (:success? result)))
+          (is (= #{:no-secrets} gates))
+          (is (str/includes? message "settings.txt:1"))
           (is (= head (git! dir "rev-parse" "HEAD")))
           (is (false? @pushed)))
         (finally (fs/delete-tree dir))))))
@@ -261,11 +327,14 @@
       (try
         ;; The check sees no change, as with a process the session left running.
         (with-redefs [fix-head/state (constantly recorded)]
-          (let [result (run-fix! dir #(do (commit! dir {"settings.txt" fake-credential})
-                                          (reset! removal (commit! dir {"settings.txt" nil}))
-                                          (fix-files! dir {"fix.txt" "fixed\n"}))
-                                 pushed)]
+          (let [added (atom nil)
+                [result gates message] (gate-refusal! dir #(do (reset! added (commit! dir {"settings.txt" fake-credential}))
+                                                              (reset! removal (commit! dir {"settings.txt" nil}))
+                                                              (fix-files! dir {"fix.txt" "fixed\n"}))
+                                                      pushed)]
             (is (false? (:success? result)))
+            (is (= #{:no-secrets} gates))
+            (is (str/includes? message (str "settings.txt:1 (" (subs @added 0 12) ")")) "found in the commit that added it")
             (is (= @removal (git! dir "rev-parse" "HEAD")))
             (is (false? @pushed))))
         (finally (fs/delete-tree dir))))))

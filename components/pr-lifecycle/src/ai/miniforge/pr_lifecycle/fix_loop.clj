@@ -186,17 +186,20 @@
   "What each `:code/files` path of FIX-ARTIFACT holds in WORKTREE-PATH
    before the fix is applied: its bytes and permissions, or nil where no
    regular file is, read without following a link. A path resolves as
-   the apply's write or, failing that, its delete would; else it is left out."
+   the apply's write or, failing that, its delete would; else it is left out.
+   Nil when one cannot be read, so that the fix is not applied."
   [worktree-path fix-artifact]
-  (into {}
-        (keep (fn [{:keys [path]}]
-                (when-let [full (or (policy-fs/safe-worktree-path worktree-path path)
-                                    (policy-fs/safe-worktree-entry-path worktree-path path))]
-                  (let [p (.toPath (io/file full))
-                        nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
-                    [path (when (Files/isRegularFile p nofollow)
-                            [(Files/readAllBytes p) (Files/getPosixFilePermissions p nofollow)])]))))
-        (:code/files fix-artifact)))
+  (try+
+   (into {}
+         (keep (fn [{:keys [path]}]
+                 (when-let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                                     (policy-fs/safe-worktree-entry-path worktree-path path))]
+                   (let [p (.toPath (io/file full))
+                         nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+                     [path (when (Files/isRegularFile p nofollow)
+                             [(Files/readAllBytes p) (Files/getPosixFilePermissions p nofollow)])]))))
+         (:code/files fix-artifact))
+   (catch Exception _ nil)))
 
 (defn ^{:stratum 0} take-back-fix!
   "Put each path of BEFORE (`fix-file-bytes`) back as it was before a
@@ -530,12 +533,19 @@
 
                   ;; The gates read the tree the commit is made from: the
                   ;; fix is applied first, and a fix a gate refuses, or
-                  ;; one whose writes fail part way, is taken back, so it
-                  ;; is neither left written nor committed or pushed.
+                  ;; one whose writes fail part way, is taken back: put
+                  ;; back as the session left it, and neither committed
+                  ;; nor pushed.
                   ;; In a finally, so a gate that throws an Error (a
                   ;; reader's stack overflow) is taken back too.
                   prior-files (fix-file-bytes worktree-path artifact)
-                  applied (apply-fix-to-worktree worktree-path artifact logger)
+                  applied (if prior-files
+                            (apply-fix-to-worktree worktree-path artifact logger)
+                            (let [message (messages/system-t :fix/prior-unreadable {:path worktree-path})]
+                              (when logger
+                                (log/warn logger :pr-lifecycle :fix/prior-unreadable
+                                          {:message message :data {:files (mapv :path (:code/files artifact))}}))
+                              (dag/err :fix-apply-failed message)))
                   checked (volatile! nil)
                   apply-result (try (vreset! checked (if (dag/ok? applied)
                                                        (check-fix worktree-path base git-env artifact logger)

@@ -99,5 +99,7 @@
   "Fix not started: the tip of {branch} on origin cannot be read from {path}, so there is no commit to measure the fix from: {error}"
   :fix/no-remote-branch
   "origin has no branch {branch}"
+  :fix/prior-unreadable
+  "Fix not applied: a file it names in {path} cannot be read, so a refused fix could not be put back"
   :fix/head-not-at-base
   "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."}}
