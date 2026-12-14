@@ -21,7 +21,7 @@ PRs listed as remaining.
   unconfigured, Pause showed "HTTP 401" instead of the setup guidance.
   Failure toasts now read every error shape the server sends.
 
-This PR builds on the ES module PR
+This PR follows #2920, the ES module PR
 (`2026-12-13-claude-miniforge-ux-review-6rhttj-web-console-esm.md`).
 
 ## Motivation
@@ -126,7 +126,7 @@ layer budget (SL003). The base has the same counts. Commit 1 ran with
   0 failures.
 - `bb pre-commit` passed before each commit. Commit budgets were 147, 48
   and 8 lines.
-- `bb pr-budget` against the ES module PR: 203 of 600 lines.
+- `bb pr-budget` against main, which now includes #2920: 203 of 600 lines.
 
 New and changed tests:
 
@@ -181,21 +181,21 @@ release. A page loaded before the release posts Merge Next without
 - Rules: `languages/javascript.mdc` (250) JS-006 and JS-007,
   `frameworks/browser-security.mdc` BSEC-004,
   `foundations/ui-restraint.mdc` UI-025 and UI-030.
-- Builds on the ES module PR.
+- Follows #2920, the ES module PR, now merged.
 
 ## What remains
 
 - The check and the mark are two manager calls. A second request that
-  lands between them could change the next PR. Closing that window needs
-  a compare-and-set in `pr-train`.
+  lands between them could change the next PR. A queued `pr-train` PR
+  makes `merge-next` atomic and adds an expected-PR arity. The dashboard
+  then calls that arity in place of its own check.
 - The confirmation puts a PR title, which anyone who opens a PR writes,
   into a catalog message. `messages/t` substitutes one parameter at a
   time, so a value holding a later parameter's placeholder is replaced
-  too. Here `title` comes last and stays literal; the general fix belongs
-  in the `messages` component.
+  too. Here `title` comes last and stays literal. A queued `messages` PR
+  substitutes in one pass.
 - `htmx-ws.js` is loaded, but no markup uses `ws-connect`.
-- The `hx-trigger` expression and UI-013, carried over from the earlier
-  console PRs.
+- The `hx-trigger` expression and UI-013 each have a queued PR.
 
 ## Checklist
 
