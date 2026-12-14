@@ -131,7 +131,7 @@
           (is (= 1 (:files-changed result)))
           (is (= 1 (count (:prs result))) "the one rule opened one PR")
           (is (= ["regular.clj"] (filterv #{"regular.clj" "linked.clj" "sub/inner.clj"}
-                                          (first (filter #(= "add" (first %)) calls))))))
+                                          (first (filter #(some #{"add"} (take 2 %)) calls))))))
         (testing "the result names each refused file"
           (is (every? anomaly/anomaly? (:files-refused result)))
           (is (= ["linked.clj" "sub/inner.clj"]
