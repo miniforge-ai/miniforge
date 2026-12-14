@@ -83,16 +83,11 @@
   :tool/call-completed would make that choice in passing, so it waits for
   N3, and until then compute-all-slis leaves SLI-5 out.
 
-  SLI-2 (phase latency) is not in scope either: each attempt of a
-  phase-software-factory phase (plan, implement, verify, review, release)
-  publishes :workflow/phase-completed twice, with the same
-  :phase/duration-ms. The phase's :leave publishes it through the phase
-  telemetry function emit-phase-completed!, and the workflow runner's phase
-  callback (runner_callbacks.clj complete-phase!) publishes it again; other
-  phases publish it once, from the runner. Counting every event would count
-  those attempts twice, and telling the copies apart would rest on which
-  optional fields each carries. Leaving one publisher is a separate change;
-  until then compute-all-slis leaves SLI-2 out.
+  SLI-2 (phase latency) is not in scope either; it is a separate follow-up,
+  and compute-all-slis leaves it out. The workflow runner's phase callback
+  (runner_callbacks.clj complete-phase!) is the only publisher of
+  :workflow/phase-completed, once per phase attempt, so SLI-2 can count
+  every event.
 
   Also not in scope: CLI runs that record no outcome in the meta loop today.
   A named workflow run (workflow_runner run-workflow!) publishes the
