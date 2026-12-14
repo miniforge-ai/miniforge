@@ -42,6 +42,13 @@
   "The role file's bytes from before the session."
   (.getBytes "{:status :saved}\n"))
 
+(deftest ^{:stratum 0} a-session-without-a-worktree-records-no-role-files-test
+  (testing "no worktree: no role files recorded, so cleanup touches none in the process's working directory"
+    (let [s (session/create-session!)]
+      (try
+        (is (nil? (:pre-session-role-bytes s)))
+        (finally (session/cleanup-session! s))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} role-files-are-put-back-test
@@ -120,8 +127,10 @@
           (spit (str worktree "/implement.edn") "in repo\n")
           (fs/create-dirs (fs/parent link))
           (fs/create-sym-link link to)
-          (shell/sh "sh" "-c" (str "git init -q && git add -A && git -c core.hooksPath=/dev/null -c commit.gpgsign=false"
-                                   " -c user.email=test@test -c user.name=test commit -qm base") :dir worktree)
+          (is (zero? (:exit (shell/sh "sh" "-c" (str "git init -q && git -c core.excludesFile=/dev/null add -A"
+                                                     " && git -c core.hooksPath=/dev/null -c commit.gpgsign=false"
+                                                     " -c user.email=test@test -c user.name=test commit -qm base")
+                                      :dir worktree))))
           (let [s (session/create-session! {:workdir worktree})]
             (is (= {:link (str link) :target to} (:implement (:pre-session-role-bytes s))))
             (fs/delete link)
@@ -132,8 +141,29 @@
             (session/cleanup-session! s))
           (is (= to (str (fs/read-link link))))
           (is (= ["outside\n" "in repo\n"] (map #(slurp (str %)) [outside-file (fs/path worktree "implement.edn")])))
-          (is (= [0 ""] ((juxt :exit :out) (shell/sh "git" "status" "--porcelain" :dir worktree))))
+          (is (= [0 ""] ((juxt :exit :out) (shell/sh "git" "-c" "core.excludesFile=/dev/null" "status" "--porcelain"
+                                                     :dir worktree))))
           (finally (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} an-unreadable-role-file-is-left-alone-test
+  (testing "a role file nobody can read: the session is created, and cleanup leaves the file with its bytes and mode"
+    (let [{:keys [base worktree]} (layout!)
+          f (fs/path worktree ".miniforge" "implement.edn")]
+      (try
+        (fs/create-dirs (fs/parent f))
+        (spit (str f) "{:status :old}\n")
+        (fs/set-posix-file-permissions f "---------")
+        ;; A process that reads every file (root) cannot see the case.
+        (when-not (fs/readable? f)
+          (let [s (session/create-session! {:workdir worktree})]
+            (is (= ::readers/unread (:implement (:pre-session-role-bytes s))))
+            (session/cleanup-session! s))
+          (is (= "---------" (fs/posix->str (fs/posix-file-permissions f))))
+          (fs/set-posix-file-permissions f "rw-------")
+          (is (= "{:status :old}\n" (slurp (str f)))))
+        (finally
+          (fs/set-posix-file-permissions f "rw-------")
+          (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-moved-worktree-gets-no-role-restore-test
   (doseq [role-file? [true false]]

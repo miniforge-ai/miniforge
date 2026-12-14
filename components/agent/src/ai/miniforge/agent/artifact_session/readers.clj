@@ -44,8 +44,10 @@
 (defn ^{:stratum 0} session-written-roles
   "The roles whose raw file content in `after` differs from `before` (maps
    of role to content, or to `::unread` when the read failed).
-   `.miniforge/` is gitignored, so a role file outlives the session that
-   wrote it; a session that leaves one unchanged did not write it. The raw
+   A role file can be on disk before the session (one the repository
+   holds, or an earlier capsule session's; on the host, cleanup puts back
+   only the role files from before each session); a session that leaves
+   one unchanged did not write it. The raw
    content is compared because parsing is not repeatable: an instant-shaped
    `created-at` that does not parse reads as the current time. A role whose
    file could not be read before the session is left out: without that
@@ -106,7 +108,10 @@
   "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role,
    taken when a session starts for `restore-role-files!`; a role with no
    file is left out. A link at `.miniforge/` or the role file is recorded
-   as `{:link :target}`, its target unread."
+   as `{:link :target}`, its target unread. A role file that cannot be
+   read is recorded as `::unread` and logged (`:warn/role-file-unread`):
+   the session still runs, and `restore-role-file!` leaves the file as
+   it is."
   [workdir]
   (into {}
         (keep (fn [role]
@@ -114,7 +119,11 @@
                   (if-let [link (first (filter fs/sym-link? [(fs/parent f) f]))]
                     [role {:link (str link) :target (str (fs/read-link link))}]
                     (when (fs/regular-file? f)
-                      [role (fs/read-all-bytes f)])))))
+                      (try+
+                       [role (fs/read-all-bytes f)]
+                       (catch java.io.IOException e
+                         (parsing/emit-system-message! :warn/role-file-unread (str f) (ex-message e))
+                         [role ::unread])))))))
         parsing/worktree-roles))
 
 (defn ^{:stratum 0} linked-entry
@@ -330,7 +339,8 @@
   "Put the role file `f` back as `original`: no file for nil, its old
    bytes when the session changed them, and for a link `role-file-bytes`
    recorded, the same link, after whatever the session left at its path
-   is deleted without following links."
+   is deleted without following links. A role file recorded as `::unread`
+   is left alone."
   [f original]
   (try+
    (if-let [{:keys [link target]} (when (map? original) original)]
@@ -338,13 +348,13 @@
        (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
        (fs/create-dirs (fs/parent link))
        (fs/create-sym-link link target))
-     (let [current (when (Files/isRegularFile (fs/path f) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-                     (fs/read-all-bytes f))]
-       (cond
-         (nil? original) (when current (fs/delete f))
-         (not (java.util.Arrays/equals ^bytes original ^bytes current)) (replace-file! f original))))
+     (when-not (= ::unread original)
+       (let [current (when (Files/isRegularFile (fs/path f) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                       (fs/read-all-bytes f))]
+         (cond
+           (nil? original) (when current (fs/delete f))
+           (not (java.util.Arrays/equals ^bytes original ^bytes current)) (replace-file! f original)))))
    (catch Exception _ nil)))
-
 
 (defn ^{:stratum 1} read-capsule-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn inside a capsule.

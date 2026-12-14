@@ -204,10 +204,10 @@
    Scans all 5 phase roles (:plan :implement :verify :review :release)
    regardless of the current phase, before and after the session, and
    parses only the role files whose content the session wrote or changed.
-   `.miniforge/` is gitignored, so an earlier session's role file (an
-   earlier round's, or an earlier phase's) is still on disk; it is left
-   out. On the host, `cleanup-session!` then puts the role files back as
-   they were before the session, after they are read here.
+   A role file can be on disk before the session (one the repository
+   holds, or an earlier capsule session's); it is left out. On the host,
+   `cleanup-session!` then puts the role files back as they were before
+   the session, after they are read here.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
