@@ -334,15 +334,13 @@
   "Create a progress monitor for tracking workflow activity.
 
    Options:
-   - :stagnation-threshold-ms - Time without progress before stagnation (default: 120000ms)
    - :max-total-ms - Hard timeout limit (default: 600000ms)
    - :min-activity-interval-ms - Minimum time between activities (default: 5000ms)
 
    Returns: Atom containing monitor state.
 
    Example:
-     (create-progress-monitor {:stagnation-threshold-ms 60000
-                               :max-total-ms 300000})"
+     (create-progress-monitor {:max-total-ms 300000})"
   [opts]
   (pm/create-progress-monitor opts))
 
@@ -379,8 +377,8 @@
    - monitor - Progress monitor atom
 
    Returns:
-   - nil if still making progress
-   - {:type :stagnation|:hard-limit
+   - nil while within the hard limit (:max-total-ms)
+   - {:type :hard-limit
       :message \"...\"
       :elapsed-ms ...
       :stats {...}} if timed out
