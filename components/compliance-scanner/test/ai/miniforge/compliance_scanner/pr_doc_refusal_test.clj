@@ -181,6 +181,18 @@
                    (refused-as result)))
             (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))))
 
+(deftest ^{:stratum 1} a-pr-gh-does-not-open-is-refused-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (let [{:keys [result calls]}
+            (run-execute repo [(task "210" "Nil-safe map access")]
+                         {#'shell/sh (fn [& _] {:exit 1 :out "" :err "a pull request already exists"})})]
+        (is (= [["." :pr-failed]] (refused-as result)))
+        (is (re-find #"branch fix/compliance-210-nil-safe-map-access was pushed"
+                     (:anomaly/message (first (:files-refused result)))))
+        (is (= [[] 0 0] [(:prs result) (:violations-fixed result) (:files-changed result)]))
+        (is (some #(= "push" (first %)) calls) "the branch was pushed")))))
+
 (deftest ^{:stratum 1} a-dirty-tree-gets-no-fix-test
   (fx/with-fixture
     (fn [{:keys [repo]}]

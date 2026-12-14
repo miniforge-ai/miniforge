@@ -130,11 +130,13 @@
             false))))
 
 (defn- ^{:stratum 0} push-and-open-pr!
-  "Push `branch`, which holds the rule's commit of `patched`, one
+  "Push `branch`, which holds rule `rule-id`'s commit of `patched`, one
    `{:file f :violations [...]}` per patched file, and the PR doc at
    `pr-doc-path`, and open a PR. Returns `{:pr-url :pr-doc
-   :violations-fixed :files-changed}`."
-  [repo-path branch category title patched pr-doc-path]
+   :violations-fixed :files-changed}`, or the `:fault` anomaly when `gh pr
+   create` prints no URL, so a PR that was not opened is not counted. The
+   branch stays pushed, and the anomaly says so."
+  [repo-path rule-id branch category title patched pr-doc-path]
   (let [pr-title         (str "fix: [" category "] " title " compliance pass")
         patched-files    (mapv :file patched)
         violations-fixed (count (mapcat :violations patched))]
@@ -149,11 +151,15 @@
                               "--head"  branch
                               "--title" pr-title
                               "--body"  pr-body
-                              :dir repo-path)]
-      {:pr-url           (str/trim (:out pr-result))
-       :pr-doc           pr-doc-path
-       :violations-fixed violations-fixed
-       :files-changed    (count patched-files)})))
+                              :dir repo-path)
+          pr-url    (str/trim (str (:out pr-result)))]
+      (if (str/blank? pr-url)
+        (anomaly/anomaly :fault (msg/t :execute/pr-failed {:rule rule-id :branch branch})
+                         {:file "." :reason :pr-failed :rule/id rule-id :branch branch})
+        {:pr-url           pr-url
+         :pr-doc           pr-doc-path
+         :violations-fixed violations-fixed
+         :files-changed    (count patched-files)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -172,7 +178,8 @@
    anomaly joins :files-refused and each patched file is restored
    (`restore-patched!`); a file not restored is refused too, with a
    `rollback-refusal` on which `execute!` stops. Either way no push or PR
-   is made, so nothing is counted as fixed."
+   is made, so nothing is counted as fixed. A pushed branch whose PR
+   `gh pr create` did not open adds its refusal and counts nothing."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
@@ -188,16 +195,18 @@
           failed      (or doc-refused
                           (when (and (string? written) (not committed?)) (commit-refusal rule-id pr-doc-path)))
           unrestored  (when (and failed (seq patched)) (restore-patched! repo-path patched))
+          opened      (when committed?
+                        (push-and-open-pr! repo-path rule-id branch category title patched pr-doc-path))
           refusals    (cond-> (into refused unrestored)
-                        failed           (conj failed)
-                        (seq unrestored) (conj (rollback-refusal rule-id)))]
+                        failed                     (conj failed)
+                        (seq unrestored)           (conj (rollback-refusal rule-id))
+                        (anomaly/anomaly? opened)  (conj opened))]
       (merge {:rule/id          rule-id
               :branch           branch
               :violations-fixed 0
               :files-changed    0
               :files-refused    refusals}
-             (when committed?
-               (push-and-open-pr! repo-path branch category title patched pr-doc-path))))))
+             (when-not (anomaly/anomaly? opened) opened)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
