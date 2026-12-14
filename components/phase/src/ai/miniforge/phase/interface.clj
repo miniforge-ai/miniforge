@@ -176,6 +176,16 @@
    Called automatically from emit-phase-completed! on non-:success outcome."
   telemetry/emit-milestone-failed!)
 
+(def ^{:stratum 0} emit-phase-milestone!
+  "Emit the milestone events for a finished phase: (emit-phase-milestone! ctx
+   phase-kw result). An :outcome of :success in `result` emits
+   :phase/milestone-completed then :workflow/milestone-reached; any other
+   outcome emits :phase/milestone-failed, with `result`'s :error :message as
+   the reason when present. Publishes no :workflow/phase-completed: the
+   workflow runner publishes that from the phase's result. Safe no-op when
+   event-stream is absent or publishing fails."
+  telemetry/emit-phase-milestone!)
+
 (def ^{:stratum 0} determine-phase-status
   "Resolve the outcome status for a phase from its result and gate outputs."
   registry/determine-phase-status)

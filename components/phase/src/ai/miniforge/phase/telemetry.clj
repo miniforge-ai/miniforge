@@ -251,6 +251,28 @@
           (emit-milestone-reached! ctx phase-kw result))
         (emit-milestone-failed! ctx phase-kw result)))))
 
+(defn ^{:stratum 2} emit-phase-milestone!
+  "Publish the milestone events for a phase that has finished.
+
+   Milestone semantics:
+   - On :success — emits :phase/milestone-completed and :workflow/milestone-reached
+   - On any other outcome — emits :phase/milestone-failed
+
+   Safe no-op when no event stream is available or publishing fails.
+   Called from phase :leave functions.
+
+   Arguments:
+   - ctx      — execution context map
+   - phase-kw — phase keyword (e.g. :verify, :review, :release)
+   - result   — outcome map with :outcome; :error :message, when present,
+                is the milestone-failed reason"
+  [ctx phase-kw result]
+  (if (= :success (:outcome result))
+    (do
+      (emit-milestone-completed! ctx phase-kw result)
+      (emit-milestone-reached! ctx phase-kw result))
+    (emit-milestone-failed! ctx phase-kw result)))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (create-streaming-callback {:execution/id (random-uuid)} :plan)
