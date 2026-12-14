@@ -322,9 +322,16 @@
           result    (cond
                       recovery-threw
                       ;; The error the agent boundary built from the throw
-                      ;; before, now carrying the primary turn's spend.
+                      ;; before, now carrying the primary turn's spend. The
+                      ;; recovery ran because the primary turn produced
+                      ;; nothing, and it stopped before finishing, so it is a
+                      ;; cut turn (`:implementer/cut-by`): the phase's curator
+                      ;; does not promote the task's tree, and the phase
+                      ;; retries the round.
                       (response/error recovery-threw
-                                      {:data (assoc (ex-data recovery-threw) :role :implementer)
+                                      {:data (assoc (ex-data recovery-threw)
+                                                    :role :implementer
+                                                    :implementer/cut-by :recovery-threw)
                                        :tokens (:tokens normalized)
                                        :metrics {:cost-usd (:cost-usd normalized)}})
 

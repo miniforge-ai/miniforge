@@ -835,11 +835,12 @@
             "no degraded-handoff means no :raw-agent-status sidecar")))))
 
 (deftest ^{:stratum 2} implement-retries-a-cut-turn-without-curating-it-test
-  ;; A turn cut at --max-turns or the :max-total ceiling leaves its partial
-  ;; work on disk. The curator would promote those files as a degraded
-  ;; handoff, or, with none on disk, end the phase on its terminal
-  ;; no-files verdict. The phase skips it and retries the turn instead.
-  (doseq [cut-by [:max-turns :max-total]
+  ;; A turn cut at --max-turns, at the :max-total ceiling, or by a
+  ;; submission-recovery turn that threw leaves its partial work on disk.
+  ;; The curator would promote those files as a degraded handoff, or, with
+  ;; none on disk, end the phase on its terminal no-files verdict. The
+  ;; phase skips it and retries the turn instead.
+  (doseq [cut-by [:max-turns :max-total :recovery-threw]
           [on-disk curate] {"partial files"
                             (fn [_]
                               (response/success {:code/files [{:path "src/core.clj"

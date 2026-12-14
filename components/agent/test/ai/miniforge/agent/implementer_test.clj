@@ -682,6 +682,29 @@
       (is (= 2 @chat-calls) "the submission-recovery turn ran and was refused too")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback)))))
 
+  (testing "a failed call whose recovery turn throws is a cut turn"
+    ;; The recovery turn stops before it finishes (an interrupt, a read
+    ;; failure). Its error must keep the phase's curator off the task's
+    ;; tree, as a refused recovery does.
+    (let [[logger _] (log/collecting-logger {:min-level :trace})
+          earlier-rounds (collected-artifact
+                          [(created-file "src/earlier_round.clj" "(ns earlier-round)")])
+          refused (llm-error-response {:type "cli_error"
+                                       :message "usage limit notice"
+                                       :stdout "usage limit notice"})
+          chat-calls (atom 0)
+          refuse-then-throw (fn [& _]
+                              (if (= 1 (swap! chat-calls inc))
+                                refused
+                                (throw (ex-info "recovery interrupted" {}))))
+          result (invoke-with-collected-files (session-map) logger refuse-then-throw
+                                              nil earlier-rounds)]
+      (is (response/error? result))
+      (is (= 2 @chat-calls) "the submission-recovery turn ran and threw")
+      (is (= :recovery-threw (get-in result [:error :data :implementer/cut-by]))
+          "the phase's curator must not promote the task's tree")
+      (is (nil? (get-in result [:output :code/files])))))
+
   (testing "a failed call that wrote files is promoted with the task's whole change"
     (let [[logger _] (log/collecting-logger {:min-level :trace})
           earlier-file (created-file "src/earlier_round.clj" "(ns earlier-round)")

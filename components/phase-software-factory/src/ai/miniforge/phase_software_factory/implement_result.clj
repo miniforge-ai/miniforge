@@ -122,9 +122,10 @@
 
 (defn ^{:stratum 0} turn-cut-in-result?
   "True when the implementer refused a turn that was cut before the agent
-   finished: the CLI's --max-turns budget or the client's `:max-total`
-   ceiling (`:implementer/cut-by`). The files on disk are the cut turn's
-   partial work, so the curator must not promote them."
+   finished: the CLI's --max-turns budget, the client's `:max-total`
+   ceiling, or a submission-recovery turn that threw
+   (`:implementer/cut-by`). The files on disk are the cut turn's partial
+   work, so the curator must not promote them."
   [result]
   (some? (get-in result [:error :data :implementer/cut-by])))
 
