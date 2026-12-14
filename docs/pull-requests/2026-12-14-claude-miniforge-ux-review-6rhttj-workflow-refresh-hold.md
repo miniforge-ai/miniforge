@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(web-dashboard): hold the workflow list's refresh in app.js, not in markup
+# fix(web-dashboard): panel refresh fixes: hold in app.js, one request per refresh
 
 ## Overview
 
@@ -17,6 +17,10 @@ JavaScript expression inside the panel's `hx-trigger`. It is now a
 The old check also searched the whole page. Archived cards share the
 `workflow-card` class, so an open archived card stopped the live list from
 refreshing. The new check looks only inside the panel.
+
+Each dashboard refresh also fetched every panel twice. `dispatchRefresh`
+fired the `refresh` event two times, and htmx queued a second request
+behind the first. It now fires once.
 
 ## Motivation
 
@@ -39,6 +43,11 @@ refreshing. The new check looks only inside the panel.
   `data-refresh-holder` elements is open.
 - `views/workflows_test.clj`: the panel's trigger and marker, the card's
   marker, and no trigger on the page with a filter expression.
+- `app.js`: `dispatchRefresh` fired `refresh` on body through
+  `htmx.trigger` and again through `dispatchEvent`. Every refreshing panel
+  listens with `refresh from:body`, so each saw two events. With htmx's
+  default queue, the second queued another request. It now dispatches
+  once, as the filter scripts already do.
 
 ### CSS added
 
@@ -53,6 +62,9 @@ None.
 - Opening an archived card no longer stops the live workflow list from
   refreshing.
 - A card opened in the live list holds the refresh as before.
+- Each refresh fetches each panel once. A panel that swaps its own
+  `outerHTML`, like the train detail, already fetched once: the queued
+  request was dropped with the replaced element.
 
 ## Testing Plan
 
@@ -69,9 +81,12 @@ None.
   | Live card closed again | 1 | 1 | 1 |
   | Only an archived card open | 1 | 0 | 1 |
 
-- `bb pre-commit` passed. `workflows.clj` has 6 layers (SL003) on the
-  base and here, so the commit ran with
-  `MINIFORGE_STRATUM_BUDGET_MODE=warn`. Commit budget: 54 lines.
+- Headless Chromium with a mocked WebSocket on the workflows page, three
+  `state` pushes each run. Each push sent two `/api/workflows` requests
+  on the base and one here.
+- `bb pre-commit` passed. Commit budgets: 54 and 3 lines.
+- `workflows.clj` has 6 layers (SL003) on the base and here. The first
+  commit ran with `MINIFORGE_STRATUM_BUDGET_MODE=warn`.
 
 ## Deployment Plan
 
@@ -90,4 +105,5 @@ release.
 - [x] Behaviour selects on `data-*` attributes
 - [x] New test fails on the base, passes here
 - [x] Browser check of each case, with a mutant
+- [x] One request per panel per refresh
 - [x] `bb pre-commit` passed
