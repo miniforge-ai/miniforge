@@ -98,6 +98,14 @@
       (Thread/sleep (quot short-timeout-ms 4)))
     (catch java.io.IOException _ :client-gone)))
 
+(defn- ^{:stratum 1} flooding
+  "Send `opening`, then `more` again and again until the client goes away."
+  [opening more]
+  (fn [socket]
+    (try
+      (run! #(send-text socket %) (cons opening (repeat (str/join (repeat 1000 more)))))
+      (catch java.io.IOException _ :client-gone))))
+
 (deftest ^{:stratum 1} a-proxy-that-cannot-be-reached-is-an-error-test
   (let [port (with-open [server (loopback-server)] (.getLocalPort server))]
     (is (instance? java.net.ConnectException
@@ -120,7 +128,7 @@
                            "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 100\r\n\r\nHTTP/1.1 200 OK\r\n\r\n" 200
                            "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 502 Bad Gateway\r\n\r\n" 502
                            "HTTP/1.1 103 Early Hints\r\nLink: </a>" nil
-                           "HTTP/1.1 20" nil
+                           "HTTP/1.1 200 OK" nil
                            "HTTP/1.1 2000\r\n\r\n" nil
                            "SSH-2.0-OpenSSH_9.9\r\n" nil
                            "" nil}]
@@ -139,6 +147,15 @@
 (deftest ^{:stratum 2} one-deadline-covers-the-exchange-test
   (testing "a proxy whose every byte comes before the deadline, but whose final status does not"
     (is (= {} (:response (ask trickling {:url plain-url :timeout short-timeout-ms}))))))
+
+(deftest ^{:stratum 2} an-answer-without-end-is-left-test
+  (doseq [[endless opening more] [["status line" "HTTP/1.1 200 " "x"]
+                                  ["interim header" "HTTP/1.1 103 Early Hints\r\nLink: " "x"]
+                                  ["run of interim headers" "HTTP/1.1 103 Early Hints\r\n" "Link: </a>\r\n"]]]
+    (testing endless
+      (is (= {:response {:status nil} :served :client-gone}
+             (ask (flooding opening more) {:url plain-url :timeout long-timeout-ms}))
+          "the connection is closed before the deadline"))))
 
 (deftest ^{:stratum 2} an-https-proxy-is-asked-over-tls-test
   (let [{:keys [response served]} (ask (fn [^Socket socket]

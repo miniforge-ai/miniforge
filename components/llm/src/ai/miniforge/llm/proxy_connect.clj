@@ -38,17 +38,29 @@
   "The CONNECT request for a `host:port` target."
   "CONNECT %1$s HTTP/1.1\r\nHost: %1$s\r\nUser-Agent: miniforge\r\n\r\n")
 
+(def ^{:stratum 0} ^:private max-answer-chars
+  "How much of what a proxy sends is read in search of its final status.
+   More than real headers need, and little enough to hold in memory."
+  16384)
+
+(defn- ^{:stratum 0} complete-lines
+  "The lines in the character codes `chars`, without their line ends, each
+   read when asked for. One whose end does not come is left out."
+  [chars]
+  (lazy-seq
+   (let [[line more] (split-with (complement #{(int \newline)}) chars)]
+     (when (seq more)
+       (cons (str/trim-newline (str/join (map char line)))
+             (complete-lines (rest more)))))))
+
 (defn- ^{:stratum 0} final-status
-  "The status code of the first answer on `answers` that is not an interim
-   (1xx) one; nil when that is not HTTP/1, or the proxy closed before
-   sending it."
-  [^BufferedReader answers]
-  (loop [status-line (.readLine answers)]
-    (let [status (some->> status-line (re-find #"^HTTP/1\.\d (\d{3})\b") second parse-long)]
-      (if (and status (<= 100 status 199))
-        (do (dorun (take-while seq (repeatedly #(.readLine answers))))
-            (recur (.readLine answers)))
-        status))))
+  "The status code of the first answer in `lines` that is not an interim
+   (1xx) one; nil when that is not HTTP/1, or there is none."
+  [lines]
+  (let [status (some->> (first lines) (re-find #"^HTTP/1\.\d (\d{3})\b") second parse-long)]
+    (if (and status (<= 100 status 199))
+      (recur (rest (drop-while seq lines)))
+      status)))
 
 (defn- ^{:stratum 0} over-tls
   "A TLS connection to the proxy named `host` over the connected `socket`.
@@ -72,11 +84,16 @@
         port (if (neg? (.getPort proxy)) (get default-ports scheme) (.getPort proxy))
         target (.getAuthority (URI. url))]
     (.connect socket (InetSocketAddress. host (int port)) (int timeout))
-    (let [connection ^Socket (if (= "https" scheme) (over-tls socket host port) socket)]
+    (let [connection ^Socket (if (= "https" scheme) (over-tls socket host port) socket)
+          answer ^BufferedReader (io/reader (.getInputStream connection) :encoding "US-ASCII")]
       (doto (.getOutputStream connection)
         (.write (.getBytes ^String (format connect-request target) "US-ASCII"))
         (.flush))
-      {:status (final-status (io/reader (.getInputStream connection) :encoding "US-ASCII"))})))
+      {:status (->> (repeatedly #(.read answer))
+                    (take max-answer-chars)
+                    (take-while nat-int?)
+                    complete-lines
+                    final-status)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

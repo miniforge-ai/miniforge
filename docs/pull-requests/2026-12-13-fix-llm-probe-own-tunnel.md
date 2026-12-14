@@ -41,11 +41,13 @@ Adapter, in the `llm` component.
 1. `proxy_connect.clj`, new: opens a connection to the proxy, sends the
    CONNECT, and reads the status code of the final answer. Interim answers
    (`1xx`, such as `103 Early Hints`) are skipped.
-   1. One deadline covers finding the proxy, connecting, TLS and the answer.
+   1. At most 16 KiB of what the proxy sends is read. A status line counts
+      once its line end has come.
+   2. One deadline covers finding the proxy, connecting, TLS and the answer.
       The connection is closed when it passes.
-   2. An `https://` proxy is asked over TLS. Its certificate must be trusted
+   3. An `https://` proxy is asked over TLS. Its certificate must be trusted
       and name the proxy.
-   3. As before, the proxy URL's credentials are not sent.
+   4. As before, the proxy URL's credentials are not sent.
 2. `network_health.clj`: an https probe that uses a proxy goes through it.
    Other probes still use http-kit.
 3. `:keepalive -1` is gone from the probe's options. It kept http-kit from
@@ -59,12 +61,14 @@ not HTTP has no status, which counts as unreachable, as before.
 ## Testing Plan
 
 1. `proxy_connect_test.clj`, over local sockets: the request a proxy is sent,
-   how its answer is read, the deadline, a proxy that cannot be reached, and
+   how its answer is read, one that never ends, the deadline, a proxy that
+   cannot be reached, and
    that an `https://` proxy is sent nothing in the clear.
 2. `network_probe_proxy_test.clj` passes on http-kit 2.8.0 and 2.9.0. It also
    checks that a plain http probe still needs no tunnel.
-3. 21 deliberate changes to the new code, one at a time, were each caught by
-   a test.
+3. 24 deliberate changes to the new code, one at a time, were each caught by
+   a test. One other was not, as it only keeps reading from a proxy that has
+   closed.
 4. `proxy_tls_integration_test.clj`, against a local TLS proxy: a trusted
    certificate gives its answer. An untrusted certificate, or one for another
    name, is a TLS trust failure. The monitor already treats that as "cannot
