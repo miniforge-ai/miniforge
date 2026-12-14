@@ -197,9 +197,10 @@
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
    regardless of the current phase, before and after the session, and
-   keeps only the role files the session wrote or changed. `.miniforge/`
-   is gitignored, so an earlier session's role file (an earlier round's,
-   or an earlier phase's) is still on disk; it is left out.
+   parses only the role files whose content the session wrote or changed.
+   `.miniforge/` is gitignored, so an earlier session's role file (an
+   earlier round's, or an earlier phase's) is still on disk; it is left
+   out.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -223,21 +224,24 @@
   (try
     (let [workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          read-worktree       #(if (:explicit-workdir? session)
-                                 (readers/collect-worktree-artifacts read-role-artifact workdir)
+          read-role-content   (readers/role-content-reader-for-mode mode session workdir)
+          read-contents       #(if (:explicit-workdir? session)
+                                 (readers/read-roles read-role-content parsing/worktree-roles)
                                  {})
           ;; Read before the session too: a role file it leaves unchanged
-          ;; is an earlier session's, not this one's output.
-          pre-session         (read-worktree)
+          ;; is an earlier session's, not this one's output. Only the role
+          ;; files it wrote are parsed.
+          pre-session         (read-contents)
           result              (body-fn session)
-          worktree-artifacts  (readers/session-written-artifacts pre-session (read-worktree))
+          written-roles       (readers/session-written-roles pre-session (read-contents))
+          worktree-artifacts  (readers/read-roles read-role-artifact written-roles)
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (read-outputs-fn session)
           ;; Track whether any .miniforge/<role>.edn files existed on disk,
           ;; independent of parse success. A file that exists but contains
           ;; malformed EDN returns nil from read-role-artifact (and emits
           ;; :warn/worktree-artifact-parse) — that nil is dropped by
-          ;; collect-worktree-artifacts, making worktree-artifacts appear
+          ;; readers/read-roles, making worktree-artifacts appear
           ;; empty even though the agent DID write a file. Without this flag,
           ;; :warn/no-artifact-found fires on top of the parse WARN.
           ;; Host-mode only: capsule mode defers existence probing to a future

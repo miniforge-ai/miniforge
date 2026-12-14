@@ -33,21 +33,41 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} collect-worktree-artifacts
-  "Build the `:worktree-artifacts` map by probing every role file under
-   `workdir`/.miniforge/. Returns nil when `workdir` is absent so callers
-   can distinguish 'no worktree was threaded through' from 'worktree had
-   no role files'."
-  [read-role-artifact workdir]
-  (when workdir
-    (into {} (keep #(parsing/read-role-entry read-role-artifact %)) parsing/worktree-roles)))
+(defn ^{:stratum 0} read-roles
+  "Map each of `roles` to what `read-role` returns for its file under
+   .miniforge/ (the parsed artifact, or the raw content), leaving out the
+   roles it returns nil for."
+  [read-role roles]
+  (into {} (keep #(parsing/read-role-entry read-role %)) roles))
 
-(defn ^{:stratum 0} session-written-artifacts
-  "The role artifacts in `after` that differ from those in `before`.
-   `.miniforge/` is gitignored, so a role file outlives the session that
-   wrote it; a session that leaves one unchanged did not write it."
+(defn ^{:stratum 0} session-written-roles
+  "The roles whose raw file content in `after` differs from `before` (maps
+   of role to content). `.miniforge/` is gitignored, so a role file
+   outlives the session that wrote it; a session that leaves one unchanged
+   did not write it. The raw content is compared because parsing is not
+   repeatable: an instant-shaped `created-at` that does not parse reads as
+   the current time."
   [before after]
-  (into {} (remove (fn [[role artifact]] (= artifact (get before role)))) after))
+  (into #{} (keep (fn [[role content]] (when (not= content (get before role)) role))) after))
+
+(defn ^{:stratum 0} read-worktree-role-content
+  "The raw content of <workdir>/.miniforge/<role>.edn, or nil when the file
+   is missing or empty."
+  [workdir role]
+  (when (and workdir role)
+    (let [f (parsing/worktree-artifact-file workdir role)]
+      (when (.exists f)
+        (not-empty (slurp f))))))
+
+(defn ^{:stratum 0} read-capsule-role-content
+  "The raw content of <workdir>/.miniforge/<role>.edn inside a capsule, or
+   nil when the file is missing or empty."
+  [session role]
+  (when (and session role)
+    (let [path (.getPath (parsing/worktree-artifact-file (:workdir session) role))
+          result ((:exec! session) (:executor session) (:environment-id session)
+                  (str "cat " (file-artifacts/shell-quote path)) {:workdir (:workdir session)})]
+      (not-empty (get-in result [:data :stdout] "")))))
 
 (defn ^{:stratum 0} linked-entry
   "The first entry on the way from `workdir` down to `f` (`workdir`
@@ -148,23 +168,6 @@
   "Read and parse an EDN file with a transform, logging failures consistently."
   [f transform warning-key]
   (parsing/parse-edn-content (slurp f) transform warning-key (.getPath f)))
-
-(defn ^{:stratum 0} read-capsule-worktree-artifact
-  "Read a role artifact from <workdir>/.miniforge/<role>.edn inside a capsule.
-
-  Returns the parsed artifact map or nil. Missing files and parse failures are
-   treated as non-fatal, matching host-mode read-worktree-artifact behavior."
-  [session role]
-  (when (and session role)
-    (let [path (.getPath (parsing/worktree-artifact-file (:workdir session) role))
-          result ((:exec! session) (:executor session) (:environment-id session)
-                  (str "cat " (file-artifacts/shell-quote path)) {:workdir (:workdir session)})
-          content (get-in result [:data :stdout] "")]
-      (when (seq content)
-        (parsing/parse-edn-content content
-                           (comp parsing/parse-uuid-strings edn/read-string)
-                           :warn/capsule-worktree-artifact-parse
-                           path)))))
 
 (defn ^{:stratum 0} read-capsule-session-outputs
   "Read artifact.edn, context-misses.edn, context-reads.edn and
@@ -273,6 +276,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} read-capsule-worktree-artifact
+  "Read a role artifact from <workdir>/.miniforge/<role>.edn inside a capsule.
+
+  Returns the parsed artifact map or nil. Missing files and parse failures are
+   treated as non-fatal, matching host-mode read-worktree-artifact behavior."
+  [session role]
+  (when-let [content (read-capsule-role-content session role)]
+    (parsing/parse-edn-content content
+                               (comp parsing/parse-uuid-strings edn/read-string)
+                               :warn/capsule-worktree-artifact-parse
+                               (.getPath (parsing/worktree-artifact-file (:workdir session) role)))))
+
 (defn ^{:stratum 1} read-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn if present.
 
@@ -288,12 +303,11 @@
    Returns: parsed artifact map with UUID types, or nil (missing,
    unreadable, or parse failure — all logged to stderr, never thrown)."
   [workdir role]
-  (when (and workdir role)
-    (let [f (parsing/worktree-artifact-file workdir role)]
-      (when (.exists f)
-        (parse-edn-file f
-                        (comp parsing/parse-uuid-strings edn/read-string)
-                        :warn/worktree-artifact-parse)))))
+  (when-let [content (read-worktree-role-content workdir role)]
+    (parsing/parse-edn-content content
+                               (comp parsing/parse-uuid-strings edn/read-string)
+                               :warn/worktree-artifact-parse
+                               (.getPath (parsing/worktree-artifact-file workdir role)))))
 
 (defn ^{:stratum 1} read-artifact
   "Read the artifact EDN file from a session directory.
@@ -368,6 +382,15 @@
                   (parse-edn-file f edn/read-string :warn/codex-answers-parse))]
     {:answers    answers
      :answer-log (parsing/answer-log-state exists? answers)}))
+
+(defn ^{:stratum 1} role-content-reader-for-mode
+  "Like `role-reader-for-mode`, but the fn returns the role file's raw
+   content, unparsed."
+  [mode session workdir]
+  (case mode
+    :capsule #(read-capsule-role-content session %)
+    :host    #(read-worktree-role-content workdir %)
+    (constantly nil)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

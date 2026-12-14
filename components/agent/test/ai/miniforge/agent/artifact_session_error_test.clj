@@ -338,12 +338,14 @@
     (let [workdir (make-temp-workdir)
           mf-dir  (io/file workdir ".miniforge")
           _       (.mkdirs mf-dir)
-          _       (spit (io/file mf-dir "plan.edn") "{{{not valid edn at all")
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :malformed)))
+          (session/with-session ctx
+            (fn [_session]
+              (spit (io/file mf-dir "plan.edn") "{{{not valid edn at all")
+              :malformed)))
         (let [output (str err)]
           (is (re-find #"failed to parse worktree artifact" output)
               ":warn/worktree-artifact-parse must fire to alert on the malformed file")
@@ -462,6 +464,28 @@
           (is (= :wrote-nothing (:llm-result result)))
           (is (not (contains? (:worktree-artifacts result) :implement))
               "the earlier round's implement.edn must not be reported as this session's"))
+        (finally
+          (cleanup-dir! workdir)))))
+
+  (testing "an unchanged role file whose created-at does not parse is not reported"
+    ;; An instant-shaped `created-at` without a zone does not parse, and
+    ;; each parse reads it as the current time, so two parses of the same
+    ;; file differ. The session's writes are found by raw content.
+    (let [workdir (make-temp-workdir)
+          f       (io/file workdir ".miniforge" "implement.edn")
+          ctx     {:execution/worktree-path workdir}]
+      (try
+        (.mkdirs (.getParentFile f))
+        (spit f (pr-str {:status          :already-implemented
+                         :summary         "earlier round"
+                         :code/created-at "2026-12-14T02:25:00"}))
+        (let [result (binding [*err* (java.io.StringWriter.)]
+                       (session/with-session ctx
+                         (fn [_session]
+                           (Thread/sleep 5)
+                           :wrote-nothing)))]
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "an unchanged file must not read as written because its parse differs"))
         (finally
           (cleanup-dir! workdir)))))
 

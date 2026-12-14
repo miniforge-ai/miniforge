@@ -620,12 +620,15 @@
     ;; If the agent wrote plan.edn but it contains malformed EDN, the parse
     ;; warning (:warn/worktree-artifact-parse) is the correct diagnostic.
     ;; :warn/no-artifact-found must NOT also fire — the file DID exist.
-    (let [wt  (make-worktree-with-plan "{{{invalid edn not parseable")
+    (let [wt  (make-worktree-with-plan nil)
           err (java.io.StringWriter.)
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :bad-edn)))
+          (session/with-session ctx
+            (fn [_session]
+              (spit (io/file wt ".miniforge" "plan.edn") "{{{invalid edn not parseable")
+              :bad-edn)))
         (let [stderr (str err)]
           (is (str/includes? stderr "failed to parse worktree artifact")
               "parse WARN must still fire to alert on the malformed file")

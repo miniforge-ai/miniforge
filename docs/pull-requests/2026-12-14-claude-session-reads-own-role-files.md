@@ -15,8 +15,9 @@ gitignored and nothing clears it, so a role file written by an earlier
 session (an earlier redirect round, or an earlier phase) was returned as
 the current session's output.
 
-`run-session` now reads the role files before the session as well, and
-returns only those the session wrote or changed.
+`run-session` now reads the role files' raw content before and after the
+session, and parses and returns only those whose content the session
+wrote or changed.
 
 ## Motivation
 
@@ -55,24 +56,43 @@ in dogfood yet; this closes it before it does.
    main (SL003), which the hook refuses. Its `capsule-cleanup-command` is
    now a literal, as in `artifact_session_interrupt_test.clj`, which moves
    its one Layer 3 test down to Layer 1.
+5. Copilot's review of the first push found that the first version
+   compared parsed artifacts, and parsing is not repeatable: an
+   instant-shaped `created-at` without a zone does not parse, and
+   `parsing/parse-uuid-strings` reads it as the current time on each
+   read, so an unchanged file counted as written. The comparison now runs
+   on raw content, before parsing. Two more existing tests wrote a
+   malformed role file before the session and expected its parse
+   warning; they passed only because the pre-session read parsed it.
+   They now write the file in the session body too.
 
 ## Changes in Detail
 
-1. `artifact_session/readers.clj`: new `session-written-artifacts`
-   (Layer 0). Given the role artifacts read before and after a session,
-   it keeps those that differ.
-2. `artifact_session.clj` `run-session`: reads the worktree role files
-   before calling `body-fn`, reads them again after, and returns
-   `session-written-artifacts` of the two as `:worktree-artifacts`. The
+1. `artifact_session/readers.clj`:
+   - New, Layer 0: `read-worktree-role-content` (host) and
+     `read-capsule-role-content` (capsule, one `cat`) return a role file's
+     raw content, or nil when it is missing or empty.
+     `session-written-roles` returns the roles whose raw content differs
+     between two reads. `read-roles` maps roles to what a reader returns,
+     and replaces `collect-worktree-artifacts`.
+   - New, Layer 1: `role-content-reader-for-mode`, the raw counterpart of
+     `role-reader-for-mode`.
+   - `read-worktree-artifact` and `read-capsule-worktree-artifact` parse
+     what the content readers return, so the comparison and the parse
+     read the same bytes. `read-capsule-worktree-artifact` moves to
+     Layer 1. Parse warnings and paths are unchanged.
+2. `artifact_session.clj` `run-session`: reads the raw role files before
+   calling `body-fn` and again after, and parses only the roles in
+   `session-written-roles` of the two into `:worktree-artifacts`. The
    docstring says so.
 3. `artifact_session_test.clj`, `artifact_session_error_test.clj`,
-   `artifact_session_capsule_test.clj`: the seven tests that pre-wrote a
+   `artifact_session_capsule_test.clj`: the nine tests that pre-wrote a
    role file now write it in the session body.
 4. `artifact_session_error_test.clj`: new
    `with-session-leaves-out-an-earlier-sessions-role-file-test`. An
    `implement.edn` already on disk is not reported when the session writes
-   nothing, and is reported with its new content when the session
-   rewrites it.
+   nothing, including when its `created-at` does not parse, and is
+   reported with its new content when the session rewrites it.
 5. Stratum changes in the two test files, described in step 4 above. No
    test logic changes there.
 
@@ -87,13 +107,10 @@ in dogfood yet; this closes it before it does.
 - A session that rewrites a role file with identical content counts as
   not having written it, and its result falls through the same way.
 - Capsule mode runs five more `cat` commands through the executor per
-  session, one per role, before the body.
-- A malformed role file left by an earlier session logs its parse
-  warning twice, once per read.
-- An earlier role file whose `*created-at` string looks like an instant
-  but does not parse reads as the current time on each read, so it counts
-  as changed and stays in. This is the existing parse fallback in
-  `parsing/parse-uuid-strings`.
+  session, one per role, before the body, and one more for each role file
+  the session wrote.
+- A malformed role file left by an earlier session is not parsed, so it
+  no longer logs a parse warning.
 
 ## What this does not change
 
@@ -108,11 +125,10 @@ in dogfood yet; this closes it before it does.
 
 - New regression test fails without the source change (1 failure) and
   passes with it.
-- Full `agent` component suite: 64 namespaces, 657 tests, 3210
+- The unparseable-`created-at` case fails against the first push's
+  parsed comparison (1 failure) and passes with the raw one.
+- Full `agent` component suite: 64 namespaces, 657 tests, 3211
   assertions, 0 failures.
-- Targeted: the eight `artifact-session-*` namespaces plus
-  `implementer-test` and the planner tests, 164 tests, 844 assertions,
-  0 failures.
 - clj-kondo: 0 errors, 0 warnings. stratum-lint: clean; each changed file
   is a `--fix` fixed point.
 
@@ -129,7 +145,7 @@ No configuration or migration. Takes effect on the next run.
 ## Checklist
 
 - [x] Regression test for an earlier session's role file
-- [x] Seven tests updated to write role files inside the session
+- [x] Nine tests updated to write role files inside the session
 - [x] Pre-existing SL003 in the capsule test cleared
 - [x] clj-kondo and stratum-lint clean
 - [x] PR doc
