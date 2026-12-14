@@ -34,6 +34,7 @@
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
    [ai.miniforge.cli.workflow-runner.preflight :as preflight]
    [ai.miniforge.cli.workflow-runner.setup :as setup]
+   [ai.miniforge.cli.worktree :as worktree]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.supervisory-state.interface :as supervisory]
@@ -41,14 +42,24 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} spec-repository
+  "Root of the repository holding the spec file the chain takes its input
+   from. nil when it takes none (inline JSON wins over a spec) or the file is
+   in no repository."
+  [{:keys [spec input-json]}]
+  (when (and spec (not input-json))
+    (worktree/worktree-root spec)))
+
 (defn ^{:stratum 0} resolve-chain-input
-  "Resolve chain input from a spec file path or inline JSON."
-  [opts]
+  "Resolve chain input from a spec file path or inline JSON. `repository` is
+   the one holding the spec file, nil for none."
+  [opts repository]
   (let [spec-path (:spec opts)
         inline-json (:input-json opts)]
     (cond
       inline-json (json/parse-string inline-json true)
-      spec-path (let [parsed (edn/read-string (slurp spec-path))
+      spec-path (let [parsed (cond-> (edn/read-string (slurp spec-path))
+                               repository (assoc :spec/source-dir repository))
                       enriched (context/decorate-spec-with-runtime-context parsed {})]
                   (context/spec->workflow-input enriched))
       :else {})))
@@ -79,7 +90,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-chain!
-  "Execute a chain of workflows.
+  "Execute a chain of workflows. Its steps run in the repository holding the
+   spec file, or in the working directory's when there is none.
 
    Arguments:
    - chain-id: Chain identifier keyword (e.g. :reporting-chain)
@@ -91,7 +103,8 @@
     (try
       (let [chain-result (workflow/load-chain chain-id version)
             chain-def (:chain chain-result)
-            chain-input (resolve-chain-input opts)
+            repository (spec-repository opts)
+            chain-input (resolve-chain-input opts repository)
             event-stream (es/create-event-stream)
             _supervisor (supervisory/attach! event-stream)
             ;; N15-6: see the meta-loop attach in the parent namespace
@@ -101,15 +114,20 @@
             callbacks (setup/create-phase-callbacks quiet)
             chain-run-id (random-uuid)
             control-state (es/create-control-state)
-            wf-context (context/create-workflow-context {:callbacks callbacks
-                                                      :event-stream event-stream
-                                                      :llm-client llm-client
-                                                      :quiet quiet
-                                                      :workflow-id chain-run-id
-                                                      :workflow-type chain-id
-                                                      :workflow-version version
-                                                      :spec-title (str "Chain: " (name chain-id))
-                                                      :control-state control-state})
+            wf-context (cond-> (context/create-workflow-context
+                                {:callbacks callbacks
+                                 :event-stream event-stream
+                                 :llm-client llm-client
+                                 :quiet quiet
+                                 :workflow-id chain-run-id
+                                 :workflow-type chain-id
+                                 :workflow-version version
+                                 :spec-title (str "Chain: " (name chain-id))
+                                 :control-state control-state
+                                 :source-dir repository})
+                         ;; Without it each step's worktree is cut from the
+                         ;; working directory's repository.
+                         repository (assoc :repo-path repository))
             progress-cleanup (display/start-progress! event-stream quiet)]
         (print-chain-header chain-id chain-def quiet)
         (dashboard/print-dashboard-status! quiet)
