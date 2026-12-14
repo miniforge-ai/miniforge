@@ -37,7 +37,8 @@
   (and (m/validate schema/ports ports)
        (m/validate schema/profile profile)
        (m/validate schema/request request)
-       (<= (count (:model/input request)) (:model/max-input-chars profile))))
+       (<= (count (:model/input request)) (:model/max-input-chars profile))
+       (schema/utf8-text? (:model/input request))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

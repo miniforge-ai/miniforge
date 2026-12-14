@@ -21,6 +21,7 @@
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.worker-model.interface :as model]
+   [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.worker-model.worker-fixture :as worker]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
@@ -137,6 +138,15 @@
                                                       profile :fixture-credential request)))))
         (is (= :proposed (:effect/state (effect/read-record dir (:model/effect-id request)))))
         (is (empty? @calls))))))
+
+(deftest ^{:stratum 2} test-input-length-is-checked-before-encoding
+  (with-directory
+    (fn [dir]
+      (let [{:keys [ports request]} (fixture dir)]
+        (with-redefs [schema/utf8-text? (fn [_] (throw (ex-info "Oversized input reached encoding" {})))]
+          (is (= :invalid-input
+                 (:anomaly/type (model/invoke! ports profile :fixture-credential
+                                               (assoc request :model/input (apply str (repeat 121 "x"))))))))))))
 
 (deftest ^{:stratum 2} test-recheck-current-lease-policy-and-grant-before-provider
   (doseq [scenario [:stale :expired :principal :policy :policy-outage :grant]]

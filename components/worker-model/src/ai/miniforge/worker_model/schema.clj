@@ -41,7 +41,7 @@
    [:model/invocation-grant-id :uuid]
    [:model/binding worker/Binding]])
 
-(defn- ^{:stratum 0} utf8-text? [x]
+(defn ^{:stratum 0} utf8-text? [x]
   (and (string? x) (.canEncode (.newEncoder StandardCharsets/UTF_8) ^String x)))
 
 (def ^{:stratum 0} ports
@@ -54,10 +54,10 @@
    [:generate! fn?]
    [:clock fn?]])
 
-;------------------------------------------------------------------------------ Layer 1
+(def ^{:stratum 0} request
+  [:map {:closed true} [:model/effect-id :uuid] [:model/input :string]])
 
-(def ^{:stratum 1} request
-  [:map {:closed true} [:model/effect-id :uuid] [:model/input [:fn utf8-text?]]])
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} profile
   [:map {:closed true}
