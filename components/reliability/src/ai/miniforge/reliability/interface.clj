@@ -150,10 +150,11 @@
   sli/compute-context-staleness-rate)
 
 (def ^{:stratum 0} compute-all-slis
-  "(metrics window) -> vector of SliResult maps {:sli/name :sli/value
-   :sli/window}, one for each SLI that has at least one observation in the
-   window, so at most seven. An SLI with none is left out rather than read
-   as 0.0. metrics is a map of per-source metric vectors (:workflow-metrics
+  "(metrics window [now-ms]) -> vector of SliResult maps {:sli/name
+   :sli/value :sli/window}, one for each SLI that has at least one
+   observation in the window, so at most seven. An SLI with none is left out
+   rather than read as 0.0. Every SLI's window ends at the same now-ms.
+   metrics is a map of per-source metric vectors (:workflow-metrics
    :phase-metrics :gate-metrics :tool-metrics :failure-events
    :context-metrics); missing sources count as empty. Pure."
   sli/compute-all-slis)

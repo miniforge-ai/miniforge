@@ -164,11 +164,14 @@
      (safe-ratio unknown (count windowed)))))
 
 (defn- ^{:stratum 1} observed-sli
-  "The SLI `sli-name` computed by `compute` over `entries` in `window`, or
-   nil when no entry in the window is one the SLI counts (`counted?`)."
-  [window sli-name entries counted? compute]
-  (when (some counted? (filter-by-window entries window (System/currentTimeMillis)))
-    (let [value (compute entries window)]
+  "The SLI `sli-name` computed by `compute` over `entries` in `window` as of
+   `now-ms`, or nil when no entry in the window is one the SLI counts
+   (`counted?`). The check and the value share one cutoff, so an entry that
+   leaves the window between them cannot make the value an empty window's
+   0.0."
+  [window now-ms sli-name entries counted? compute]
+  (when (some counted? (filter-by-window entries window now-ms))
+    (let [value (compute entries window now-ms)]
       {:sli/name sli-name
        :sli/value value
        :sli/window window})))
@@ -179,20 +182,23 @@
 (defn ^{:stratum 2} compute-all-slis
   "The SLIs that have at least one observation in `window`. An SLI with
    none is left out: it has no value, and its ratio would read 0.0, a total
-   failure, and breach its SLO."
-  [metrics window]
-  (let [{:keys [workflow-metrics phase-metrics gate-metrics
-                tool-metrics failure-events context-metrics]} metrics
-        sli (partial observed-sli window)
-        latency-p95 #(get (compute-phase-latency %1 %2) :p95 0.0)]
-    (filterv some?
-             [(sli :SLI-1 workflow-metrics terminal-workflow? compute-workflow-success-rate)
-              (sli :SLI-2 phase-metrics has-duration? latency-p95)
-              (sli :SLI-3 phase-metrics :iterations compute-inner-loop-convergence)
-              (sli :SLI-4 gate-metrics some? compute-gate-pass-rate)
-              (sli :SLI-5 tool-metrics some? compute-tool-success-rate)
-              (sli :SLI-6 failure-events some? compute-unknown-failure-rate)
-              (sli :SLI-7 context-metrics some? compute-context-staleness-rate)])))
+   failure, and breach its SLO. The window ends at `now-ms`, read once for
+   every SLI; it defaults to the current time."
+  ([metrics window]
+   (compute-all-slis metrics window (System/currentTimeMillis)))
+  ([metrics window now-ms]
+   (let [{:keys [workflow-metrics phase-metrics gate-metrics
+                 tool-metrics failure-events context-metrics]} metrics
+         sli (partial observed-sli window now-ms)
+         latency-p95 #(get (compute-phase-latency %1 %2 %3) :p95 0.0)]
+     (filterv some?
+              [(sli :SLI-1 workflow-metrics terminal-workflow? compute-workflow-success-rate)
+               (sli :SLI-2 phase-metrics has-duration? latency-p95)
+               (sli :SLI-3 phase-metrics :iterations compute-inner-loop-convergence)
+               (sli :SLI-4 gate-metrics some? compute-gate-pass-rate)
+               (sli :SLI-5 tool-metrics some? compute-tool-success-rate)
+               (sli :SLI-6 failure-events some? compute-unknown-failure-rate)
+               (sli :SLI-7 context-metrics some? compute-context-staleness-rate)]))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
