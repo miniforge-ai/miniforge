@@ -22,12 +22,13 @@
 
 (def ^{:stratum 0} download
   "A curl or wget in command position (after RUN and its flags, an operator,
-   `!`, `(`, `{`, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
-   or `-c`), through sudo, env, busybox, timeout or xargs (with their flags,
-   arguments and assignments) or a path, up to the end of its command. A
+   `!`, `(`, `{ `, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
+   or a `-c` string), through sudo, env, busybox, timeout or xargs (by path
+   or name, with their flags, arguments and assignments) or a path, up to
+   the end of its command. A
    package list that names curl is not one; a URL held in a variable, or
    after the options, still is; a script named after curl is not."
-  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|\{\s*|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\b(?:if|then|do|else|until)\s+)(?:(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
+  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|\{\s+|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\s-\w*c\s+['\"]|\b(?:if|then|do|else|until)\s+)(?:(?:\S*/)?(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
 
 (def ^{:stratum 0} check
   "A sha256 check: `sha256sum -c` or `--check`."
@@ -48,7 +49,7 @@
 (def ^{:stratum 0} heredoc
   "A heredoc in a RUN: its body is not on the RUN line, so these checks
    cannot read it."
-  #"(?<!<)<<(?!<)-?\s*['\"]?\w")
+  #"(?<!<)<<-?\s*['\"]?\w")
 
 (def ^{:stratum 0} remote-add
   "An ADD from a URL or a git remote."
@@ -151,12 +152,13 @@
       (is (empty? (violations text))))))
 
 (deftest ^{:stratum 2} test-a-checked-fetch-from-pinned-images-passes
-  (testing (str "given pinned FROMs (one with a platform flag), stages, scratch, a package list, a script named after"
-                " curl, a || with no fetch, a case before a fetch, and fetches checked against a literal, in a"
+  (testing (str "given pinned FROMs (one with a platform flag), stages, scratch, a package list, scripts named after"
+                " curl, a path ending in curl, a here-string, a || with no fetch, a case before a fetch, and fetches checked against a literal, in a"
                 " subshell → no violation")
     (is (empty? (violations (str "FROM --platform=linux/arm64 docker.io/library/alpine:3.19@sha256:" digest " AS base\n"
                                  "FROM base\nCOPY --from=base /a /a\nFROM scratch\n"
-                                 "RUN apk add curl jq\nRUN ./curl-helper.sh\nRUN test -f /x || true\n" checked-fetch
+                                 "RUN apk add curl jq\nRUN ./curl-helper.sh\nRUN ./curl.sh\nRUN ./curl_x\nRUN install -m 755 /c \"${P}/bin/curl\"\n"
+                                 "RUN cat <<<\"x\"\nRUN test -f /x || true\n" checked-fetch
                                  "RUN case \"$a\" in a) s=1 ;; *) echo no >&2; exit 1 ;; esac && " (subs checked-fetch 4)
                                  "RUN curl -fsSLo /y https://example.test/y && echo \"" digest "  /y\" | sha256sum --check -\n"
                                  "RUN (curl -fsSLo /z https://example.test/z && echo \"$s  /z\" | sha256sum -c -)\n"))))))
@@ -174,6 +176,8 @@
            ["a remote ADD over ssh" :remote-add "ADD git@example.test:o/r.git /r\n"]
            ["a heredoc RUN" :heredoc "RUN <<EOF\ncurl -fsSLo /x https://example.test/x\nEOF\n"]
            ["a heredoc into an interpreter" :heredoc "RUN python3 <<EOF\nprint(1)\nEOF\n"]
+           ["a quoted, indented heredoc" :heredoc "RUN cat <<-'EOF' > /x\n\tcurl\n\tEOF\n"]
+           ["a heredoc after a space" :heredoc "RUN cat << EOF > /x\nEOF\n"]
            ["an npm install" :package-fetch "RUN npm install -g some-cli@1.0.0\n"]
            ["a pnpm i" :package-fetch "RUN pnpm i some-cli\n"]
            ["a yarn add" :package-fetch "RUN yarn add some-cli\n"]
@@ -212,6 +216,8 @@
             "RUN env HTTPS_PROXY=http://p.test:3128 curl -fsSLo /x https://example.test/x\n"]
            ["a curl through sudo -u" :unchecked-download "RUN sudo -u nobody curl -fsSLo /x https://example.test/x\n"]
            ["a curl through timeout" :unchecked-download "RUN timeout 60 curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through env by path" :unchecked-download "RUN /usr/bin/env curl -fsSLo /x https://example.test/x\n"]
+           ["a shell-form sh -c curl" :unchecked-download "RUN sh -c 'curl -fsSLo /x https://example.test/x'\n"]
            ["a curl through xargs" :unchecked-download "RUN echo https://example.test/x | xargs curl -fsSLo /x\n"]
            ["a curl by path, through sudo" :unchecked-download "RUN sudo -E /usr/bin/curl -fsSLo /x https://example.test/x\n"]
            ["a busybox wget" :unchecked-download "RUN busybox wget -qO /x https://example.test/x\n"]
@@ -231,7 +237,8 @@
            ["a check of a sum computed from the file" :loose-check
             (str/replace checked-fetch "\"$s  /x\"" "\"$(sha256sum /x)\"")]
            ["a step that || masks" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x || true")]
-           ["a check that a later ; ignores" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x; rm -f /y")]]]
+           ["a check that a later ; ignores" :masked-check
+            (str/replace checked-fetch "-c -" "--check - && tar -xf /x; rm -f /y")]]]
     (testing (str "given " label " → only a " (name kind) " violation")
       (is (= #{kind} (set (map first (violations text)))) text))))
 
