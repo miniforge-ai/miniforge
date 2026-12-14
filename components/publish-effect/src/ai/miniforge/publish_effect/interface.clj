@@ -23,6 +23,7 @@
    service first and does not write twice."
   (:require
    [ai.miniforge.publish-effect.authority :as authority]
+   [ai.miniforge.publish-effect.delivery :as delivery]
    [ai.miniforge.publish-effect.operation :as operation]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,6 +44,43 @@
    run plans, and keeps the grants in `directory`, a path without links."
   [directory]
   (authority/local-authority directory))
+
+(defn ^{:stratum 0} deliver!
+  "Have a service apply `operation` once. Returns {:operation/key
+   :operation/status :operation/error}. The status is:
+
+     :applied   the service has applied it, now or in an earlier attempt
+     :refused   the service has not, and no attempt is open
+     :conflict  the key was used for another write; this one was not sent
+     :unknown   nobody can say; it is not sent again until the service does
+
+   `effects` says how writes are recorded and allowed:
+
+     :directory      where the record of each attempt is kept
+     :authorize!     (fn [effect-id proposal now]) grants one write and
+                     returns {:grant-id :envelope}, or an anomaly
+     :current-grant  (fn [grant-id]) the grant as it is now
+     :clock          (fn []) the time, an Instant
+     :owner?         (fn []) whether this process still owns the run's
+                     attempt that the write belongs to
+
+   `service` says how to reach what the sink writes to:
+
+     :write!          (fn [operation]) makes the write and returns
+                      {:operation/status :applied} or {:operation/status
+                      :refused :operation/error e}, the latter also when it
+                      holds the key for another payload; anything else
+                      leaves the outcome unknown
+     :find-operation  (fn [key]) what became of the write with that key:
+                      {:operation/status :applied :operation/payload-hash h}
+                      or {:operation/status :absent}, or an anomaly
+     :revision        (fn [target]) the target's revision, nil when there is
+                      no such target, or an anomaly
+
+   The service must apply a key at most once. Its answers may have the
+   target's new :operation/target-revision, which the record keeps."
+  [effects service operation]
+  (delivery/deliver! effects service operation))
 
 (comment
   (operation {:tenant-id (random-uuid) :run-id (random-uuid) :stage-id (random-uuid) :target "handbook/leave"}
