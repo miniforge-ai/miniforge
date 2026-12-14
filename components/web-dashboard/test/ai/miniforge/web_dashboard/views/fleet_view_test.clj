@@ -242,12 +242,14 @@
       (is (contains-string? result "#20")))))
 
 (deftest ^{:stratum 2} train-detail-view-actions-test
-  (testing "Train detail renders Pause and Merge Next buttons"
+  (testing "Train detail renders Pause, and Merge Next when a PR is ready"
     (let [train-id (random-uuid)
           train {:train/id train-id
                  :train/name "Action Train"
                  :train/description "Test actions"
-                 :train/prs []}
+                 :train/prs [{:pr/number 5 :pr/repo "acme/app" :pr/title "Ready"
+                              :pr/status :approved :pr/ci-status :passed :pr/merge-order 1}]
+                 :train/ready-to-merge [5]}
           result (sut/train-detail-view mock-layout train)]
       (is (contains-string? result "Pause"))
       (is (contains-string? result "Merge Next"))
