@@ -61,11 +61,19 @@ A compliance workflow whose work spec or delta report path goes through a link n
 
 ### Results
 
-`plan-write-refusal-test`, `scan-refusal-test` and `phases-test`: TEST_COUNTS.
+`plan-write-refusal-test`, `scan-refusal-test` and `phases-test`: 22 tests, 79 assertions, 0 failures,
+0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and the three test namespaces were run. MUTANT_RESULTS
+Each mutant was applied in memory and the three test namespaces were run (baseline: 22 tests, 79
+assertions, all passing). Each was killed:
+
+1. W1, both writers' refusals ignored: 8 failures.
+2. W2, only the work spec checked: 4 failures.
+3. W3, only the delta report checked: 4 failures.
+4. W4, `leave-compliance-plan` not failing a refused plan: 4 failures.
+5. W5, `leave-compliance-plan` counting a refused plan as completed: 2 failures.
 
 ## Deployment Plan
 
