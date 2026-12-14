@@ -16,9 +16,9 @@
   45)
 
 (def ^{:private true :stratum 0} deep-levels
-  "Directories within each other: as many as the shortest limit on a path
-   leaves room for, 1024 bytes on macOS."
-  400)
+  "Directories within each other: few enough to fit macOS's limit on a
+   path, 1024 bytes, and to be read quickly."
+  100)
 
 (def ^{:private true :stratum 0} small-stack-bytes
   "A stack that a call for each of those levels would not fit in."

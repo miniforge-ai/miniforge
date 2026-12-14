@@ -53,7 +53,7 @@ sees every file many times and refuses the directory for duplicate names.
 
 1. `file_tree_test.clj`: the order of `file-seq`, loops to the directory itself and to a
    parent, one folder linked twice, a linked file, a broken link, a link as the start, and
-   a chain of 45 links. The last test walks 400 directories within each other on a small
+   a chain of 45 links. The last test walks 100 directories within each other on a small
    stack, where a walk that calls itself fails.
 2. `looping_links_test.clj`: a standards directory and a pack's `rules/`, each with a link
    to itself. Both tests fail on the old walk.
