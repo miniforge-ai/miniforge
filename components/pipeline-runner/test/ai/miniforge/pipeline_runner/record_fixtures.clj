@@ -94,25 +94,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run
-  "Run `stages` on `records` with `sink-connector`, as a pipeline that also
-   has the fields of `declared`. Returns the run."
-  [declared stages records sink-connector]
-  (:pipeline-run
-   (runner/execute-pipeline
-    (merge {:pipeline/id              (random-uuid)
-            :pipeline/name            "Records"
-            :pipeline/version         "1.0.0"
-            :pipeline/mode            :full-refresh
-            :pipeline/stages          stages
-            :pipeline/input-datasets  []
-            :pipeline/output-datasets []}
-           declared)
-    {:source (source records) :sink sink-connector}
-    {:transforms {:summed summed :failing failing}})))
+(defn ^{:stratum 1} result-after
+  "The result of running `stages` on `records` with `sink-connector`, as a
+   pipeline that also has the fields of `declared`. The run goes on from the
+   run `earlier` when there is one."
+  [earlier declared stages records sink-connector]
+  (runner/execute-pipeline
+   (merge {:pipeline/id              #uuid "00000000-0000-4000-8000-00000000000a"
+           :pipeline/name            "Records"
+           :pipeline/version         "1.0.0"
+           :pipeline/mode            :full-refresh
+           :pipeline/stages          stages
+           :pipeline/input-datasets  []
+           :pipeline/output-datasets []}
+          declared)
+   {:source (source records) :sink sink-connector}
+   (cond-> {:transforms {:summed summed :failing failing}}
+     earlier (assoc :pipeline-run/recovers earlier))))
 
 (def ^{:stratum 1} checked-stages
   "Ingest, a quality check and a publish."
   [(stage "Ingest" :ingest {} [])
    (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])
    (stage "Publish" :publish {} ["Check"])])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} run
+  "The run of `result-after` with no run before it."
+  (comp :pipeline-run (partial result-after nil)))
