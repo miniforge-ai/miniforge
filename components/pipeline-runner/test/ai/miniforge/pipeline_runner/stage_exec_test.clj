@@ -94,9 +94,9 @@
     (close [_ _handle]
       {:connector/status :closed})
     conn/SinkConnector
-    (publish [_ _handle _schema-name batch _opts]
+    (publish [_ _handle _schema-name _batch opts]
       (swap! calls conj :publish)
-      {:publish/records-written (count batch)})))
+      (conn/acknowledge-all (:publish/record-ids opts)))))
 
 (defn- ^{:stratum 0} stage
   "A stage of `family` with `config`, shaped as the resolver emits it."
