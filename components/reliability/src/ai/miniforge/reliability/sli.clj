@@ -21,8 +21,9 @@
    All functions are pure — they take metrics data and return SLI values.
    No side effects, no event emission.
 
-   Layer 0: Individual SLI computors
-   Layer 1: Aggregate computation")
+   Layer 0: Shared helpers
+   Layer 1: Individual SLI computors
+   Layer 2: Aggregate computation")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -140,42 +141,44 @@
         stale (count (filter :stale? windowed))]
     (safe-ratio stale total)))
 
+;; SLI-6 as a single value: the fraction of failures the runtime could not
+;; classify.
+(defn ^{:stratum 1} compute-unknown-failure-rate
+  [failure-events window]
+  (let [windowed (filter-by-window failure-events window)
+        unknown (count (filter #(= :failure.class/unknown (:failure/class %)) windowed))]
+    (safe-ratio unknown (count windowed))))
+
+(defn- ^{:stratum 1} observed-sli
+  "The SLI `sli-name` computed by `compute` over `entries` in `window`, or
+   nil when no entry in the window is one the SLI counts (`counted?`)."
+  [window sli-name entries counted? compute]
+  (when (some counted? (filter-by-window entries window))
+    (let [value (compute entries window)]
+      {:sli/name sli-name
+       :sli/value value
+       :sli/window window})))
+
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} compute-unknown-failure-rate
-  [failure-events window]
-  (get (compute-failure-distribution failure-events window)
-       :failure.class/unknown
-       0.0))
-
-;------------------------------------------------------------------------------ Layer 3
-
 ;; Aggregate SLI computation
-(defn ^{:stratum 3} compute-all-slis
+(defn ^{:stratum 2} compute-all-slis
+  "The SLIs that have at least one observation in `window`. An SLI with
+   none is left out: it has no value, and its ratio would read 0.0, a total
+   failure, and breach its SLO."
   [metrics window]
   (let [{:keys [workflow-metrics phase-metrics gate-metrics
-                tool-metrics failure-events context-metrics]} metrics]
-    [{:sli/name :SLI-1
-      :sli/value (compute-workflow-success-rate (or workflow-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-2
-      :sli/value (get (compute-phase-latency (or phase-metrics []) window) :p95 0.0)
-      :sli/window window}
-     {:sli/name :SLI-3
-      :sli/value (compute-inner-loop-convergence (or phase-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-4
-      :sli/value (compute-gate-pass-rate (or gate-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-5
-      :sli/value (compute-tool-success-rate (or tool-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-6
-      :sli/value (compute-unknown-failure-rate (or failure-events []) window)
-      :sli/window window}
-     {:sli/name :SLI-7
-      :sli/value (compute-context-staleness-rate (or context-metrics []) window)
-      :sli/window window}]))
+                tool-metrics failure-events context-metrics]} metrics
+        sli (partial observed-sli window)
+        latency-p95 #(get (compute-phase-latency %1 %2) :p95 0.0)]
+    (filterv some?
+             [(sli :SLI-1 workflow-metrics terminal-workflow? compute-workflow-success-rate)
+              (sli :SLI-2 phase-metrics has-duration? latency-p95)
+              (sli :SLI-3 phase-metrics :iterations compute-inner-loop-convergence)
+              (sli :SLI-4 gate-metrics some? compute-gate-pass-rate)
+              (sli :SLI-5 tool-metrics some? compute-tool-success-rate)
+              (sli :SLI-6 failure-events some? compute-unknown-failure-rate)
+              (sli :SLI-7 context-metrics some? compute-context-staleness-rate)])))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -189,5 +192,7 @@
   ;; => 0.6666...
 
   (compute-all-slis {:workflow-metrics sample-workflows} :7d)
+  ;; => [{:sli/name :SLI-1 :sli/value 0.6666... :sli/window :7d}]
+  ;;    The other SLIs have no observations, so they are left out.
 
   :leave-this-here)
