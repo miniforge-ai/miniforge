@@ -46,7 +46,13 @@
    always may use the capture exec function: a backend that does not stream
    uses only it, and a stream that ends empty is retried through it. A
    streaming call on a streaming backend also uses the stream exec
-   function, which is nil when the client runs the host default."
+   function, which is nil when the client runs the host default.
+   The capture function counts even for a stream whose retry is off
+   (`:empty-stream-fallback? false`): every call, streaming included,
+   reads its capsule mark to place the system prompt
+   (`llm-client/call-with-system-prompt`). With a host capture function, a
+   Claude call's system prompt goes to a host temp file passed as
+   `--system-prompt-file`, a path the capsule does not have."
   [client streaming?]
   (let [backend-config (get backend-registry/backends (get-in client [:config :backend]))]
     (cond-> [(:exec-fn client)]
@@ -59,10 +65,12 @@
    A governed client's call on a CLI backend is refused when any exec
    function it may use (`exec-paths`) is not a task-capsule one
    (`completion/capsule-exec?`): that function would start the agent CLI
-   as a host process. A client made under a config that requires governed
-   execution (`config-requires-governed?`) is refused the same way, with a
-   message naming the config. nil for a client that is neither, an HTTP
-   backend, or a call whose every exec function runs in the capsule.
+   as a host process, or, for a stream whose retry is off, put a Claude
+   call's system prompt in a host file. A client made under a config that
+   requires governed execution (`config-requires-governed?`) is refused
+   the same way, with a message naming the config. nil for a client that
+   is neither, an HTTP backend, or a call whose every exec function runs
+   in the capsule.
    Callers check before the call, so a refused call starts no process,
    writes no system-prompt file and adds nothing to the usage ledger."
   [client streaming?]
