@@ -1,3 +1,20 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.pipeline.core
   (:require [ai.miniforge.pipeline.stage :as stage]
             [ai.miniforge.pipeline.dag :as dag]
@@ -5,12 +22,18 @@
   (:import [java.util UUID]
            [java.time Instant]))
 
-(def execution-modes
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} execution-modes
   "N3 §3 execution modes"
   #{:full-refresh :incremental :backfill :reprocess})
 
-(defn- validate-pipeline-impl
-  [{:pipeline/keys [id name version stages mode input-datasets output-datasets]}]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} validate-pipeline
+  "{:success? true} for a well-formed pipeline whose stages form a DAG, or
+   {:success? false :errors [message ...]}."
+  [{:pipeline/keys [id name version stages mode input-datasets output-datasets record-id]}]
   (let [base-errors
         (cond-> []
           (nil? id)
@@ -30,6 +53,11 @@
 
           (not (contains? execution-modes mode))
           (conj (msg/t :pipeline/mode-invalid {:allowed execution-modes}))
+
+          (not (or (nil? record-id)
+                   (keyword? record-id)
+                   (and (vector? record-id) (seq record-id) (every? keyword? record-id))))
+          (conj (msg/t :pipeline/record-id-invalid))
 
           (not (vector? input-datasets))
           (conj (msg/t :pipeline/input-ds-must-be-vector))
@@ -64,18 +92,16 @@
         (when (and (vector? stages) (seq stages))
           (let [order-result (dag/execution-order stages)]
             (when (nil? order-result)
-              [(msg/t :pipeline/cycle-detected)])))]
+              [(msg/t :pipeline/cycle-detected)])))
 
-    (vec (concat base-errors stage-errors dag-errors cycle-errors))))
-
-(defn validate-pipeline
-  [pipeline]
-  (let [errors (validate-pipeline-impl pipeline)]
+        errors (vec (concat base-errors stage-errors dag-errors cycle-errors))]
     (if (empty? errors)
       {:success? true}
       {:success? false :errors errors})))
 
-(defn create-pipeline
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-pipeline
   [opts]
   (let [now (Instant/now)
         pipeline (cond-> opts

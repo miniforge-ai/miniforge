@@ -81,6 +81,12 @@
   [evaluation]
   (core/filter-passed evaluation))
 
+(defn ^{:stratum 0} rejections
+  "Each record `filter-passed` leaves out, as {:record-index i :rule/ids
+   [...]} with the rules that keep it out."
+  [evaluation]
+  (core/rejections evaluation))
+
 (defn ^{:stratum 0} generate-report
   "Build quality report with field-level summary statistics.
    Returns {:report/pack-id :report/total :report/passed :report/failed
