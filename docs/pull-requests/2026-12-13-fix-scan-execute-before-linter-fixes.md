@@ -47,8 +47,10 @@ The cli change depends on the component change; both are small, so they ship tog
 
 ## Changes in Detail
 
-1. `execute_git.clj`: `start-ref` returns `[:branch name]`, or `[:commit sha]` when HEAD is detached.
-   `return-to!` switches back to it with `git switch` (`--detach` for a commit).
+1. `execute_git.clj`: `start-ref` returns `[:branch name]`, with the local branch's name from
+   `git symbolic-ref --quiet HEAD`, or `[:commit sha]` when HEAD is detached (exit 1). It does not use
+   `rev-parse --abbrev-ref HEAD`, which gives `heads/<name>` when a tag shares the branch's name, a
+   name `git switch` refuses. `return-to!` switches back with `git switch` (`--detach` for a commit).
 2. `execute.clj`: `execute!` reads `start-ref` before the first rule and calls `return-to!` after the
    last. When the return fails, `:files-refused` ends with a `:fault` anomaly whose data has
    `:reason :return-failed`, with catalog message `:execute/return-failed`.
@@ -81,8 +83,9 @@ The cli change depends on the component change; both are small, so they ship tog
 1. `execute_repo_config_test.clj`, `test-execute-returns-to-where-it-started`, on a real repository
    with a bare origin:
    1. A run started on branch `work` ends on `work`, with the file unpatched.
-   2. A run started on a detached commit ends detached on that commit.
-   3. With `return-to!` failing, `:files-refused` ends with the `:return-failed` refusal.
+   2. With a tag named `work` beside the branch, the run still ends on branch `work`.
+   3. A run started on a detached commit ends detached on that commit.
+   4. With `return-to!` failing, `:files-refused` ends with the `:return-failed` refusal.
 2. `scan_execute_test.clj`, `scan-cmd` with `--execute` on a real repository with a bare origin; the
    policy scan, the linters and `gh` are stubbed, and the linter fix edits the file the policy rule
    patches:
@@ -95,19 +98,22 @@ The cli change depends on the component change; both are small, so they ship tog
 ### Results
 
 The `cli`, `compliance-scanner` and `workflow-compliance-scanner` test suites (130 namespaces): 873 tests, 3297
-assertions, 0 failures, 0 errors.
+assertions, 0 failures, 0 errors. That run predates the tag fix in `start-ref`; after it, the
+`compliance-scanner` suite and `scan-execute-test` gave 144 tests, 488 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `scan-execute-test` and `execute-repo-config-test` were run
-(baseline: 4 tests, 16 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `scan-execute-test` and `execute-repo-config-test` were run (baseline: 4 tests, 18
+assertions, all passing). Each was killed:
 
 1. O1, the linter fixes run before the policy fixes, as on main: 4 failures.
 2. O2, the linter fixes run after a failed return: 1 failure.
-3. R1, `execute!` never switching back: 6 failures.
+3. R1, `execute!` never switching back: 7 failures.
 4. R2, a failed switch not reported: 1 failure.
 5. R3, a detached start switched to as a branch: 2 failures.
-6. R4, a branch start read as a detached commit: 2 failures.
+6. R4, a branch start not read: 8 failures.
+7. R5, the branch name read with `rev-parse --abbrev-ref`: 4 failures.
+8. R6, a detached start not read: 2 failures.
 
 ## Deployment Plan
 
