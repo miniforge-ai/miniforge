@@ -89,7 +89,7 @@ document.addEventListener('keydown', (e) => {
 // A non-2xx response means the request never reached the operator directory,
 // so it must surface as a failure toast — not as "command sent".
 function postWorkflowCommand(workflowId, command) {
-  fetch('/api/workflow/' + encodeURIComponent(workflowId) + '/command', {
+  return fetch('/api/workflow/' + encodeURIComponent(workflowId) + '/command', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command: command })
@@ -203,7 +203,7 @@ function fleetAddRepo() {
   const repo = prompt(t('prompt/repo-input'));
   if (!repo) return;
 
-  postJson('/api/fleet/repos/add?repo=' + encodeURIComponent(repo))
+  return postJson('/api/fleet/repos/add?repo=' + encodeURIComponent(repo))
     .then((res) => {
       if (res.success) {
         const messageKey = res['added?'] ? 'toast/repo-added' : 'toast/repo-existing';
@@ -220,7 +220,7 @@ function fleetDiscoverRepos() {
   const owner = prompt(t('prompt/discover-owner'), '') || '';
   const suffix = owner.trim() ? ('?owner=' + encodeURIComponent(owner.trim())) : '';
 
-  postJson('/api/fleet/repos/discover' + suffix)
+  return postJson('/api/fleet/repos/discover' + suffix)
     .then((res) => {
       if (res.success) {
         showToast(
@@ -239,7 +239,7 @@ function fleetDiscoverRepos() {
 }
 
 function fleetSyncPrs() {
-  postJson('/api/fleet/prs/sync')
+  return postJson('/api/fleet/prs/sync')
     .then((res) => {
       if (res.success) {
         const summary = res.summary || {};
@@ -260,7 +260,7 @@ function fleetSyncPrs() {
 }
 
 function fleetDiscoverAndSync() {
-  postJson('/api/fleet/repos/discover')
+  return postJson('/api/fleet/repos/discover')
     .then((res) => {
       if (!res.success) {
         throw new Error(apiErrorMessage(res, t('fleet/error-discover')));
@@ -285,7 +285,7 @@ function fleetDiscoverAndSync() {
 
 function workflowCommand(el) {
   const { workflowId, command } = el.dataset;
-  postWorkflowCommand(workflowId, command);
+  return postWorkflowCommand(workflowId, command);
 }
 
 // The server answers success only when the train changed, so the toast
@@ -293,19 +293,37 @@ function workflowCommand(el) {
 // confirmation named; the server acts only while that PR is next.
 function trainAction(el) {
   const { trainId, trainAction: action, prNumber } = el.dataset;
+  const label = el.textContent.trim();
   const query = new URLSearchParams({ 'train-id': trainId, action });
   if (prNumber) {
     query.set('pr-number', prNumber);
   }
-  postJson('/api/train/action?' + query)
+  return postJson('/api/train/action?' + query)
     .then((res) => {
       if (!res.success) {
         throw new Error(apiErrorMessage(res, t('fleet/error-train-action')));
       }
-      showToast(t('toast/train-action-applied', { action: el.textContent.trim() }), 'success');
+      showToast(t('toast/train-action-applied', { action: label }), 'success');
       dispatchRefresh();
     })
     .catch((err) => toastError(err.message));
+}
+
+// JS-006: while a control's request is in flight, the control says so and
+// cannot send it again. The toast that follows shows success or failure.
+function whilePending(el, request) {
+  if (!request) {
+    return;
+  }
+  const label = el.textContent;
+  el.disabled = true;
+  el.setAttribute('aria-busy', 'true');
+  el.textContent = t('status/working');
+  request.finally(() => {
+    el.disabled = false;
+    el.removeAttribute('aria-busy');
+    el.textContent = label;
+  });
 }
 
 // A click on a row follows the row's own link. The link itself and any
@@ -328,17 +346,17 @@ const clickActions = {
   'add-filter': (el) => filters.addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
   'clear-filters': () => filters.clearFilters('global'),
   'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
-  'fleet-add-repo': fleetAddRepo,
-  'fleet-discover-and-sync': fleetDiscoverAndSync,
-  'fleet-discover-repos': fleetDiscoverRepos,
-  'fleet-sync-prs': fleetSyncPrs,
+  'fleet-add-repo': (el) => whilePending(el, fleetAddRepo()),
+  'fleet-discover-and-sync': (el) => whilePending(el, fleetDiscoverAndSync()),
+  'fleet-discover-repos': (el) => whilePending(el, fleetDiscoverRepos()),
+  'fleet-sync-prs': (el) => whilePending(el, fleetSyncPrs()),
   'follow-row-link': followRowLink,
   'reload-page': () => window.location.reload(),
   'save-view': saveView,
   'share-view': () => filters.shareCurrentView(),
   'toggle-cloud-filter': (el) => filters.toggleCloudFilter(el),
-  'train-action': trainAction,
-  'workflow-command': workflowCommand
+  'train-action': (el) => whilePending(el, trainAction(el)),
+  'workflow-command': (el) => whilePending(el, workflowCommand(el))
 };
 
 const changeActions = {
