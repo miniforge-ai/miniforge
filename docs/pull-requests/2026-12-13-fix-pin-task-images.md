@@ -62,21 +62,29 @@ build breaks. The tarball has no keyring to pin and stays fetchable.
 ### Test
 
 New `dockerfile-pins-test` in dag-executor. Its `violations` function reads a Dockerfile and lists each
-unpinned download:
+way it gets something unpinned, by kind:
 
-1. An image reference without a registry, tag and sha256 digest: a `FROM` (after any `--platform` flag), a
-   `COPY --from=` or a `RUN --mount=...,from=`. A name an earlier `FROM ... AS` gave is a stage, not an image.
-2. An `ADD` of a URL or a git remote.
-3. A pipe into a shell or an interpreter (`sh`, `bash`, `python`, `node` and others, directly or through
-   `sudo`, `env` or a path).
-4. A `curl` or `wget` in command position with no `sha256sum -c` after it in the same `RUN` to match it.
-   Each fetch needs its own check later in the step, so a check placed before the fetch does not count.
-5. A `RUN` that downloads and holds `||` or `--ignore-missing`, either of which lets a failed check pass.
+1. `:unpinned-image`: an image reference without a registry, tag and sha256 digest, in a `FROM` (after its
+   flags), a `COPY --from=` or a `RUN --mount=...,from=`. Only a stage built earlier in the file counts as a
+   stage name.
+2. `:remote-add`: an `ADD` of a URL or a git remote.
+3. `:heredoc`: a heredoc `RUN`, whose body the test does not read.
+4. `:package-fetch`: npm, pnpm, yarn, pip, gem, go or cargo installs and `git clone`.
+5. `:piped`: a pipe into a shell or an interpreter, directly or through `sudo`, `env` or a path.
+6. `:unchecked-download`: a `curl` or `wget` in command position (after `RUN`, an operator, `then`, `do`,
+   `else`, an exec-form bracket or `-c`, through `sudo`, `env`, `busybox` or a path) with no check after it
+   in the same `RUN` to match it.
+7. `:loose-check`: in a `RUN` that downloads, a check of another shape than
+   `echo "<variable or literal sum>  <file>" | sha256sum -c -` followed by `&&` or the end of the step. This
+   catches a sum read from a fetched file or computed from the download, `--ignore-missing`, and a check
+   whose failure a `;` or a pipe hides.
+8. `:masked-check`: a `RUN` that downloads and holds `||`.
 
-Instructions are read the way Docker reads them: keywords in any case, continuation lines joined across
-blank and comment lines and trailing whitespace after the `\`. The test asserts both bundled Dockerfiles
-are read and have no violations, that a checked fetch from a pinned image has none, and that each of 19
-unpinned examples has at least one.
+Instructions are read as Docker reads them: keywords in any case and followed by any whitespace,
+continuation lines joined across blank and comment lines and trailing whitespace after the `\`. The test
+asserts both bundled Dockerfiles are read and have no violations; that pinned images (one with a
+`--platform` flag), stage names, `scratch`, a package list naming `curl`, a `||` in a step with no fetch
+and a checked fetch have none; and that each of 36 examples has exactly the one kind it is written for.
 
 ## Known Limits
 
@@ -95,6 +103,9 @@ unpinned examples has at least one.
    pick up the pins.
 7. Only the arm64 builds ran. The amd64 sums come from the same published files; a wrong one fails the
    build rather than installing the file.
+8. The test reads Dockerfile text with patterns, not a shell parser. It cannot tell whether a sum variable
+   holds the published sum, and it does not look inside a script a step runs: the Clojure installer is
+   checked by its own sum, and it checks the tarball it fetches.
 
 ## Testing Plan
 
@@ -109,13 +120,14 @@ unpinned examples has at least one.
       (`sha256:5cd72f30...`) and the steps did not change.
    2. `docker.io/miniforge/task-runner-clojure:latest`: id `444200127ab9...`, digest `sha256:b101f012...`.
    3. Base `eclipse-temurin:21-jdk` arm64 image id `0e686157e87b...`, index digest `sha256:a23dfdaf...`.
-4. `dockerfile-pins-test`, `images-test` and `oci-cli-image-test` on the JVM: 16 tests, 63 assertions, 0
+4. `dockerfile-pins-test`, `images-test` and `oci-cli-image-test` on the JVM: 16 tests, 80 assertions, 0
    failures, 0 errors.
-5. 12 mutants of the pins test, each killed: main's Dockerfiles in place of these; only one Dockerfile read;
-   `>=` in place of `>` in the order check; a count-only check that ignores order; the order check off;
-   `||` and `--ignore-missing` allowed; any image reference accepted; only `FROM` references read; keywords
-   not upper-cased; only `curl -` counted as a download; only `| sh` and `| bash` counted as piped;
-   `violations` always empty.
+5. 28 mutants of the pins test, each killed: main's Dockerfiles in place of these; only one Dockerfile read;
+   three changes to the order check (`>=`, a count with no order, never true); `||` allowed; any image
+   reference accepted; any check accepted as pinned; package managers allowed; four changes to
+   `image-refs` (only `FROM` read, flags not skipped, any stage name exempt, `scratch` not exempt);
+   keywords not upper-cased; nine narrower download patterns (only `curl -`, and each command position,
+   `sudo`, path, `-c` or `wget` dropped in turn); four narrower pipe patterns; `violations` always empty.
 
 ## Deployment Plan
 
