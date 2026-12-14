@@ -47,6 +47,11 @@ as usable even when the response failed, so an old `.miniforge/plan.edn`, `verif
 as the role's result. The implement phase's curator, which runs after any implementer error, also collected the
 working tree after a refused turn and could promote it. This fix is here for the same budget reason.
 
+This PR's review thread 4907306444 found the same loss one step later. When the implementer's first turn ran and its
+submission-recovery session was refused, because `.cursor/cli.json` became a link between the two sessions, the
+recovery produced no artifact. `recover-implementer-submission` then returned its no-artifact sentinel, the turn's
+error was built from the first turn without the refusal's type, and the curator collected the working tree.
+
 ## Changes in Detail
 
 1. `cursor-allowlist-refusal` takes `[session llm-client opts]`, where `opts` are the options of the LLM call. For
@@ -93,6 +98,10 @@ working tree after a refused turn and could promote it. This fix is here for the
    alias. It also recognizes an agent result built from the refusal, where `result-boundary/error-response` keeps
    the type under `:data`. Neither submission retry runs after a refused first turn: both need content or a
    `cli_error` or `adaptive_timeout` type.
+9. A recovery turn refused after an allowed first turn stays a refusal. `recover-implementer-submission` returns
+   the refused result instead of its no-artifact sentinel, so `invoke-with-llm` builds the turn's error from it: the
+   error keeps the refusal's type, and the curator returns it without collecting. The first turn's tokens and cost
+   are still added to the totals; the refused turn spent nothing, so the cost is not marked incomplete.
 
 ## Testing Plan
 
@@ -137,30 +146,40 @@ working tree after a refused turn and could promote it. This fix is here for the
       artifact. The reader is never called, the result has no artifact, and no "no artifact found" warning is
       emitted. `a-refused-recovery-turn-collects-no-files-test` calls `normalize-implementer-result` with a refusal
       on a git worktree holding a new file: the result has no artifact and no artifact source.
-2. `reviewer-test`:
-   1. `split-review-refusal-wins-test`: an unparseable split and a later refused split combine to the refusal.
-   2. `test-split-review-refusal-skips-the-retry`: a split review whose first split is unparseable and whose
-      second is refused fails with the refusal. The LLM is called once (the first split), and no check runs outside
+2. `reviewer-test/test-split-review-refusal-skips-the-retry`: a split review whose first split is unparseable and
+   whose second is refused fails with the refusal. The LLM is called once (the first split), and no check runs outside
       a session, so no retry ran. The stub refuses every check after the first, which relies on split sessions
       running one after another, as `invoke-reviewer-sessions` does with `mapv`.
-3. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016 tests,
+3. `usage-unavailable-marker-test/a-recovery-turn-with-no-artifact-adds-its-spend-test` runs the implementer's two
+   turns, the first an allowed turn with prose and no artifact, the second refused. The result is the refusal, its
+   tokens and cost are the first turn's, its cost is not marked incomplete, and the implement curator returns it
+   unchanged. The curator's own refusal check is tested on a worktree with a changed file in item 1.8; here it gets a
+   path that does not exist, which a collection would have reached. The token and cost assertions also hold without
+   the fix, where the first turn's error carries the same spend; they check that the fix keeps that spend. The
+   refusal and curator assertions are the ones that fail without it (mutant N7).
+4. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016 tests,
    5172 assertions, 0 failures. After the review fixes and PR 1's merge of main, the same namespaces again: 1019
    tests, 5190 assertions, 0 failures. After the config-root check and the terminal refusal: 1023 tests, 5228
    assertions, with main merged
    in; 4 fail, all in llm's `network_probe_proxy_test`, and fail the same way on main (611477651), where #2873 put
-   http-kit 2.9.0 on the dev classpath; with http-kit 2.8.0 they pass (issue #2921).
-4. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants,
+   http-kit 2.9.0 on the dev classpath; with http-kit 2.8.0 they pass (issue #2921). After the refused-recovery fix
+   and the removal of `split-review-refusal-wins-test` as redundant, to keep this PR within 600 lines: its mutant
+   (B5) is killed by `test-split-review-refusal-skips-the-retry` alone, rerun after the removal: 1022 tests, 5232
+   assertions, with main merged in; 4 fail, all in llm's `network_probe_proxy_test`, and fail the same way on main
+   (611477651), where #2873 put http-kit 2.9.0 on the dev classpath; with http-kit 2.8.0 they pass (issue #2921).
+5. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 15 mutants,
    all killed: `:elsewhere` never refused, by the no-worktree reviewer test and by the unit test (B1, B1b); the
    directories compared without resolving links, so the same directory through a link is refused (B2); `:missing`
    never returned (B3); the allowlist installed with no config root (B4); a refused split hidden by an unparseable
-   one, by the combine test and by the split review (B5, B5b); the split and the single enumeration retries and the
+   one, by `test-split-review-refusal-skips-the-retry` (B5); the split and the single enumeration retries and the
    curator's report calling the LLM without the check (B6 to B8); the releaser unchecked, by the every-session test
    and by the linked-allowlist test (B9, B9b); `llm/client-backend` throwing on a non-client (B10); and the reviewer,
    the implementer and the releaser checking other options than they call the LLM with (B11 to B13).
-   Terminal refusal, 6 mutants, all killed: `run-session` reading the session and the worktree after a refusal (N1);
+   Terminal refusal, 7 mutants, all killed: `run-session` reading the session and the worktree after a refusal (N1);
    the implementer falling back to worktree files after a refusal (N2); the curator collecting files for a refused
    implementer result (N3); `run-session` reading the session's outputs (N4) or warning that no artifact was found
-   (N5) after a refusal; the recovery turn collecting files after its session was refused (N6).
+   (N5) after a refusal; the recovery turn collecting files after its session was refused (N6); a refused recovery turn
+   returned as the no-artifact sentinel, so the turn's error lost the refusal (N7).
    Config-root check, 7 mutants, 6 killed: cleanup ignoring a moved root (K1); a session with no recorded identity
    counted as unmoved (K2); a worktree given through a link counted as moved, from comparing the recorded real path
    with the path as given (K3); the identity without its file key (K5); a moved session directory deleted with its
