@@ -44,9 +44,10 @@ the pull request that added it, and lists the work in progress.
    a shell command can reach outside it. When Git cannot create the worktree,
    the run stops. After an unexpected error it logs a warning and works in your
    own checkout instead.
-2. Do not rely on `--execution-mode governed` yet: the agent process still
-   starts on the host. [#2847](https://github.com/miniforge-ai/miniforge/pull/2847)
-   makes such a run refuse to start instead.
+2. `--execution-mode governed` cannot complete a run with an agent CLI yet.
+   Miniforge refuses to start the CLI outside the container
+   ([#2847](https://github.com/miniforge-ai/miniforge/pull/2847)), and cannot
+   start it inside one yet.
 3. Codex gets no tool list from Miniforge and relies on its own sandbox. Cursor
    gets a coarser list than Claude Code and OpenCode.
 4. Policy packs you add to a repository guide the agents. Only the pack that
@@ -91,7 +92,8 @@ Clojure code only. The lint check runs the linters you declare in
    implement, with the errors.
 2. The run fails after at most three tries of a phase in a row, or five returns
    to implement in total. When a plan has several tasks, each task keeps its own
-   count.
+   count. A task that fails stops only the tasks that depend on it, but the run
+   still ends as failed.
 3. Three reviews in a row with no progress also end it.
 4. A failed plan or release check ends the run without a retry.
 5. An agent that goes silent, or runs past its role's time limit, is stopped.

@@ -53,20 +53,25 @@ it pushes. This needs a code fix in its own pull request.
 
 1. What each phase checks, the limits that stop a run, and what happens after
    the pull request opens.
-2. Known limits, including that governed mode still starts the agent on the host.
+2. Known limits, including that a governed run refuses to start an agent CLI
+   (miniforge-ai/miniforge#2847) and so cannot complete yet.
 
 ### Linked docs that repeated the same claims
 
-1. `docs/user-guide/phases.md`: the Observe section, and how a run fails.
+1. `docs/user-guide/phases.md`: the Observe section, and how a run fails. A
+   failed check follows `:on-fail` without using the phase's own retries
+   (`verify/leave-verify`, `state-transitions/guarded-failure`).
 2. `docs/demo.md`: one line about evidence bundles.
+3. `docs/quickstart.md`: governed mode cannot complete a run yet.
 
 The install steps, spec example and configuration section are unchanged, apart
 from the container prerequisite and the wording of the `mf doctor` sentence.
 
 ## Testing Plan
 
-1. Each claim in the new text was traced to source on `ccf7eb81c`. That is a
-   reading of the code; no workflow was run.
+1. Each claim in the new text was traced to source on `ccf7eb81c`, and the
+   governed mode claims on `39f2b0012`. That is a reading of the code; no
+   workflow was run.
 2. `markdownlint` passes on every changed file.
 3. Every relative link resolves, and every external link returns 200. The one
    exception is claude.ai, which answers scripts with 403; that link is
@@ -79,7 +84,9 @@ None. The GitHub repository description changes after merge to match.
 ## Related Issues/PRs
 
 1. miniforge-ai/miniforge-website#4, the website change this follows.
-2. miniforge-ai/miniforge#2263, #2750 and #2847, the open work the README links.
+2. miniforge-ai/miniforge#2263 and #2750, the open work the README links.
+3. miniforge-ai/miniforge#2847, which makes a governed run refuse to start an
+   agent CLI on the host.
 
 ## Checklist
 
