@@ -21,18 +21,16 @@
    pure and returns the next state, or a `:conflict` anomaly when the state
    does not allow the change."
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.pipeline-run-store.messages :as msg]
+   [ai.miniforge.pipeline-run-store.refusal :as refusal]
    [ai.miniforge.pipeline-run-store.schema :as schema]
    [ai.miniforge.pipeline-run-store.stage-schema :as stage]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} refusal
-  "A `:conflict` anomaly; its data carries `params` and the reason's
-   message key as :refusal/reason."
+  "A `:conflict` anomaly that names its reason."
   [message-key params]
-  (anomaly/anomaly :conflict (msg/t message-key params) (assoc params :refusal/reason message-key)))
+  (refusal/refusal :conflict message-key params))
 
 (defn- ^{:stratum 0} pending-stage [{:stage/keys [name dependencies]}]
   {:stage/name         name
