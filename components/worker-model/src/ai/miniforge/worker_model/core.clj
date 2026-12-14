@@ -52,7 +52,7 @@
           confirmed? (m/validate schema/result result)]
       (when confirmed? (vreset! output result))
       (cond-> {:effect/outcome (if confirmed? :succeeded :unknown-outcome)}
-        (m/validate schema/nonblank provider-id)
+        (m/validate schema/provider-id provider-id)
         (assoc :effect/observed {:model/provider-id provider-id})))
     {:effect/outcome :failed
      :effect/failure (binding/t :anomalies.worker-model/model-refused)}))

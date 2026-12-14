@@ -67,9 +67,13 @@
    [:model/policy-revision nonblank]
    [:model/max-input-chars pos-int?]])
 
-(def ^{:stratum 1} result
+(def ^{:stratum 1} provider-id [:and nonblank [:fn utf8-text?]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} result
   [:map {:closed true}
-   [:model/provider-id nonblank]
+   [:model/provider-id provider-id]
    [:model/output [:fn utf8-text?]]])
 
 (comment ::native-codex-text-invocation)

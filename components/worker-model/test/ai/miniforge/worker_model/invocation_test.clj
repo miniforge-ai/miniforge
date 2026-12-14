@@ -226,4 +226,16 @@
         (is (anomaly/anomaly? (model/invoke! ports profile :fixture-credential request)))
         (is (= 1 (count @calls)))))))
 
+(deftest ^{:stratum 2} test-invalid-provider-id-still-settles-as-unknown
+  (with-directory
+    (fn [dir]
+      (let [{:keys [ports request]} (fixture dir)
+            changed (assoc ports :generate! (constantly {:model/provider-id (str (char 0xD800))
+                                                        :model/output "fixture text"}))
+            answer (model/invoke! changed profile :fixture-credential request)]
+        (is (= :unknown-outcome (:effect/state answer)))
+        (is (nil? (:effect/observed answer)))
+        (is (= answer (effect/read-record dir (:model/effect-id request))))
+        (is (anomaly/anomaly? (model/invoke! changed profile :fixture-credential request)))))))
+
 (comment (test-only-the-authorized-exact-call-dispatches))
