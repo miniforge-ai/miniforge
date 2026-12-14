@@ -90,6 +90,16 @@
   [{:keys [record evaluations]}]
   (when-not (some blocking-evaluation? evaluations) record))
 
+(defn ^{:stratum 1} rejections
+  "Each record some evaluation keeps out, as {:record-index i :rule/ids
+   [...]} with the rules that keep it out."
+  [evaluation]
+  (into []
+        (keep (fn [{:keys [record-index evaluations]}]
+                (when-let [blocking (seq (filter blocking-evaluation? evaluations))]
+                  {:record-index record-index :rule/ids (mapv :rule/id blocking)})))
+        evaluation))
+
 (defn ^{:stratum 1} evaluate-records
   "Evaluate all records against all rules.
    Returns vector of evaluation-entry maps."

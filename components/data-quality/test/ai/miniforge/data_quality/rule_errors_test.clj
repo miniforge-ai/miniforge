@@ -60,6 +60,18 @@
       (is (empty? (dq/rule-errors evaluation)))
       (is (= [{:id "1"}] (dq/filter-passed evaluation))))))
 
+(deftest ^{:stratum 1} test-rejections-name-the-rules-that-keep-a-record-out
+  (testing "given an error rule and a warning rule a record fails, and one it passes → only the error rule is named"
+    (let [fails-on-2 #(hash-map :valid? (= "1" (:id %)))
+          rules      [(dq/custom-rule :blocking fails-on-2)
+                      (dq/custom-rule :advisory fails-on-2 :severity :warning)
+                      (dq/custom-rule :satisfied (constantly {:valid? true}))]]
+      (is (= [{:record-index 1 :rule/ids [:blocking]}]
+             (dq/rejections (dq/evaluate-records rules records))))))
+  (testing "given a warning rule that throws → it keeps every record out, as filter-passed does"
+    (let [rule (dq/custom-rule :throwing (fn [_] (throw (ex-info "boom" {}))) :severity :warning)]
+      (is (= [0 1] (mapv :record-index (dq/rejections (dq/evaluate-records [rule] records))))))))
+
 (deftest ^{:stratum 1} test-assertion-failure-is-a-rule-error
   (testing "given a check fn whose assert fails → :rule/threw with java.lang.AssertionError, not an escaped error"
     (let [rule   (dq/custom-rule :asserting-rule (fn [_] (assert false "rule assertion")))
