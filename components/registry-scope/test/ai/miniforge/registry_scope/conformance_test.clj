@@ -49,6 +49,30 @@
   (let [widened (fn [use!] #(if (also? %1 %2) sut/access-granted (use! %1 %2)))]
     (-> target (update :push! widened) (update :pull widened))))
 
+(defn- ^{:stratum 0} refusing-also
+  "`target`, whose registry also refuses a push or pull that `also?` does,
+   given the credential and the repository."
+  [target also?]
+  (let [narrowed (fn [use!] #(if (also? %1 %2) sut/access-refused (use! %1 %2)))]
+    (-> target (update :push! narrowed) (update :pull narrowed))))
+
+(defn- ^{:stratum 0} ending-at-a-refusal
+  "`target`, whose registry ends a credential the first time it refuses it,
+   as an expiry between two attempts would."
+  [{:keys [registry] :as target}]
+  (let [ending (fn [use!]
+                 (fn [credential repository]
+                   (let [answer (use! credential repository)]
+                     (when (= sut/access-refused answer)
+                       (protocol/revoke! registry (:credential/id credential)))
+                     answer)))]
+    (-> target (update :push! ending) (update :pull ending))))
+
+(defn- ^{:stratum 0} run-part
+  "The third part of a repository or a prefix, where a run's id is."
+  [text]
+  (get (str/split text #"/") 2))
+
 (defn- ^{:stratum 0} another-run
   "Whether `repository` is another run's, and `same-tenant?` says whether of
    the credential's own tenant."
@@ -134,6 +158,57 @@
                    live (comp (partial map :credential/prefix) vals :credentials deref :state)]
                (also-allowing t (fn [_ r] (some (partial str/starts-with? r) (live (:registry t))))))
             refusal-checks]
+           ["covers one image of a run"
+            #(refusing-also (target) (fn [{:credential/keys [prefix]} r] (not= r (str prefix "app"))))
+            (into refusal-checks [:check/own-prefix-allowed])]
+           ["goes by the run's id alone"
+            #(also-allowing (target) (fn [{:credential/keys [prefix]} r]
+                                       (and (not (str/starts-with? r prefix)) (= (run-part prefix) (run-part r)))))
+            #{:check/outside-prefix-refused}]
+           ["ends a credential when it refuses something"
+            #(ending-at-a-refusal (target))
+            #{:check/outside-prefix-refused :check/altered-secret-refused}]
+           ["lets nobody in once a credential has expired"
+            #(let [{:keys [await-expiry!] :as t} (target)
+                   shut? (atom false)]
+               (-> (assoc t :await-expiry! (fn [c] (await-expiry! c) (reset! shut? true)))
+                   (refusing-also (fn [_ _] @shut?))))
+            #{:check/expired-credential-refused}]
+           ["applies a revocation the second time it is asked"
+            #(let [asked (atom #{})]
+               (answering (target) {:revoke (fn [registry id]
+                                              (if (@asked id)
+                                                (protocol/revoke! registry id)
+                                                (do (swap! asked conj id) {:revocation/status :applied})))}))
+            #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}]
+           ["lets in the first credential only"
+            #(let [first-id (atom nil)]
+               (-> (answering (target) {:issue (fn [{:credential/keys [id] :as c}]
+                                                 (swap! first-id (fnil identity id))
+                                                 c)})
+                   (refusing-also (fn [{:credential/keys [id]} _] (not= id @first-id)))))
+            #{:check/outside-prefix-refused :check/expired-credential-refused :check/revoked-credential-refused}]
+           ["gives a short-lived credential that does not work"
+            #(answering (target) {:issue (fn [{:credential/keys [expires-at] :as c}]
+                                           (cond-> c
+                                             (and expires-at (.isBefore ^Instant expires-at (.plusSeconds (Instant/now) 60)))
+                                             (update :credential/secret str "x")))})
+            #{:check/expired-credential-refused}]
+           ["ends a run's credential when it issues another"
+            #(let [{:keys [registry] :as t} (target)]
+               (answering t {:issue (fn [{:credential/keys [id prefix] :as c}]
+                                      (doseq [known (vals (:credentials @(:state registry)))
+                                              :when (and (= prefix (:credential/prefix known)) (not= id (:credential/id known)))]
+                                        (protocol/revoke! registry (:credential/id known)))
+                                      c)}))
+            #{:check/revoked-credential-refused}]
+           ["cannot say that a revoked credential is revoked"
+            #(let [asked (atom #{})]
+               (answering (target) {:revoke (fn [registry id]
+                                              (if (@asked id)
+                                                {:revocation/status :uncertain}
+                                                (do (swap! asked conj id) (protocol/revoke! registry id))))}))
+            #{:check/revoked-credential-refused}]
            ["opens a tenant's runs to each other"
             #(also-allowing (target) (another-run true))
             #{:check/outside-prefix-refused}]
@@ -197,6 +272,7 @@
          (:check/unrun (outcomes #(dissoc (target) :await-expiry! :disconnect! :issue-as-other!))))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
-  (testing "given a registry whose every secret is one known text → no result quotes it"
-    (let [known #(answering (target) {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/secret "SECRET")))})]
+  (testing "given a registry whose every secret is one known text, and which answers a revocation with it → no result quotes it"
+    (let [known #(answering (target) {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/secret "SECRET")))
+                                      :revoke (constantly {:revocation/status "SECRET"})})]
       (is (not (str/includes? (pr-str (sut/run-conformance {:make-target known})) "SECRET"))))))
