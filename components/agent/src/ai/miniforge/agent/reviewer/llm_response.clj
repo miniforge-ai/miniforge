@@ -98,13 +98,13 @@
 
 ;; Backend-timeout detection
 (defn ^{:stratum 0} backend-timeout-issue?
-  "True when `message` looks like a reviewer-backend timeout / stagnation
-   message rather than a code-review finding. Matched as a regex against
-   the strings the runner / progress-monitor emit."
+  "True when `message` looks like a reviewer-backend timeout message
+   rather than a code-review finding. Matched as a regex against the
+   strings the runner / progress-monitor emit."
   [message]
   (boolean
    (and (string? message)
-        (re-find #"(?i)(adaptive timeout|stagnation timeout|timed out|stream-idle|timeout)"
+        (re-find #"(?i)(adaptive timeout|timed out|stream-idle|timeout)"
                  message))))
 
 ;; Enumeration-retry validator + recovery
@@ -194,12 +194,22 @@
          (empty? issue-vec)
          (every? backend-timeout-issue? blocking-issues))))
 
-(defn ^{:stratum 1} recover-review-enumeration
-  "Run ONE bounded enumeration-retry turn and return the re-parsed
-   ReviewArtifact when the recovery is well-formed (enumerates blockers
-   OR corrects to a non-rejection decision), or nil when recovery ALSO
-   produced a malformed rejection — in which case the original raw
-   rejection stands as-is."
+(defn ^{:stratum 1} only-well-formed
+  "An enumeration retry's normalized result, its `:parsed-content` nil
+   unless the retry is well-formed (enumerates blockers OR corrects to a
+   non-rejection decision). The rest is kept either way: the retry spent
+   tokens whether or not its review is usable."
+  [normalized]
+  (update normalized :parsed-content
+          #(when (and % (well-formed-recovery? %)) %)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} recover-review-enumeration
+  "Run ONE bounded enumeration-retry turn. Returns its normalized result,
+   with the re-parsed ReviewArtifact under `:parsed-content`, or nil there
+   when the retry ALSO produced a malformed rejection — in which case the
+   original raw rejection stands as-is."
   [llm-client base-opts on-chunk user-prompt prior-content]
   (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
         retry-opts   (assoc base-opts :max-turns
@@ -209,9 +219,7 @@
         response     (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
                          (if on-chunk
                            (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-                           (llm/chat llm-client retry-prompt retry-opts)))
-        normalized   (result-boundary/normalize-llm-result
-                      {:response response :parse-response parse-review-response})
-        re-review    (:parsed-content normalized)]
-    (when (and re-review (well-formed-recovery? re-review))
-      re-review)))
+                           (llm/chat llm-client retry-prompt retry-opts)))]
+    (only-well-formed
+     (result-boundary/normalize-llm-result
+      {:response response :parse-response parse-review-response}))))
