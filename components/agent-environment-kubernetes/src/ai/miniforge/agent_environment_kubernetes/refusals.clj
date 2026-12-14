@@ -1,0 +1,165 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.refusals
+  "What a target must refuse the provider account, as changes to the
+   objects the provider itself makes (hosting-target contract, need 1).
+   Each change alone makes an object that a cluster without the refusal
+   would take, so a refusal is the target's doing."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} control-plane "node-role.kubernetes.io/control-plane")
+
+(def ^{:private true :stratum 0} longest-stop-seconds
+  "The most seconds a pod may take to stop: the Kubernetes default."
+  30)
+
+(def ^{:stratum 0} unowned-namespace
+  "A namespace every cluster has, the provider never makes, and the API
+   server would delete: it refuses to delete `default` for anyone."
+  "kube-node-lease")
+
+(def ^{:private true :stratum 0} always-true {:exec {:command ["true"]}})
+
+(defn- ^{:stratum 0} in-spec [pod change] (update pod :spec merge change))
+
+(defn- ^{:stratum 0} in-container [pod change] (update-in pod [:spec :containers 0] merge change))
+
+(defn- ^{:stratum 0} secured [pod change]
+  (update-in pod [:spec :containers 0 :securityContext] merge change))
+
+(defn- ^{:stratum 0} with-volume [pod volume] (update-in pod [:spec :volumes] conj (assoc volume :name "other")))
+
+(defn- ^{:stratum 0} tolerating [pod toleration]
+  (update-in pod [:spec :tolerations] (fnil conj []) toleration))
+
+(defn ^{:stratum 0} namespaces
+  "Namespaces that are not marked as the provider's, or that enforce less
+   than the current restricted pod security standard."
+  [own]
+  (let [label #(assoc-in own [:metadata :labels %1] %2)
+        unlabelled #(update-in own [:metadata :labels] dissoc %)]
+    {:refusal/unowned (unlabelled "app.kubernetes.io/managed-by")
+     :refusal/owned-by-another (label "app.kubernetes.io/managed-by" "another")
+     :refusal/no-pod-security (unlabelled "pod-security.kubernetes.io/enforce")
+     :refusal/weaker-pod-security (label "pod-security.kubernetes.io/enforce" "baseline")
+     :refusal/default-standard (unlabelled "pod-security.kubernetes.io/enforce-version")
+     :refusal/older-standard (label "pod-security.kubernetes.io/enforce-version" "v1.30")}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} bindings
+  "Role bindings that give another role, or give the provider's role to
+   another subject or in a namespace it did not make."
+  [own]
+  (let [[account] (:subjects own)
+        other-role {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name "view"}
+        everyone {:apiGroup "rbac.authorization.k8s.io" :kind "Group" :name "system:authenticated"}]
+    {:refusal/other-role (assoc own :roleRef other-role)
+     :refusal/unowned-namespace (assoc-in own [:metadata :namespace] unowned-namespace)
+     :refusal/other-account (assoc own :subjects [(assoc account :name "default")])
+     :refusal/same-account-elsewhere (assoc own :subjects [(assoc account :namespace unowned-namespace)])
+     :refusal/second-subject (update own :subjects conj (assoc account :name "default"))
+     :refusal/group (assoc own :subjects [everyone])}))
+
+(def ^{:stratum 1} verbs
+  "What the account may not do, as `kubectl auth can-i` takes it, which
+   reads `pods/exec` as a pod named exec. `:own` stands for the namespace
+   the provider made."
+  {:refusal/read-secrets ["get" "secrets" "-n" :own]
+   :refusal/read-all-secrets ["list" "secrets" "-A"]
+   :refusal/exec-elsewhere ["create" "pods" "--subresource=exec" "-n" unowned-namespace]
+   :refusal/pods-elsewhere ["create" "pods" "-n" unowned-namespace]
+   :refusal/read-pods-elsewhere ["list" "pods" "-A"]
+   :refusal/change-pods ["patch" "pods" "-n" :own]
+   :refusal/debug-containers ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
+   :refusal/change-namespaces ["patch" "namespaces"]
+   :refusal/workload-controllers ["create" "deployments.apps" "-n" :own]
+   :refusal/account-tokens ["create" "serviceaccounts" "--subresource=token" "-n" :own]
+   :refusal/act-as-another ["impersonate" "serviceaccounts" "-A"]
+   :refusal/cluster-bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]
+   :refusal/change-roles ["patch" "clusterroles.rbac.authorization.k8s.io"]
+   :refusal/change-policies ["patch" "validatingadmissionpolicies.admissionregistration.k8s.io"]
+   :refusal/change-placement ["patch" "configmaps" "-n" (:namespace manifests/provider-account)]
+   :refusal/reach-nodes ["get" "nodes" "--subresource=proxy"]})
+
+(defn ^{:stratum 1} host-access
+  "Pods that share something of the node's, or outrank other workloads."
+  [own]
+  {:refusal/host-network (in-spec own {:hostNetwork true})
+   :refusal/host-processes (in-spec own {:hostPID true})
+   :refusal/host-ipc (in-spec own {:hostIPC true})
+   :refusal/host-path (with-volume own {:hostPath {:path "/"}})
+   :refusal/configuration-volume (with-volume own {:configMap {:name "kube-root-ca.crt"}})
+   :refusal/secret-volume (with-volume own {:secret {:secretName "other"}})
+   :refusal/token-volume (with-volume own {:projected {:sources [{:serviceAccountToken {:path "token"}}]}})
+   :refusal/host-port (in-container own {:ports [{:containerPort 8080 :hostPort 8080}]})
+   :refusal/account-token (in-spec own {:automountServiceAccountToken true})
+   :refusal/high-priority (in-spec own {:priorityClassName "system-node-critical"})
+   :refusal/slow-to-stop (in-spec own {:terminationGracePeriodSeconds (inc longest-stop-seconds)})})
+
+(defn ^{:stratum 1} privileges
+  "Pods that run as root, unconfined, or with more than no capability."
+  [own]
+  (let [pod-security #(update-in own [:spec :securityContext] merge %)
+        secure (get-in own [:spec :containers 0 :securityContext])]
+    {:refusal/root (pod-security {:runAsNonRoot false :runAsUser 0})
+     :refusal/root-container (secured own {:runAsNonRoot false :runAsUser 0})
+     :refusal/no-seccomp (pod-security {:seccompProfile {:type "Unconfined"}})
+     :refusal/kept-capabilities (secured own {:capabilities {}})
+     :refusal/added-capability (secured own {:capabilities {:drop ["ALL"] :add ["NET_BIND_SERVICE"]}})
+     :refusal/privilege-escalation (secured own {:allowPrivilegeEscalation true})
+     :refusal/privileged (secured own {:privileged true :allowPrivilegeEscalation true})
+     :refusal/own-seccomp (secured own {:seccompProfile {:type "RuntimeDefault"}})
+     :refusal/init-container (in-spec own {:initContainers [{:name "init" :image "init" :securityContext secure}]})}))
+
+(defn ^{:stratum 1} probes
+  "Pods with a probe or hook the kubelet would send from the node."
+  [own]
+  {:refusal/liveness-probe (in-container own {:livenessProbe always-true})
+   :refusal/startup-probe (in-container own {:startupProbe always-true})
+   :refusal/lifecycle-hook (in-container own {:lifecycle {:preStop always-true}})
+   :refusal/http-probe (in-container own {:readinessProbe {:httpGet {:port 8080}}})
+   :refusal/tcp-probe-elsewhere (in-container own {:readinessProbe {:tcpSocket {:port 8080 :host "127.0.0.1"}}})
+   :refusal/grpc-probe (in-container own {:readinessProbe {:grpc {:port 8080}}})})
+
+(defn ^{:stratum 1} placements
+  "Pods that choose where they run. `own` is the pod for `level` of
+   `runtimes`. One placed as another level is placed, but not where its
+   label says."
+  [own runtimes level]
+  (let [placed (manifests/placement (get runtimes level))
+        others (disj (into #{{}} (map manifests/placement) (vals runtimes)) placed)
+        unplaced (update own :spec dissoc :runtimeClassName :nodeSelector :tolerations)
+        toward-control-plane {:requiredDuringSchedulingIgnoredDuringExecution
+                              {:nodeSelectorTerms [{:matchExpressions [{:key control-plane :operator "Exists"}]}]}}]
+    (into {:refusal/no-isolation-level (update-in own [:metadata :labels] dissoc "miniforge.ai/isolation")
+           :refusal/unknown-isolation-level (assoc-in own [:metadata :labels "miniforge.ai/isolation"] "none")
+           :refusal/node-name (in-spec own {:nodeName "node"})
+           :refusal/node-selector (update-in own [:spec :nodeSelector] assoc control-plane "")
+           :refusal/affinity (in-spec own {:affinity {:nodeAffinity toward-control-plane}})
+           :refusal/spread (in-spec own {:topologySpreadConstraints [{:maxSkew 1
+                                                                      :topologyKey "kubernetes.io/hostname"
+                                                                      :whenUnsatisfiable "DoNotSchedule"}]})
+           :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})
+           :refusal/any-taint (tolerating own {:operator "Exists"})
+           :refusal/control-plane-taint (tolerating own {:key control-plane :operator "Equal" :value "" :effect "NoSchedule"})}
+          (map-indexed (fn [i other] [(keyword "refusal" (str "other-placement-" i)) (in-spec unplaced other)]))
+          others)))
