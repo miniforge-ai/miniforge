@@ -23,6 +23,18 @@ PRs listed as remaining.
 
 This PR follows #2920, the ES module PR
 (`2026-12-13-claude-miniforge-ux-review-6rhttj-web-console-esm.md`).
+It replaces #2922, which Copilot's review sent back with three findings;
+commits 4 and 5 fix them.
+
+## Layer
+
+Presentation: the web dashboard's train action handler, views and
+scripts.
+
+## Depends on
+
+PR #2931, which makes every `pr-train` update atomic and adds
+`(merge-next manager train-id expected-pr)`.
 
 ## Motivation
 
@@ -92,6 +104,26 @@ would have shown "[object Object]". `apiErrorMessage` now takes
 `message`, then `error.message`, then a string `error`, then the
 fallback. `postWorkflowCommand` uses it.
 
+### Commit 4: one atomic check and mark
+
+`execute-train-action!` checked that the confirmed PR was next, then
+called the two-argument `merge-next`. Two requests confirming PR 12 could
+both pass the check; the second then found 13 next and marked it. It now
+calls `(pr-train/merge-next mgr tid expected-pr)`, which checks and marks
+in one update.
+
+### Commit 5: pending across refreshes, refresh after refusal
+
+- `whilePending` keys each request by its control's data attributes,
+  less `data-confirm`. A second request under a key in flight does not
+  start. After each htmx swap, any control with that key shows the
+  pending state, so a copy a refresh rendered cannot send again.
+- `trainAction` refreshes the panel whether the action applied or not.
+  The train detail does not poll, so after a refused Merge Next it kept
+  naming a PR that was no longer next.
+- The request functions reach `whilePending` uncalled, so it can refuse
+  before a request starts.
+
 ### New UI elements (UI-030)
 
 - The Merge Next confirmation tells the operator which PR becomes
@@ -103,11 +135,13 @@ fallback. `postWorkflowCommand` uses it.
 
 ### Behaviour changes
 
-- Merge Next asks first. A refused or stale request changes nothing and
-  shows the failure toast; the refresh then shows the current next PR.
+- Merge Next asks first. A refused or stale request changes nothing,
+  shows the failure toast and refreshes the panel, which then names the
+  current next PR.
 - A train with no ready PR shows a line instead of Merge Next.
 - `/api/train/action` with `action=merge-next` needs `pr-number`.
-- Request buttons are disabled while their request runs.
+- Request buttons are disabled while their request runs, including
+  copies a panel refresh renders meanwhile.
 - A workflow command refused for lack of an operator session shows the
   server's guidance instead of "HTTP 401".
 
@@ -122,19 +156,23 @@ layer budget (SL003). The base has the same counts. Commit 1 ran with
 ### Automated
 
 - Web-dashboard suite, 27 namespaces through the shared runner. Base:
-  361 tests, 1207 assertions. This branch: 364 tests, 1221 assertions,
-  0 failures.
-- `bb pre-commit` passed before each commit. Commit budgets were 147, 48
-  and 8 lines.
-- `bb pr-budget` against main, which now includes #2920: 203 of 600 lines.
+  361 tests, 1207 assertions. This branch, on #2931: 365 tests, 1323
+  assertions, 0 failures.
+- `bb pre-commit` passed before each commit. Commit budgets were 147,
+  48, 8, 82 and 68 lines. Commit 4 touches `state/trains.clj` and ran in
+  warn mode too.
+- `bb pr-budget` against #2931's head: 279 of 600 lines.
 
 New and changed tests:
 
-- `merge-next-acts-only-on-the-confirmed-pr-test` (state): the confirmed
-  PR is marked; another PR or none changes nothing and never reaches the
-  manager.
+- `merge-next-marks-only-the-confirmed-pr-test` (state, real manager):
+  the confirmed PR is marked; another PR or none marks nothing.
+- `concurrent-merge-next-marks-the-confirmed-pr-once-test`: eight
+  requests confirming PR 12 at once mark it once and leave 13 unmarked,
+  in each of 50 runs. With commit 1's separate check, 13 was marked too
+  in 45 of 50.
 - `merge-next-reads-the-confirmed-pr-number` (handler): `pr-number`
-  reaches the check, and a request without it fails.
+  reaches `pr-train`, and a request without it fails.
 - `irreversible-actions-ask-first` (views): Merge Next carries the PR
   number and the catalog question for that PR. With no ready PR there is
   no button and the hint shows. Cancel carries its question; Pause does
@@ -164,6 +202,16 @@ views, with the module graph from this branch:
   Cancel asked; dismissing it sent nothing.
 - No page errors.
 
+A third script held a Merge Next request, refreshed the panel, clicked
+the fresh copy of the button with `disabled` cleared, then refused the
+request:
+
+| | #2922 | This branch |
+|---|---|---|
+| Copy after the refresh | "Merge Next", enabled | "Working…", disabled, busy |
+| Requests sent | 2 | 1 |
+| Panel refreshes after the refusal | 0 | 1 |
+
 A second script answered each request with each error shape. Pause
 showed the auth guidance for the 401, "Unknown command" for an anomaly,
 and "HTTP 500" for an empty body. Merge Next showed the auth guidance and
@@ -182,13 +230,10 @@ release. A page loaded before the release posts Merge Next without
   `frameworks/browser-security.mdc` BSEC-004,
   `foundations/ui-restraint.mdc` UI-025 and UI-030.
 - Follows #2920, the ES module PR, now merged.
+- Replaces #2922; depends on #2931.
 
 ## What remains
 
-- The check and the mark are two manager calls. A second request that
-  lands between them could change the next PR. A queued `pr-train` PR
-  makes `merge-next` atomic and adds an expected-PR arity. The dashboard
-  then calls that arity in place of its own check.
 - The confirmation puts a PR title, which anyone who opens a PR writes,
   into a catalog message. `messages/t` substitutes one parameter at a
   time, so a value holding a later parameter's placeholder is replaced
@@ -199,7 +244,7 @@ release. A page loaded before the release posts Merge Next without
 
 ## Checklist
 
-- [x] Merge Next names its PR and the server acts only on that PR
+- [x] Merge Next names its PR; pr-train checks and marks it in one update
 - [x] One confirmation mechanism: `data-confirm`
 - [x] Request buttons show a pending state
 - [x] Failure toasts read every server error shape
