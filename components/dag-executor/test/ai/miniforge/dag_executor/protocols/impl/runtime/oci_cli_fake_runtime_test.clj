@@ -60,7 +60,8 @@
       (fn [descriptor calls]
         (oci-ctr/exec-in-container descriptor "c" ["gh" "pr" "create"]
                                    {:env {"GH_TOKEN" fake-token
-                                          "HOME"     "/capsule-home"}})
+                                          "HOME"     "/capsule-home"}}
+                                   (System/nanoTime))
         (let [{:keys [argv env env-file]} (first (calls))]
           (is (not-any? token-in? argv))
           (is (= {"GH_TOKEN" fake-token "HOME" "/capsule-home"} env-file))
@@ -74,7 +75,8 @@
     (with-fake-runtime :podman ["LD_PRELOAD"]
       (fn [descriptor calls]
         (let [r (oci-ctr/exec-in-container descriptor "c" ["true"]
-                                           {:env {"LD_PRELOAD" "\n/tmp/evil.so"}})]
+                                           {:env {"LD_PRELOAD" "\n/tmp/evil.so"}}
+                                           (System/nanoTime))]
           (is (= 1 (get-in r [:data :exit-code])))
           (is (clojure.string/includes? (get-in r [:data :stderr]) "LD_PRELOAD"))
           (is (empty? (calls))))
@@ -91,7 +93,8 @@
         (is (result/err? (oci-ctr/create-container
                           descriptor "c" "img" "/w" nil nil nil
                           :execution-plan {:env {"SAFE\nHTTPS_PROXY" "http://u:pw@proxy:3128"}})))
-        (let [r (oci-ctr/exec-in-container descriptor "c" ["true"] {:env {"GH_TOKEN\n" ""}})]
+        (let [r (oci-ctr/exec-in-container descriptor "c" ["true"] {:env {"GH_TOKEN\n" ""}}
+                                           (System/nanoTime))]
           (is (= 1 (get-in r [:data :exit-code])))
           (is (clojure.string/includes? (get-in r [:data :stderr]) "GH_TOKEN\\n")))
         (is (empty? (calls)))))))

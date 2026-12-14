@@ -1,0 +1,9 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; How the service pages a run's event history. One page holds at most
+;; `page-size` events; a reader asks again with the cursor it was given.
+;; The schema caps it at 1000 so one answer stays small.
+{:job-service/events
+ {:page-size 100}}

@@ -87,11 +87,11 @@
                   {:code/files [{:path producer :content new-producer :action :modify}
                                 {:path test-file :content new-test :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
+      (is (true? (:passed? result)))
       (is (= [{:token ":skipped" :family "ai.miniforge.codex-gap" :files [consumer]}]
-             (mapv #(select-keys % [:token :family :files]) (:errors result))))
+             (mapv #(select-keys % [:token :family :files]) (:warnings result))))
       (testing "the message carries the consumer's first matching line"
-        (let [{:keys [hits message]} (first (:errors result))]
+        (let [{:keys [hits message]} (first (:warnings result))]
           (is (= [{:file consumer :line 2 :text ":task (:skipped (codex-gap/read-ledger d))}}}"}] hits))
           (is (str/includes? message (str "  - " consumer ":2: :task (:skipped"))))))))
 
@@ -113,8 +113,8 @@
           result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [[consumer]] (mapv :files (:errors result)))))))
+      (is (true? (:passed? result)))
+      (is (= [[consumer]] (mapv :files (:warnings result)))))))
 
 (deftest ^{:stratum 0} prose-mention-of-the-family-is-not-an-import
   (testing "rt1: a docstring naming the namespace and a fixture quoting it
@@ -131,8 +131,8 @@
           result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [[quoted]] (mapv :files (:errors result)))))))
+      (is (true? (:passed? result)))
+      (is (= [[quoted]] (mapv :files (:warnings result)))))))
 
 (deftest ^{:stratum 0} namespaced-keyword-is-searched-repo-wide
   (let [producer "src/ai/m/c/ledger.clj"
@@ -145,9 +145,9 @@
         result (check/check-stale-references
                 {:code/files [{:path producer :content new-producer :action :modify}]}
                 {:execution/worktree-path dir})]
-    (is (false? (:passed? result)))
-    (is (= [":ledger/skipped"] (mapv :token (:errors result))))
-    (is (= [[consumer]] (mapv :files (:errors result))))))
+    (is (true? (:passed? result)))
+    (is (= [":ledger/skipped"] (mapv :token (:warnings result))))
+    (is (= [[consumer]] (mapv :files (:warnings result))))))
 
 (deftest ^{:stratum 0} family-without-importers-passes
   (let [producer "src/ai/m/c/ledger.clj"
@@ -160,7 +160,7 @@
         result (check/check-stale-references
                 {:code/files [{:path producer :content new-producer :action :modify}]}
                 {:execution/worktree-path dir})]
-    (is (true? (:passed? result)))))
+    (is (= {:passed? true} result))))
 
 (deftest ^{:stratum 0} renamed-family-with-no-remaining-mention-does-not-go-repo-wide
   (testing "the old family string vanishes from the worktree with the
@@ -176,7 +176,7 @@
           result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (true? (:passed? result))))))
+      (is (= {:passed? true} result)))))
 
 (deftest ^{:stratum 0} key-kept-in-a-sibling-in-another-sense-still-flags-the-consumer
   (testing "ru3d: report.clj kept :skipped as a message-template key while
@@ -197,8 +197,8 @@
                   {:code/files [{:path ledger :content new-ledger :action :modify}
                                 {:path report :content new-report :action :modify}]}
                   {:execution/worktree-path dir})
-          err (first (:errors result))]
-      (is (false? (:passed? result)))
+          err (first (:warnings result))]
+      (is (true? (:passed? result)))
       (is (= ":skipped" (:token err)))
       (is (= [consumer] (:files err)))
       (is (= [report] (:survives-in err)))

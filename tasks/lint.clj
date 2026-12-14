@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns lint
   (:require
+   [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
    [commit-budget]
@@ -54,13 +55,45 @@
       (println "❌ Linting failed with exit code:" exit)
       (System/exit exit))))
 
+(def ^{:stratum 0} kondo-cache-globs
+  "The workspace's source trees, read into the cache `kondo-files` checks
+   a linted file's calls against."
+  ["components/*/src" "bases/*/src" "projects/*/src" "development/src" "tasks"])
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} kondo-cache-dirs
+  "The directories `kondo-cache-globs` matches under the current one."
+  []
+  (->> kondo-cache-globs
+       (mapcat #(fs/glob "." %))
+       (filter fs/directory?)
+       (map str)
+       sort))
 
 (defn ^{:stratum 1} staged-by-ext [ext]
   (->> (staged-files)
        (filter (fn [f] (str/ends-with? f ext)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} kondo-files
+  "clj-kondo over FILES, failing on errors only, against a cache built
+   fresh from the workspace's sources and deleted after: the :lint gate's
+   command in .miniforge/config.edn. A kept cache holds the arities an
+   earlier run saw, so it denies a correct call into a namespace changed
+   since; no cache misses a wrong-arity call into a namespace FILES leave
+   alone. Returns clj-kondo's exit."
+  [files]
+  (if (empty? files)
+    0
+    (let [cache (str (fs/create-temp-dir {:prefix "kondo-cache-"}))]
+      (try
+        (apply p/shell "clj-kondo" "--parallel" "--dependencies" "--cache-dir" cache
+               "--lint" (kondo-cache-dirs))
+        (:exit (apply p/shell {:continue true} "clj-kondo" "--cache-dir" cache
+                      "--fail-level" "error" "--lint" files))
+        (finally (fs/delete-tree cache))))))
 
 (defn ^{:stratum 2} clj-staged []
   (let [clj-files (->> (concat (staged-by-ext ".clj")

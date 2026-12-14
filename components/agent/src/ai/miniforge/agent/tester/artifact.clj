@@ -70,14 +70,17 @@
      (count (re-seq #"test\(" content))))
 
 (defn ^{:stratum 0} test-artifact-metrics
-  "Build the success metrics payload for a normalized test artifact."
-  [tests tokens cost-usd]
-  {:test-files (count (:test/files tests))
-   :test-type (:test/type tests)
-   :assertions (:test/assertions-count tests)
-   :cases (:test/cases-count tests)
-   :tokens tokens
-   :cost-usd cost-usd})
+  "Build the success metrics payload for a test artifact from the
+   `normalized` LLM result. A call that reported no usage marks `:tokens`
+   a lower bound."
+  [tests {:keys [tokens cost-usd usage-unavailable?]}]
+  (cond-> {:test-files (count (:test/files tests))
+           :test-type (:test/type tests)
+           :assertions (:test/assertions-count tests)
+           :cases (:test/cases-count tests)
+           :tokens tokens
+           :cost-usd cost-usd}
+    usage-unavailable? (assoc :usage-unavailable? true)))
 
 (defn ^{:stratum 0} test-summary
   [artifact]

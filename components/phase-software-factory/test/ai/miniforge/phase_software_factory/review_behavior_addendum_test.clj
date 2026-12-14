@@ -22,15 +22,15 @@
   (:require
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.phase.interface :as phase]
-   [ai.miniforge.phase-software-factory.review]))
+   [ai.miniforge.phase-software-factory.review-task]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private build-review-task
-  #'ai.miniforge.phase-software-factory.review/build-review-task)
+  #'ai.miniforge.phase-software-factory.review-task/build-review-task)
 
 (def ^{:stratum 0} ^:private changed-file-paths
-  #'ai.miniforge.phase-software-factory.review/changed-file-paths)
+  #'ai.miniforge.phase-software-factory.review-task/changed-file-paths)
 
 ;------------------------------------------------------------------------------ Layer 1
 

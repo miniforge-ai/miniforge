@@ -16,7 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.config
-  "Capture limits, read from config/subprocess/capture.edn."
+  "Capture limits, read from config/subprocess/capture.edn, and the
+   group-stop ownership margin and ps listing timeout, read from
+   config/subprocess/termination.edn."
   (:require
    [ai.miniforge.config.interface :as config]
    [malli.core :as m]))
@@ -36,6 +38,31 @@
   "A limit is a positive byte count a ByteArrayOutputStream can hold."
   [:map [:subprocess/max-captured-bytes [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
+(def ^{:stratum 0} default-ownership-margin-ms
+  "Margin used when config/subprocess/termination.edn leaves the key out:
+   2 s, the value that file ships with."
+  2000)
+
+(def ^{:stratum 0} default-listing-timeout-ms
+  "Listing timeout used when config/subprocess/termination.edn leaves the
+   key out: 10 s, the value that file ships with."
+  10000)
+
+(def ^{:stratum 0} termination-config-path
+  "Classpath resource holding the group-stop ownership margin and the ps
+   listing timeout."
+  "config/subprocess/termination.edn")
+
+(def ^{:stratum 0} TerminationConfig
+  "The margin is a whole number of milliseconds, at least 1000: a start
+   time the JDK reads on Linux can be off by up to about a second, so a
+   smaller margin would let a process started after the exit read as
+   started before it. The listing timeout is a positive whole number of
+   milliseconds."
+  [:map
+   [:subprocess/ownership-margin-ms [:int {:min 1000}]]
+   [:subprocess/listing-timeout-ms [:int {:min 1}]]])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} load-capture-config
@@ -47,12 +74,35 @@
        (merge {:subprocess/max-captured-bytes default-max-captured-bytes})
        (m/coerce CaptureConfig)))
 
+(defn- ^{:stratum 1} load-termination-config
+  "The shipped termination config over the defaults; a missing or
+   malformed file, or a value that fails `TerminationConfig`, throws, as
+   in `load-capture-config`."
+  []
+  (->> (config/load-config-resource termination-config-path)
+       (merge {:subprocess/ownership-margin-ms default-ownership-margin-ms
+               :subprocess/listing-timeout-ms   default-listing-timeout-ms})
+       (m/coerce TerminationConfig)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} max-captured-bytes
   (get (load-capture-config) :subprocess/max-captured-bytes))
 
+(def ^{:stratum 2} ownership-margin-ms
+  "How long before an exited leader's :exited a group member must have
+   started to show the group is the leader's (`termination/stop-group!`):
+   on Linux a start time read by the JDK can be off by up to about 1 s."
+  (get (load-termination-config) :subprocess/ownership-margin-ms))
+
+(def ^{:stratum 2} listing-timeout-ms
+  "How long one ps listing of the process groups or sessions may take
+   (`termination/process-groups`, `termination/process-sessions`)."
+  (get (load-termination-config) :subprocess/listing-timeout-ms))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   max-captured-bytes
+  ownership-margin-ms
+  listing-timeout-ms
   :leave-this-here)

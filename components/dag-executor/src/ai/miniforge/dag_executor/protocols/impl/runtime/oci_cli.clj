@@ -54,7 +54,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
-    :refer [default-stop-timeout]]
+    :refer [default-stop-timeout exec-deadline]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]))
 
@@ -175,9 +175,14 @@
 
   (execute! [_this environment-id command opts]
     (try
-      (exec-in-container descriptor environment-id command
-                         (with-git-credentials
-                           opts (delay (remote-credential-env descriptor git-remotes environment-id))))
+      ;; The credential lookup runs within the call's deadline, and the
+      ;; command gets what is left of it.
+      (let [started (System/nanoTime)
+            until (exec-deadline started opts)]
+        (exec-in-container descriptor environment-id command
+                           (with-git-credentials
+                             opts (delay (remote-credential-env descriptor git-remotes environment-id until)))
+                           started))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
@@ -212,14 +217,14 @@
         (result/ok {:status :unknown :error (.getMessage e)}))))
 
   (persist-workspace! [_this environment-id opts]
-    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id))
+    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
       (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id))))
 
   (restore-workspace! [_this environment-id opts]
-    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id))
+    (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]

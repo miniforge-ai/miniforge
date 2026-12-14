@@ -23,14 +23,14 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.phase-software-factory.review]))
+   [ai.miniforge.phase-software-factory.review-task]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Factories
 (def ^{:stratum 0} ^:private resolve-implement-artifact
   "Direct var reference to the private function under test."
-  #'ai.miniforge.phase-software-factory.review/resolve-implement-artifact)
+  #'ai.miniforge.phase-software-factory.review-task/resolve-implement-artifact)
 
 (defn- ^{:stratum 0} make-serialized-artifact
   "Factory: implement result with an explicit :artifact key (strategy 2)."

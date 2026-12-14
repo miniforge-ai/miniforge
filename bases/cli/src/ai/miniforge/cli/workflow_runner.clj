@@ -205,8 +205,9 @@
           backend-override (:backend opts)
           ;; Counts every LLM call of the run, helper calls too, for the summary.
           usage-ledger (llm/create-usage-ledger)
-          selection-llm-client (context/create-llm-client nil spec quiet backend-override
-                                                          usage-ledger)
+          selection-llm-client (context/client-for-mode
+                                mode (context/create-llm-client nil spec quiet backend-override
+                                                                usage-ledger))
           _ (context/refuse-network-access-when-governed! mode selection-llm-client)
           workflow-type (setup/select-workflow-type spec selection-llm-client quiet)
           workflow-version (get spec :spec/workflow-version "latest")
@@ -232,8 +233,9 @@
           ;; :pause / :resume / :cancel interventions.
           control-state (es/create-control-state)
           ;; Create workflow-specific LLM client for execution
-          llm-client (context/create-llm-client workflow spec quiet backend-override
-                                                usage-ledger)
+          llm-client (context/client-for-mode
+                      mode (context/create-llm-client workflow spec quiet backend-override
+                                                      usage-ledger))
           _ (context/refuse-network-access-when-governed! mode llm-client)
           callbacks (setup/create-phase-callbacks quiet)
           base-context (let [ctx (context/create-workflow-context

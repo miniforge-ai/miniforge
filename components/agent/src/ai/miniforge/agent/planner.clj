@@ -318,7 +318,11 @@
                (assoc :codex-answer-log
                       (artifact-session/merge-answer-logs
                        (keep identity [codex-answer-log
-                                       (:codex-answer-log retry-result)]))))))))))
+                                       (:codex-answer-log retry-result)])))
+               ;; A session that reported no usage makes `tokens` a lower
+               ;; bound, not a measurement, whichever path the result took.
+               (some :usage-unavailable? [normalized (:normalized retry-result)])
+               (assoc-in [:metrics :usage-unavailable?] true))))))))
 
       :validate-fn planner-plan/validate-plan
 
