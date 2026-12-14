@@ -19,6 +19,11 @@ relative writes land there.
 This also lifts PR 1b's refusal of the tester under Cursor: Cursor now starts where the session installed its
 allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Known Limits).
 
+It also refuses a Cursor call that passes no `:workdir` (PR #2837 review thread 4907460528). Such a call inherits
+the JVM's working directory, which PR 1b's check resolved by path through `user.dir`. If the JVM's start directory
+was moved and replaced, the check judged the replacement while Cursor started in the moved directory and read its
+`.cursor/cli.json`. The fix is here because PR 1b is at its 600-line limit.
+
 ## Motivation
 
 1. The tester's prompt asks the CLI to write its tests "directly to the appropriate test files", and its system
@@ -36,7 +41,13 @@ allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Kn
    `cursor-allowlist-refusal` and to the LLM call, so the check judges the directory Cursor starts in.
 2. Every session has a `:workdir`: `create-session!` falls back to the JVM's working directory, and a capsule session
    has its own. So a tester run without a worktree starts where it did before, and the options always carry the key.
-   The streamed and the plain LLM call take the same options.
+      The streamed and the plain LLM call take the same options.
+3. `cursor-allowlist-refusal` refuses a Cursor call whose options carry no `:workdir`, with the new reason
+   `:no-workdir` and its own message, after the `:missing` and `:linked` checks. A call with a `:workdir` starts
+   where that path resolves, as the check does, so the tester (item 1) and the planner, implementer and reviewer,
+   which pass theirs, are judged on the directory Cursor starts in. Every call that goes through the check without
+   one, the
+   releaser's included, is refused under Cursor. Claude, Codex and OpenCode are not checked and do not change.
 
 ## Testing Plan
 
@@ -47,18 +58,27 @@ allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Kn
    asserts that the CLI ran once, that the file is in the worktree, and that the JVM's working directory has no such
    file. The file name is new on each run, and the test deletes it from both places.
 2. Mutant T1, the tester passing no `:workdir`: killed. Under Claude the file lands in the JVM's working directory;
-   under Cursor the tester is refused (`:elsewhere`) and the CLI never runs.
-3. Every agent test namespace: 667 tests, 3298 assertions, 0 failures, with main merged in.
+   under Cursor the tester is refused (`:no-workdir`) and the CLI never runs.
+3. `artifact-session-link-test/cursor-is-refused-where-its-allowlist-is-not-test`: a call with no `:workdir` is
+   refused as `:no-workdir`, including when the session's config root is the JVM's working directory, where PR 1b's
+   check let it run. The same session with that directory passed as `:workdir` is not refused. The refusal's
+   message names the session's config root. The allowlist write
+   is stubbed in that case, so the test writes nothing into the JVM's working directory.
+4. Mutants T2, the `:no-workdir` clause removed, and T3, its message key swapped for `:elsewhere`'s: both killed.
+5. Every agent test namespace: 667 tests, 3301 assertions, 0 failures, with main merged in.
 
 ## Deployment Plan
 
 No migration. The tester's agent CLI now starts in the task worktree:
 
 1. Claude and OpenCode resolve relative reads and writes in the worktree.
-2. Codex now reads the session's MCP block in the worktree's `.codex/config.toml`. The block sets `required = true`,
-   so Codex fails loudly when the context server cannot start, rather than running without it. This is intended.
-   Codex's writable sandbox moves from the JVM's working directory to the worktree.
+2. Codex's writable sandbox moves from the JVM's working directory to the worktree, and Codex starts where the
+   session wrote its `.codex/config.toml`. Whether Codex loads that file depends on its project-trust rules
+   (`docs/configuration.md`), which this PR does not change.
 3. Cursor runs the tester again when its session has an explicit worktree.
+4. Under Cursor, every call that goes through the check without a `:workdir` is refused (`:no-workdir`). The
+   releaser was already refused
+   unless its worktree was the JVM's working directory.
 
 ## Security Considerations
 
@@ -77,6 +97,12 @@ Write against the worktree, as before.
    enumeration retries and the curator's report) still start their CLI in the JVM's working directory. This PR
    changes the tester only.
 4. The test drives the plain LLM call. The streamed call takes the same `mcp-opts`, so it is not tested separately.
+5. With a `:workdir`, the check and the CLI's start each resolve the same path, at different times. A directory
+   swapped at that path between the two is a race this PR does not close; the no-`:workdir` case was a standing
+      mismatch, which it does.
+6. Calls that reach the LLM client without an agent session never go through the check, so this refusal does not
+   cover them. One such path is the policy-pack semantic judge, which can run the run's Cursor client with no
+   `:workdir` (issue #2937).
 
 ## Related Issues/PRs
 
