@@ -52,7 +52,8 @@
       (is (= key (key-of {:run-id (random-uuid) :key key} payload))))))
 
 (deftest ^{:stratum 0} test-a-write-that-cannot-be-named-is-refused
-  (doseq [identity [{:target " "} {:target nil} {:target-revision ""} {:tenant-id nil} {:run-id (Object.)}
+  (doseq [identity [{:target " "} {:target nil} {:target-revision ""} {:target "\uD800"} {:target-revision "7\uD800"}
+                    {:tenant-id nil} {:run-id (Object.)}
                     {:stage-id "Publish"} {:key "c1b7a6de-94c7-4a0b-8a6f-2f6a7c9d3e33"}]]
     (testing (pr-str identity)
       (is (= :invalid-input (:anomaly/type (write payload identity))))))

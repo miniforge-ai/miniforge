@@ -34,7 +34,8 @@
    write that goes on with an earlier one, whose outcome is open, gives that
    one's `:key` in `identity`. The ids and the key are UUIDs. An
    `:invalid-input` anomaly when one is not, when the target or the revision
-   is blank, or when the payload holds something that EDN cannot."
+   is blank or cannot be encoded, or when the payload holds something that
+   EDN cannot."
   [identity payload]
   (operation/operation identity payload))
 

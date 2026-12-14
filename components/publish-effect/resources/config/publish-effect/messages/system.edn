@@ -7,7 +7,7 @@
   "A write needs the ids of its tenant, its run and its stage. They are UUIDs, and so is the key of an earlier write."
 
   :operation/target-invalid
-  "A write needs a target that is not blank, and a revision that is not blank or none."
+  "A write needs a target, and a revision or none. Neither may be blank or hold half of a surrogate pair."
 
   :operation/payload-unhashable
   "What would be written to {target} cannot be hashed, so the write cannot be named: {error}"
@@ -20,9 +20,6 @@
 
   :write/revision-unread
   "The revision of {target} could not be read, so nothing was sent: {error}"
-
-  :write/earlier-unknown
-  "{stopped} Nobody knows whether an earlier attempt was applied since: {error}"
 
   :write/no-outcome
   "The service did not say whether it applied the write to {target}."}}
