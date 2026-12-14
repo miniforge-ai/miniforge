@@ -96,16 +96,16 @@ Requires a `GITHUB_TOKEN` for PR creation.
 
 ### Observe
 
-**Agent:** None (monitoring loop)
-**Duration:** Up to 72 hours (configurable)
+**Agent:** None
+**Duration:** A few seconds
 
-Monitors the PR after creation:
+Saves the PR to a watch list, then the run ends.
 
-- Polls for CI results and review comments
-- Classifies comments (change request, question, approval, noise)
-- Auto-fixes code based on reviewer feedback
-- Auto-replies to questions
-- Attempts merge when all gates pass
+`mf pr monitor` picks up from that list. It polls your open PRs for new comments
+and classifies them (change request, question, approval, noise). It does not act on them yet
+([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
+merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)). Until
+then, you handle the review comments and merge the PR.
 
 ## Gates
 
@@ -131,12 +131,19 @@ A spec runs canonical-sdlc unless it names another workflow with
 
 ## Failure and Retry
 
-Each phase has a budget (max iterations, max tokens, max time). When a phase
-fails:
+What happens next depends on the failure:
 
-1. If within budget, the phase retries with the error context
-2. If `:on-fail` is set, the pipeline redirects to that phase
-3. If budget is exhausted, the workflow fails with an evidence bundle
+1. An error in the phase's own work can run the phase again, up to its
+   `:iterations` limit.
+2. A failed check sends the run to the phase named in `:on-fail`, with the
+   errors. In Canonical SDLC, implement, verify and review all return to
+   implement.
+3. A failed check in a phase without `:on-fail` ends the run as failed.
+4. Timeouts, rate limits and other provider errors get a limited number of
+   retries. Then the run fails, even when `:on-fail` is set.
+
+The run also fails after three tries of the same phase in a row, or five returns
+through `:on-fail`. `mf events show <workflow-id>` lists what happened.
 
 The implement → verify → review loop can iterate multiple times until all
-gates pass or the budget is exhausted.
+gates pass or the limit is reached.
