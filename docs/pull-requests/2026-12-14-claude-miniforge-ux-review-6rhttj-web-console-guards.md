@@ -33,8 +33,8 @@ scripts.
 
 ## Depends on
 
-PR #2931, which makes every `pr-train` update atomic and adds
-`(merge-next manager train-id expected-pr)`.
+PR #2931, now merged, which makes every `pr-train` update atomic and
+adds `(merge-next manager train-id expected-pr)`.
 
 ## Motivation
 
@@ -156,12 +156,13 @@ layer budget (SL003). The base has the same counts. Commit 1 ran with
 ### Automated
 
 - Web-dashboard suite, 27 namespaces through the shared runner. Base:
-  361 tests, 1207 assertions. This branch, on #2931: 365 tests, 1323
-  assertions, 0 failures.
+  361 tests, 1207 assertions. This branch, on main after #2931: 365
+  tests, 1323 assertions, 0 failures. The `pr-train` suite, 12
+  namespaces: 72 tests, 692 assertions, 0 failures.
 - `bb pre-commit` passed before each commit. Commit budgets were 147,
   48, 8, 82 and 68 lines. Commit 4 touches `state/trains.clj` and ran in
   warn mode too.
-- `bb pr-budget` against #2931's head: 279 of 600 lines.
+- `bb pr-budget` against main: 279 of 600 lines.
 
 New and changed tests:
 
@@ -230,7 +231,7 @@ release. A page loaded before the release posts Merge Next without
   `frameworks/browser-security.mdc` BSEC-004,
   `foundations/ui-restraint.mdc` UI-025 and UI-030.
 - Follows #2920, the ES module PR, now merged.
-- Replaces #2922; depends on #2931.
+- Replaces #2922; builds on #2931, now merged.
 
 ## What remains
 
