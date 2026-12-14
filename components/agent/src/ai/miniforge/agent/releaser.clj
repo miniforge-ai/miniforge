@@ -133,22 +133,14 @@
                      {:original-errors errors})}))
 
 ;; Public API
-(defn- ^{:stratum 0} invoke-releaser-session
-  "Session body for the releaser: build mcp-opts, call LLM.
-
-   `effective-system` is the base releaser prompt with the
-   phase-filtered policy addendum appended by the caller (mirrors
-   reviewer/implementer wiring so the releaser sees the same compiled
-   standards pack)."
-  [session llm-client user-prompt effective-system config context on-chunk]
-  (let [budget-usd (budget/resolve-cost-budget-usd :releaser config context)
-        mcp-opts (artifact-session/session->mcp-opts session budget-usd 15)]
-    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
-        (if on-chunk
-          (llm/chat-stream llm-client user-prompt on-chunk
-                           (merge {:system effective-system} mcp-opts))
-          (llm/chat llm-client user-prompt
-                    (merge {:system effective-system} mcp-opts))))))
+(def ^{:stratum 0} ^:private releaser-disallowed-tools
+  "Native tools the releaser must not call. Its hook tool policy
+   (config/agent/tool-policy.edn) gives it no shell, and Cursor, which
+   runs with --force, is restricted only by deny rules, so Bash becomes
+   Cursor's `Shell(*)` deny. Edit and MultiEdit stay off this list:
+   Cursor folds them into the `Write(**)` rule the releaser needs for its
+   PR drafts, and the hook refuses them under Claude."
+  ["Bash"])
 
 (defn ^{:stratum 0} release-summary
   [artifact]
@@ -158,6 +150,24 @@
    :files-summary (:release/files-summary artifact)})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} invoke-releaser-session
+  "Session body for the releaser: build mcp-opts, call LLM.
+
+   `effective-system` is the base releaser prompt with the
+   phase-filtered policy addendum appended by the caller (mirrors
+   reviewer/implementer wiring so the releaser sees the same compiled
+   standards pack)."
+  [session llm-client user-prompt effective-system config context on-chunk]
+  (let [budget-usd (budget/resolve-cost-budget-usd :releaser config context)
+        mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd 15)
+                        :disallowed-tools releaser-disallowed-tools)]
+    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
+        (if on-chunk
+          (llm/chat-stream llm-client user-prompt on-chunk
+                           (merge {:system effective-system} mcp-opts))
+          (llm/chat llm-client user-prompt
+                    (merge {:system effective-system} mcp-opts))))))
 
 ;; Releaser functions
 (defn ^{:stratum 1} validate-release-artifact

@@ -112,14 +112,16 @@
      -p / --print  non-interactive run with tool access
      --force       required for the agent to write files in print mode;
                    this is the autonomous-execution switch (analogous to
-                   codex `approval_policy=never`)
+                   codex `approval_policy=never`): the CLI approves every
+                   tool call that no `deny` rule blocks
 
-   Tool restriction is enforced out-of-band via the default-deny
-   .cursor/cli.json permissions allowlist written by the agent session
-   (see artifact-session/write-cursor-permissions!), not via CLI flags —
-   so we do not pass --approve-mcps (which would blanket-approve every MCP
-   server). Cursor exposes no system-prompt flag, so `system` is prepended
-   to the user prompt."
+   Tool restriction is enforced out-of-band by the `deny` rules in the
+   .cursor/cli.json the agent session writes (see
+   artifact-session/write-cursor-permissions!), not via CLI flags. Under
+   --force the file's `allow` list narrows nothing. We do not pass
+   --approve-mcps (which would blanket-approve every MCP server). Cursor
+   exposes no system-prompt flag, so `system` is prepended to the user
+   prompt."
   [{:keys [prompt system model]}]
   (let [prompt (if system (str system "\n\n" prompt) prompt)]
     (cond-> ["-p" "--force"]
