@@ -13,6 +13,7 @@
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
         ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
         ai.miniforge/worker-model {:local/root "../../components/worker-model"}

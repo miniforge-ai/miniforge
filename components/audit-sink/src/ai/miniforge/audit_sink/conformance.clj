@@ -8,7 +8,8 @@
    A check whose tampering hook the target lacks is unrun, never passed."
   (:require
    [ai.miniforge.audit-sink.conformance.checks :as c]
-   [ai.miniforge.audit-sink.interface.protocol :as protocol]))
+   [ai.miniforge.audit-sink.interface.protocol :as protocol]
+   [ai.miniforge.conformance.interface :as conformance]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,59 +39,39 @@
       :middle (c/summary middle)}]))
 
 (defn ^{:stratum 0} tampered
-  "`[passed? detail]` for a fresh target from `make-target`, tampered with
-   by `tamper!` through its `hook`; nil when it has no `hook`. Then two
-   reads, each first on a sink of its own, opened after the tampering:
-   the range ending at the middle entry, before any tampered one, and
-   every entry. Passed when both are chain-broken anomalies, since a read
-   checks the whole chain. Passed too when the hook gave `refused` and
-   both still give back their records."
-  [make-target hook tamper!]
-  (let [{:keys [open] :as target} (make-target)]
-    (when-let [hook-fn (get target hook)]
-      (let [sink (open)
-            receipts (mapv (partial protocol/append! sink) c/records)
-            refused? (= c/refused (tamper! hook-fn))
-            prefix (protocol/read-range (open) c/first-sequence c/middle-sequence)
-            read (protocol/read-range (open) c/first-sequence nil)]
-        [(and (c/numbered? receipts)
-              (if refused?
-                (and (c/read-back? receipts c/records read)
-                     (c/read-back? (c/before-middle receipts) (c/before-middle c/records) prefix))
-                (and (c/chain-broken? read) (c/chain-broken? prefix))))
-         {:refused? refused?
-          :fault (get-in read [:anomaly/data :chain/fault])
-          :read (c/summary read)
-          :prefix (c/summary prefix)}]))))
-
-(defn ^{:stratum 0} checked
-  "Check `id`, run by `check`, which gives nil when the check cannot run.
-   A check that throws is that check failed, and the rest still run."
-  [id check]
-  (try
-    (if-let [[passed? detail] (check)]
-      (c/result id passed? detail)
-      (c/unrun id))
-    (catch Exception e
-      (c/result id false {:thrown (str e)}))))
+  "`[passed? detail]` for a target tampered with by `tamper!` through its
+   `hook`; nil when it has no `hook`. Then two reads, each first on a sink
+   of its own, opened after the tampering: the range ending at the middle
+   entry, before any tampered one, and every entry. Passed when both are
+   chain-broken anomalies, since a read checks the whole chain. Passed too
+   when the hook gave `refused` and both still give back their records."
+  [hook tamper! {:keys [open] :as target}]
+  (when-let [hook-fn (get target hook)]
+    (let [sink (open)
+          receipts (mapv (partial protocol/append! sink) c/records)
+          refused? (= c/refused (tamper! hook-fn))
+          prefix (protocol/read-range (open) c/first-sequence c/middle-sequence)
+          read (protocol/read-range (open) c/first-sequence nil)]
+      [(and (c/numbered? receipts)
+            (if refused?
+              (and (c/read-back? receipts c/records read)
+                   (c/read-back? (c/before-middle receipts) (c/before-middle c/records) prefix))
+              (and (c/chain-broken? read) (c/chain-broken? prefix))))
+       {:refused? refused?
+        :fault (get-in read [:anomaly/data :chain/fault])
+        :read (c/summary read)
+        :prefix (c/summary prefix)}])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} detection
-  "Detection check `id` on a fresh target from `make-target`, unrun when
-   the target lacks `hook`."
-  [make-target [id hook tamper!]]
-  (checked id #(tampered make-target hook tamper!)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} run
+(defn ^{:stratum 1} run
   "Run every check, each on a fresh target from `make-target`, the
    roundtrip first."
   [{:keys [make-target]}]
-  (into [(checked :check/append-read-roundtrip #(roundtrip (make-target)))]
-        (map (partial detection make-target))
-        tamperings))
+  (conformance/run (into [[:check/append-read-roundtrip roundtrip]]
+                         (map (fn [[id hook tamper!]] [id (partial tampered hook tamper!)]))
+                         tamperings)
+                   make-target))
 
 (comment
   (run {:make-target (constantly {:open (constantly nil)})}))
