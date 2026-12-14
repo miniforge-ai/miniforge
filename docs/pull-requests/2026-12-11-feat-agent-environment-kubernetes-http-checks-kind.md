@@ -15,8 +15,7 @@ the status a server answers, silence and refusal, unsupported Services, quota, c
 endpoints and a stand-in network policy for the room.
 
 API surface class 1: in-process EDN, test harness only. Cluster access: none beyond what the test
-fixture's administrator account already has. Base branch: #2840
-(`fix/agent-environment-kubernetes-check-pod-hardening`), which is stacked on #2829.
+fixture's administrator account already has. Base branch: main, after #2829 and #2840.
 
 ## Layer
 
@@ -75,8 +74,9 @@ minor the install accepts; see Testing Plan.
 ## Design Notes
 
 The stand-in policy denies all ingress and egress in the namespace except traffic within it and DNS to
-kube-system's DNS pods. It stands in for the room's network policy, which PR 4 decides; it is not that
-policy.
+kube-system's DNS pods. Those are the rules of the room's network policy (`room/resources`,
+`:step/room-network`), which the provider applies only to a namespace with a key; this fixture's
+environment has no key, so the case applies the same rules itself, under another name.
 
 Network policy on the kind clusters: kindnet (`kindnetd` v20260820 on 1.37 and v20250512 on 1.30, which
 embed kube-network-policies) enforces ingress rules and does not enforce egress rules. Seen by hand

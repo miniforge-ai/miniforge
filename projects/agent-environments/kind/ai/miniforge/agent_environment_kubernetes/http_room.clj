@@ -58,8 +58,10 @@
    :seccompProfile {:type "RuntimeDefault"}})
 
 (def ^{:stratum 0} stand-in-policy
-  "A stand-in for the room's network policy, which PR 4 decides: deny all
-   ingress and egress but traffic within the namespace and DNS."
+  "The rules of the room's network policy, which `room/resources` applies
+   only to a namespace with a key: deny all ingress and egress but traffic
+   within the namespace and DNS. The cluster tests' environment has no key,
+   so they apply these rules themselves, under another name."
   (let [dns-ports [{:port 53
                     :protocol "UDP"}
                    {:port 53
