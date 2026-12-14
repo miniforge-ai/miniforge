@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pipeline.record-id-test
-  "A pipeline may declare the field, or the fields, that identify a record."
+  "A pipeline may declare the field, or the fields, that identify a record,
+   and whether a run may leave records out."
   (:require
    [ai.miniforge.pipeline.interface :as pipeline]
    [clojure.string :as str]
@@ -25,10 +26,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} validated
-  "Validate a one-stage pipeline that declares `record-id`."
-  [record-id]
+  "Validate a one-stage pipeline that declares `record-id` and, when given,
+   `publication`."
+  [record-id & [publication]]
   (pipeline/validate-pipeline
    {:pipeline/id              #uuid "0d1c2b3a-4f5e-4a6b-8c7d-9e0f1a2b3c4d"
+    :pipeline/publication     publication
     :pipeline/name            "Named records"
     :pipeline/version         "1.0.0"
     :pipeline/mode            :full-refresh
@@ -57,3 +60,12 @@
         (is (false? success?))
         (is (= 1 (count errors)))
         (is (str/includes? (first errors) ":pipeline/record-id"))))))
+
+(deftest ^{:stratum 1} test-publication-policies
+  (testing "a known policy → valid"
+    (is (= {:success? true} (validated nil :require-complete)))
+    (is (= {:success? true} (validated :id :allow-partial))))
+  (testing ":allow-partial with no record id → refused, since the records left out would have no name"
+    (is (str/includes? (str (:errors (validated nil :allow-partial))) ":pipeline/record-id")))
+  (testing "a policy that does not exist → refused"
+    (is (false? (:success? (validated :id :best-effort))))))

@@ -28,12 +28,16 @@
   "N3 §3 execution modes"
   #{:full-refresh :incremental :backfill :reprocess})
 
+(def ^{:stratum 0} publication-policies
+  "Whether a run may publish while it leaves records out."
+  #{:require-complete :allow-partial})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} validate-pipeline
   "{:success? true} for a well-formed pipeline whose stages form a DAG, or
    {:success? false :errors [message ...]}."
-  [{:pipeline/keys [id name version stages mode input-datasets output-datasets record-id]}]
+  [{:pipeline/keys [id name version stages mode input-datasets output-datasets record-id publication]}]
   (let [base-errors
         (cond-> []
           (nil? id)
@@ -58,6 +62,12 @@
                    (keyword? record-id)
                    (and (vector? record-id) (seq record-id) (every? keyword? record-id))))
           (conj (msg/t :pipeline/record-id-invalid))
+
+          (not (contains? (conj publication-policies nil) publication))
+          (conj (msg/t :pipeline/publication-invalid {:allowed publication-policies}))
+
+          (and (= :allow-partial publication) (nil? record-id))
+          (conj (msg/t :pipeline/partial-needs-record-id))
 
           (not (vector? input-datasets))
           (conj (msg/t :pipeline/input-ds-must-be-vector))
