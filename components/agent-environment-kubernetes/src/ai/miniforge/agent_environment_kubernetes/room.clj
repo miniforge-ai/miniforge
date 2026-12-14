@@ -24,32 +24,19 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} account "miniforge-room")
+
 (def ^{:stratum 0} label "miniforge.ai/namespace-key")
+
 (def ^{:stratum 0} role "miniforge-agent-environment-room")
+
 (def ^{:stratum 0} mount-path "/var/run/secrets/kubernetes.io/serviceaccount")
+
 (def ^{:stratum 0} volume-name "room-key")
 
 (def ^{:stratum 0} config-annotation "miniforge.ai/room-config")
 
-(defn ^{:stratum 0} client-config
-  "A namespace-local context. The client re-reads the projected file on rotation."
-  [space]
-  (json/generate-string
-   {:apiVersion "v1" :kind "Config" :current-context "room"
-    :clusters [{:name "local" :cluster {:server "https://kubernetes.default.svc"
-                                       :certificate-authority (str mount-path "/ca.crt")}}]
-    :contexts [{:name "room" :context {:cluster "local" :user account :namespace space}}]
-    :users [{:name account :user {:tokenFile (str mount-path "/token")}}]}))
-
-(def ^{:stratum 0} projection
-  {:name volume-name
-   :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 3600}}
-                         {:configMap {:name "kube-root-ca.crt" :items [{:key "ca.crt" :path "ca.crt"}]}}
-                         {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}
-                                               {:path "config" :fieldRef {:apiVersion "v1"
-                                                                          :fieldPath (str "metadata.annotations['" config-annotation "']")}}]}}]}})
-
 (def ^{:stratum 0} local-peer {:podSelector {}})
+
 (def ^{:stratum 0} dns
   {:to [{:namespaceSelector {:matchLabels {"kubernetes.io/metadata.name" "kube-system"}}
          :podSelector {:matchLabels {"k8s-app" "kube-dns"}}}]
@@ -82,16 +69,25 @@
    :default {:cpu (str (:limits/cpu-millicores defaults) "m")
              :ephemeral-storage (str (:limits/ephemeral-storage-mib defaults) "Mi")}})
 
-(defn ^{:stratum 0} project
-  "Mount the rotating credentials only on the workload."
-  [spec]
-  (-> spec
-      (assoc :serviceAccountName account)
-      (update :volumes conj projection)
-      (assoc-in [:containers 0 :env] [{:name "KUBECONFIG" :value (str mount-path "/config")}])
-      (update-in [:containers 0 :volumeMounts] conj {:name volume-name :mountPath mount-path :readOnly true})))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} client-config
+  "A namespace-local context. The client re-reads the projected file on rotation."
+  [space]
+  (json/generate-string
+   {:apiVersion "v1" :kind "Config" :current-context "room"
+    :clusters [{:name "local" :cluster {:server "https://kubernetes.default.svc"
+                                       :certificate-authority (str mount-path "/ca.crt")}}]
+    :contexts [{:name "room" :context {:cluster "local" :user account :namespace space}}]
+    :users [{:name account :user {:tokenFile (str mount-path "/token")}}]}))
+
+(def ^{:stratum 1} projection
+  {:name volume-name
+   :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 3600}}
+                         {:configMap {:name "kube-root-ca.crt" :items [{:key "ca.crt" :path "ca.crt"}]}}
+                         {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}
+                                               {:path "config" :fieldRef {:apiVersion "v1"
+                                                                          :fieldPath (str "metadata.annotations['" config-annotation "']")}}]}}]}})
 
 (defn ^{:stratum 1} unavailable? [settings request]
   (and (requested? request)
@@ -118,6 +114,17 @@
                       :metadata (assoc metadata :name (binding-name target))
                       :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name role}
                       :subjects [{:kind "ServiceAccount" :name account :namespace space}]}]]))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} project
+  "Mount the rotating credentials only on the workload."
+  [spec]
+  (-> spec
+      (assoc :serviceAccountName account)
+      (update :volumes conj projection)
+      (assoc-in [:containers 0 :env] [{:name "KUBECONFIG" :value (str mount-path "/config")}])
+      (update-in [:containers 0 :volumeMounts] conj {:name volume-name :mountPath mount-path :readOnly true})))
 
 (comment
   (binding-name {:target/uid "room-id"})

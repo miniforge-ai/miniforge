@@ -27,7 +27,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} api [{:ip "192.0.2.1" :port 6443}])
-(def ^{:stratum 0} offered (assoc (fx/settings) :kubernetes/room-api api))
+
 (def ^{:stratum 0} keyed (assoc fx/request :environment/isolation :isolation/shared-kernel :environment/namespace-key? true))
 
 (defn- ^{:stratum 0} attempt [settings request refuse]
@@ -45,7 +45,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-the-operator-must-offer-a-safe-room
+(def ^{:stratum 1} offered (assoc (fx/settings) :kubernetes/room-api api))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-operator-must-offer-a-safe-room
   (testing "given a CIDR, malformed IP or invalid port → refuse the settings"
     (doseq [entry [{:ip "0.0.0.0/0" :port 443} {:ip "256.0.0.1" :port 443}
                    {:ip "192.0.2.1" :port 0} {:ip "192.0.2.1" :port 65536}]]
@@ -57,7 +61,7 @@
       (is (empty? (:objects (attempt settings keyed nil))))))
   (is (empty? (:objects (attempt offered (assoc fx/request :environment/namespace-key? true) nil)))))
 
-(deftest ^{:stratum 1} test-the-operator-controls-counts-and-container-defaults
+(deftest ^{:stratum 2} test-the-operator-controls-counts-and-container-defaults
   (testing "given missing, non-positive or oversized defaults → invalid keyed settings"
     (doseq [settings [(dissoc offered :kubernetes/room-limits)
                       (assoc-in offered [:kubernetes/room-limits :room/counts :pods] 0)
@@ -74,7 +78,7 @@
       (doseq [object (subvec objects 2 8)]
         (is (= fx/uid (get-in object [:metadata :labels :miniforge.ai/room-uid])))))))
 
-(deftest ^{:stratum 1} test-the-workload-follows-the-room-controls
+(deftest ^{:stratum 2} test-the-workload-follows-the-room-controls
   (testing "given an ordinary request → neither label nor key nor projected volume"
     (let [objects (:objects (attempt offered (assoc keyed :environment/namespace-key? false) nil))]
       (is (= ["Namespace" "RoleBinding" "Pod"] (mapv :kind objects)))
