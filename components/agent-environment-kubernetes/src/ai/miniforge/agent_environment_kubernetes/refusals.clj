@@ -107,11 +107,13 @@
 
 (def ^{:private true :stratum 0} never-in-its-namespace
   "Verbs, and the resources they are refused on, where the provider has its
-   pods."
+   pods. Server-side apply makes an object with `create` and `patch` of its
+   name, so `patch` is refused wherever `create` is."
   [[["get" "list" "watch"] ["secrets"]]
    [["patch" "update"] ["pods" "pods/ephemeralcontainers" "rolebindings.rbac.authorization.k8s.io"]]
-   [["create"] ["serviceaccounts/token" "deployments.apps" "daemonsets.apps" "statefulsets.apps" "replicasets.apps"
-                "replicationcontrollers" "jobs.batch" "cronjobs.batch"]]
+   [["create"] ["serviceaccounts/token"]]
+   [["create" "patch" "update"] ["deployments.apps" "daemonsets.apps" "statefulsets.apps" "replicasets.apps"
+                                 "replicationcontrollers" "jobs.batch" "cronjobs.batch"]]
    [["escalate"] ["roles.rbac.authorization.k8s.io"]]
    [["impersonate"] ["serviceaccounts"]]])
 
@@ -119,11 +121,13 @@
   "Verbs, and the resources without a namespace that they are refused on."
   [[["patch" "update"] ["namespaces"]]
    [["get" "create"] ["nodes/proxy"]]
-   [["create"] ["clusterrolebindings.rbac.authorization.k8s.io" "persistentvolumes"
-                "certificatesigningrequests.certificates.k8s.io"]]
-   [["update"] ["certificatesigningrequests.certificates.k8s.io/approval"]]
-   [["create" "patch" "update"] ["mutatingwebhookconfigurations.admissionregistration.k8s.io"
-                                 "validatingwebhookconfigurations.admissionregistration.k8s.io"]]
+   [["patch" "update"] ["certificatesigningrequests.certificates.k8s.io/approval"]]
+   [["create" "patch" "update"] ["clusterrolebindings.rbac.authorization.k8s.io" "persistentvolumes"
+                                 "certificatesigningrequests.certificates.k8s.io"
+                                 "mutatingwebhookconfigurations.admissionregistration.k8s.io"
+                                 "validatingwebhookconfigurations.admissionregistration.k8s.io"
+                                 "mutatingadmissionpolicies.admissionregistration.k8s.io"
+                                 "mutatingadmissionpolicybindings.admissionregistration.k8s.io"]]
    [["escalate"] ["clusterroles.rbac.authorization.k8s.io"]]
    [["impersonate"] ["users" "groups"]]])
 
@@ -305,4 +309,8 @@
                verb ["patch" "update" "delete"]
                :when (not= ["Namespace" "delete"] [kind verb])]
            [[:refusal/installed kind name verb]
-            (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])]))
+            (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])
+         (for [[kind namespace] (distinct (map (juxt first #(nth % 2 nil)) installed))
+               :when (not= "Namespace" kind)]
+           [[:refusal/all-installed kind "deletecollection"]
+            (cond-> ["deletecollection" (resources kind)] namespace (conj "-n" namespace))])]))

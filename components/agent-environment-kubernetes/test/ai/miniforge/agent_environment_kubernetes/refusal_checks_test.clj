@@ -99,7 +99,8 @@
                             [_ object] (re-find #"(?m)^metadata:\n(?:  .*\n)*?  name: (\S+)$" document)]
                       :when kind]
                   [kind object])
-        named (filter (comp #{:refusal/installed} first) (keys refusals/verbs))]
+        named (filter (comp #{:refusal/installed} first) (keys refusals/verbs))
+        together (keep (fn [[[about kind] _]] (when (= :refusal/all-installed about) kind)) refusals/verbs)]
     (testing "given the manifest that install-access! applies, and the parameter → a change to each object is asked about"
       (is (= (set (for [[kind object] (conj objects ["ConfigMap" access/parameter-name])
                         verb ["patch" "update" "delete"]
@@ -108,7 +109,9 @@
              (set named)))
       (is (every? (fn [[_ _ object verb :as question]]
                     (let [[asked resource] (get refusals/verbs question)] (and (= verb asked) (str/ends-with? resource (str "/" object)))))
-                  named)))))
+                  named))
+      (is (= (disj (set (map first objects)) "Namespace") (disj (set together) "ConfigMap"))
+          "deleting every object of a kind needs a permission of its own"))))
 
 (deftest ^{:stratum 0} every-placement-tried-is-another-test
   (doseq [key ["node-role.kubernetes.io/control-plane" "miniforge.ai/unlisted"]
@@ -390,6 +393,9 @@
         (is (= {} (wrong elsewhere? (victim [verb] "pods/exec") as-is)))
         (is (= {:check/named-grants-refused {[:exec/get "victim"] :answer/admitted [:exec/create "victim"] :answer/admitted}}
                (wrong elsewhere? (victim [verb] "pods/exec") (commands-in "victim"))))))
+    (testing "given `create` and `patch` of one named object, all that server-side apply needs to make it → wrong"
+      (is (= {:check/named-grants-refused {[:refusal/granted "patch" "deployments.apps"] :answer/admitted}}
+             (wrong (complement elsewhere?) {:verbs ["create" "patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["one"]} as-is))))
     (testing "given one secret that may be read in its own namespace → wrong there"
       (is (= {:check/named-grants-refused {[:refusal/granted "get" "secrets"] :answer/admitted}}
              (wrong (complement elsewhere?) (victim ["get"] "secrets") as-is))))

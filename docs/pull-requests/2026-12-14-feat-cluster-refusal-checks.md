@@ -109,6 +109,9 @@ the opt-in `agent-environments` project uses it.
 13. A cluster that also asks another service, as hosted ones can, says its
     list is incomplete. That check is then unrun, unless the list already
     shows a grant that is wrong.
+14. RBAC grants no plain `create` by name. Server-side apply makes a missing
+    object with `create` and `patch` of its name. So `patch` is asked about
+    wherever `create` is.
 
 ## Testing Plan
 
@@ -118,7 +121,7 @@ the opt-in `agent-environments` project uses it.
 2. On a kind cluster (Kubernetes 1.37) with the provider's access installed,
    all ten checks pass.
 3. On the same cluster as a cluster administrator, the first nine fail, and
-   all 234 refusals show as admitted. So no shape is refused for a reason
+   all 267 refusals show as admitted. So no shape is refused for a reason
    other than the confinement. The tenth passes, as an administrator holds no
    grant by name.
 4. On that cluster the account was then granted pods and commands in a
@@ -134,9 +137,13 @@ the opt-in `agent-environments` project uses it.
    `:check/other-verbs-refused` alone fails, and names both.
 9. A request for a command in a pod that does exist, sent as the checks send
    it, was answered `Upgrade request required`, and the command did not run.
-10. 156 deliberate changes to the code, one at a time, were each caught: 155 by
-    the unit tests, and the bound on the time to stop by the cluster.
-11. The new kind test was run on that cluster on its own. The rest of
+10. The account was then granted `create` and `patch` of one named deployment.
+    Server-side apply took it. `:check/named-grants-refused` alone fails, and
+    names it.
+11. 160 deliberate changes to the code were tried one at a time. The unit
+    tests caught 158, and the cluster one, the bound on the time to stop. The
+    other takes one resource out of the list of those refused.
+12. The new kind test was run on that cluster on its own. The rest of
     `bb test:kind` was not.
 
 ## Deployment Plan
