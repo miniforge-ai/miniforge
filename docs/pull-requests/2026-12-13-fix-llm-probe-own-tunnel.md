@@ -64,9 +64,11 @@ answer that is not HTTP has no status, which counts as unreachable, as before.
    checks that a plain http probe still needs no tunnel.
 3. 12 deliberate changes to the new code, one at a time, were each caught by
    a test.
-4. By hand, against a local TLS proxy: a trusted certificate gives its answer.
-   An untrusted certificate, or one for another name, is a TLS trust failure.
-   The monitor already treats that as "cannot tell", not as a lost network.
+4. `proxy_tls_integration_test.clj`, against a local TLS proxy: a trusted
+   certificate gives its answer. An untrusted certificate, or one for another
+   name, is a TLS trust failure. The monitor already treats that as "cannot
+   tell", not as a lost network. It is an integration test, in
+   `projects/miniforge`, as keytool takes too long for a component's tests.
 
 ## Deployment Plan
 

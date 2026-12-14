@@ -118,14 +118,15 @@
       (is (= {:status status}
              (:response (ask (answering answer) {:url plain-url :timeout long-timeout-ms})))))))
 
+(deftest ^{:stratum 2} a-proxy-that-never-answers-is-left-at-the-deadline-test
+  (is (= {:response {} :served -1}
+         (ask (fn [socket]
+                (head-lines socket)
+                (.read (.getInputStream ^Socket socket)))
+              {:url plain-url :timeout short-timeout-ms}))
+      "the connection is closed at the deadline"))
+
 (deftest ^{:stratum 2} one-deadline-covers-the-exchange-test
-  (testing "a proxy that never answers"
-    (is (= {:response {} :served -1}
-           (ask (fn [socket]
-                  (head-lines socket)
-                  (.read (.getInputStream ^Socket socket)))
-                {:url plain-url :timeout short-timeout-ms}))
-        "the connection is closed at the deadline"))
   (testing "a proxy whose every byte comes before the deadline, but whose status does not"
     (is (= {} (:response (ask trickling {:url plain-url :timeout short-timeout-ms}))))))
 
