@@ -139,7 +139,8 @@
    clock: hands the span to `keep!` as it ends, that of a part that threw
    too, and returns the thunk's value or throws what it threw. A span that
    cannot be timed is counted in the telemetry failures and changes
-   nothing else; an interrupt that kept it from being timed is set again.
+   nothing else. An interrupt that kept it from being timed is set again
+   at once, so it stops the judge as it would have without the span.
    Without `:spans!` nothing is timed: the thunk runs as it is."
   [c keep! attributes]
   (if-not (:controller/spans! c)

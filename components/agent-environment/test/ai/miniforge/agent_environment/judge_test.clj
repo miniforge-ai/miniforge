@@ -599,6 +599,27 @@
                                                             keep!)]))]
         (is (= [[true nil 0] true] [verdict flag]))))))
 
+(deftest ^{:stratum 2} test-an-interrupt-as-a-span-closes-stops-the-judge-as-any-interrupt-does
+  (let [timed latency/timed
+        interrupted-in (fn [options closing]
+                         (let [w (leased-world (unready-for 1) (merge {:judge {:judge/retry-interval-seconds 1 :judge/max-attempts 2}
+                                                                           :sleep! controller/pause} options))
+                               verdict (with-redefs [latency/timed (fn [clock keep! failed! fields thunk]
+                                                                     (timed clock (closing fields keep!) failed! fields thunk))]
+                                         (judge w (declaration 60 :a)))]
+                           [(outcome verdict) (checks-run w) (in-flight w) (Thread/interrupted)]))
+        in-the-pause (interrupted-in {:sleep! (fn [ms] (.interrupt (Thread/currentThread)) (controller/pause ms))}
+                                     (fn [_ keep!] keep!))]
+    (testing "given an interrupt in the pause → the call ends there, and the flag is set again"
+      (is (= [[:a] [] true] (rest in-the-pause))))
+    (testing "given one that a snapshot's span meets as it closes → the same end"
+      (is (= in-the-pause
+             (interrupted-in {:spans! (constantly nil)}
+                             (fn [fields keep!]
+                               (if (= :judge/snapshot (:span/name fields))
+                                 (fn [_] (throw (InterruptedException. "stopped")))
+                                 keep!))))))))
+
 (deftest ^{:stratum 2} test-a-judge-call-that-never-answers-blocks-no-cleanup
   (let [entered (promise)
         release (promise)

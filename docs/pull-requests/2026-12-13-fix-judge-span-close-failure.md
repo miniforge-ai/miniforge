@@ -47,17 +47,19 @@ Domain: `latency` and `agent-environment`.
    own span there is no summary, so no batch is sent.
 3. A clock failure after a grant lookup threw is now counted, not attached to the
    lookup's throwable.
-4. A clock that throws an interrupt has the thread's interrupt flag set again, so the
-   interrupt is not lost.
+4. A clock that throws an interrupt has the thread's interrupt flag set again at once. Such
+   an interrupt comes from whoever wants the judge to stop. So it ends the next pause and
+   the call, as it would have without the span.
 
 ## Testing Plan
 
 1. `judge_test.clj`: each of the five spans, failing as it opens, closes or is kept.
    Each time the verdict and receipt are those of a run without the failure.
    Nothing is left in flight, the failure is counted, and only that span is missing.
-2. `latency/interface_test.clj`: the same three failures around one part, one that
+2. An interrupt met as a span closes ends the call as one in the pause does.
+3. `latency/interface_test.clj`: the same three failures around one part, one that
    throws included.
-3. 21 mutations of the changed lines, all caught.
+4. 21 mutations of the changed lines, all caught.
 
 ## Deployment Plan
 
