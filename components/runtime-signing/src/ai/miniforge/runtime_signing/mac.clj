@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.runtime-signing.mac
-  "HMAC-SHA256 over bytes."
+  "HMAC-SHA256 over bytes, and the id of a key."
   (:import
    [java.nio.charset StandardCharsets]
    [java.security MessageDigest]
@@ -12,6 +12,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} algorithm "HmacSHA256")
+
+(def ^{:stratum 0} key-id-length
+  "Hex characters in a key id: 128 bits. Half an authentication code, so an
+   id is never also a signature."
+  32)
 
 (defn ^{:stratum 0} utf8
   ^bytes [^String s]
@@ -39,5 +44,11 @@
   [key-bytes payload claimed]
   (MessageDigest/isEqual (utf8 (code key-bytes payload)) (utf8 claimed)))
 
+(defn ^{:stratum 2} key-id
+  "A public name for `key-bytes`: the same for the same key, and no help
+   in finding it."
+  [key-bytes]
+  (subs (code key-bytes (utf8 "miniforge/runtime-signing/key-id")) 0 key-id-length))
+
 (comment
-  (code (byte-array 32) (utf8 "payload")))
+  (key-id (byte-array 32)))

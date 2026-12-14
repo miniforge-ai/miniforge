@@ -10,11 +10,17 @@
    key lives in an owner-only file under the miniforge home. A worker that
    can write the grant or effect stores but cannot read that file cannot
    forge authority; a process running as the same user can, so local-mode
-   agents are not contained by this alone."
+   agents are not contained by this alone.
+
+   `file-custody` is the local adapter of the key custody port (hosting-
+   target contract, need 4), used through `interface.protocol`. It signs
+   with that same key."
   (:require
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.runtime-signing.custody :as custody]
    [ai.miniforge.runtime-signing.hmac :as hmac]
    [ai.miniforge.runtime-signing.key-file :as key-file]
+   [ai.miniforge.runtime-signing.key-material :as material]
    [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,6 +40,13 @@
    Never throws."
   hmac/signed?)
 
+(defn ^{:stratum 0} memory-custody
+  "A key custody over a new key held in memory, for tests and fake-backed
+   runs. Its signatures verify only through this same custody."
+  []
+  (let [key-bytes (material/parse-key (material/fresh-key-text))]
+    (custody/over-key (constantly key-bytes))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} load-or-create-key!
@@ -41,3 +54,13 @@
    an anomaly. Defaults to [[default-key-file]]."
   ([] (load-or-create-key! (default-key-file)))
   ([file] (key-file/load-or-create! (io/file file))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} file-custody
+  "The local key custody: the owner-only key file, [[default-key-file]]
+   unless `file` is given. The file is created when absent and checked on
+   each operation, as by [[load-or-create-key!]]. It refuses other users
+   of the machine, not another process of the same user."
+  ([] (file-custody (default-key-file)))
+  ([file] (custody/over-key #(load-or-create-key! file))))
