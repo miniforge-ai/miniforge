@@ -49,10 +49,16 @@
     (let [r (poll)]
       (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
 
+(defn- ^{:stratum 0} sampled
+  "Each `(sample)`, taken a second apart, until `(done?)` holds."
+  [done? sample]
+  (loop [samples []]
+    (if (done?) samples (let [taken (sample)] (Thread/sleep 1000) (recur (conj samples taken))))))
+
 (defn- ^{:stratum 0} parsed [result] (json/parse-string (str (:kubectl/out result)) true))
 
 (defn- ^{:stratum 0} running?
-  "True once a container of `pod`, as the API returns it, is running."
+  "True while a container of `pod`, as the API returns it, is running."
   [pod]
   (boolean (some (comp :running :state) (get-in pod [:status :containerStatuses]))))
 
@@ -252,8 +258,8 @@
 (deftest ^{:stratum 2} test-a-check-pod-is-never-a-ready-endpoint
   (when kind-cluster
     (let [running (future (checked (room/http-check "hang" "/") 8000))
-          listed (polled 30 seq started-check-endpoints)]
-      (testing "given a Service selecting the check label and a check pod whose container runs → listed by name, never ready"
+          listed (into [] cat (sampled #(realized? running) started-check-endpoints))]
+      (testing "given a Service selecting check pods and one running → listed, and not ready in any read until it ends"
         (is (seq listed))
         (is (every? #(false? (get-in % [:conditions :ready])) listed)))
       (is (true? (:result/timed-out? (first @running)))))))

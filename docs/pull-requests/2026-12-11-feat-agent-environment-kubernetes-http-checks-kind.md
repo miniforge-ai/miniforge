@@ -61,7 +61,8 @@ minor the install accepts; see Testing Plan.
       timeout read as timed out, between 3 s and 15 s; `headless` and `external` give
       `check-unsupported`, and no check pod is left;
    3. while a check runs, once the check pod's container runs, the `checks` Service's EndpointSlice
-      lists that pod, by its `targetRef`, as not ready;
+      lists that pod, by its `targetRef`, as not ready, in every read taken each second until the check
+      ends;
    4. with a ResourceQuota whose pod count is used up, the check ends as `check-pod-refused`, with
       kubectl's error naming the quota; with the quota removed, the check answers again;
    5. a cancel once the check pod's container runs applies both of its steps, leaves no check pod, and
@@ -127,17 +128,24 @@ v1.30.13, pinned by digest), each with only images already on its node.
    host's kubectl is a macOS binary. Its first failure says so; the 8 after it are the access checks
    that need the binary. Rerun alone at 780be57ac with each kind node's own `/usr/bin/kubectl`, copied
    out of the node's container: 1 test, 33 assertions, no failures, on 1.37 and on 1.30.
-4. `http_checks_test` with the cancel case waiting for the check pod's container to run (Copilot
-   review), the last commit here: 6 tests, 44 assertions, no failures, on 1.37. The 1.30 cluster was
+4. `http_checks_test` at 8233fee18, with the cancel case waiting for the check pod's container to run
+   (Copilot review): 6 tests, 44 assertions, no failures, on 1.37. The 1.30 cluster was
    removed after the runs above, so this change ran on 1.37 only.
-5. Kind mutants on 1.37, each reverted byte-identical, 4 of 4 killed:
+5. `http_checks_test` after 8233fee18, with the endpoint case reading the endpoints each second until
+   the check ends rather than stopping at the first read (Copilot review), on 1.37 only: 6 tests, 44 assertions,
+   no failures.
+6. Kind mutants on 1.37, each reverted byte-identical, each killed. Mutants 1 to 3 ran against the
+   cases before 8233fee18, mutant 4 against the cancel case as fixed there, and mutant 3 again against
+   the endpoint case as fixed after it:
    1. the watchdog firing after 1 s whatever the timeout: `slow` times out, `frag` and `hang` end
       before their 3 s timeout, and the cancel finds no running check (4 failures);
    2. the query cut from the request line: `host` answers 421 in the status and policy cases (2);
-   3. the check pod without its readiness gate: its endpoint reads as ready (1);
-   4. with the cancel fix, the cancel deleting no check pod: the pod stays and the check runs its full
-      timeout (3).
-6. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
+   3. the check pod without its readiness gate: its endpoint reads as ready (1, and 1 against the
+      fixed endpoint case);
+   4. a cancel that deletes no check pod: the pod stays, the check is no anomaly, and it runs its full
+      timeout (3). The case before the fix fails on it too. No mutant here tells the two apart: the fix
+      closes a race in which the cancel could find the pod still Pending.
+7. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
    matched any endpoint, not the running check pod; the negative control passed on one failed fetch;
    the policy's removal was not awaited; LF-only, late and closed-fragment answers, and the request
    line, were not exercised; bounds of 10 s were tight against a 20 s failure; the doc claimed a
