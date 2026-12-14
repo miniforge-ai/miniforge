@@ -34,7 +34,7 @@
      included, is an `:invalid-input` anomaly, and nothing runs.")
   (status [backend execution-id]
     "`{:execution/id id :execution/status s}`, where s is :pending,
-     :executing, :completed, :failed or :cancelled; a `:not-found` anomaly
+     :executing, :completed, :partial, :failed or :cancelled; a `:not-found` anomaly
      for an id this backend was not given.")
   (await-result [backend execution-id timeout-ms]
     "The run's result, as `execute-pipeline` returns it with :execution/id

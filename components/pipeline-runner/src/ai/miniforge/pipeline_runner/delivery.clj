@@ -52,12 +52,15 @@
 
 (defn- ^{:stratum 1} accounted
   "The outcome of a publish whose receipts account for every record:
-   :completed when the sink acknowledged them all, :failed otherwise."
-  [stage-name ids receipts]
+   :completed when the sink acknowledged them all, or some of them under the
+   :allow-partial policy; :failed otherwise."
+  [stage-name policy ids receipts]
   (let [deliveries (mapv (comp receipt->delivery receipts) ids)
         counts     (delivery-counts deliveries)
-        params     (assoc counts :name stage-name :records (count ids))]
-    (if (= (count ids) (:delivered counts))
+        params     (assoc counts :name stage-name :records (count ids))
+        complete?  (= (count ids) (:delivered counts))
+        allowed?   (and (= :allow-partial policy) (pos? (:delivered counts)))]
+    (if (or complete? allowed?)
       {:status :completed :publish/deliveries deliveries}
       {:status             :failed
        :error-kind         :delivery
@@ -74,7 +77,7 @@
    When the sink throws, returns an anomaly or returns receipts that do not
    account for every record, each one is :unknown. Plain try:
    pipeline-runner has no slingshot dependency (rule 211)."
-  [stage-name ids publish!]
+  [stage-name policy ids publish!]
   (try
     (let [answer   (publish!)
           receipts (when-not (anomaly/any-anomaly? answer) (conn/check-receipts ids answer))]
@@ -83,9 +86,9 @@
         (anomaly/anomaly? receipts)    (unaccounted ids {:error-message (:anomaly/message receipts)
                                                          :error-kind    :receipts
                                                          :anomaly       receipts})
-        :else                          (accounted stage-name ids receipts)))
+        :else                          (accounted stage-name policy ids receipts)))
     (catch Exception e
       (unaccounted ids (exception-context e)))))
 
 (comment
-  (publish-outcome "Publish" ["0" "1"] #(conn/acknowledge-all ["0" "1"])))
+  (publish-outcome "Publish" :require-complete ["0" "1"] #(conn/acknowledge-all ["0" "1"])))

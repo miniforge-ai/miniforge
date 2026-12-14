@@ -13,7 +13,7 @@
 ;; -- Pipeline Run Status --
 (def ^{:stratum 0} run-statuses
   "N3 §2.4 pipeline run statuses"
-  #{:pending :executing :completed :failed :cancelled})
+  core/run-statuses)
 
 ;; -- Pipeline Execution --
 (defn ^{:stratum 0} create-pipeline-run
@@ -67,7 +67,7 @@
 
 (defn ^{:stratum 0} execution-status
   "{:execution/id id :execution/status s}, where s is :pending, :executing,
-   :completed, :failed or :cancelled; a :not-found anomaly for an id the
+   :completed, :partial, :failed or :cancelled; a :not-found anomaly for an id the
    backend was not given."
   [backend execution-id]
   (backend/status backend execution-id))

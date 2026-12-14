@@ -87,6 +87,13 @@
                   (msg/t :run/cursor-save-failed {:error error})
                   (select-keys result [:pipeline-run :execution/id])))
 
+(defn- ^{:stratum 0} undelivered?
+  "Whether some publish stage of `run` did not deliver a record it was due.
+   A record a rule rejected was not due to any."
+  [run]
+  (boolean (some #(not= :delivered %)
+                 (mapcat (comp vals :record/deliveries) (:pipeline-run/record-outcomes run)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} by-stage-id
@@ -153,11 +160,13 @@
    when there is nothing to write, and a run failure when the write
    fails.
 
-   Only a wholly successful incremental run advances the watermark. A
-   run that ingested and then failed downstream is holding records that
-   were extracted and never published; advancing past them would drop
-   them for good, so a failed run leaves the previous watermark alone
-   and the next run re-reads that window.
+   Only an incremental run that delivered every record it was due to
+   advances the watermark. A run that failed downstream, or ended :partial
+   with a delivery that failed or is unknown, is holding records that were
+   extracted and never published; advancing past them would drop them for
+   good, so it leaves the previous watermark alone and the next run
+   re-reads that window. A :partial run that only rejected records does
+   advance: reading them again would reject them again.
 
    A failed write does fail the run. The records did land, but an
    incremental pipeline that cannot record where it got to re-ingests
@@ -165,7 +174,9 @@
    reporting success here would hide the regression until someone
    noticed the volume."
   [logger pipeline-path pipeline result]
-  (if-not (and (incremental? pipeline) (schema/succeeded? result))
+  (if-not (and (incremental? pipeline)
+               (schema/succeeded? result)
+               (not (undelivered? (:pipeline-run result))))
     result
     (let [run   (:pipeline-run result)
           saved (cursor-store/save-cursors

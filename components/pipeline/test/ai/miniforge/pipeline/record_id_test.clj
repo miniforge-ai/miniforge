@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pipeline.record-id-test
-  "A pipeline may declare the field, or the fields, that identify a record."
+  "A pipeline may declare the field, or the fields, that identify a record,
+   and whether a run may leave records out."
   (:require
    [ai.miniforge.pipeline.interface :as pipeline]
    [clojure.string :as str]
@@ -31,11 +32,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validated
-  "Validate a pipeline that declares `record-id` and has an ingest stage
-   and, after it, a publish stage with each of `publish-names`."
-  [record-id & publish-names]
+  "Validate a pipeline that declares `record-id` and `publication`, and has
+   an ingest stage and, after it, a publish stage with each of
+   `publish-names`."
+  [record-id & [publication & publish-names]]
   (pipeline/validate-pipeline
    {:pipeline/id              #uuid "0d1c2b3a-4f5e-4a6b-8c7d-9e0f1a2b3c4d"
+    :pipeline/publication     publication
     :pipeline/name            "Named records"
     :pipeline/version         "1.0.0"
     :pipeline/mode            :full-refresh
@@ -74,12 +77,21 @@
         (is (= 1 (count errors)))
         (is (str/includes? (first errors) ":pipeline/record-id"))))))
 
+(deftest ^{:stratum 2} test-publication-policies
+  (testing "a known policy → valid"
+    (is (= {:success? true} (validated nil :require-complete)))
+    (is (= {:success? true} (validated :id :allow-partial))))
+  (testing ":allow-partial with no record id → refused, since the records left out would have no name"
+    (is (str/includes? (str (:errors (validated nil :allow-partial))) ":pipeline/record-id")))
+  (testing "a policy that does not exist → refused"
+    (is (false? (:success? (validated :id :best-effort))))))
+
 (deftest ^{:stratum 2} test-publish-stages-have-their-own-names-when-records-have-ids
   (testing "two publish stages named Publish and a record id → refused, with the name, since deliveries are listed by it"
-    (let [{:keys [success? errors]} (validated :id "Publish" "Archive" "Publish")]
+    (let [{:keys [success? errors]} (validated :id nil "Publish" "Archive" "Publish")]
       (is (false? success?))
       (is (= 1 (count errors)))
       (is (str/includes? (first errors) "[\"Publish\"]"))))
   (testing "two names, or no record id → valid"
-    (is (= {:success? true} (validated :id "Publish" "Archive")))
-    (is (= {:success? true} (validated nil "Publish" "Publish")))))
+    (is (= {:success? true} (validated :id nil "Publish" "Archive")))
+    (is (= {:success? true} (validated nil nil "Publish" "Publish")))))

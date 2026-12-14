@@ -31,6 +31,10 @@
                  :rule/severity :error
                  :rule/check-fn (fn [record] {:valid? (not (false? (:ok? record))) :message "not ok"})}]})
 
+(def ^{:stratum 0} allow-partial
+  "What a pipeline declares to publish while it leaves records out."
+  {:pipeline/record-id :id :pipeline/publication :allow-partial})
+
 (defn- ^{:stratum 0} source
   "A source connector that extracts `records`, or the value of the stage's
    name in them when they are a map."
