@@ -5,7 +5,7 @@
 ;; Already on main — do not re-implement:
 ;;   - The planner agent (ai.miniforge.agent.planner) assigns :plan/id and
 ;;     returns a structured :plan/tasks graph through .miniforge/plan.edn.
-;;   - plan-from-agent (ai.miniforge.phase-software-factory.plan) runs
+;;   - plan-from-agent (ai.miniforge.phase-software-factory.plan-agent) runs
 ;;     validate-dag-readiness: a zero-task plan fails with
 ;;     :anomalies.dag/no-tasks, an unknown dependency id with
 ;;     :anomalies.dag/unknown-deps.

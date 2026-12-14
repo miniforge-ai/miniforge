@@ -27,8 +27,13 @@
    runs with a HOME and global config under the temp root and no other
    `GIT_*` variable. That global config demands signing through a signer
    that always fails, so the scanner's commit lands only if it turns
-   signing off for that commit."
-  (:require [ai.miniforge.compliance-scanner.interface :as scanner]
+   signing off for that commit.
+
+   It also pins where `execute!` leaves the repo: on the branch, or the
+   detached commit, it started on, so `scan --execute` can run the linter
+   fixes there after the policy fixes."
+  (:require [ai.miniforge.compliance-scanner.execute-git :as git]
+            [ai.miniforge.compliance-scanner.interface :as scanner]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -175,3 +180,29 @@
                      :out))))
        (testing "given the run → the repository's config file holds the same settings as before"
          (is (= before (config-settings env repo))))))))
+
+(deftest ^{:stratum 2} test-execute-returns-to-where-it-started
+  (call-with-sandbox
+   (fn [{:keys [env repo]}]
+     (let [execute (fn [] (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                            (scanner/execute! (scanner/plan [(sample-violation)] repo) repo)))
+           head    (fn [& args] (str/trim (:out (apply git! env repo "rev-parse" args))))]
+       (testing "given a run started on a branch → the repo is back on it, the file unpatched"
+         (git! env repo "switch" "--quiet" "-c" "work")
+         (is (= [] (:files-refused (execute))))
+         (is (= "work" (head "--abbrev-ref" "HEAD")))
+         (is (= original-content (slurp (File. (str repo) target-file)))))
+       (testing "given a tag named like the start branch → the repo is back on the branch"
+         (git! env repo "tag" "work")
+         (is (= [] (:files-refused (execute))))
+         (is (= "refs/heads/work" (str/trim (:out (git! env repo "symbolic-ref" "HEAD")))))
+         (git! env repo "tag" "-d" "work"))
+       (testing "given a run started on a detached commit → HEAD is that commit, still detached"
+         (let [sha (head "HEAD")]
+           (git! env repo "switch" "--quiet" "--detach" sha)
+           (is (= [] (:files-refused (execute))))
+           (is (= ["HEAD" sha] [(head "--abbrev-ref" "HEAD") (head "HEAD")]))))
+       (testing "given a return that fails → the result ends with a :return-failed refusal"
+         (with-redefs [git/return-to! (fn [_ _] false)]
+           (is (= :return-failed
+                  (get-in (peek (:files-refused (execute))) [:anomaly/data :reason])))))))))
