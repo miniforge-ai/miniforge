@@ -102,7 +102,9 @@ covered the tests or telemetry the task needs.
    `parse-test-output`: this repo's `bb test` line "No changed or affected
    projects since stable" now reads as nothing to test (`:no-tests?`), as
    poly's "No changed bricks" already did. Before, the line had no test
-   summary, and verify reported a parse error.
+   summary, and verify reported a parse error. A test summary is now checked
+   before any no-work line, so a multi-command test run whose first command
+   ran nothing is counted by the summary of the one that ran tests.
 9. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj`
    `enter-verify`: when implement's result status is `:already-implemented`
    or `:already-satisfied`, verify's metrics carry `:already-done-claim?`.
@@ -156,7 +158,10 @@ covered the tests or telemetry the task needs.
    specs) now passes `:tests-pass` with the `:nothing-to-test` warning.
    Before, verify failed it as a parse error. This is the gate's existing
    rule for poly's "No changed bricks" line.
-10. A DAG task now runs the spec's test command within the spec's
+10. Output that holds both a test summary and a no-work line ("No changed
+    bricks", "nothing to test") is now counted by the summary. Before, the
+    no-work line won and the run counted zero tests.
+11. A DAG task now runs the spec's test command within the spec's
     deadline. `work/meta-agent-repair-loop-intervention.spec.edn` sets
     `bb test:precommit`.
 
@@ -182,6 +187,9 @@ covered the tests or telemetry the task needs.
    `ai.miniforge.workflow.dag-orchestrator-test`: 91 tests, 334
    assertions, 0 failures. With the four source files of items 7 to 10
    restored to the previous commit, the new tests fail 8 assertions.
+7. Summary before no-work line: the four verify test namespaces, 50 tests,
+   208 assertions, 0 failures. With the previous `parse-test-output`, the
+   mixed-output test fails 2 assertions.
 
 ## Deployment Plan
 
