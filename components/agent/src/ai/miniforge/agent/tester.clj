@@ -141,9 +141,9 @@
         ;; Start the CLI in the task worktree, as the planner, implementer
         ;; and reviewer do: the tester writes test files by relative path,
         ;; and Cursor reads its allowlist where it starts.
-        mcp-opts (cond-> (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
-                                :disallowed-tools tester-disallowed-tools)
-                   (:workdir session) (assoc :workdir (:workdir session)))]
+        mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
+                        :disallowed-tools tester-disallowed-tools
+                        :workdir (:workdir session))]
     ;; Carry the role disallow-list into the Cursor backend's permission
     ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation), or
     ;; return the refusal when it cannot be installed.
