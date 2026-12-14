@@ -328,13 +328,14 @@
                [(fx/outcomes w :environment/judge) (in-flight w) interrupted?]))))))
 
 (deftest ^{:stratum 2} test-a-retrys-lookup-throwable-outlives-a-failed-receipt
-  (doseq [[label thrown] [["an interrupt" (InterruptedException. "stopped")]
-                          ["an Error" (AssertionError. "broken")]
-                          ["an unreadable authority" (RuntimeException. "authority down")]]]
+  (doseq [[label thrown again?] [["an interrupt" (InterruptedException. "stopped") false]
+                                 ["an Error" (AssertionError. "broken") false]
+                                 ["an Error the sink throws again" (AssertionError. "broken") true]
+                                 ["an unreadable authority" (RuntimeException. "authority down") false]]]
     (testing (str "given " label " at the retry's grant lookup and a receipt sink that throws → "
-                  "a lookup throwable thrown with the sink's failure suppressed, else the sink's failure")
+                  "a lookup throwable thrown with any other sink failure suppressed, else the sink's failure")
       (let [paused (atom false)
-            sink-failure (java.io.IOException. "sink down")
+            sink-failure (if again? thrown (java.io.IOException. "sink down"))
             w (leased-world (unready-for 3600) {})
             lookup (get-in w [:c :controller/current-grant])
             c (faults/controller-over w (get-in w [:c :controller/ledger])
@@ -347,7 +348,7 @@
             interrupted? (Thread/interrupted)]
         (if (instance? RuntimeException thrown)
           (is (identical? sink-failure answer))
-          (is (= [thrown [sink-failure]] [answer (vec (.getSuppressed ^Throwable answer))])))
+          (is (= [thrown (if again? [] [sink-failure])] [answer (vec (.getSuppressed ^Throwable answer))])))
         (is (= [[] (instance? InterruptedException thrown)] [(in-flight w) interrupted?]))))))
 
 (deftest ^{:stratum 2} test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage

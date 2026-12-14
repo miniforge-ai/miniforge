@@ -48,8 +48,9 @@ Environment admission and lifecycle.
    returns what `live-grant` throws as a `grant-unavailable` refusal carrying the throw.
    `leased` clears the admission, receipts the call refused, then throws it on with
    `grant-check/rethrown-after!`. If settling or the receipt sink throws, that failure is
-   attached to the lookup's throwable as suppressed; with no lookup throwable, it propagates as
-   before. Before, `support/answered` marked the lookup's throw as a call that may still be
+   attached to the lookup's throwable as suppressed, unless it is that same throwable; with no
+   lookup throwable, it propagates as before. Before, `support/answered` marked the lookup's throw as a call that may
+   still be
    running, so the admission stayed open though no provider call was running.
 8. Only the lookup is captured. A throw elsewhere in the re-check, such as the clock read after
    the lookup answered, goes on as any throw from the call does: `support/answered` receipts it
@@ -57,7 +58,7 @@ Environment admission and lifecycle.
 
 ## Testing
 
-1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 234 tests, 1014 assertions, 0
+1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 234 tests, 1016 assertions, 0
   failures, 0 errors.
 2. `namespace_key_test`: a request that expires during provider preflight is refused before the
    ledger, for a new claim and for a replay of a provisioned one. An authority that throws gives
@@ -92,14 +93,16 @@ Environment admission and lifecycle.
    16. A settling failure swallowed when no lookup threw: killed by `judge_test`.
    17. The capture widened back to the whole authority check: killed by `judge_test`.
    18. `caught-lookup` without its catch: killed by `judge_test`.
+   19. `rethrown-after!` suppressing a throwable into itself: killed by `judge_test`.
 6. `judge_test/test-a-retrys-grant-lookup-that-fails-settles-the-judge-as-refused`: the retry's
    lookup throws a RuntimeException (receipted refused as `grant-unavailable`), an
    InterruptedException or an AssertionError (receipted refused, then the same throwable reaches
    the caller, with the interrupt flag set for the interrupt). Nothing is left in flight.
 7. `judge_test/test-a-retrys-lookup-throwable-outlives-a-failed-receipt`: the same lookups with a
    receipt sink that throws. An interrupt or Error reaches the caller with the sink's failure as
-   its only suppressed exception; a RuntimeException, which `live-grant` turns into a refusal,
-   leaves the sink's failure to reach the caller.
+   its only suppressed exception, or with none when the sink throws that same Error again; a
+   RuntimeException, which `live-grant` turns into a refusal, leaves the sink's failure to reach
+   the caller.
 8. `judge_test/test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage`: the
    clock read just after the retry's lookup answered throws. The call ends as `provider-threw`,
    receipted failed and kept in flight, as any throw from a call is.
@@ -116,4 +119,4 @@ Environment admission and lifecycle.
    (`support/uncleared`). The admission stays open, so a later cancel reports its drain
    uncertain. That is the cautious direction: uncertain never claims a stop. A judge whose
    retry's lookup throws now takes this path too; before, its admission stayed open as a call
-   that may still run.
+   that may still run. #2938 tracks receipting the unconfirmed clear.

@@ -40,10 +40,12 @@
 (defn ^{:stratum 0} rethrown-after!
   "`(settle)`'s value; when a grant lookup threw during the call that
    returned `result`, that throwable instead, thrown once `settle` has run,
-   with anything `settle` threw attached to it as suppressed."
+   with anything else `settle` threw attached to it as suppressed."
   [result settle]
   (if-let [t (::thrown (meta result))]
-    (do (try (settle) (catch Throwable settling (.addSuppressed ^Throwable t settling)))
+    (do (try (settle)
+             (catch Throwable settling
+               (when-not (identical? t settling) (.addSuppressed ^Throwable t settling))))
         (throw t))
     (settle)))
 
