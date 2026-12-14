@@ -78,6 +78,8 @@ Criteria and the acceptance rows they cover:
    | Rejected records are not counted | stage-outcomes, parity |
    | A plan source file names `io.temporal` | temporal-free |
 
+4. `bb qualify pipeline/admitted-plan` on commit f22b76e7d: verdict pass, 7 of 7 criteria.
+
 ## Deployment Plan
 
 None. Test code and a registry entry.
