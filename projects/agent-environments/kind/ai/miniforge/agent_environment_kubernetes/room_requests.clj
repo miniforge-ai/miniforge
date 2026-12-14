@@ -92,3 +92,7 @@
 (defn ^{:stratum 1} security-refusal? [result]
   (or (refused? result "violates PodSecurity")
       (refused? result "miniforge-agent-environment-room-pods")))
+
+(comment
+  (refused? {:kubectl/exit 1 :kubectl/err "room pods may take at most 30 seconds to stop"} grace-refusal)
+  :rcf)

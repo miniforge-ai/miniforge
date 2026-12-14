@@ -242,7 +242,8 @@ spec:
 # emptyDir volumes plus a bounded projection only on a keyed workload,
 # no init containers, a non-root pod under the
 # runtime's default seccomp profile at priority 0 or below that takes at
-# most 30 seconds to stop, and containers that drop every capability, add none, cannot escalate, bind no
+# most 30 seconds to stop, and
+# containers that drop every capability, add none, cannot escalate, bind no
 # host port and set no security option of their own. The kubelet sends
 # probes and hooks from the node, so a probe or hook host could reach
 # node-local services: containers may carry only a readiness probe, by exec
