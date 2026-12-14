@@ -238,6 +238,7 @@
           (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true
                                                       :pack "kubernetes-1.0.0"})]
             (is (re-find #"Semantic analysis unavailable: no LLM in tests" output))
+            (is (re-find #"r: refused — the judge failed, so the rule was not judged: no LLM in tests" output))
             (is (= 1 (count (re-seq #"bad: refused" output))))
             (is (= [1] exits))))))))
 
@@ -405,8 +406,8 @@
             (is (= [1] exits))))))))
 
 (deftest ^{:stratum 1} semantic-analysis-keeps-refusals-when-judging-throws-test
-  (testing "when the LLM client cannot be created, the pass judges nothing and still
-            returns the standards' refusals"
+  (testing "when the LLM client cannot be created, the pass judges nothing, refuses the
+            rule it would have judged, and still returns the standards' refusals"
     (with-refusal-fixtures
       (fn [_ _ std]
         (let [result (atom nil)
@@ -417,10 +418,10 @@
                          (reset! result (run-semantic-analysis "." std))))]
           (is (re-find #"no LLM" output))
           (is (= [] (:violations @result)))
-          (is (= [{:rule/id :std/bad :filename "bad.mdc"}]
+          (is (= [{:rule/id :std/bad :filename "bad.mdc"} {:rule/id :std/r :status :error}]
                  (mapv :anomaly/data (:rules-refused @result))))))))
-  (testing "one rule git cannot list and one it can: judging throws, and the unlisted rule is
-            still refused, so the scan exits 1"
+  (testing "one rule git cannot list and one it can: judging throws, and both are refused,
+            so the scan exits 1"
     (let [unlisted (anomaly/anomaly :unavailable "git could not list the tracked files" {})
           stubs    {#'semantic/behavioral-rules     (fn [_] [{:rule/id :std/a} {:rule/id :std/b}])
                     #'semantic/select-files-for-rule (fn [_ rule] (if (= :std/a (:rule/id rule))
@@ -435,7 +436,7 @@
                                             (fn [& _] (throw (ex-info "no LLM" {}))))
                        #(reset! result (run-semantic-analysis "." "standards"))))]
       (is (re-find #"Semantic analysis unavailable: no LLM" output))
-      (is (= [[:unavailable :std/a]]
+      (is (= [[:unavailable :std/a] [:unavailable :std/b]]
              (mapv (juxt :anomaly/type (comp :rule/id :anomaly/data)) (:rules-refused @result))))
       (with-refusal-fixtures
         (fn [repo _ _]
