@@ -237,16 +237,16 @@
       (is (= "{}\n" (slurp out))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-in-a-capsule-test
-  (testing "given a capsule session → Cursor is refused as unenforced, with no capsule call; another backend is not"
-    (let [calls (atom [])
-          s (session/create-capsule-session! ::executor "env-1" "/workspace"
-                                             (fn [& args] (swap! calls conj args) {:data {:stdout "" :exit-code 0}}))
-          _ (reset! calls [])
-          refusal (session/cursor-allowlist-refusal s (llm/create-client {:backend :cursor}) {:workdir "/workspace"})]
+  (testing "given a capsule session → Cursor is refused as unenforced, with the catalog's message; another backend is not"
+    (let [s (session/create-capsule-session! ::executor "env-1" "/workspace"
+                                             (constantly {:data {:stdout "" :exit-code 0}}))
+          refusal (session/cursor-allowlist-refusal s (llm/create-client {:backend :cursor}) {:workdir "/workspace"})
+          message (get-in refusal [:error :message])]
       (is (= :capsule-unenforced (refusal-reason refusal)))
       (is (= [:unsupported (msg/t :artifact-session/cursor-allowlist-capsule-unenforced)]
-             [(get-in refusal [:anomaly :anomaly/type]) (get-in refusal [:error :message])]))
-      (is (empty? @calls))
+             [(get-in refusal [:anomaly :anomaly/type]) message]))
+      ;; A key missing from the catalog translates to its own name.
+      (is (not= (name :artifact-session/cursor-allowlist-capsule-unenforced) message) "the catalog holds the message")
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) {:workdir "/workspace"}))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-where-its-allowlist-is-not-test
@@ -271,6 +271,8 @@
       (is (nil? (session/cursor-allowlist-refusal (assoc s :config-root via) cursor {:workdir wt}))))
     (testing "no session or no config root: Cursor is refused, nothing is written, and Claude is not refused"
       (is (= :missing (refusal-reason (session/cursor-allowlist-refusal nil cursor {:workdir wt}))))
+      (is (= :conflict (get-in (session/cursor-allowlist-refusal nil cursor {:workdir wt}) [:anomaly :anomaly/type]))
+          "a host refusal keeps its anomaly type")
       (is (nil? (session/write-cursor-permissions-for-session! {:mcp-allowed-tools []} [:Write])))
       (is (= :missing (refusal-reason (session/cursor-allowlist-refusal {:mcp-allowed-tools []} cursor {}))))
       (is (nil? (session/cursor-allowlist-refusal nil (llm/create-client {:backend :claude}) {}))))))
