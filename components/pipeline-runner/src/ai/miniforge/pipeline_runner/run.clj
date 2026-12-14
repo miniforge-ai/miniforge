@@ -109,7 +109,7 @@
         run-atom     (dag/create-run-atom
                        (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
-        policy       (get pipeline-def :pipeline/publication publication/default-policy)
+        policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
         (run-pipeline-dag run-atom stage-map connectors dag-context)
