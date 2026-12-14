@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(web-dashboard): confirm Merge Next by name, and show pending requests
+# fix(web-dashboard): confirm Merge Next by name, show pending requests and readable errors
 
 ## Overview
 
@@ -17,6 +17,9 @@ PRs listed as remaining.
 - No control showed that its request was in flight, and a second click
   sent it again (JS-006). The console's request buttons now show a
   pending state until the request settles.
+- A refused workflow command lost the reason. With operator login
+  unconfigured, Pause showed "HTTP 401" instead of the setup guidance.
+  Failure toasts now read every error shape the server sends.
 
 This PR builds on the ES module PR
 (`2026-12-13-claude-miniforge-ux-review-6rhttj-web-console-esm.md`).
@@ -76,6 +79,19 @@ requires `pr-number` for Merge Next rather than accepting its absence.
 - `app.css`: `.btn[aria-busy="true"]` shows the progress cursor. Nothing
   animates (UI-025).
 
+### Commit 3: one reader for error bodies
+
+The server sends errors in three shapes. An anomaly is
+`{error: {code, message}}`. The operator-auth 401 is
+`{error: "authentication-required", message}`. The fleet and train
+endpoints send `{error: "..."}`.
+
+`postWorkflowCommand` read only `error.message`, so the auth 401 showed
+"HTTP 401". `apiErrorMessage` read `message`, then `error`, so an anomaly
+would have shown "[object Object]". `apiErrorMessage` now takes
+`message`, then `error.message`, then a string `error`, then the
+fallback. `postWorkflowCommand` uses it.
+
 ### New UI elements (UI-030)
 
 - The Merge Next confirmation tells the operator which PR becomes
@@ -92,6 +108,8 @@ requires `pr-number` for Merge Next rather than accepting its absence.
 - A train with no ready PR shows a line instead of Merge Next.
 - `/api/train/action` with `action=merge-next` needs `pr-number`.
 - Request buttons are disabled while their request runs.
+- A workflow command refused for lack of an operator session shows the
+  server's guidance instead of "HTTP 401".
 
 ### Stratum lint
 
@@ -106,9 +124,9 @@ layer budget (SL003). The base has the same counts. Commit 1 ran with
 - Web-dashboard suite, 27 namespaces through the shared runner. Base:
   361 tests, 1207 assertions. This branch: 364 tests, 1221 assertions,
   0 failures.
-- `bb pre-commit` passed before each commit. Commit budgets were 147 and
-  48 lines.
-- `bb pr-budget` against the ES module PR: 195 of 600 lines.
+- `bb pre-commit` passed before each commit. Commit budgets were 147, 48
+  and 8 lines.
+- `bb pr-budget` against the ES module PR: 203 of 600 lines.
 
 New and changed tests:
 
@@ -146,6 +164,12 @@ views, with the module graph from this branch:
   Cancel asked; dismissing it sent nothing.
 - No page errors.
 
+A second script answered each request with each error shape. Pause
+showed the auth guidance for the 401, "Unknown command" for an anomaly,
+and "HTTP 500" for an empty body. Merge Next showed the auth guidance and
+a string `error`. With commit 2's `app.js`, the 401 on Pause showed
+"Intervention request failed: HTTP 401".
+
 ## Deployment Plan
 
 No migration or configuration change. Ship with the next dashboard
@@ -178,6 +202,7 @@ release. A page loaded before the release posts Merge Next without
 - [x] Merge Next names its PR and the server acts only on that PR
 - [x] One confirmation mechanism: `data-confirm`
 - [x] Request buttons show a pending state
+- [x] Failure toasts read every server error shape
 - [x] Each commit under 200 reportable lines; PR under 600
 - [x] `bb pre-commit` passed before each commit
 - [x] Web-dashboard suite green

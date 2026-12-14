@@ -96,7 +96,7 @@ function postWorkflowCommand(workflowId, command) {
   })
   .then(r => r.json().then(data => {
     if (!r.ok) {
-      throw new Error((data && data.error && data.error.message) || ('HTTP ' + r.status));
+      throw new Error(apiErrorMessage(data, 'HTTP ' + r.status));
     }
     return data;
   }))
@@ -189,10 +189,15 @@ function postJson(url) {
   return fetch(url, { method: 'POST' }).then((r) => r.json());
 }
 
-// A response may carry a readable `message` beside a machine `error` code,
-// as the operator-auth 401 does; the message says what to do.
+// Error bodies come in three shapes: an anomaly, {error: {message}}; the
+// operator-auth 401, {error: "authentication-required", message}, whose
+// message says what to do; and {error: "..."}. Prefer the readable text.
 function apiErrorMessage(res, fallback) {
-  return (res && (res.message || res.error)) || fallback;
+  const error = res && res.error;
+  return (res && res.message)
+    || (error && error.message)
+    || (typeof error === 'string' && error)
+    || fallback;
 }
 
 function toastError(detail) {
