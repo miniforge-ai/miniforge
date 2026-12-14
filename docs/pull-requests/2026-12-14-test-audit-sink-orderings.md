@@ -34,11 +34,15 @@ longer than a component's.
    answer says, `append-unknown` included. Then each record must be stored
    once, in one chain. Each receipt must name its own record's entry as
    soon as it is given, or after the next append where the answer says so.
+   An `append-unknown` without a whole receipt is wrong, as its caller could
+   not act on it. The next append takes turns with the writes still to come.
 3. `append_orderings_test.clj`:
    1. Two appends, no failure, in every order: 2,330 of them.
-   2. Two appends with one failed write: each of the first four writes, each
+   2. One append with a failed write, in every order. A write made late has
+      12 of them: it falls before, during or after the next append.
+   3. Two appends with one failed write: each of the first four writes, each
       of the three ways, in 150 random orders.
-   3. Three appends with two different failed writes, in 1,000 random orders.
+   4. Three appends with two different failed writes, in 1,000 random orders.
 
 ### Decisions
 
@@ -49,9 +53,9 @@ longer than a component's.
 
 ## Testing Plan
 
-1. Three tests over 2,330 orders without a failure, 1,800 random orders with one failed
-   write, and 1,000 with two. Each record is stored once in all of them.
-2. Ten deliberate faults in the append and its answers, each caught. Before a limit
+1. Four tests over 2,330 orders without a failure, 1,828 with one failed write, and
+   1,000 with two. Each record is stored once in all of them.
+2. Nine deliberate faults in the append and its answers, each caught. Before a limit
    on the number of orders, one of them ran for half an hour without failing: a caller
    told to try again makes more orders than can be tried.
 

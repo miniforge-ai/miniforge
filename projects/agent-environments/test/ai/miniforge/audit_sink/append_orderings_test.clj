@@ -41,6 +41,14 @@
       (is (< 1000 (count found) most-orders))
       (is (= #{[]} (set found))))))
 
+(deftest ^{:stratum 1} a-late-write-at-any-moment-loses-and-repeats-nothing-test
+  (doseq [failure failures
+          nth-write [1 2]]
+    (testing (str "given one append and " failure " for write " nth-write ", in every order → its record is stored once")
+      (let [found (take most-orders (orderings/every-order (partial orderings/problems {:records (take 1 two) :faults {nth-write failure}})))]
+        (is (= #{[]} (set found)))
+        (is (or (not= :write/late failure) (< 1 (count found))) "the next append meets the write before, during and after")))))
+
 (deftest ^{:stratum 1} a-failed-ledger-write-loses-and-repeats-nothing-test
   (doseq [failure failures
           nth-write [1 2 3 4]]

@@ -23,7 +23,8 @@
 (defn- ^{:stratum 0} take-turns!
   "Let the `n` threads that `events` reports on make one call at a time, in
    the order `choose` gives, until each has answered. Returns the answers
-   by thread. A late write can be made at any turn, or left in `late`."
+   by thread. Any of the `late` writes can be made at any turn, or left
+   there."
   [^LinkedBlockingQueue events n late choose]
   (loop [waiting (sorted-map) answers {}]
     (if (< (+ (count waiting) (count answers)) n)
@@ -31,14 +32,16 @@
         (if turn
           (recur (assoc waiting id turn) answers)
           (recur waiting (assoc answers id answer))))
-      (let [options (cond-> (vec (keys waiting))
-                      (seq @late) (conj :turn/late-write)
+      (let [options (cond-> (into (vec (keys waiting)) @late)
                       (empty? waiting) (conj :turn/none))
             chosen (nth options (choose (count options)))]
-        (case chosen
-          :turn/none answers
-          :turn/late-write (do ((first @late)) (swap! late (comp vec rest)) (recur waiting answers))
-          (do (deliver (get waiting chosen) :go) (recur (dissoc waiting chosen) answers)))))))
+        (cond
+          (= :turn/none chosen) answers
+          (fn? chosen) (do (chosen)
+                           (swap! late (partial filterv (complement #{chosen})))
+                           (recur waiting answers))
+          :else (do (deliver (get waiting chosen) :go)
+                    (recur (dissoc waiting chosen) answers)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

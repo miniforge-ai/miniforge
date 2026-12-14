@@ -35,6 +35,11 @@
   (when-let [[[choice] & before] (seq (drop-while (fn [[choice options]] (= (inc choice) options)) (rseq path)))]
     (conj (mapv first (reverse before)) (inc choice))))
 
+(def ^{:private true :stratum 0} recovery-record
+  "What is appended once every caller has its answer. Its append begins
+   after each of them, as `append-unknown` asks."
+  {:event :began-after-every-answer})
+
 (defn- ^{:stratum 0} stored?
   "Whether `sink` holds `record` in the entry that the receipt in `answer`
    names."
@@ -51,6 +56,13 @@
       [record {:stored/times (get times record 0)}])))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} to-append-again?
+  "Whether `answer` sends its caller to look for the entry it names, and to
+   append again when that is not there."
+  [answer]
+  (and (= :anomalies.audit-sink/append-unknown (subtype answer))
+       (every? #(get-in answer [:anomaly/data :audit/receipt %]) [:audit/sequence :audit/digest])))
 
 (defn- ^{:stratum 1} append!
   "Append `record` as a caller does: again while nothing was claimed."
@@ -79,8 +91,9 @@
 (defn ^{:stratum 2} problems
   "What is wrong once `records` were appended at once and each caller did
    as its answer says; empty when each record is stored once, in one chain.
-   A receipt must name its record's entry as soon as it is given, and one
-   in an anomaly after the next append, which may be what stores it.
+   A receipt must name its record's entry as soon as it is given. One in an
+   anomaly must after the next append, which may be what stores it, unless
+   it sends the caller to append again.
    `faults` says how the nth write to the ledger fails: `:write/not-made`,
    `:write/answer-lost` or `:write/late`. `choose` takes the number of
    calls that could be next, and returns the index of one."
@@ -94,17 +107,22 @@
         sink (audit-sink/chained-sink (turns/entries entries) (turns/ledger ledger faults late) "orderings")
         appended (fn [record]
                    (let [answer (append! sink record)]
-                     {:record record :answer answer :at-once? (stored? reader record answer)}))
-        answers (turns/at-once! (mapv (fn [record] #(appended record)) records) late choose)]
-    (reset! faults {})
-    (append! sink {:event :began-after-every-answer})
-    (run! #(%) @late)
-    (let [as-answered? (fn [{:keys [record answer at-once?]}]
-                         (if (subtype answer) (stored? reader record answer) at-once?))
-          {unknown true untrue false} (group-by #(= :anomalies.audit-sink/append-unknown (subtype (:answer %)))
-                                                (remove as-answered? answers))]
-      (run! #(append! sink (:record %)) unknown)
-      (into (vec untrue) (miscounted reader records)))))
+                     {:record record
+                      :answer answer
+                      :receipt-true? (and (nil? (subtype answer)) (stored? reader record answer))}))
+        appended-at-once (fn [records] (turns/at-once! (mapv (fn [record] #(appended record)) records) late choose))
+        answers (appended-at-once records)
+        _ (reset! faults {})
+        recovery (appended-at-once [recovery-record])
+        _ (run! #(%) @late)
+        as-answered? (fn [{:keys [record answer receipt-true?]}]
+                       (or receipt-true? (and (subtype answer) (stored? reader record answer))))
+        {again true untrue false} (group-by (comp to-append-again? :answer) (remove as-answered? answers))
+        retried (mapv (comp appended :record) again)]
+    (into (vec untrue)
+          cat
+          [(remove :receipt-true? (concat recovery retried))
+           (miscounted reader (conj (vec records) recovery-record))])))
 
 (comment
   (frequencies (every-order #(problems {:records [{:event :a} {:event :b}] :faults {1 :write/late}} %))))
