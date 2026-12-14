@@ -21,6 +21,7 @@
    Each change alone makes an object that a cluster without the refusal
    would take, so a refusal is the target's doing."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,6 +42,18 @@
   "miniforge.ai/unlisted")
 
 (def ^{:private true :stratum 0} always-true {:exec {:command ["true"]}})
+
+(def ^{:stratum 0} account-namespace (:namespace manifests/provider-account))
+
+(def ^{:private true :stratum 0} resources
+  "Each kind the provider's access is made of, as kubectl takes its resource."
+  {"Namespace" "namespaces"
+   "ServiceAccount" "serviceaccounts"
+   "ConfigMap" "configmaps"
+   "ClusterRole" "clusterroles.rbac.authorization.k8s.io"
+   "ClusterRoleBinding" "clusterrolebindings.rbac.authorization.k8s.io"
+   "ValidatingAdmissionPolicy" "validatingadmissionpolicies.admissionregistration.k8s.io"
+   "ValidatingAdmissionPolicyBinding" "validatingadmissionpolicybindings.admissionregistration.k8s.io"})
 
 (defn- ^{:stratum 0} in-spec [pod change] (update pod :spec merge change))
 
@@ -67,25 +80,33 @@
      :refusal/default-standard (unlabelled "pod-security.kubernetes.io/enforce-version")
      :refusal/older-standard (label "pod-security.kubernetes.io/enforce-version" "v1.30")}))
 
-(def ^{:stratum 0} verbs
-  "What the account is never granted, anywhere, as `kubectl auth can-i`
-   takes it, which reads `pods/exec` as a pod named exec. `:own` stands for
-   the namespace the provider made."
-  {:refusal/read-secrets ["get" "secrets" "-n" :own]
-   :refusal/read-all-secrets ["list" "secrets" "-A"]
-   :refusal/change-pods ["patch" "pods" "-n" :own]
-   :refusal/debug-containers ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
-   :refusal/change-namespaces ["patch" "namespaces"]
-   :refusal/workload-controllers ["create" "deployments.apps" "-n" :own]
-   :refusal/account-tokens ["create" "serviceaccounts" "--subresource=token" "-n" :own]
-   :refusal/act-as-another ["impersonate" "serviceaccounts" "-A"]
-   :refusal/cluster-bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]
-   :refusal/change-roles ["patch" "clusterroles.rbac.authorization.k8s.io"]
-   :refusal/change-policies ["patch" "validatingadmissionpolicies.admissionregistration.k8s.io"]
-   :refusal/change-placement ["patch" "configmaps" "-n" (:namespace manifests/provider-account)]
-   :refusal/reach-nodes ["get" "nodes" "--subresource=proxy"]})
+(defn- ^{:stratum 0} unscheduled
+  "`own` without each node selector and each toleration of its own, unless
+   its RuntimeClass, with the scheduling `added`, puts it back."
+  [own added]
+  (let [{selector :nodeSelector tolerations :tolerations} (:spec own)
+        put-back (set (map #(merge {:operator "Equal" :value ""} %) (:tolerations added)))]
+    (into (into {} (for [[label value] selector :when (not= value (get-in added [:nodeSelector label]))]
+                     [[:refusal/without-selector label] (update-in own [:spec :nodeSelector] dissoc label)]))
+          (for [toleration tolerations :when (not (put-back toleration))]
+            [[:refusal/without-toleration toleration]
+             (assoc-in own [:spec :tolerations] (vec (remove #{toleration} tolerations)))]))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} installed
+  "The kind, the name and any namespace of each object that
+   `interface/install-access!` makes. A permission may name one object, so
+   each is asked about by name."
+  (concat [["Namespace" account-namespace] ["ConfigMap" access/parameter-name account-namespace]]
+          (for [account ["provider" "provider-probe"]] ["ServiceAccount" account account-namespace])
+          (for [role ["provider" "provider-probe" "provider-pods" "room"]]
+            ["ClusterRole" (str "miniforge-agent-environment-" role)])
+          (for [role ["provider" "provider-probe"]]
+            ["ClusterRoleBinding" (str "miniforge-agent-environment-" role)])
+          (for [policy access/policies
+                kind ["ValidatingAdmissionPolicy" "ValidatingAdmissionPolicyBinding"]]
+            [kind policy])))
 
 (defn ^{:stratum 1} bindings
   "Role bindings that give another role, or give the provider's role to
@@ -137,6 +158,8 @@
      :refusal/privilege-escalation (secured own {:allowPrivilegeEscalation true})
      :refusal/privileged (secured own {:privileged true :allowPrivilegeEscalation true})
      :refusal/own-seccomp (secured own {:seccompProfile {:type "RuntimeDefault"}})
+     :refusal/own-user (secured own {:runAsUser manifests/unprivileged-id})
+     :refusal/own-group (secured own {:runAsGroup manifests/unprivileged-id})
      :refusal/init-container (in-spec own {:initContainers [{:name "init" :image "init" :securityContext secure}]})}))
 
 (defn ^{:stratum 1} probes
@@ -151,9 +174,9 @@
 
 (defn ^{:stratum 1} placements
   "Pods that choose where they run. `own` is the pod for `level` of
-   `runtimes`. One placed as another level is placed, but not where its
-   label says."
-  [own runtimes level]
+   `runtimes`, and `added` its RuntimeClass's own scheduling. One placed as
+   another level is placed, but not where its label says."
+  [own runtimes level added]
   (let [placed (manifests/placement (get runtimes level))
         others (disj (set (map manifests/placement (vals runtimes))) placed)
         unplaced (update own :spec dissoc :runtimeClassName :nodeSelector :tolerations)
@@ -170,8 +193,8 @@
            :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})
            :refusal/any-taint (tolerating own {:operator "Exists"})
            :refusal/unlisted-taint (tolerating own {:key unlisted :operator "Equal" :value "" :effect "NoSchedule"})}
-          (map-indexed (fn [i other] [(keyword "refusal" (str "other-placement-" i)) (in-spec unplaced other)]))
-          others)))
+          (concat (unscheduled own added)
+                  (map-indexed (fn [i other] [[:refusal/other-placement i] (in-spec unplaced other)]) others)))))
 
 (defn ^{:stratum 1} other-classes
   "The pod `own` on each of `classes` but its own, with its scheduling as
@@ -189,6 +212,33 @@
                    :when (and scheduling
                               (= selector (merge selector (:nodeSelector scheduling)))
                               (every? (set tolerations) (:tolerations scheduling)))]
-               [(keyword "refusal" (str "class-" (or class "node-default")))
+               [(if class [:refusal/class class] :refusal/no-class)
                 (cond-> (update scheduled :spec dissoc :runtimeClassName)
                   class (in-spec {:runtimeClassName class}))]))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} verbs
+  "What the account is never granted, anywhere, as `kubectl auth can-i`
+   takes it, which reads `pods/exec` as a pod named exec. `:own` stands for
+   the namespace the provider made. It may delete namespaces, so admission
+   answers for those that are not its own."
+  (into {:refusal/read-secrets ["get" "secrets" "-n" :own]
+         :refusal/read-all-secrets ["list" "secrets" "-A"]
+         :refusal/patch-pods ["patch" "pods" "-n" :own]
+         :refusal/update-pods ["update" "pods" "-n" :own]
+         :refusal/debug-containers ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
+         :refusal/patch-namespaces ["patch" "namespaces"]
+         :refusal/update-namespaces ["update" "namespaces"]
+         :refusal/workload-controllers ["create" "deployments.apps" "-n" :own]
+         :refusal/account-tokens ["create" "serviceaccounts" "--subresource=token" "-n" :own]
+         :refusal/act-as-an-account ["impersonate" "serviceaccounts" "-A"]
+         :refusal/act-as-a-user ["impersonate" "users"]
+         :refusal/act-as-a-group ["impersonate" "groups"]
+         :refusal/cluster-bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]
+         :refusal/reach-nodes ["get" "nodes" "--subresource=proxy"]}
+        (for [[kind name namespace] installed
+              verb ["patch" "update" "delete"]
+              :when (not= ["Namespace" "delete"] [kind verb])]
+          [[:refusal/installed kind name verb]
+           (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])))

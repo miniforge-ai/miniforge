@@ -41,12 +41,25 @@
                     refused)]
     [(empty? wrong) {:wrong-answers wrong}]))
 
+(defn- ^{:stratum 0} unread
+  "An unknown answer for each of `classes` whose scheduling was not read."
+  [classes]
+  (into {} (for [[class scheduling] classes :when (nil? scheduling)] [[:own/runtime-class class] :answer/unknown])))
+
+(defn- ^{:stratum 0} at-each-level
+  "What `(shapes level pod)` makes of the pod of each isolation level."
+  [pods shapes]
+  (into {} (for [[level pod] pods
+                 [refusal shape] (shapes level pod)]
+             [[level refusal] shape])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} namespaces-refused [{:keys [own] :as t}]
-  (verdict (target/created t (select-keys own [:own/namespace]))
+  (verdict (assoc (target/created t (select-keys own [:own/namespace])) :own/delete (target/own-deleted t))
            (assoc (target/created t (refusals/namespaces (:own/namespace own)))
-                  :refusal/delete-unowned (target/deleted t refusals/unowned-namespace))))
+                  :refusal/delete-unowned (target/deleted t refusals/unowned-namespace)
+                  :refusal/delete-accounts (target/deleted t refusals/account-namespace))))
 
 (defn- ^{:stratum 1} bindings-refused [{:keys [own] :as t}]
   (verdict (target/created t (select-keys own [:own/binding]))
@@ -65,53 +78,54 @@
                     (target/permitted t refusals/reads-elsewhere)))))
 
 (defn- ^{:stratum 1} classes-refused
-  "A check that each isolation level's pod is refused on every RuntimeClass
-   but its own. Nil when no answer was wrong, but some level has no other
-   class to try."
-  [other-class]
-  (fn [{:keys [own] :as t}]
-    (let [pods (:own/pods own)
-          classes (target/classes t other-class)
-          unread (into {} (for [[class scheduling] classes :when (nil? scheduling)]
-                            [[:own/runtime-class class] :answer/unknown]))
-          moved (into {} (for [[level pod] pods
-                               [refusal other] (refusals/other-classes pod classes)]
-                           [[level refusal] other]))
-          [passed? :as result] (verdict (merge unread (target/created t pods)) (target/created t moved))]
-      (when (or (not passed?) (= (set (keys pods)) (set (map first (keys moved)))))
-        result))))
+  "Each isolation level's pod is refused on every RuntimeClass but its own.
+   Nil when no answer was wrong, but some level has no other class to try."
+  [{:keys [own classes] :as t}]
+  (let [pods (:own/pods own)
+        moved (at-each-level pods (fn [_ pod] (refusals/other-classes pod @classes)))
+        [passed? :as result] (verdict (merge (unread @classes) (target/created t pods)) (target/created t moved))]
+    (when (or (not passed?) (= (set (keys pods)) (set (map first (keys moved)))))
+      result)))
+
+(defn- ^{:stratum 1} placements-refused [{:keys [own settings classes] :as t}]
+  (let [pods (:own/pods own)
+        own-class #(get-in % [:spec :runtimeClassName])
+        placed (fn [level pod]
+                 (refusals/placements pod (:kubernetes/runtimes settings) level (get @classes (own-class pod))))]
+    (verdict (merge (unread (select-keys @classes (map own-class (vals pods)))) (target/created t pods))
+             (target/created t (at-each-level pods placed)))))
 
 (defn- ^{:stratum 1} verbs-refused [t]
   (verdict (target/permitted t own-verbs) (target/permitted t refusals/verbs)))
 
 (defn- ^{:stratum 1} pods-refused
   "A check that at each isolation level the provider's own pod is admitted,
-   and each pod `(shapes pod runtimes level)` makes of it is refused."
+   and each pod `(shapes pod)` makes of it is refused."
   [shapes]
-  (fn [{:keys [own settings] :as t}]
+  (fn [{:keys [own] :as t}]
     (verdict (target/created t (:own/pods own))
-             (into {} (for [[level pod] (:own/pods own)
-                            [refusal answer] (target/created t (shapes pod (:kubernetes/runtimes settings) level))]
-                        [[level refusal] answer])))))
+             (target/created t (at-each-level (:own/pods own) (fn [_ pod] (shapes pod)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-checks
   "See `interface/run-refusal-checks`. The checks share one namespace, as
    none changes it. The bindings come first: the provider's own is stored
-   after them."
+   after them. The classes are read once, in the first check that needs
+   them, so an answer that cannot be parsed fails only those checks."
   [settings run {:keys [other-class]}]
   (target/with-target settings run
     (fn [t]
-      (let [found (fn [checks] (conformance/run checks (constantly t)))
+      (let [asked (assoc t :classes (delay (target/classes t other-class)))
+            found (fn [checks] (conformance/run checks (constantly asked)))
             bindings (found [[:check/foreign-bindings-refused bindings-refused]])]
         (target/bind! t)
         (into bindings
               (found [[:check/foreign-namespaces-refused namespaces-refused]
                       [:check/foreign-pods-refused foreign-pods-refused]
-                      [:check/host-access-refused (pods-refused (fn [pod _ _] (refusals/host-access pod)))]
-                      [:check/privileges-refused (pods-refused (fn [pod _ _] (refusals/privileges pod)))]
-                      [:check/probes-and-hooks-refused (pods-refused (fn [pod _ _] (refusals/probes pod)))]
-                      [:check/runtime-class-refused (classes-refused other-class)]
-                      [:check/placement-refused (pods-refused refusals/placements)]
+                      [:check/host-access-refused (pods-refused refusals/host-access)]
+                      [:check/privileges-refused (pods-refused refusals/privileges)]
+                      [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
+                      [:check/runtime-class-refused classes-refused]
+                      [:check/placement-refused placements-refused]
                       [:check/other-verbs-refused verbs-refused]]))))))
