@@ -27,11 +27,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} declared-id
-  "The record's values for `fields` as one string, or nil when it lacks one."
+  "The record's values for `fields` as one string, or nil when it lacks one.
+   A / inside a value that is joined with others is escaped, so a/b with c
+   and a with b/c are two ids."
   [fields record]
   (let [values (map #(str (get record %)) fields)]
-    (when-not (some str/blank? values)
-      (str/join "/" values))))
+    (cond
+      (some str/blank? values) nil
+      (next values)            (str/join "/" (map #(str/escape % {\% "%25" \/ "%2F"}) values))
+      :else                    (first values))))
 
 (defn- ^{:stratum 0} repeated [ids]
   (into [] (keep (fn [[id n]] (when (< 1 n) id))) (frequencies (remove nil? ids))))
@@ -46,9 +50,9 @@
 
 (defn ^{:stratum 1} record-ids
   "One id per record, in order: the value of the declared `record-id`
-   field, its fields' values joined with / when it names several, or the
-   record's position when nothing is declared. Nil for a record without a
-   value in a declared field."
+   field, its fields' values joined with / when it names several (a / or %
+   inside one is written %2F or %25), or the record's position when nothing
+   is declared. Nil for a record without a value in a declared field."
   [record-id records]
   (cond
     (nil? record-id)    (mapv str (range (count records)))
