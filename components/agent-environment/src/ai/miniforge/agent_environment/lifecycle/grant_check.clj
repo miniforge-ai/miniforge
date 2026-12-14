@@ -30,10 +30,11 @@
 
 (defn- ^{:stratum 0} lookup-thrown
   "The `grant-unavailable` anomaly for a grant lookup that threw `t` during
-   a call, carrying `t` so that the call is settled before `t` goes on."
-  [t grant-id]
+   a call, carrying `t` and whether the lookup left the thread interrupted,
+   so that the call is settled before `t` goes on."
+  [t grant-id interrupted?]
   (vary-meta (refusal/thrown-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id} t)
-             assoc ::thrown t))
+             assoc ::thrown t ::interrupted? interrupted?))
 
 (defn ^{:stratum 0} lookup-throwable
   "What a grant lookup threw during the call that returned `result`, or nil."
@@ -60,10 +61,13 @@
 (defn ^{:stratum 1} rethrown-after!
   "`(settle)`'s value; when a grant lookup threw during the call that
    returned `result`, that throwable instead, thrown once `settle` has run,
-   with anything else `settle` threw attached to it as suppressed."
+   with anything else `settle` threw attached to it as suppressed, and with
+   the interrupt flag set again when the lookup left it set, in case
+   something since consumed it."
   [result settle]
   (if-let [t (lookup-throwable result)]
     (do (try (settle) (catch Throwable settling (suppress! t settling)))
+        (when (::interrupted? (meta result)) (.interrupt (Thread/currentThread)))
         (throw t))
     (settle)))
 
@@ -75,7 +79,7 @@
    interrupt or an Error, returned as `lookup-thrown`'s refusal."
   [c grant-id]
   (try (support/live-grant c grant-id)
-       (catch Throwable t (lookup-thrown t grant-id))))
+       (catch Throwable t (lookup-thrown t grant-id (.isInterrupted (Thread/currentThread))))))
 
 (defn- ^{:stratum 1} after-denial
   "`reason`, the grant's refusal, once a keyed `entry`'s key is withdrawn,
