@@ -84,6 +84,10 @@
       (let [r (verify/parse-test-output "No changed bricks to test" 0)]
         (is (true? (:passed? r)))
         (is (true? (:no-tests? r)))))
+    (testing "given bb test's no-project message + zero exit → passes as nothing to test"
+      (let [r (verify/parse-test-output "✓ No changed or affected projects since stable" 0)]
+        (is (true? (:passed? r)))
+        (is (true? (:no-tests? r)))))
     (testing "'nothing to test' + non-zero exit -> fail, reflected as an error (not '0 errors')"
       (let [r (verify/parse-test-output "nothing to test" 1)]
         (is (false? (:passed? r)))

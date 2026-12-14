@@ -174,7 +174,7 @@
 
 (defn ^{:stratum 2} parse-test-output [output exit-code]
   (cond
-    (re-find #"(?i)No changed bricks|nothing to test" output) (parse-no-tests output exit-code)
+    (re-find #"(?i)No changed bricks|No changed or affected projects|nothing to test" output) (parse-no-tests output exit-code)
     (re-find #"test result:" output) (parse-cargo output exit-code)
     (clojure-summary? output) (parse-clojure output exit-code)
     :else (parse-unsummarized output exit-code)))

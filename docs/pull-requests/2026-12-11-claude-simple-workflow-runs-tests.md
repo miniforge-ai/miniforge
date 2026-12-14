@@ -22,6 +22,12 @@ the claim skipped verify and review. This PR treats it as a success: the
 run goes on to the next phase, verify runs the tests, and review checks
 the claim against the task.
 
+A claim still has to show a test that ran. When implement reports the task
+already done and the test runner reports nothing to test, `:tests-pass`
+fails and verify returns to implement, asking for tests that show each
+acceptance criterion holds. DAG tasks now also receive the spec's test
+command and test deadline.
+
 ## Motivation
 
 `:simple` dogfood runs passed with code that did not work:
@@ -86,6 +92,33 @@ covered the tests or telemetry the task needs.
 6. Updated tests: `fsm_test.clj`, `phase_transitions_test.clj` and
    `state_topology_test.clj` asserted the removed transition;
    `reviewer/prompts_test.clj` covers the empty-file-list text.
+7. `components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj`
+   `task-sub-input`: a DAG task's input now carries the parent run's
+   `:spec/test-command`, `:test-command`, `:spec/test-timeout-ms` and
+   `:test-timeout-ms`, which verify reads from its own input. Before, a
+   DAG task's verify did not see them: it inferred the command (`bb test`
+   here) and fell back to the phase's deadline.
+8. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output.clj`
+   `parse-test-output`: this repo's `bb test` line "No changed or affected
+   projects since stable" now reads as nothing to test (`:no-tests?`), as
+   poly's "No changed bricks" already did. Before, the line had no test
+   summary, and verify reported a parse error.
+9. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj`
+   `enter-verify`: when implement's result status is `:already-implemented`
+   or `:already-satisfied`, verify's metrics carry `:already-done-claim?`.
+10. `components/gate/src/ai/miniforge/gate/test.clj`
+    `check-phase-test-result`: a claim whose run reported nothing to test
+    fails with `:claim-untested`. The message, in
+    `components/gate/resources/config/gate/messages/en-US.edn`, asks for
+    tests that show each acceptance criterion holds. A run with no claim
+    that reported nothing to test still passes with the
+    `:nothing-to-test` warning.
+11. New tests: `tests_pass_test.clj` (the gate rule),
+    `verify_failure_modes_test.clj` (the parser),
+    `verify_gate_validation_test.clj` (verify's real `:enter` on the
+    runner's line, parsed by verify's parser, through its `:tests-pass`
+    gate, with and without a claim) and `dag_orchestrator_test.clj`
+    (`task-sub-input`).
 
 ## Behaviour changes
 
@@ -115,6 +148,17 @@ covered the tests or telemetry the task needs.
 7. `apply-gate-validation` still skips the claiming phase's own gates. Its
    output has no change for them to check; verify's and review's gates
    run on their own results.
+8. An already-done claim passes `:tests-pass` only when a test ran. When
+   the runner reports nothing to test, verify returns to implement with
+   the `:claim-untested` message, and item 6 then fails a second bare
+   claim.
+9. In this repo, a run whose changes are outside every brick (docs, work
+   specs) now passes `:tests-pass` with the `:nothing-to-test` warning.
+   Before, verify failed it as a parse error. This is the gate's existing
+   rule for poly's "No changed bricks" line.
+10. A DAG task now runs the spec's test command within the spec's
+    deadline. `work/meta-agent-repair-loop-intervention.spec.edn` sets
+    `bb test:precommit`.
 
 ## Testing Plan
 
@@ -131,6 +175,13 @@ covered the tests or telemetry the task needs.
 4. The whole agent component (65 namespaces): 667 tests, 3303
    assertions, 0 failures.
 5. clj-kondo and stratum-lint clean on every changed Clojure file.
+6. `ai.miniforge.gate.tests-pass-test`,
+   `ai.miniforge.phase-software-factory.verify-failure-modes-test`,
+   `ai.miniforge.phase-software-factory.verify-gate-validation-test`,
+   `ai.miniforge.phase-software-factory.verify-test` and
+   `ai.miniforge.workflow.dag-orchestrator-test`: 91 tests, 334
+   assertions, 0 failures. With the four source files of items 7 to 10
+   restored to the previous commit, the new tests fail 8 assertions.
 
 ## Deployment Plan
 
@@ -140,7 +191,10 @@ None. The next `:simple` run picks up the new pipeline.
 
 1. Findings 54 and 108 from the Linux dogfood loop: `:simple` passed code
    that did not load or test.
-2. Verify's default gates are pinned by
+2. Copilot's two review threads on this PR: DAG tasks lost the spec's
+   test command, and an already-done claim with nothing to test failed
+   verify as a parse error.
+3. Verify's default gates are pinned by
    `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test.clj`.
 
 ## Checklist
