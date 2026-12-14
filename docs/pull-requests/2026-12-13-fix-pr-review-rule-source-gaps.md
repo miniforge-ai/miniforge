@@ -4,14 +4,14 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(cli): close seven ways past the pr review rule-source check
+# fix(cli): pr review refuses rules the PR can change through links, renames, case, subdirectories or a bundled pack
 
 ## Overview
 
 PR #2958 makes `pr review` refuse a PR that changes the rules it is reviewed against
-(`rule-source/pr-rules-refusal`). Copilot's reviews of #2958 found six ways past that check. This PR
-closes them. It is stacked on #2958, to keep that PR under the line budget; its base is #2958's
-branch.
+(`rule-source/pr-rules-refusal`). Copilot's reviews of #2958 found six ways a PR could still change
+those rules unseen. This PR closes them. It was stacked on #2958 to keep that PR under the
+line budget; #2958 has merged, and this PR now targets `main`.
 
 1. A bundled pack (`--pack <name>`) is read from the classpath. When the CLI runs from source, as
    `bb miniforge` does, that file is `components/policy-pack/resources/policy_pack/packs/<name>.pack.edn`
@@ -35,6 +35,20 @@ Reviewing those fixes found a seventh: changed paths were compared with the rule
 case-insensitive filesystem, such as macOS's default, a PR's `Standards/miniforge/x.mdc` is checked out
 into `standards/miniforge` and read as a rule, but did not match it.
 
+Copilot's first review of this PR found five more:
+
+1. The standards were compiled before the link check ran, and compiling follows links. Two links back to
+   the standards directory make that walk grow without end, so a PR could stall the review instead of
+   being refused.
+2. When the repo path is a link, such as `/tmp/app-link -> /checkout/app`, joining git's `../` to the
+   link's spelling gives `/tmp`, not `/checkout`. Rules at `/checkout/rules` then read as outside the
+   worktree.
+3. Folding case in the JVM's default locale breaks the case-insensitive match: in Turkish,
+   `standards/MINIFORGE` folds to `standards/mınıforge`.
+4. With `rules -> selector -> strict`, a PR that repoints `selector` at another directory changes the
+   rules, but neither `rules` nor the directory the rules now resolve to is a path the PR changes.
+5. A bundled pack read from a jar was not checked, but the jar can lie in the repo under review.
+
 ## Motivation
 
 Copilot review threads on #2958. The check those threads concern was added by #2958, after an
@@ -42,15 +56,16 @@ automated security review flagged that a PR could weaken the rules it is reviewe
 
 ## Layer
 
-Application: the `cli` base only. Base branch: `fix/pr-review-empty-standards` (#2958).
+Application: the `cli` base only. Base branch: `main`.
 
 ## Changes in Detail
 
 1. `scan/options.clj`: `bundled-pack-url` looks up a bundled pack's classpath URL; `resolve-pack` uses
    it. The new `pack-source` returns the file `resolve-pack` reads: the path when it exists, else the
-   bundled pack's file when its URL is a `file:` URL. A pack inside a jar returns nil: the PR cannot
-   change it. Like `resolve-pack`, it tries the filesystem first, so a file that shadows a bundled
-   pack of its name is the file checked.
+   bundled pack's file when its URL is a `file:` URL, or the jar that holds it when its URL is a
+   `jar:file:` URL, since that jar can lie in the repo under review. A pack with no local file returns
+   nil. Like `resolve-pack`, it tries the filesystem first, so a file that shadows a bundled pack of its
+   name is the file checked.
 2. `pr_review.clj`: `run-pr-review!` passes `pack-source` of a named pack to the rule-source check, in
    place of the name.
 3. `pr_review/rule_source.clj`:
@@ -60,15 +75,28 @@ Application: the `cli` base only. Base branch: `fix/pr-review-empty-standards` (
    2. `changed-files` runs `git diff --name-only --no-renames --ignore-submodules=none -z`, splits on
       NUL, and drops only empty entries. A rename now lists its old path, a re-pinned submodule is
       listed whatever `.gitmodules` says, and names arrive unquoted.
-   3. `pr-rules-refusal` takes a nil path, as for a pack in a jar, and checks nothing.
-   4. `touches?` compares a changed path with the rule path without case.
-   5. `worktree-root` joins the repo path, as written, with `git rev-parse --show-cdup`.
-      `pr-rules-refusal` compares the rule path with that root and lists changes there, and refuses
-      when git finds no worktree.
+   3. `pr-rules-refusal` takes a nil path, as for a pack with no local file, and checks nothing.
+   4. `touches?` compares a changed path with the rule path without case, folding case with
+      `Locale/ROOT` so the match holds in any default locale.
+   5. `worktree-roots` finds the top of the worktree that holds the repo path with
+      `git rev-parse --show-cdup` (see 9). `pr-rules-refusal` compares the rule path with it and lists
+      changes there, and refuses when git finds no worktree.
    6. `git-path` replaces the platform's separator with `/`; `repo-relative` returns that form.
    7. Both git calls run with `release/local-git-env`, this process's environment without the
       repository variables. The `cli` base already depends on `release-executor`.
-4. Messages: `:pr/review-rules-linked`, `:pr/review-repo-unknown`.
+   8. `linked-refusal`, the refusal for a link under the rule path, is its own function.
+      `no-pack-standards-refusal` in `pr_review.clj` runs it before compiling the standards, for
+      `run-pr-review!` and for `pr review-monitor`'s check before it lists any PR.
+   9. `worktree-roots` returns `[physical written]`: the physical top, from the repo path with its
+      links resolved joined with `--show-cdup`, and the top spelled from the repo path, kept only when
+      it resolves to the physical one, as `/var/x` does to `/private/var/x` on macOS. `repo-relative`
+      compares the written rule path with the written top and the resolved rule path with the physical
+      top.
+   10. `linked-ancestor` resolves the rule path one name at a time, as the filesystem does, and returns
+       the first link inside the worktree it goes through, the rule path itself included. Links above
+       the worktree are followed. It stops after 40 links. `pr-rules-refusal` refuses on that link
+       after the change check, whether or not the rule path lies in the worktree.
+4. Messages: `:pr/review-rules-linked`, `:pr/review-repo-unknown`, `:pr/review-rules-through-link`.
 
 ## Behavior Changes
 
@@ -80,7 +108,14 @@ Application: the `cli` base only. Base branch: `fix/pr-review-empty-standards` (
 4. A PR that changes a path differing from the rule path only by case is refused, on any filesystem.
 5. A review run from a subdirectory checks rules anywhere in the worktree.
 6. A review whose repo path is in no git worktree is refused. Before, it was refused only when the rules
-   lay under that path.
+   lay under that path. A bundled pack read from a jar is now checked too, so this holds for it.
+7. `pr review` and `pr review-monitor` refuse standards that hold a link before compiling them. A link
+   loop is refused at once instead of stalling.
+8. A review whose repo path is a link to its checkout, or to a directory in it, checks the rules against
+   that checkout.
+9. Rules reached through a link inside the worktree are refused, even when the PR changes nothing. Name
+   the directory the link points to.
+10. A PR that changes the jar a bundled pack is read from is refused.
 
 ## Known Limits
 
@@ -96,7 +131,17 @@ Application: the `cli` base only. Base branch: `fix/pr-review-empty-standards` (
 4. The Windows fix is tested through `git-path` with a backslash separator. On macOS and Linux the
    separator is `/`, so a test cannot show that `repo-relative` calls it; that call was checked by
    reading.
-5. #2958's own Known Limits still apply.
+5. A link inside the worktree on the way to the rules is refused even when the base branch put it there
+   and nothing in the PR touches it. Telling a PR's link from the base's needs the base tree, which is
+   #2924's work.
+6. `linked-ancestor` resolves names from the path's root with `Path.getRoot`. Windows drive and UNC
+   roots were not tested.
+7. A bundled pack whose URL is neither `file:` nor `jar:file:`, such as a jar inside a jar, is not
+   checked: no local file holds it.
+8. `mf scan --standards <dir>` compiles a directory the user names with the same link-following walk, so
+   a link loop stalls it. That is the user's own input, not the PR's. #2982 proposes a walk that does
+   not follow links.
+9. #2958's own Known Limits still apply.
 
 ## Testing Plan
 
@@ -113,8 +158,9 @@ path given nil content):
    gitlink that `.gitmodules` marks `ignore = all`, and the PR re-pins it.
 4. `a-review-of-rules-holding-a-link-is-refused-test`: a linked rule file and a linked directory under
    the standards directory, each pointing at a file the PR changes.
-5. `a-bundled-pack-in-a-jar-is-not-checked-test`: `pack-source` returns nil for a `jar:` URL, and
-   `pr-rules-refusal` checks nothing for a nil path.
+5. `a-bundled-pack-in-a-jar-is-checked-by-its-jar-test`: `pack-source` returns the jar's path for a
+   `jar:file:` URL. A jar in the repo that the PR changes is refused, and one outside the repo is not.
+   A jar with no local file returns nil, and `pr-rules-refusal` checks nothing for a nil path.
 6. `a-rule-path-is-compared-in-git-form-test`: `git-path` turns `standards\miniforge\x.mdc`, split
    on a backslash, into `standards/miniforge/x.mdc`.
 7. `a-review-run-from-a-subdirectory-checks-the-whole-worktree-test`: run from `app` with
@@ -128,29 +174,48 @@ path given nil content):
 10. `pr_review_test.clj` and `default_standards_test.clj` passed a path that does not exist, or a
     temp directory that is not a git repository, as the review's repo. Both now pass an empty git
     repository (`rule-source-fixtures/with-empty-repo`), since a repo path in no worktree is refused.
+11. `a-review-of-rules-whose-links-loop-is-refused-before-they-compile-test`: standards holding
+    `x -> .` and `y -> .` are refused within 10 seconds, naming a link. The test then deletes the links
+    and waits for the review to end, so a review still walking them cannot outlast the test and undo a
+    later test's redefinitions.
+12. `default_standards_test.clj`: `pr review-monitor` with such a default exits 1 within 10 seconds and
+    lists no PR, with the same cleanup.
+13. `a-changed-path-touches-the-rule-path-test`: with the default locale set to Turkish, and restored
+    after, `standards/MINIFORGE/x.mdc` touches `standards/miniforge`.
+14. `a-review-run-through-a-link-finds-the-worktree-it-names-test`: `worktree-roots` of a link to the
+    checkout's `app` returns the checkout's physical top and no written top; run through the link, a
+    PR that changes `rules/a.mdc` is refused.
+15. `a-review-of-rules-reached-through-a-link-in-the-worktree-is-refused-test`: with
+    `std -> selector -> strict`, a PR that repoints `selector` at `loose` is refused, naming `std`.
 
 ### Results
 
-The full `cli` test suite (106 namespaces): 712 tests, 2781 assertions, 0 failures, 0 errors.
+The full `cli` test suite (109 namespaces): 726 tests, 2830 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
 Each mutant was applied in memory and `rule-source-test`, `default-standards-test` and `pr-review-test` were run
-(baseline: 27 tests, 174 assertions, all passing). Each was killed:
+(baseline: 30 tests, 187 assertions, all passing). Each was killed:
 
 1. T2a, the review checks a bundled pack's name, not its file: 2 failures.
-2. T2b, a pack in a jar treated as a file: 1 error.
-3. T3, a link under the rules not refused: 4 failures.
-4. T4a, renames detected: 2 failures.
-5. T4b, submodule ignore settings honored: 2 failures.
-6. T4c, names read quoted, one per line: 2 failures.
-7. T5, case compared: 1 failure.
-8. T6, a bundled pack read before a file of its name: 4 failures.
-9. U1, the repo path taken as the worktree root: 2 failures.
-10. U2, no refusal when git finds no worktree: 1 error.
-11. U3, a Windows path kept with backslashes: 1 failure.
-12. U4, git diff inherits the repository variables: 1 failure.
-13. U5, git rev-parse inherits the repository variables: 2 failures.
+2. J1, a bundled pack in a jar not checked: 3 failures.
+3. T3, a link under the rules not refused: 6 failures, 1 error.
+4. L1, the standards compiled before the link check: 2 failures, 1 error.
+5. T4a, renames detected: 2 failures.
+6. T4b, submodule ignore settings honored: 2 failures.
+7. T4c, names read quoted, one per line: 2 failures.
+8. T5, case compared: 2 failures.
+9. T7, case folded in the default locale: 1 failure.
+10. T6, a bundled pack read before a file of its name: 4 failures.
+11. U1, the repo path taken as the worktree root: 4 failures, 1 error.
+12. P1, the worktree top spelled from a linked repo path: 29 failures, 1 error.
+13. P2, the written top kept when it names another directory: 1 failure.
+14. U2, no refusal when git finds no worktree: 1 error.
+15. U3, a Windows path kept with backslashes: 1 failure.
+16. U4, git diff inherits the repository variables: 1 failure.
+17. U5, git rev-parse inherits the repository variables: 2 failures.
+18. A1, a link on the way to the rules not refused: 2 failures.
+19. A2, a link above the worktree refused too: 25 failures.
 
 ## Deployment Plan
 
@@ -161,13 +226,15 @@ None.
 1. #2958: the rule-source check this PR extends.
 2. #2924: read the URL flow's rules from a source the PR cannot change.
 3. #2968: resolve a bare `--pack` name against the bundled packs first.
+4. #2982: compile standards without following links.
 
 ## Checklist
 
-- [x] A bundled pack read from the repo is checked; one in a jar is not
-- [x] A link under the standards directory is refused
+- [x] A bundled pack read from the repo, or from a jar in it, is checked
+- [x] A link under the standards directory is refused, before the standards compile
+- [x] A link in the worktree on the way to the rules is refused
 - [x] Renames, quoted names and an ignored submodule re-pin are listed as changes
-- [x] A changed path is matched to the rule path without case
-- [x] The rule path is compared with the worktree root, in git's form, by a git that ignores a hook's
-      repository variables
+- [x] A changed path is matched to the rule path without case, in any locale
+- [x] The rule path is compared with the worktree's physical root, in git's form, by a git that ignores
+      a hook's repository variables
 - [x] One mutant per check, each killed
