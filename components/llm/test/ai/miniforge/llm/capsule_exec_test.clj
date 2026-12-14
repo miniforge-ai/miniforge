@@ -159,16 +159,18 @@
           (is (= "the prompt" text))
           (is (= ["sh" "-c" sut/run-in-workdir-reading "sh" "/workspace" remote "claude" "-p"] cmd))
           (is (= {:timeout-ms 1234567} opts) "the capsule deadline is the stream's own")))))
-  (doseq [[label opts err] [["no exec argv from the executor" [:argv-result {:ok? false :error {:message "no pod"}}]
-                             (msg/t :capsule/exec-argv-failed {:reason "no pod"})]
-                            ["a failed prompt copy" [:copy-result {:ok? false :error {:message "disk full"}}]
-                             (msg/t :capsule/prompt-copy-failed {:reason "disk full"})]]]
-    (testing (str "given " label " → a failed result, and nothing starts on the host")
-      (let [starts (atom 0)]
+  (doseq [[label opts err copies] [["no exec argv from the executor" [:argv-result {:ok? false :error {:message "no pod"}}]
+                                    (msg/t :capsule/exec-argv-failed {:reason "no pod"}) 0]
+                                   ["a failed prompt copy" [:copy-result {:ok? false :error {:message "disk full"}}]
+                                    (msg/t :capsule/prompt-copy-failed {:reason "disk full"}) 1]]]
+    (testing (str "given " label " → a failed result, nothing starts on the host, and no prompt is left behind it")
+      (let [starts (atom 0)
+            calls (atom [])]
         (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
-          (let [result ((sut/capsule-stream-exec-fn (apply capsule (atom []) opts)) ["codex" "exec" "-"] identity {:stdin "p"})]
+          (let [result ((sut/capsule-stream-exec-fn (apply capsule calls opts)) ["codex" "exec" "-"] identity {:stdin "p"})]
             (is (= [1 err] [(:exit result) (:err result)]))
-            (is (zero? @starts))))))))
+            (is (zero? @starts))
+            (is (= copies (count (calls-of calls :copy-to!))) "the prompt is copied only once the argv is known")))))))
 
 (deftest ^{:stratum 1} test-only-the-named-runtime-binary-keeps-this-process-environment
   (testing "given :runtime-exec → only a command that runs that binary keeps this process's environment and its stdin"

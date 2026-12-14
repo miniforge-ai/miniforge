@@ -98,7 +98,7 @@ stop when the host process is stopped.
    binary keeps this process's environment and gets nothing on its stdin; with another binary named, or
    none, it gets the agent environment (a stand-in) and its stdin.
 7. Streaming with no argv from the executor, or with a failed prompt copy: a failed result with the catalog
-   message, and no host start.
+   message, and no host start; with no argv the prompt is not copied, so no file is left in the capsule.
 8. Both functions carry the capsule mark.
 
 ### Updated tests
@@ -110,10 +110,14 @@ environment, and the command ends with the capsule workdir, the copied prompt an
 
 ### Counts and mutants
 
-One run of the 5 changed test namespaces and 14 related ones (the llm stream and process tests, the
-dag-executor interface, executor, Kubernetes and OCI tests), before merging `feat/executor-exec-argv`'s
-later test fix: 308 tests, 1421 assertions, 0 failures, 0 errors. Each mutant below replaced one function,
-or one form in a source file, for a run of the new tests, and each made them fail:
+The llm brick suite (344 tests, 2051 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
+the final head. Their only failures (5 failures, 1 errors) are in tests this PR does not change:
+`probe-through-local-proxy-test`, `probe-through-proxy-that-cannot-reach-provider-test`,
+`the-announced-path-is-absolute-for-a-relative-root`. The same two suites on main (`a235fba21`), run the same way on
+this machine, fail those tests too: a probe through a local proxy reports `:unreachable`; the checkpoint writer refuses
+the `/Volumes/Work` ancestor of the relative root as unsafe.
+Each mutant below replaced one function, or one form in a source file, for a run of
+the new tests, and each made them fail:
 
 1. `env-refusal` that refuses nothing.
 2. `capsule-command` that returns the CLI without the workdir wrapper.
@@ -127,6 +131,7 @@ or one form in a source file, for a run of the new tests, and each made them fai
 9. `start-stream-process!` that honors `:runtime-exec` without checking the command's first element.
 10. The stream path running the CLI after a failed prompt copy.
 11. `assemble-initial-context` building the capsule without `:copy-to!`.
+12. The stream path copying the prompt before it checks the exec argv.
 
 ## Deployment Plan
 

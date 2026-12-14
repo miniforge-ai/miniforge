@@ -136,11 +136,13 @@
       (let [executed (atom [])
             execute! (fn [_executor _env-id cmd _opts]
                        (swap! executed conj cmd)
-                       {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
+                       {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
             client (llm/create-client {:backend :claude
-                                       :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")})
+                                       :exec-fn (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                                                                      :executor ::executor :env-id "env-1"
+                                                                      :workdir "/workspace"})})
             {:keys [response starts]} (run-recorded client :complete)]
-        (is (= ["ok" "claude" []] [(:content response) (ffirst @executed) starts]))))))
+        (is (= ["ok" "claude" []] [(:content response) (some #{"claude"} (first @executed)) starts]))))))
 
 (deftest ^{:stratum 2} test-a-capsule-exec-function-runs-a-governed-call
   (testing "given a governed client whose exec function runs in the capsule → the capsule runs the call"
