@@ -1,142 +1,157 @@
-;; Reliability Nines — RN-04: SLI/SLO/Error Budget Engine
+;; Reliability Nines — RN-04: feed the SLI engine from the event stream
 ;; Tier 2 (Core Reliability) — depends on RN-01, RN-02, RN-03
 ;; Blocks: RN-05, RN-07, RN-08, RN-10
 
-{:spec/title "RN-04: SLI Computation, SLO Evaluation, and Error Budget Tracking"
- :version "1.0.0"
+{:spec/title "RN-04: Feed SLI inputs from each run's event stream"
+ :version "2.0.0"
  :type :feature
- :priority :critical
 
  :spec/description
- "Create a new reliability-metrics Polylith component that computes 7 mandatory
-  SLIs from the event stream, evaluates them against tier-dependent SLO targets,
-  and tracks rolling error budgets. Emits reliability/* events (RN-03 schemas).
+ "components/reliability already computes the seven N1 §5.5.2 SLIs, checks
+  the §5.5.3 SLO targets, keeps error budgets and emits the N3 §3.17
+  reliability events. The meta loop (agent meta/loop.clj) runs it each cycle
+  over the metrics map in its context's :metrics-store. This spec does not
+  change that engine.
 
-  This is the core measurement engine — it turns raw events into actionable
-  reliability signals that drive degradation mode transitions (RN-05) and
-  safe-mode posture (RN-08).
+  What is missing is the input. Only record-workflow-outcome! fills the
+  metrics store, and only a spec-driven CLI run calls it: workflow_runner
+  run-workflow-from-spec! (which resume-workflow-from-spec! also goes
+  through), once per finished run that was not cancelled, with the run's
+  status and no failure class. No phase, gate, tool, context or failure
+  entry is ever added, so the engine sees observations for SLI-1 only.
+  compute-all-slis leaves out an SLI that has no observations.
 
-  Current state: observer/core.clj has ad-hoc slow-phase detection, not structured.
-  Target state: New component computing 7 SLIs with per-tier SLO evaluation."
+  Each spec-driven run publishes its events on its own event stream:
+  run-workflow-from-spec! creates one per run. A DAG run's tasks publish
+  their phase and gate events on that same stream, each under its own
+  workflow id. The run's one terminal event comes from the CLI lifecycle:
+  the pipeline and DAG task sub-workflows run with :skip-lifecycle-events.
+  The process-wide meta-loop context (control meta-loop-context!) holds a
+  separate operator stream. Nothing carries a run's events into the metrics
+  store. The CLI reaches the meta loop only through the agent interface
+  (agent/interface.clj, which delegates to agent/interface/meta.clj).
+
+  A spec-driven run's terminal :workflow/failed event carries no
+  :failure/class. Two workflow_runner lifecycle.clj functions publish it,
+  and each calls workflow-failed without the optional class:
+  publish-completion-event, for a run that returns a failed result, and
+  publish-failure-event!, which execute-with-events (execution.clj) calls
+  with :interrupted when the pipeline throws. The workflow runner's own
+  :workflow/failed event (runner_events.clj) carries a class from the
+  failure-classifier interface (runner_failure_event.clj), but
+  run-workflow-from-spec! runs the pipeline with :skip-lifecycle-events, so
+  a spec-driven run never publishes that event.
+
+  This spec feeds the metrics store from each spec-driven run's event
+  stream, for the SLIs whose observations those events already carry:
+
+  - SLI-1: :workflow/completed and :workflow/failed each add a
+    :workflow-metrics entry {:status :completed or :failed, :timestamp}.
+    :workflow/cancelled adds nothing (N3 §3.21: consumers that count
+    failures MUST NOT count a cancellation).
+  - SLI-6: a :workflow/failed event that carries :failure/class also adds a
+    :failure-events entry {:failure/class, :timestamp}. Both CLI publishers
+    of the terminal :workflow/failed event, publish-completion-event and
+    publish-failure-event!, gain the class, from the failure-classifier
+    interface applied to the run's failure.
+  - SLI-4: the first :gate/passed or :gate/failed for each workflow id,
+    phase and gate id adds a :gate-metrics entry {:gate, :passed?,
+    :timestamp}. N1 counts first-attempt passes, so later evaluations of
+    that gate in that phase for that workflow id add nothing; each DAG
+    task's first evaluation counts. A gate can run in more than one phase
+    (phase-software-factory runs :lint in implement and verify, and
+    :codex-consultation in plan and implement), and each phase's first
+    evaluation is its own first attempt. Gate events do not name their
+    phase: it is the phase of the latest :workflow/phase-started with the
+    same workflow id, since a phase's gate events come after its
+    phase-started event and before the next phase starts.
+
+  Not in scope, because no event carries the observation yet; each needs an
+  N3 event change first, and until then compute-all-slis leaves it out:
+
+  - SLI-3 (inner-loop convergence): no event marks an inner loop entered or
+    converged.
+  - SLI-7 (context staleness): no event marks a context pack issued or found
+    stale.
+
+  SLI-5 (tool success) is not in scope either, for another reason: an event
+  carries it, but N3 has not settled which event. The event-stream streaming
+  callback publishes :tool/call-completed, which carries :tool/success? when
+  the provider reports the call's outcome, while N3 §3.5 specifies
+  tool/completed, which has no success field. N3 appendix A.1 lists the two
+  tool-event vocabularies and says one must be withdrawn. Feeding SLI-5 from
+  :tool/call-completed would make that choice in passing, so it waits for
+  N3, and until then compute-all-slis leaves SLI-5 out.
+
+  SLI-2 (phase latency) is not in scope either; it is a separate follow-up,
+  and compute-all-slis leaves it out. The workflow runner's phase callback
+  (runner_callbacks.clj complete-phase!) is the only publisher of
+  :workflow/phase-completed, once per phase attempt, so SLI-2 can count
+  every event.
+
+  Also not in scope: CLI runs that record no outcome in the meta loop today.
+  A named workflow run (workflow_runner run-workflow!) publishes the
+  workflow runner's own lifecycle events and never calls
+  record-workflow-outcome!; mf chain runs (workflow_runner chain.clj), plan
+  execution (plan_executor.clj) and the resume command's DAG resume
+  (resume.clj) record none either. Feeding them is a separate change.
+
+  The reliability engine, SLO targets, error budgets and degradation modes
+  are also out of scope."
 
  :spec/intent
  {:type :feature
-  :scope ["components/reliability-metrics (NEW)"
-          "components/observer (extend)"]}
+  :scope ["components/agent/src/ai/miniforge/agent/interface.clj"
+          "components/agent/src/ai/miniforge/agent/interface/meta.clj"
+          "components/agent/src/ai/miniforge/agent/meta/**"
+          "components/agent/test/ai/miniforge/agent/meta/**"
+          "bases/cli/src/ai/miniforge/cli/workflow_runner.clj"
+          "bases/cli/src/ai/miniforge/cli/workflow_runner/**"
+          "bases/cli/test/ai/miniforge/cli/workflow_runner/**"]}
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:observation :correctness}
+  :theme :reliability-taxonomy
+  :rationale "N1 §5.5.2 requires the SLIs, and only SLI-1 has input today; with no input the other SLIs are left out, so nothing breaks while this waits."
+  :blocks ["rn-05-degradation-modes.spec.edn" "rn-07-autonomy-model.spec.edn"
+           "rn-08-safe-mode.spec.edn" "rn-10-validation-layers.spec.edn"]
+  :blocked-by ["rn-01-failure-taxonomy.spec.edn" "rn-02-workflow-tiers.spec.edn"
+               "rn-03-reliability-events.spec.edn"]}
 
  :normative-refs
  {:primary "N1 §5.5.2 — SLI Definitions"
-  :secondary ["N1 §5.5.3 — SLO Targets"
-              "N1 §5.5.4 — Error Budgets"
-              "N3 §3.17 — Reliability Metric Events"]}
+  :secondary ["N3 §3.1 — workflow/completed, workflow/failed"
+              "N3 §3.9 — gate/passed, gate/failed"
+              "N3 §3.21 — workflow/cancelled: consumers that count failures MUST NOT count it"]}
 
  :gap-analysis-ref "gap-analysis-reliability-nines.md #2"
  :dag/id :rn-04
  :dag/depends-on [:rn-01 :rn-02 :rn-03]
  :dag/blocks [:rn-05 :rn-07 :rn-08 :rn-10]
 
- :current-state
- {:observer "observer/core.clj — ad-hoc generate-recommendations"
-  :sli "No structured SLI computation"
-  :slo "No SLO targets or evaluation"
-  :budget "No error budget tracking"
-  :completion "0%"}
-
- :target-state
- {:slis
-  [{:id :SLI-1 :name "Workflow Success Rate"
-    :formula "succeeded / (succeeded + failed) per window per tier"}
-   {:id :SLI-2 :name "Phase Latency p95"
-    :formula "95th percentile of phase durations per window"}
-   {:id :SLI-3 :name "Phase Latency p99"
-    :formula "99th percentile of phase durations per window"}
-   {:id :SLI-4 :name "Gate Pass Rate"
-    :formula "passed / (passed + failed) per window"}
-   {:id :SLI-5 :name "Repair Success Rate"
-    :formula "repaired / (repaired + repair-failed) per window"}
-   {:id :SLI-6 :name "Failure Class Distribution"
-    :formula "count per :failure/class per window per tier"}
-   {:id :SLI-7 :name "Event Delivery Lag"
-    :formula "p99 of (event-received - event-timestamp) per window"}]
-
-  :slo-targets
-  {:best-effort  {:SLI-1 0.90 :SLI-2 "30s" :SLI-3 "60s"}
-   :standard     {:SLI-1 0.95 :SLI-2 "15s" :SLI-3 "30s"}
-   :critical     {:SLI-1 0.999 :SLI-2 "5s" :SLI-3 "10s"}}
-
-  :error-budgets "Rolling 7-day window, per-tier remaining percentage"}
-
- :implementation
- {:step-1-new-component
-  {:title "Create reliability-metrics Polylith component"
-   :files-to-create
-   ["components/reliability-metrics/src/ai/miniforge/reliability_metrics/interface.clj"
-    "components/reliability-metrics/src/ai/miniforge/reliability_metrics/core.clj"
-    "components/reliability-metrics/src/ai/miniforge/reliability_metrics/sli.clj"
-    "components/reliability-metrics/src/ai/miniforge/reliability_metrics/slo.clj"
-    "components/reliability-metrics/src/ai/miniforge/reliability_metrics/budget.clj"
-    "components/reliability-metrics/src/ai/miniforge/reliability_metrics/schema.clj"]
-   :changes
-   ["sli.clj: compute-sli multimethod for 7 SLIs"
-    "slo.clj: evaluate-slo with tier-dependent targets"
-    "budget.clj: rolling error budget with window tracking"
-    "core.clj: orchestrate SLI→SLO→budget pipeline"
-    "interface.clj: public API"
-    "schema.clj: Malli schemas for SLI/SLO/budget records"]}
-
-  :step-2-event-consumption
-  {:title "Subscribe to event stream for SLI computation"
-   :changes
-   ["Listen to workflow/completed, workflow/failed for SLI-1"
-    "Listen to phase events for SLI-2, SLI-3"
-    "Listen to gate events for SLI-4"
-    "Listen to repair events for SLI-5"
-    "Aggregate :failure/class for SLI-6 (depends on RN-01)"
-    "Measure event delivery lag for SLI-7"]}
-
-  :step-3-event-emission
-  {:title "Emit reliability/* events"
-   :changes
-   ["Emit reliability/sli-computed after each SLI calculation"
-    "Emit reliability/slo-breach when target missed for :standard/:critical"
-    "Emit reliability/error-budget-update on budget change"
-    "Use RN-03 event constructors"]}
-
-  :step-4-deps
-  {:title "Wire into deps.edn"
-   :changes
-   ["Add reliability-metrics to project deps"
-    "Add event-stream as dependency"]}}
-
  :spec/constraints
- ["Pure functions for SLI computation (testable without event stream)"
-  "Event consumption via event-stream subscription (not polling)"
-  "SLI computation MUST be idempotent (safe to recompute)"
-  "Error budget window MUST be configurable (default 7 days)"
-  "Follow Polylith interface-only deps"
-  "Babashka compatible (no Java interop beyond what bb supports)"]
-
- :testing-strategy
- {:unit-tests
-  ["Each SLI computation with known event data"
-   "SLO evaluation against tier targets"
-   "Error budget calculation: consumption, remaining, exhaustion"
-   "Edge cases: empty window, zero workflows, all failures"]
-  :integration-tests
-  ["Event stream → SLI computation → SLO evaluation → event emission"
-   "Budget tracking across multiple computation cycles"]}
+ ["Translate events to metrics entries with a pure function of the subscription's state and an event, returning the new state and an entry or nil, testable without a stream. The state holds what SLI-4 needs: each workflow id's current phase and the gate evaluations already counted."
+  "Entries use the shapes components/reliability sli.clj reads. :timestamp is the event's :event/timestamp as a java.util.Date, because sli.clj filters windows with Date comparisons."
+  "Subscribe with the event-stream interface's subscribe!, and unsubscribe when the run ends, so a finished run's stream is not held."
+  "Count each spec-driven run once: the subscription replaces run-workflow-from-spec!'s direct record-workflow-outcome! call. The runner still runs a meta-loop cycle after each such run."
+  "The store keeps only entries inside the longest configured SLI window. Gate events arrive many times per run, and a long-lived process must not grow without bound."
+  "Follow Polylith interface-only deps: the CLI reaches the new meta-loop operation through the agent interface, and classifies failures through the failure-classifier interface."
+  "Do not change components/reliability, and do not add events or event fields: the SLIs no event feeds stay out of scope. :failure/class is an existing optional field of :workflow/failed."]
 
  :spec/acceptance-criteria
- [{:criterion "7 SLIs computed from event stream"
-   :verification "Unit tests with synthetic events produce correct SLI values"}
-  {:criterion "Tier-dependent SLO targets"
-   :verification ":critical tier has stricter targets than :best-effort"}
-  {:criterion "Error budget tracking"
-   :verification "Budget decreases on SLO breach, resets on window roll"}
-  {:criterion "Reliability events emitted"
-   :verification "SLI computation emits reliability/sli-computed events"}
-  {:criterion "SLO breach detection"
-   :verification "reliability/slo-breach emitted when target missed"}]
+ [{:criterion "A run's :workflow/completed or :workflow/failed event adds one :workflow-metrics entry to the meta-loop store"
+   :verification "Publish the event on an attached run stream; the store holds one entry with the run's status, and compute-cycle! reports SLI-1"}
+  {:criterion "A failed spec-driven run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
+   :verification "A runner invocation whose pipeline returns a failed result, and one whose pipeline throws, each publish :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from them"}
+  {:criterion "The first :gate/passed or :gate/failed for a workflow id, phase and gate id adds one :gate-metrics entry, and later evaluations of that gate in that phase add none"
+   :verification "A run whose only gate fails and then passes in one phase gives SLI-4 of 0.0; a workflow whose :lint passes in implement and fails its first evaluation in verify adds two entries and gives SLI-4 of 0.5; two workflow ids that each pass the same gate first add two entries"}
+  {:criterion "Each spec-driven run is counted once: workflow_runner no longer calls record-workflow-outcome! directly"
+   :verification "A runner test finishes one run and finds one workflow entry in the store"}
+  {:criterion "A run's stream is unsubscribed when the run ends"
+   :verification "Events published on the stream after the run ends add nothing to the store"}
+  {:criterion "The store drops entries older than the longest configured SLI window"
+   :verification "An entry older than the window is gone after the next entry is added"}]
 
- :estimated-effort "1-2 weeks"
- :workflow/type :simple}
+ :estimated-effort "2-4 days"
+ :spec/workflow-type :simple}

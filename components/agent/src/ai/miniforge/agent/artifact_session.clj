@@ -98,7 +98,10 @@
                                          (catch Exception _ nil))]
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
-                                snap))})))
+                                snap))
+      ;; The role files already in an explicit worktree, by their bytes,
+      ;; so `cleanup-session!` puts them back as they were.
+      :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
   "Write context cache EDN to the session directory.
@@ -201,9 +204,10 @@
    Scans all 5 phase roles (:plan :implement :verify :review :release)
    regardless of the current phase, before and after the session, and
    parses only the role files whose content the session wrote or changed.
-   `.miniforge/` is gitignored, so an earlier session's role file (an
-   earlier round's, or an earlier phase's) is still on disk; it is left
-   out.
+   A role file can be on disk before the session (one the repository
+   holds, or an earlier capsule session's); it is left out. On the host,
+   `cleanup-session!` then puts the role files back as they were before
+   the session, after they are read here.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -550,6 +554,9 @@
    (preserving the agent's change). Restores .cursor/cli.json to its
    exact pre-session bytes from :mcp-config-restore, whatever the session
    left there (or deletes it if miniforge created it).
+   Unless the config root moved (below), puts an explicit worktree's
+   `.miniforge/<role>.edn` files back as they were before the session
+   (`readers/restore-role-files!`), after `run-session` has read them.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
    it, would follow the link out of the worktree. The session directory,
@@ -566,7 +573,10 @@
    - session - Session map from create-session!"
   [session]
   (let [files  (:mcp-cleanup-files session)
-        moved? (and (seq files) (config-root-moved? session))]
+        roles  (:pre-session-role-bytes session)
+        moved? (and (or (seq files) roles) (config-root-moved? session))]
+    (when-not moved?
+      (some->> roles (readers/restore-role-files! (:workdir session))))
     ;; Clean up injected MCP entries from project-scoped config files
     (doseq [path files
             :when (not (or moved? (linked-config? (:config-root session) path)))]

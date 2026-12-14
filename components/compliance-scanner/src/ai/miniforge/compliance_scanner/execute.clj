@@ -23,13 +23,15 @@
    `execute-semantic-repair`, and `execute-git` respectively (rule 210:
    a fifth real layer here is the signal to split it).
 
-   Layer 0: Patching a rule's files; committing them and opening the PR
+   Layer 0: Patching a rule's files; committing them and opening the PR;
+            the refusal when the run cannot return to where it started
    Layer 1: Per-rule fix, commit, and PR orchestration
    Layer 2: Top-level execute! entry point"
   (:require [ai.miniforge.anomaly.interface                  :as anomaly]
             [ai.miniforge.compliance-scanner.execute-git    :as git]
             [ai.miniforge.compliance-scanner.execute-patch  :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
+            [ai.miniforge.compliance-scanner.messages       :as msg]
             [clojure.java.shell                              :as shell]
             [clojure.string                                  :as str]))
 
@@ -95,6 +97,19 @@
        :violations-fixed violations-fixed
        :files-changed    (count patched-files)})))
 
+(defn- ^{:stratum 0} return-refusal
+  "The `:fault` anomaly when the run could not switch `repo-path` back to
+   `start`, the `git/start-ref` it began on: the repo is left on the last
+   rule's branch."
+  [repo-path start]
+  (anomaly/anomaly :fault (msg/t :execute/return-failed {:repo repo-path :ref (get start 1 "HEAD")})
+                   {:file "." :reason :return-failed :start start}))
+
+(defn ^{:stratum 0} return-failed?
+  "True when `refusal` is the one `return-refusal` makes."
+  [refusal]
+  (= :return-failed (get-in refusal [:anomaly/data :reason])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Per-rule fix, commit, and PR
@@ -138,24 +153,32 @@
    sits under, a symbolic link, or could not be read or written. :prs holds
    the result of each rule that opened
    a PR; a rule with no file patched, because each was refused or none of its
-   fixes applied, opened none and is left out, though its refusals are counted."
+   fixes applied, opened none and is left out, though its refusals are counted.
+
+   Each rule runs on its own branch from origin/main. When the rules are
+   done, the repo is switched back to the branch or commit it started on
+   (`git/start-ref`). When that fails, :files-refused ends with a
+   `:return-failed` anomaly and the repo is left on the last rule's branch."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
         by-rule    (group-by :task/rule-id auto-tasks)]
     (if (empty? by-rule)
       {:prs [] :violations-fixed 0 :files-changed 0 :files-refused []}
-      (let [outcomes (mapv (fn [[rule-id tasks]]
+      (let [start    (git/start-ref repo-path)
+            outcomes (mapv (fn [[rule-id tasks]]
                              (let [first-v (first (get (first tasks) :task/violations []))]
                                (fix-and-pr-for-rule! repo-path rule-id
                                                      (get first-v :rule/category "0")
                                                      (get first-v :rule/title (name rule-id))
                                                      tasks)))
-                           by-rule)]
+                           by-rule)
+            returned (and start (git/return-to! repo-path start))]
         {:prs              (filterv :pr-url outcomes)
          :violations-fixed (transduce (map :violations-fixed) + 0 outcomes)
          :files-changed    (transduce (map :files-changed)    + 0 outcomes)
-         :files-refused    (into [] (mapcat :files-refused) outcomes)}))))
+         :files-refused    (cond-> (into [] (mapcat :files-refused) outcomes)
+                             (not returned) (conj (return-refusal repo-path start)))}))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

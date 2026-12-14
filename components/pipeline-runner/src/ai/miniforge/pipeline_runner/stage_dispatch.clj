@@ -52,6 +52,13 @@
         (when (= :publish family)
           (publication/refusal policy name rejections)))))
 
+(defn- ^{:stratum 0} with-read-ids
+  "`failure`, of a stage that produced some of `records` without an id, with
+   the ids of the others under :stage/read-ids. The records go, and the run
+   still says what became of each one it can name."
+  [failure record-id records]
+  (assoc failure :stage/read-ids (filterv some? (record-identity/record-ids record-id records))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-stage
@@ -61,10 +68,11 @@
   [{:stage/keys [id name] :as stage-def} connectors context inputs]
   (if-let [refused (refused-before-start stage-def context inputs)]
     (stage-result id name :failed refused)
-    (let [result   (dispatch stage-def connectors context inputs)
-          unnamed  (record-identity/problem (:pipeline/record-id context) name (:records result) false)]
+    (let [record-id (:pipeline/record-id context)
+          result    (dispatch stage-def connectors context inputs)
+          unnamed   (record-identity/problem record-id name (:records result) false)]
       (if unnamed
-        (stage-result id name :failed unnamed)
+        (stage-result id name :failed (with-read-ids unnamed record-id (:records result)))
         result))))
 
 (comment

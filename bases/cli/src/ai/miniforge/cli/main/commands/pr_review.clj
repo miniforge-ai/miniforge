@@ -62,13 +62,16 @@
 
 (defn ^{:stratum 0} no-pack-standards-refusal
   "With no `:pack` in `opts`, the anomaly when the standards path the
-   review reads, `:standards` or else the default, is not a directory or
-   defines no rule (`options/standards-dir-refusal`). Nil with a pack.
-   `pr review-monitor` checks it before listing any PR: its pass prints
-   each review's refusal and moves on, so a pass whose every review was
-   refused would exit 0."
+   review reads, `:standards` or else the default, holds a link
+   (`rule-source/linked-refusal`), is not a directory, or defines no rule
+   (`options/standards-dir-refusal`). Nil with a pack. The link check
+   comes first: compiling follows links, and two links back to the
+   standards directory would stall it. `pr review-monitor` checks this
+   before listing any PR: its pass prints each review's refusal and
+   moves on, so a pass whose every review was refused would exit 0."
   [{:keys [pack standards] :or {standards default-standards-path}}]
-  (when-not pack (options/standards-dir-refusal standards)))
+  (when-not pack
+    (or (rule-source/linked-refusal standards) (options/standards-dir-refusal standards))))
 
 (defn- ^{:stratum 0} out-refusal
   "The `:invalid-input` anomaly when `out` is not an output format the
@@ -228,21 +231,28 @@
    the standards path, the default included, is not a directory or defines
    no rule (`no-pack-standards-refusal`): a review that ran no rule
    would otherwise report no findings as a pass. The review is refused,
-   too, when its rule source, the pack if named, else the standards path,
-   lies in `repo-path` and the PR changes it against `base-ref`
-   (`rule-source/pr-rules-refusal`): those rules are the PR's own."
+   too, when its rule source lies in `repo-path` and the PR changes it
+   against `base-ref`, or holds a link (`rule-source/pr-rules-refusal`):
+   those rules are the PR's own. For a named pack, both the path as given
+   and the file `resolve-pack` reads (`options/pack-source`) are checked:
+   a PR that deletes a file named for a bundled pack makes `resolve-pack`
+   read the bundled one. With no pack, the standards path is checked.
+   That check runs before the pack is read or the standards compiled: a
+   PR can link the pack to `/dev/zero`, which a read would never finish."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
            rules     :all
            out       :table}
     :as   opts}]
-  (let [pack-map (when pack (options/resolve-pack pack))
-        refusal  (or (options/standards-refusal opts)
+  (let [sources  (if pack (distinct [(str pack) (options/pack-source pack)]) [standards])
+        early    (or (options/standards-refusal opts)
+                     (some #(rule-source/pr-rules-refusal repo-path base-ref %) sources))
+        pack-map (when (and pack (not early)) (options/resolve-pack pack))
+        refusal  (or early
                      (when (anomaly/anomaly? pack-map) pack-map)
                      (out-refusal out)
-                     (no-pack-standards-refusal opts)
-                     (rule-source/pr-rules-refusal repo-path base-ref (or pack standards)))]
+                     (no-pack-standards-refusal opts))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))
           refusal)

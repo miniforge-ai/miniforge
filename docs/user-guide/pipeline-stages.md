@@ -96,6 +96,10 @@ pass-through conflict or an unregistered transform. So does one with an empty or
 malformed quality pack, or a rule with no check fn. As with any failed stage, the run
 halts and the stages still pending are skipped.
 
+A stage that depends on the spawning stage also waits for its children. Each
+stage run lists the stages it waited for, children included, under
+`:stage/dependencies`.
+
 ## Publishing: one receipt per record
 
 A publish stage gives its sink the records and, under `:publish/record-ids`
@@ -185,7 +189,9 @@ Deliveries are listed by stage name, so with a declaration each publish stage
 needs a name of its own. A pipeline in which two share one is refused, and a
 stage that spawns a publish stage with a taken name fails.
 
-When a stage's spawn function fails, the records it read are `:failed`.
+When a stage's spawn function fails, the records it read are `:failed`. So are
+those that a stage produced beside a record without an id. The record without
+one cannot be listed; the stage's error says how many there were.
 
 Without a declaration each stage names its records by position. A position does
 not hold from one stage to the next, so the run lists no outcomes.
