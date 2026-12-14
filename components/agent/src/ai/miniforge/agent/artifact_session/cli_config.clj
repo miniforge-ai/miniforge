@@ -19,8 +19,11 @@
   "Agent CLI config an artifact session writes: the miniforge and MCP
    server commands, the Claude PreToolUse hook settings, the Codex MCP
    block, and the Cursor MCP config and permission allowlist, with their
-   cleanup."
+   cleanup. Every file written in the worktree goes to a temp file moved
+   over it (`readers/replace-file!`): a hard link there to a file outside
+   is replaced, never written through."
   (:require
+   [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
@@ -75,6 +78,46 @@
    so replacing it never destroys the user's only copy."
   ".unparseable.bak")
 
+(defn ^{:stratum 0} codex-config-file
+  "The Codex project config under `config-root` (default: the process's
+   working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".codex" "config.toml"))
+
+(defn ^{:stratum 0} cursor-mcp-file
+  "The Cursor MCP config under `config-root` (default: the process's
+   working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "mcp.json"))
+
+(defn ^{:stratum 0} cursor-permissions-file
+  "The Cursor permission allowlist under `config-root` (default: the
+   process's working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "cli.json"))
+
+(defn ^{:stratum 0} file-bytes
+  "The bytes of the file at `path`, or nil when there is no such file."
+  [path]
+  (when (fs/regular-file? path)
+    (fs/read-all-bytes path)))
+
+(defn ^{:stratum 0} cleanup-cursor-permissions!
+  "Put .cursor/cli.json at `path` back as it was before the session,
+   whatever the session left in it: its pre-session bytes `original`,
+   kept in memory (`:mcp-config-restore`), written to a temp file moved
+   over `path` (`readers/replace-file!`), or no file when `original` is
+   nil. User and project rules come back byte for byte, even where they
+   overlap a managed rule. The caller first checks the path for a link
+   (`artifact-session/linked-config?`); the move replaces a link and never
+   writes through it."
+  [path original]
+  (try+
+   (if original
+     (readers/replace-file! path original)
+     (fs/delete-if-exists path))
+   (catch Exception _ nil)))
+
 (defn- ^{:stratum 0} read-cursor-mcp-config
   "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
    a blank file, or nil when the content is not a JSON object (unparseable
@@ -122,11 +165,6 @@
    Cursor cannot express a partial write restriction, so disallowing any one
    of these drops the whole write permission."
   #{:Write :Edit :MultiEdit})
-
-(def ^{:stratum 0} ^:private cursor-permissions-backup-suffix
-  "Suffix for the pre-session .cursor/cli.json snapshot used to restore the
-   user's exact file on cleanup."
-  ".mf-bak")
 
 (def ^{:stratum 0} mcp-tools
   "Tools the inner agent is auto-approved to call, as generic data.
@@ -200,7 +238,7 @@
                         (assoc config "mcpServers" servers))]
           (if (empty? config')
             (.delete f)
-            (spit f (json/generate-string config' {:pretty true}))))
+            (readers/replace-file! f (.getBytes ^String (json/generate-string config' {:pretty true}) "UTF-8"))))
         (catch Exception _ nil)))))
 
 (defn ^{:stratum 0} hook-eval-command
@@ -276,9 +314,8 @@
    Returns the path to the config file."
   [config-root server-cmd]
   (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".cursor")
-        config-file (io/file dir "mcp.json")
+        config-file (cursor-mcp-file config-root)
+        dir (.getParentFile config-file)
         backup-file (io/file dir (str "mcp.json" cursor-mcp-unparseable-backup-suffix))
         entry {"command" command "args" args}
         existing (when (.exists config-file)
@@ -287,7 +324,7 @@
     (when (and (.exists config-file) (nil? existing) (not (.exists backup-file)))
       (fs/copy config-file backup-file {:copy-attributes true}))
     (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
+    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 1} resolve-miniforge-command
@@ -415,40 +452,25 @@
          distinct
          vec)))
 
-(defn ^{:stratum 1} backup-cursor-permissions!
-  "Snapshot a pre-existing .cursor/cli.json once, before miniforge mutates
-   it, so cleanup can restore it byte-for-byte.
-
-   No-op when the file is absent (cleanup then just deletes the file we
-   generate) or when a snapshot already exists (so mid-session rewrites never
-   clobber the original). Returns the backup path or nil."
-  [config-root]
-  (let [root        (or config-root (System/getProperty "user.dir"))
-        config-file (io/file root ".cursor" "cli.json")
-        backup-file (io/file root ".cursor" (str "cli.json" cursor-permissions-backup-suffix))]
-    (when (and (.exists config-file) (not (.exists backup-file)))
-      (io/copy config-file backup-file)
-      (str backup-file))))
-
-(defn ^{:stratum 1} cleanup-cursor-permissions!
-  "Restore .cursor/cli.json to its exact pre-session contents.
-
-   If `backup-cursor-permissions!` captured a snapshot (the file pre-existed),
-   move it back over our generated file; otherwise delete the file miniforge
-   created. Fully non-destructive — user/project rules are byte-preserved
-   regardless of any overlap with managed rules."
-  [path]
-  (try
-    (let [config-file (io/file path)
-          backup-file (io/file (str path cursor-permissions-backup-suffix))]
-      (cond
-        (.exists backup-file)
-        (do (io/copy backup-file config-file)
-            (.delete backup-file))
-
-        (.exists config-file)
-        (.delete config-file)))
-    (catch Exception _ nil)))
+(defn ^{:stratum 1} restore-config!
+  "Put a project config file the session wrote back as it was before the
+   session: its pre-session bytes (`original`), or no file when there was
+   none. Only while the file still holds exactly the bytes the session
+   wrote (`written`): a file the agent changed since is left to the
+   cleanup that removes just the session's entry. The bytes go to a temp
+   file moved over `path` (`readers/replace-file!`), never through a
+   link there. Returns true when it restored the file, false otherwise
+   (also when the restore failed)."
+  [path {:keys [original written]}]
+  (try+
+   (let [current (file-bytes path)]
+     (if (and written current (java.util.Arrays/equals ^bytes written ^bytes current))
+       (do (if original
+             (readers/replace-file! path original)
+             (fs/delete-if-exists path))
+           true)
+       false))
+   (catch Exception _ false)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -467,9 +489,8 @@
    Returns the path to the config file."
   [config-root server-cmd]
   (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".codex")
-        config-file (io/file dir "config.toml")
+        config-file (codex-config-file config-root)
+        dir (.getParentFile config-file)
         block-header "[mcp_servers.artifact]"
         block (str block-header "\n"
                    "command = " (json/generate-string command) "\n"
@@ -477,14 +498,16 @@
                    "default_tools_approval_mode = \"approve\"\n"
                    "required = true\n")]
     (.mkdirs dir)
-    (if (.exists config-file)
-      (let [content (slurp config-file)
-            preserved (-> content strip-codex-artifact-config str/trim)]
-        (spit config-file
-              (if (str/blank? preserved)
-                block
-                (str preserved "\n\n" block))))
-      (spit config-file block))
+    (readers/replace-file! config-file
+                           (.getBytes ^String (if (.exists config-file)
+                                                (let [preserved (-> (slurp config-file)
+                                                                    strip-codex-artifact-config
+                                                                    str/trim)]
+                                                  (if (str/blank? preserved)
+                                                    block
+                                                    (str preserved "\n\n" block)))
+                                                block)
+                                      "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-cursor-permissions!
@@ -495,10 +518,11 @@
 
    Authoritative over the rules miniforge manages: any prior managed entry
    is stripped before the role-scoped set is re-added, so rewriting with a
-   narrower `disallowed-tools` correctly shrinks the allowlist. The exact
-   pre-session file is captured by `backup-cursor-permissions!` and restored
-   on cleanup, so user/project rules survive byte-for-byte even when they
-   overlap a managed rule. Returns the path to the config file."
+   narrower `disallowed-tools` correctly shrinks the allowlist. The session
+   keeps the exact pre-session bytes in memory (`:mcp-config-restore`) and
+   cleanup puts them back (`cleanup-cursor-permissions!`), so user/project
+   rules survive byte-for-byte even when they overlap a managed rule.
+   Returns the path to the config file."
   [config-root allowed-tools disallowed-tools]
   (let [root          (or config-root (System/getProperty "user.dir"))
         dir           (io/file root ".cursor")
@@ -517,7 +541,7 @@
                           (assoc-in ["permissions" "deny"]
                                     (vec (distinct (concat user-deny cursor-permission-deny)))))]
     (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
+    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-claude-settings!
@@ -546,4 +570,4 @@
       (let [cleaned (-> (slurp f) strip-codex-artifact-config str/trim)]
         (if (str/blank? cleaned)
           (.delete f)
-          (spit f (str cleaned "\n")))))))
+          (readers/replace-file! f (.getBytes (str cleaned "\n") "UTF-8")))))))
