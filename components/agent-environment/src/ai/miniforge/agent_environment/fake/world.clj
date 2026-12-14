@@ -47,6 +47,9 @@
     (when (and space (= (:target/uid target) (:uid space)))
       space)))
 
+(defn ^{:stratum 0} revoked [world target]
+  (cond-> world (live world target) (assoc-in [(:target/namespace target) :key-revoked?] true)))
+
 (defn ^{:stratum 0} echo
   "The default exec: exit zero with the argv joined as stdout, at once."
   [command]
@@ -88,7 +91,7 @@
   "`world` after an outside actor recreates `namespace` under its own UID,
    without this controller's generation."
   [world namespace]
-  (update world namespace assoc :uid (str (random-uuid)) :generation nil))
+  (update world namespace assoc :uid (str (random-uuid)) :generation nil :key-revoked? false))
 
 (defn ^{:stratum 0} interrupted
   "A readiness call cut short by an interrupt, as `reason` with `data`; the

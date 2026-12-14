@@ -70,6 +70,12 @@
   ^File [dir k revision]
   (io/file (key-dir dir k) (chain/record-name revision)))
 
+(defn ^{:stratum 1} unwritten?
+  "Whether `k` has no chain directory, so no acknowledged record
+   (`disk/missing?`)."
+  [dir k]
+  (disk/missing? (key-dir dir k)))
+
 (defn- ^{:stratum 1} numbered
   "`files` as `[revision file]` pairs in order, or the refusal for one not named by a revision."
   [k files]

@@ -183,7 +183,7 @@ function applyFilters() {
 // A non-2xx response means the request never reached the operator directory,
 // so it must surface as a failure toast — not as "command sent".
 function postWorkflowCommand(workflowId, command) {
-  fetch('/api/workflow/' + workflowId + '/command', {
+  fetch('/api/workflow/' + encodeURIComponent(workflowId) + '/command', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command: command })
@@ -283,8 +283,10 @@ function postJson(url) {
   return fetch(url, { method: 'POST' }).then((r) => r.json());
 }
 
+// A response may carry a readable `message` beside a machine `error` code,
+// as the operator-auth 401 does; the message says what to do.
 function apiErrorMessage(res, fallback) {
-  return (res && (res.error || res.message)) || fallback;
+  return (res && (res.message || res.error)) || fallback;
 }
 
 function toastError(detail) {
@@ -374,22 +376,14 @@ function fleetDiscoverAndSync() {
 // Export functions for global use. Merge into the object i18n.js created,
 // so window.miniforge.t survives.
 window.miniforge = Object.assign(window.miniforge || {}, {
-  switchTheme,
   cycleTheme,
   getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme')),
   getAvailableThemes: () => [...THEMES],
   sendWorkflowCommand,
-  postWorkflowCommand,
   addFilterChip,
   removeFilterChip,
   getActiveFilters: () => Array.from(activeFilters.entries()),
   queryEvents,
-  fleet: {
-    addRepo: fleetAddRepo,
-    discoverRepos: fleetDiscoverRepos,
-    syncPrs: fleetSyncPrs,
-    discoverAndSync: fleetDiscoverAndSync
-  },
   filters: {
     addFilter(field, op, value, _scope) {
       addFilterChip(window.miniforge.t('filter/chip-label-op', { field, op, value }), field, value);
@@ -433,6 +427,91 @@ window.miniforge = Object.assign(window.miniforge || {}, {
     }
   }
 });
+
+// Delegated actions. Markup names its handler with data-action, plus
+// data-* arguments; no handler or script is written into the markup.
+// Listeners sit on document, so content htmx swaps in later is covered.
+
+function workflowCommand(el) {
+  const { workflowId, command } = el.dataset;
+  // JS-007: cancelling a run needs confirmation; pause and resume do not.
+  if (command === 'cancel' && !window.confirm(window.miniforge.t('workflow/cancel-confirm'))) {
+    return;
+  }
+  postWorkflowCommand(workflowId, command);
+}
+
+// The server answers success only when the train changed, so the toast
+// names the button the operator pressed.
+function trainAction(el) {
+  const { trainId, trainAction: action } = el.dataset;
+  const query = new URLSearchParams({ 'train-id': trainId, action });
+  postJson('/api/train/action?' + query)
+    .then((res) => {
+      if (!res.success) {
+        throw new Error(apiErrorMessage(res, window.miniforge.t('fleet/error-train-action')));
+      }
+      showToast(window.miniforge.t('toast/train-action-applied', { action: el.textContent.trim() }), 'success');
+      dispatchRefresh();
+    })
+    .catch((err) => toastError(err.message));
+}
+
+// A click on a row follows the row's own link. The link itself and any
+// other control in the row handle their own clicks.
+function followRowLink(el, event) {
+  if (event.target.closest('a, button, input, select, textarea')) {
+    return;
+  }
+  el.querySelector('a[href]')?.click();
+}
+
+// filters/init.js installs the filter API after this script has run.
+function filterApi() {
+  return window.miniforge.filters;
+}
+
+function saveView() {
+  const name = window.prompt(window.miniforge.t('prompt/save-view-name'));
+  if (name) {
+    filterApi().saveView(name);
+  }
+}
+
+const clickActions = {
+  'add-filter': (el) => filterApi().addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
+  'clear-filters': () => filterApi().clearFilters('global'),
+  'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
+  'fleet-add-repo': fleetAddRepo,
+  'fleet-discover-and-sync': fleetDiscoverAndSync,
+  'fleet-discover-repos': fleetDiscoverRepos,
+  'fleet-sync-prs': fleetSyncPrs,
+  'follow-row-link': followRowLink,
+  'reload-page': () => window.location.reload(),
+  'save-view': saveView,
+  'share-view': () => filterApi().shareCurrentView(),
+  'toggle-cloud-filter': (el) => filterApi().toggleCloudFilter(el),
+  'train-action': trainAction,
+  'workflow-command': workflowCommand
+};
+
+const changeActions = {
+  'set-text-filter': (el) => filterApi().setTextFilter(el.dataset.filterId, el.dataset.scope, el.value, el.dataset.filterOp),
+  'switch-theme': (el) => switchTheme(el.value),
+  // A checkbox without a value attribute is a yes/no filter: its value is true.
+  'toggle-filter': (el) => filterApi().toggleFilter(el.dataset.filterId, el.hasAttribute('value') ? el.value : true, el.dataset.scope, el.checked)
+};
+
+function dispatchAction(actions, event) {
+  const el = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  const action = el && el.dataset.action;
+  if (action && Object.hasOwn(actions, action)) {
+    actions[action](el, event);
+  }
+}
+
+document.addEventListener('click', (event) => dispatchAction(clickActions, event));
+document.addEventListener('change', (event) => dispatchAction(changeActions, event));
 
 // WebSocket connection management
 let ws = null;

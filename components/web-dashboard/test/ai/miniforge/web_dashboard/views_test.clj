@@ -70,11 +70,11 @@
       ;; events is gone, and live events arrive as toasts and panels.
       (is (not (str/includes? result "event-banner")))
       (is (not (str/includes? result "PRs merged")))
-      (is (str/includes? result "window.miniforge.filters.shareCurrentView()"))
+      (is (str/includes? result "data-action=\"share-view\""))
       ;; Theme picker is now a `<select>` driving `switchTheme(value)`,
       ;; replacing the prior single-button cycleTheme() control.
       (is (str/includes? result "id=\"theme-select\""))
-      (is (str/includes? result "window.miniforge.switchTheme(this.value)")))
+      (is (str/includes? result "data-action=\"switch-theme\"")))
     (testing "layout renders supplied body content"
       (is (str/includes? result "Inner body")))))
 

@@ -18,36 +18,31 @@
 (ns ai.miniforge.llm.agent-process-exit-test
   "An agent CLI process is registered while it runs, and the exit hook's
    stop takes every registered process tree down. The hook's function is
-   called directly; the test JVM does not exit."
+   called directly; the test JVM does not exit. The cases that wait out
+   the ownership margin or hold a group stop back are in the miniforge
+   project's agent-process-exit-integration-test."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.llm.agent-process-fixtures :as fixtures]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
+   [ai.miniforge.llm.protocols.impl.llm-client.group-stops :as group-stops]
    [ai.miniforge.llm.protocols.impl.llm-client.process-registry :as sut]
    [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.subprocess.interface :as process-tree]
    [clojure.string :as str]
+   [malli.core :as m]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.io BufferedReader InputStreamReader]
    [java.lang ProcessHandle]
    [java.util.concurrent RejectedExecutionException TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private exit-wait-ms
-  "Bound on waiting for a stub to exit or to leave the registry. A deadline,
-   not a sleep: the full wait is only spent when the behaviour is broken."
-  5000)
-
 (def ^{:stratum 0} ^:private stop-grace-ms
   "Grace for each stop phase. The stubs exit on their first SIGTERM, so a
    passing run never spends it."
   1000)
-
-(def ^{:stratum 0} ^:private stub-cli-cmd
-  "A stub agent CLI that runs until its stdin closes, then exits 0."
-  ["cat"])
 
 (def ^{:stratum 0} ^:private long-running-cmd
   "A stub agent CLI that outlives the test unless stopped."
@@ -84,28 +79,6 @@
   {:capture #'subprocess/start-capture-process!
    :stream #'stream-exec/start-stream-process!})
 
-(defn- ^{:stratum 0} builder
-  ^ProcessBuilder [cmd]
-  (ProcessBuilder. ^java.util.List cmd))
-
-(defn- ^{:stratum 0} output-lines
-  [^Process process]
-  (line-seq (BufferedReader. (InputStreamReader. (.getInputStream process)))))
-
-(defn- ^{:stratum 0} kill!
-  "Test cleanup, so a failing run does not leave 10-minute sleeps behind."
-  [handles]
-  (run! #(.destroyForcibly ^ProcessHandle %) handles))
-
-(defn- ^{:stratum 0} live-handles
-  [pids]
-  (keep #(.orElse (ProcessHandle/of %) nil) pids))
-
-(defn- ^{:stratum 0} deliver-once-gone!
-  [left reg process]
-  (when-not (contains? (sut/processes reg) process)
-    (deliver left true)))
-
 (defn- ^{:stratum 0} rejecting-future-call
   "`future-call` once `shutdown-agents` has run."
   [_]
@@ -120,6 +93,42 @@
     (catch map? anomaly
       (:anomaly/category anomaly))))
 
+(defn- ^{:stratum 0} child-handle
+  "The stub tree's child, from the pid its parent printed."
+  ^ProcessHandle [process]
+  (.get (ProcessHandle/of (parse-long (first (fixtures/output-lines process))))))
+
+(defn- ^{:stratum 0} launched-cmd
+  "The command `agent-processes/start!` runs for `cmd`."
+  [cmd]
+  (with-redefs-fn {#'sut/start! (fn [_ ^ProcessBuilder b] (vec (.command b)))
+                   #'agent-processes/stop-group-on-exit! (fn [_ stop] (group-stops/finish! stop))}
+    #(agent-processes/start! (fixtures/builder cmd))))
+
+(deftest ^{:stratum 0} test-an-agent-process-is-registered-until-it-exits
+  (testing "given a stub agent CLI → registered while it runs, deregistered after a normal exit"
+    (let [process (agent-processes/start! (fixtures/builder fixtures/stub-cli-cmd))]
+      (try
+        (is (contains? (sut/processes agent-processes/registry) process))
+        (is (realized? @#'agent-processes/exit-hook) "the start installed the exit hook")
+        (is (pos-int? (#'agent-processes/exit-stop-grace-ms)) "the exit stop's grace is configured")
+        (.close (.getOutputStream process))
+        (is (.waitFor process fixtures/exit-wait-ms TimeUnit/MILLISECONDS))
+        (is (zero? (.exitValue process)) "the stub exited on its own")
+        (is (fixtures/deregistered? agent-processes/registry process))
+        (finally
+          (.destroyForcibly process))))))
+
+(deftest ^{:stratum 0} test-the-exit-stop-slack-comes-from-the-client-defaults
+  (testing "given the shipped llm/client-defaults.edn → the exit waits 1000 ms past its grace periods"
+    (is (= 1000 group-stops/slack-ms)))
+  (testing "given a slack below 0, or one that is not a whole number → refused by its schema, so loading throws"
+    (doseq [bad [-1 1.5 "1s" nil]]
+      (is (not (m/validate group-stops/SlackMs bad)) (pr-str bad))))
+  (testing "given 0 or more whole milliseconds → accepted"
+    (doseq [good [0 1000 60000]]
+      (is (m/validate group-stops/SlackMs good) (pr-str good)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private signal-reporting-cmd
@@ -130,37 +139,14 @@
   ["sh" "-c" "trap 'echo interrupted; exit' INT; trap 'echo \"$1\"; exit' TERM; sleep 600 & echo $PPID $$ $!; wait"
    "sh" missed-ctrl-c-report])
 
-(defn- ^{:stratum 1} deregistered?
-  "True once `process` leaves `reg`, false when `exit-wait-ms` passes first."
-  [reg process]
-  (let [left (promise)
-        check! #(deliver-once-gone! left reg process)]
-    (add-watch reg left (fn [_ _ _ _] (check!)))
-    (check!)
-    (try
-      (deref left exit-wait-ms false)
-      (finally
-        (remove-watch reg left)))))
-
-(defn- ^{:stratum 1} child-handle
-  "The stub tree's child, from the pid its parent printed."
-  ^ProcessHandle [process]
-  (.get (ProcessHandle/of (parse-long (first (output-lines process))))))
-
 (defn- ^{:stratum 1} ctrl-c-group!
   "True when the group existed."
   [pgid]
-  (zero? (.waitFor (.start (builder (conj ctrl-c-cmd (str pgid)))))))
-
-(defn- ^{:stratum 1} launched-cmd
-  "The command `agent-processes/start!` runs for `cmd`."
-  [cmd]
-  (with-redefs [sut/start! (fn [_ ^ProcessBuilder b] (vec (.command b)))]
-    (agent-processes/start! (builder cmd))))
+  (zero? (.waitFor (.start (fixtures/builder (conj ctrl-c-cmd (str pgid)))))))
 
 (defn- ^{:stratum 1} exited-process
   []
-  (doto (.start (builder exiting-cmd))
+  (doto (.start (fixtures/builder exiting-cmd))
     (.waitFor)))
 
 (deftest ^{:stratum 1} test-every-spawn-path-registers-its-agent
@@ -177,29 +163,25 @@
     (let [reg (sut/registry)]
       (sut/stop-registered! reg stop-grace-ms)
       (is (= :anomalies/interrupted
-             (thrown-category #(sut/start! reg (builder stub-cli-cmd)))))
+             (thrown-category #(sut/start! reg (fixtures/builder fixtures/stub-cli-cmd)))))
       (is (= #{} (sut/processes reg))))))
 
-;------------------------------------------------------------------------------ Layer 2
+(deftest ^{:stratum 1} test-a-failed-launch-leaves-no-stop-pending
+  (testing "given a launch the registry refuses, its exit stop having begun → start! throws :anomalies/interrupted and leaves no group stop for the exit stop to wait for"
+    (when (#'agent-processes/session-launcher)
+      (let [closed (sut/registry)
+            start sut/start!
+            before (set @group-stops/pending)]
+        (sut/stop-registered! closed stop-grace-ms)
+        (with-redefs [sut/start! (fn [_ b] (start closed b))]
+          (is (= :anomalies/interrupted
+                 (thrown-category #(agent-processes/start! (fixtures/builder fixtures/stub-cli-cmd))))))
+        (is (empty? (remove before @group-stops/pending)))))))
 
-(deftest ^{:stratum 2} test-an-agent-process-is-registered-until-it-exits
-  (testing "given a stub agent CLI → registered while it runs, deregistered after a normal exit"
-    (let [process (agent-processes/start! (builder stub-cli-cmd))]
-      (try
-        (is (contains? (sut/processes agent-processes/registry) process))
-        (is (realized? @#'agent-processes/exit-hook) "the start installed the exit hook")
-        (is (pos-int? (#'agent-processes/exit-stop-grace-ms)) "the exit stop's grace is configured")
-        (.close (.getOutputStream process))
-        (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
-        (is (zero? (.exitValue process)) "the stub exited on its own")
-        (is (deregistered? agent-processes/registry process))
-        (finally
-          (.destroyForcibly process))))))
-
-(deftest ^{:stratum 2} test-the-exit-stop-takes-down-each-registered-tree
+(deftest ^{:stratum 1} test-the-exit-stop-takes-down-each-registered-tree
   (testing "given a registered stub agent with a child, and the agent pool shut down as the CLI may do before exiting → the exit hook's stop leaves neither alive"
     (let [reg (sut/registry)
-          process (sut/start! reg (builder stub-tree-cmd))
+          process (sut/start! reg (fixtures/builder stub-tree-cmd))
           child (child-handle process)]
       (try
         (is (.isAlive process))
@@ -209,19 +191,21 @@
         (is (not (.isAlive process)) "the agent was stopped")
         (is (not (.isAlive child)) "its child was stopped")
         (finally
-          (kill! [(.toHandle process) child]))))))
+          (fixtures/kill! [(.toHandle process) child]))))))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-ctrl-c-to-miniforges-group-misses-its-agents
   (testing "given an agent CLI started by a terminal's foreground job, and a Ctrl-C to that job's whole group → the Ctrl-C misses the agent, leaving it for the exit stop"
-    (let [job (.start (builder (into foreground-group-cmd (launched-cmd signal-reporting-cmd))))
-          lines (output-lines job)
+    (let [job (.start (fixtures/builder (into foreground-group-cmd (launched-cmd signal-reporting-cmd))))
+          lines (fixtures/output-lines job)
           [pgid agent child] (map parse-long (str/split (first lines) #" "))]
       (try
         (is (ctrl-c-group! pgid))
-        (run! #(.destroy ^ProcessHandle %) (live-handles [agent]))
+        (run! #(.destroy ^ProcessHandle %) (fixtures/live-handles [agent]))
         (is (= missed-ctrl-c-report (second lines)) "the Ctrl-C did not reach the agent")
         (finally
-          (kill! (live-handles [agent child pgid]))
+          (fixtures/kill! (fixtures/live-handles [agent child pgid]))
           (.destroyForcibly job))))))
 
 (deftest ^{:stratum 2} test-an-exited-process-is-skipped

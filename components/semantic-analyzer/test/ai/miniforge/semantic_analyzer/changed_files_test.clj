@@ -33,6 +33,19 @@
       (is (re-find #"\(def x 1\)" (first @judged))
           "the judged file's content reached the prompt"))))
 
+(deftest ^{:stratum 0} analyze-rule-on-files-invalid-glob-test
+  (testing "an exclusion that does not compile → :status :error naming the pattern, no file judged"
+    (let [rule   {:rule/id :std/test :rule/knowledge-content "Check it."
+                  :rule/applies-to {:exclude-globs ["vendor/{a,b"]}}
+          calls  (atom 0)
+          mock   (fn [_client _request] (swap! calls inc) {:success true :content "[]"})
+          result (sut/analyze-rule-on-files :mock mock rule
+                                            [{:path "vendor/a/x.clj" :content "(def x 1)"}])]
+      (is (= :error (:status result)))
+      (is (re-find #"vendor/\{a,b" (:error result)))
+      (is (= 0 (:files-analyzed result)))
+      (is (= 0 @calls)))))
+
 (deftest ^{:stratum 0} analyze-rules-on-files-batched-test
   (testing "one LLM call per file across many rules; violations distributed by rule-id"
     (let [rule-a {:rule/id :std/a :rule/title "A" :rule/category "001" :rule/severity :high
@@ -62,6 +75,22 @@
           result   (sut/analyze-rules-on-files :mock mock [clj-rule] files)]
       (is (= 0 @calls) "complete-fn never invoked when no rule applies to the file")
       (is (= 0 (:calls result)) "no applicable rule for the file -> no call"))))
+
+(deftest ^{:stratum 0} analyze-rules-on-files-path-scope-test
+  (testing "a rule with no file globs judges root-level files, and its exclude
+            globs keep a matching file out of the batch"
+    (let [rule   {:rule/id :std/all :rule/title "All" :rule/category "001" :rule/severity :low
+                  :rule/knowledge-content "k" :rule/applies-to {:exclude-globs ["**/fixtures/**"]}}
+          judged (atom [])
+          mock   (fn [_client request]
+                   (swap! judged conj (-> request :messages first :content))
+                   {:success true :content "[]"})
+          files  [{:path "deps.edn" :content "{:paths [\"src\"]}"}
+                  {:path "fixtures/sample.clj" :content "(def fixture 1)"}
+                  {:path "test/fixtures/other.clj" :content "(def other 1)"}]
+          result (sut/analyze-rules-on-files :mock mock [rule] files)]
+      (is (= 1 (:calls result)) "only deps.edn is in scope")
+      (is (re-find #":paths" (first @judged)) "the root-level file reached the judge"))))
 
 (deftest ^{:stratum 0} analyze-rules-on-files-untagged-fails-closed-test
   (testing "an untagged violation is attributed to EVERY rule in the batch

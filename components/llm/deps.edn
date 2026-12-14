@@ -6,6 +6,7 @@
         ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/logging {:local/root "../logging"}
         ai.miniforge/messages {:local/root "../messages"}
-        ai.miniforge/subprocess {:local/root "../subprocess"}}
+        ai.miniforge/subprocess {:local/root "../subprocess"}
+        metosin/malli {:mvn/version "0.16.4"}}
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {}}}}

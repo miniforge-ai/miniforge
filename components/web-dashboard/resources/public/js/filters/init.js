@@ -31,7 +31,7 @@
       }
 
       mutation.addedNodes.forEach((node) => {
-        if (node.classList && node.classList.contains('filter-modal')) {
+        if (node instanceof Element && node.matches('[data-filter-modal]')) {
           runtime.callApi('initializeFilterCheckboxes');
         }
       });

@@ -105,21 +105,21 @@
       || window.location.hostname === '';
 
     if (isLocalhost) {
-      alert('✓ Filter state saved to URL\n\nBookmark this page to save your current view.\nThe URL has been updated with your filter settings.');
+      alert(global.miniforge.t('share/saved-to-url'));
       return;
     }
 
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).then(() => {
-        alert('✓ Shareable link copied to clipboard!\n\nShare this URL with your team to show them your current filter view.');
+        alert(global.miniforge.t('share/link-copied'));
       }).catch((error) => {
         console.error('Failed to copy link:', error);
-        prompt('Copy this shareable link:', url);
+        prompt(global.miniforge.t('share/copy-link-prompt'), url);
       });
       return;
     }
 
-    prompt('Copy this shareable link:', url);
+    prompt(global.miniforge.t('share/copy-link-prompt'), url);
   }
 
   Object.assign(runtime.api, {
