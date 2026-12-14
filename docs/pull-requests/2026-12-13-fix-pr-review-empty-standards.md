@@ -103,8 +103,9 @@ standards are never read:
    with the refusal printed once and no scan. With a named pack a missing default is not refused, and a
    default with one rule is scanned.
 
-`rule_source_test.clj` builds a real repository: a base commit holding the rules, and a PR commit.
-Git runs with no `GIT_*` variable inherited, and every link points inside the repository.
+`rule_source_test.clj` builds a real repository (`rule_source_fixtures.clj`): a base commit holding
+the rules, and a PR commit. Git runs with no `GIT_*` variable inherited, and every link points inside
+the repository.
 
 1. `a-changed-path-touches-the-rule-path-test`: a changed path equal to the rule path, under it, or a
    directory above it touches it; a sibling with a shared prefix does not.
@@ -123,11 +124,33 @@ ran git there and refused; they now use an empty temp directory of their own (`e
 
 ### Results
 
-TEST_COUNTS
+`pr-review-test`, `default-standards-test`, `rule-source-test`, `scan-test`, `command-exit-code-test` and
+`messages-test`: 51 tests, 390 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-MUTANT_RESULTS
+Each mutant was applied in memory and `default-standards-test`, `pr-review-test`, `scan-test` and
+`rule-source-test` were run (baseline: 40 tests, 365 assertions, all passing). Each was killed:
+
+1. S1, the not-a-directory check dropped from `standards-dir-refusal`: 10 failures.
+2. S2, the no-rule check never firing: 12 failures.
+3. S3, the rule count ignored: 24 failures.
+4. S4, refused files ignored: 1 failure.
+5. S5, a directory that fails as a whole counted as empty: 4 failures.
+6. R1, the review checking the default even with a named pack: 2 failures.
+7. R2, the review skipping the default check: 9 failures.
+8. C1, a scan with no pack checking only a named path: 9 failures.
+9. C2, a scan with a pack checking the default: 9 failures.
+10. C3, `scan-cmd` printing the empty refusal a second time: 2 failures.
+11. P1, a change under the rule path not touching it: 5 failures.
+12. P2, a changed directory above the rule path not touching it: 1 failure.
+13. P3, the rule path as written not compared: 2 failures.
+14. P4, the rule path with links resolved not compared: 2 failures.
+15. P5, a two-dot diff listing the base's later changes as the PR's: 1 failure.
+16. P6, a git failure counted as no change: 2 failures.
+17. P7, rules outside the repo checked too: 9 failures, 7 errors.
+18. P8, the review skipping the rule-source check: 10 failures.
+19. P9, the review checking the standards path even with a pack: 3 failures.
 
 ## Deployment Plan
 
