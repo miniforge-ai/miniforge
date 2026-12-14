@@ -16,22 +16,21 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.checks
-  "Readiness checks. Command and TCP checks run in the environment's workload
+  "Readiness checks. A command check runs in the environment's workload
    container under `bounded-script`, which stops the check and every process
    it started at the check's timeout, so a check is reported timed out only
    once it was stopped. Two limits remain: a process that both leaves the
    check's session and clears its environment is not found, and a pid can be
-   reused between reading it and killing it, as in the provider's cancel. An
-   HTTP check runs `http-script` in a check pod of its own, from the pinned
-   `:kubernetes/check-image`, so it needs nothing from the workload image. TCP
-   and HTTP checks reach their Service's cluster IP, read from the API, never
-   a name the container resolves: the workload can write its own /etc/hosts.
+   reused between reading it and killing it, as in the provider's cancel. A
+   TCP or HTTP check runs `tcp-script` or `http-script` in a check pod of its
+   own, from the pinned `:kubernetes/check-image`, so it needs nothing from
+   the workload image. It reaches its Service's cluster IP, read from the
+   API, never a name the pod resolves, so its answer does not depend on DNS.
 
-   The workload image needs a POSIX `sh`, `setsid`, `tr`, `grep`, `cat`,
-   `sleep` and a readable /proc, and `nc` for a TCP check. Without `sh` the
-   exec cannot start, so the call ends as `exec-status-unknown`; without any
-   of the others the script runs nothing and the check is
-   `check-unsupported`. A TCP check without `nc` has not connected."
+   For a command check the workload image needs a POSIX `sh`, `setsid`,
+   `tr`, `grep`, `cat`, `sleep` and a readable /proc. Without `sh` the exec
+   cannot start, so the call ends as `exec-status-unknown`; without any of
+   the others the script runs nothing and the check is `check-unsupported`."
   (:require
    [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
@@ -67,13 +66,15 @@
   "miniforge-check-unsupported")
 
 (def ^{:stratum 0} unanswered-marker
-  "What `http-script` writes when, before its timeout, the connection was refused or closed or its first line was no
-   HTTP status line."
+  "What `tcp-script` writes when `nc` failed before its timeout, as on a refusal, and `http-script` when, before its
+   timeout, the connection was refused or closed or its first line was no HTTP status line."
   "miniforge-check-unanswered")
+
+(def ^{:stratum 0} connected-marker "What `tcp-script` writes once it connected." "miniforge-check-connected")
 
 (def ^{:stratum 0} status-pattern "A status code as `http-script` writes it." #"[1-5][0-9]{2}")
 
-(def ^{:stratum 0} pod-kinds "The check kinds that run in a check pod of their own." #{:check/http})
+(def ^{:stratum 0} pod-kinds "The check kinds that run in a check pod of their own." #{:check/tcp :check/http})
 
 (def ^{:stratum 0} tag-variable
   "The environment variable that carries a check's token to every process the check starts."
@@ -92,7 +93,7 @@
   (str (max 1 (quot (+ ms 999) 1000))))
 
 (defn- ^{:stratum 0} probe-failed
-  "An HTTP check pod that ended other than as `http-script` ends."
+  "A check pod that ended other than as `tcp-script` or `http-script` ends."
   [ended]
   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/check-probe-failed
                        (msg/t :anomalies.agent-environment-kubernetes/check-probe-failed)
@@ -183,12 +184,12 @@
        "if [ \"$f\" = 0 ]; then echo >&3; echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
 
 (defn ^{:stratum 1} result
-  "A check's result from its exec: `check-unsupported` once `bounded-script`
-   reported running nothing for want of a program; escaped, and not timed
-   out, once it reported a process it could not stop; timed out once it
-   reported stopping the check; else the command's exit, which a TCP check
-   reads as whether it connected; or the exec's anomaly, marked as one whose
-   end was unseen when it was."
+  "A command check's result from its exec: `check-unsupported` once
+   `bounded-script` reported running nothing for want of a program;
+   escaped, and not timed out, once it reported a process it could not
+   stop; timed out once it reported stopping the check; else the command's
+   exit; or the exec's anomaly, marked as one whose end was unseen when it
+   was."
   [check exec]
   (let [named {:result/check (:check/name check)}
         exit (:kubectl/exit exec)
@@ -198,8 +199,22 @@
       (and (= unsupported-exit exit) (= unsupported-marker marker)) (unsupported check)
       (and (= escaped-exit exit) (= escaped-marker marker)) (assoc named :result/timed-out? false :result/escaped? true)
       (and (= timed-out-exit exit) (= timed-out-marker marker)) (assoc named :result/timed-out? true)
-      (= :check/tcp (:check/kind check)) (assoc named :result/connected? (zero? exit))
       :else (assoc named :result/exit-code exit))))
+
+(def ^{:stratum 1} tcp-script
+  "Connect `nc` to address $2 port $3, sending nothing, and write to the
+   termination log `connected-marker` once it connected; `timed-out-marker`
+   when a watchdog killed it at $1 whole seconds; else `unanswered-marker`.
+   Without `nc` or `sleep` it connects to nothing and writes
+   `unsupported-marker`. The watchdog makes a file before its kill, and only
+   that file means timed out; a refusal that comes as the watchdog fires
+   may read as timed out. Exits 0 once it has written. No argument is part
+   of the script, and nothing follows a redirect."
+  (str "m=/dev/termination-log; for b in nc sleep; do command -v \"$b\" >/dev/null || "
+       "{ printf %s " unsupported-marker " > $m; exit 0; }; done; "
+       "nc -z -n \"$2\" \"$3\" & p=$!; e=/tmp/expired; ( sleep \"$1\"; : > \"$e\"; kill -KILL \"$p\" ) & w=$!; "
+       "wait \"$p\"; c=$?; kill -KILL \"$w\" 2>/dev/null; if [ \"$c\" = 0 ]; then printf %s " connected-marker " > $m; "
+       "elif [ -e \"$e\" ]; then printf %s " timed-out-marker " > $m; else printf %s " unanswered-marker " > $m; fi"))
 
 (def ^{:stratum 1} http-script
   "Send one HTTP/1.0 GET for path $4 with Host $5 to address $2 port $3 and
@@ -227,9 +242,10 @@
        "*) if [ -e \"$e\" ]; then printf %s " timed-out-marker " > $m; "
        "else printf %s " unanswered-marker " > $m; fi;; esac"))
 
-(defn ^{:stratum 1} http-result
-  "An HTTP check's result from how its pod ended: the status `http-script`
-   wrote; not connected, timed out or `check-unsupported` as it wrote;
+(defn ^{:stratum 1} pod-result
+  "A TCP or HTTP check's result from how its pod ended: the status
+   `http-script` wrote; connected, not connected, timed out or
+   `check-unsupported` as `tcp-script` or `http-script` wrote;
    `check-probe-failed` for any other end; or the pod's anomaly as it is."
   [check ended]
   (let [named {:result/check (:check/name check)}
@@ -239,6 +255,7 @@
       (:pod/timed-out? ended) (assoc named :result/timed-out? true)
       (not= 0 (:pod/exit-code ended)) (probe-failed ended)
       (re-matches status-pattern message) (assoc named :result/status (parse-long message))
+      (= connected-marker message) (assoc named :result/connected? true)
       (= unanswered-marker message) (assoc named :result/connected? false)
       (= timed-out-marker message) (assoc named :result/timed-out? true)
       (= unsupported-marker message) (unsupported check)
@@ -259,8 +276,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} ran
-  "Run `check` through `run` for `timeout-ms`: a command or TCP check in the workload container of `placed`, the
-   target with its namespace UID, under `bounded-script`; an HTTP check in a check pod of its own. A TCP or HTTP
+  "Run `check` through `run` for `timeout-ms`: a command check in the workload container of `placed`, the target
+   with its namespace UID, under `bounded-script`; a TCP or HTTP check in a check pod of its own. A TCP or HTTP
    check on a Service that does not exist has not connected, and runs nothing. Image checks, and TCP or HTTP checks
    on a headless or ExternalName Service, are not supported."
   [settings run placed check timeout-ms]
@@ -270,15 +287,14 @@
         wait (whole-seconds timeout-ms)
         host (str (:check/service check) ":" port)
         image (:kubernetes/check-image settings)
-        probe (fn [ip]
-                (let [argv ["sh" "-c" http-script "sh" wait ip port (:check/path check) host]
-                      spec {:pod/image image
-                            :pod/argv argv}]
-                  (check-pod/ran run settings placed spec timeout-ms check-pod/system-clock)))]
+        probe (fn [script & args]
+                (let [spec {:pod/image image
+                            :pod/argv (into ["sh" "-c" script "sh" wait] args)}]
+                  (pod-result check (check-pod/ran run settings placed spec timeout-ms check-pod/system-clock))))]
     (case (:check/kind check)
       :check/command (bounded (:check/argv check))
-      :check/tcp (reached run placed check #(bounded ["nc" "-z" "-n" "-w" wait % port]))
-      :check/http (reached run placed check #(http-result check (probe %)))
+      :check/tcp (reached run placed check #(probe tcp-script % port))
+      :check/http (reached run placed check #(probe http-script % port (:check/path check) host))
       (unsupported check))))
 
 ;------------------------------------------------------------------------------ Rich Comment
