@@ -55,7 +55,26 @@
         result (pr-run/execute-pipeline (:pipeline (bind admitted)) connectors context)]
     (summary/summary result @calls dir)))
 
+(defn- ^{:stratum 0} run-threads
+  "The live threads of run `run-id`. The local backend names each one
+   pipeline-run-<id>."
+  [run-id]
+  (let [thread-name (str "pipeline-run-" run-id)]
+    (filterv #(= thread-name (.getName ^Thread %))
+             (keys (Thread/getAllStackTraces)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} bind-once-released
+  "What `bind` gives for `admitted`, once `release` is delivered."
+  [release bind admitted]
+  (deref release run-timeout-ms nil)
+  (bind admitted))
+
+(defn- ^{:stratum 1} drain!
+  "Wait until each of `threads` has ended, for at most `run-timeout-ms` each."
+  [threads]
+  (run! (fn [^Thread thread] (.join thread run-timeout-ms)) threads))
 
 (defn ^{:stratum 1} await-run
   "The result of run `run-id` on `backend`, or the anomaly when the run was
@@ -96,15 +115,25 @@
 
 (defn ^{:stratum 2} run-through-backend
   "Submit `admitted` twice to the recording backend over a local one and
-   await it, publishing in `dir`. :submitted holds both answers, :json the
-   plan as it crossed, and :run the summary."
+   await it, publishing in `dir`. No run binds the plan before the second
+   submit has answered, so every run that a submit started is still live
+   then: :live-runs counts them. Each has ended before its calls and files
+   are read. :submitted holds both answers, :json the plan as it crossed,
+   and :run the summary."
   [admitted dir]
-  (let [calls     (atom [])
+  (let [run-id    (:plan/run-id admitted)
+        calls     (atom [])
         log       (atom [])
-        backend   (pr-run/recording-backend (pr-run/local-backend (registry/worker calls dir)) log)
+        release   (promise)
+        worker    (update (registry/worker calls dir) :bind #(partial bind-once-released release %))
+        backend   (pr-run/recording-backend (pr-run/local-backend worker) log)
         submitted [(pr-run/submit backend admitted) (pr-run/submit backend admitted)]
-        result    (await-run backend (:plan/run-id admitted))]
+        live      (run-threads run-id)
+        _         (deliver release true)
+        result    (await-run backend run-id)
+        _         (drain! live)]
     {:submitted    submitted
+     :live-runs    (count live)
      :execution-id (:execution/id result)
      :json         (:recorded/plan (first @log))
      :operations   (mapv :recorded/op @log)

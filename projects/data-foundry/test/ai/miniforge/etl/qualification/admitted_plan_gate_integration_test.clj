@@ -121,6 +121,7 @@
              [criteria/parity [:backend :run :artifact :sha256] (constantly "0") "another file"]
              [criteria/parity [:backend :run :graph] empty "another graph"]
              [criteria/parity [:backend :submitted 1] (constantly {:execution/id (random-uuid)}) "a second execution"]
+             [criteria/parity [:backend :live-runs] inc "a second run under the same id"]
              [criteria/parity [:backend :operations] pop "an operation not recorded"]
              [criteria/parity [:backend :run] (constantly nil) "backend run missing"]
              [criteria/refused-before-effect [:refusals :unknown-spawn-fn :calls] (constantly [:connect]) "connector opened"]

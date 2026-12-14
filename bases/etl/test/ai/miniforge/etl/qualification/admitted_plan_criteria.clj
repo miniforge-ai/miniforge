@@ -168,6 +168,7 @@
                         (= (:rejected expected-records) (:rejected quality))
                         (some? (:sha256 artifact)))
         once?      (and (= [{:execution/id run-id}] (distinct (:submitted backend)))
+                        (= 1 (:live-runs backend))
                         (= run-id (:execution-id backend))
                         (= [:submit :submit :await-result] (:operations backend)))
         pass?      (and (same-run? local (:run backend)) planned? (completed? local) delivered? once?)]

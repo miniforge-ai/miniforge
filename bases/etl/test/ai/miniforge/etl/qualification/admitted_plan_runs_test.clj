@@ -91,8 +91,9 @@
         recorded (in-temp-dir runs/run-through-backend admitted)]
     (testing "the same plan through the backend → the same summary"
       (is (= local (:run recorded))))
-    (testing "submitted twice → one execution, and each resource extracted once"
+    (testing "submitted twice → one execution, one live run, and each resource extracted once"
       (is (= [{:execution/id (:plan/run-id admitted)}] (distinct (:submitted recorded))))
+      (is (= 1 (:live-runs recorded)))
       (is (= ["issues" "notes/issue-1" "notes/issue-2" "users"] (get-in recorded [:run :extracted]))))
     (testing "the log → every call, and a plan that decodes to the one submitted"
       (is (= [:submit :submit :await-result] (:operations recorded)))
