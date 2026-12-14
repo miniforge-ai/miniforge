@@ -122,7 +122,7 @@ No change without the config. With it, the commands above report the refusal ins
 
 ## Related Issues/PRs
 
-1. #2847 (stacked on it): the governed mark and the refusal.
+1. #2847 (merged): the governed mark and the refusal.
 2. #2848: resume of a governed run without the flag.
 3. #2930: the self-healing shell workarounds.
 
