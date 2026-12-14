@@ -11,7 +11,8 @@
 `messages/t` replaced a template's `{name}` tokens one param at a time.
 A value that held another param's token was rewritten when that param's
 turn came. It now substitutes in one pass, as the browser translator
-`i18n.js` already does.
+`i18n.js` already does. The CLI and buzzword-bingo kept their own copies
+of the same loop; they get the same change.
 
 ## Motivation
 
@@ -38,14 +39,23 @@ they reach HTML, so this was wrong text, not injection.
   holds other tokens, a token with no param, a nil value, and a value
   with `$1` and `\0`.
 
+- `cli/messages/rendering.clj`: `render-string` makes the same change.
+  `messages_test.clj` adds `placeholders-are-substituted-in-one-pass-test`.
+- `buzzword_bingo/messages.cljc`: `substitute` makes the same change. It
+  is `.cljc`; `clojure.string/replace` with a regex and a function
+  behaves the same in ClojureScript. `messages_test.cljc` adds a case to
+  `test-catalog-lookup` with the real `:report/tally-many` template.
+
 Behaviour is unchanged for every value that holds no `{token}`.
 
 ## Testing Plan
 
-- `messages.interface-test` and `messages.missing-key-test`: 5 tests,
-  15 assertions, 0 failures. With `core.clj` from main, the new test
-  fails.
-- `bb pre-commit` passed.
+- `messages.interface-test`, `messages.missing-key-test`,
+  `cli.messages-test` and `buzzword-bingo.messages-test` on the JVM:
+  11 tests, 34 assertions, 0 failures.
+- With each source file from main, its new test fails.
+- `bb pre-commit` passed before each commit. Commit budgets were 30 and
+  43 lines; `bb pr-budget`: 79 of 600 lines.
 
 ## Deployment Plan
 
@@ -56,17 +66,8 @@ No migration or configuration change.
 Found while adding a PR title to the Merge Next confirmation in the web
 console.
 
-## What remains
-
-Two more copies of the old loop remain. Each needs the same change:
-
-- `bases/cli/src/ai/miniforge/cli/messages/rendering.clj`,
-  `render-string`.
-- `components/buzzword-bingo/src/ai/miniforge/buzzword_bingo/messages.cljc`,
-  `substitute`.
-
 ## Checklist
 
-- [x] One-pass substitution in `messages/t`
-- [x] Test fails on main, passes here
+- [x] One-pass substitution in `messages/t`, the CLI and buzzword-bingo
+- [x] Each new test fails on main, passes here
 - [x] `bb pre-commit` passed
