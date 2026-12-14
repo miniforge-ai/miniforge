@@ -38,7 +38,8 @@ off Cursor's protected-path checks.
 2. `cursor-mcp-role-deny` denies each `mcp-tools` MCP tool that the role's tool-policy set (`role-allowed-tools`)
    does not list by its Claude name, `mcp__context__<tool>`. That is `Mcp(artifact:context_write)` for the reviewer
    and nothing for the planner, implementer, tester and releaser. A role the policy does not list is denied every
-   MCP tool, as the Claude hook refuses every tool for such a role. `write-cursor-permissions!` now takes the role,
+   MCP tool, as the Claude hook refuses every tool for such a role. Only the MCP half of that is mirrored
+   (Known Limit 9). `write-cursor-permissions!` now takes the role,
    and both callers in `artifact-session` pass `(:role session)`.
 3. `cursor-protected-path-deny` turns the policy's `:tool/managed-config-paths` into `Write(**/P)` and
    `Write(**/P/**)` for `.git` and for each path that no other listed path lies under: 24 rules. Cursor matches a
@@ -46,8 +47,9 @@ off Cursor's protected-path checks.
    are listed only so the Claude hook follows a link on them; they get no rule, so a file such as
    `.cursor/rules/x.mdc` stays writable, as under the Claude hook. In Cursor a delete is checked as a write, so the
    rules also stop deletes.
-4. `cursor-managed-deny` is those rules followed by the secret-file denies (`cursor-permission-deny`). Every session
-   file gets it, and a project's deny that repeats one of them is not written twice.
+4. `cursor-managed-deny` is those rules followed by the secret-file denies (`cursor-permission-deny`). Every host
+   session's file gets it (capsule sessions get no file, Known Limit 10), and a project's deny that repeats one of
+   them is not written twice.
 5. `cli-args/cursor-args`: the docstring said `--force` is required to write files in print mode. In the bundle,
    ordinary workspace writes pass without it. What `--force` does there: approve every tool call no deny rule
    blocks, including shell, MCP, web search and fetch, and skip the CLI's own protected-path checks. The docstring
@@ -64,7 +66,11 @@ off Cursor's protected-path checks.
       MCP tool denied to an unlisted role.
    4. `cleanup-restores-project-cursor-mcp-json-bytes-test` pins the existing restore: a compact project
       `.cursor/mcp.json` comes back byte for byte after a reviewer session, and a file the session created is
-      deleted. It also checks that the session's first write of `.cursor/cli.json` takes the role.
+      deleted. It also checks that the session's first write of `.cursor/cli.json` holds exactly the reviewer's one MCP
+            deny. A check that only looked for that deny also passed with no role, which denies every MCP tool
+      (pre-push review). The second half, a project with no `.cursor/mcp.json`, also passes without
+      `restore-config!`: the fallback (`cleanup-cursor-mcp-config!`) deletes a file left with only the session's
+      entry.
 2. Changed tests:
    1. `write-cursor-permissions-role-deny-test` now covers the reviewer's `context_write` deny, and
       `write-cursor-permissions-for-session-test` checks that a role's rewrite takes the session's role.
@@ -72,7 +78,8 @@ off Cursor's protected-path checks.
       `cursor-managed-deny`, and pass a role.
    3. `cursor-permission-allow-test` expects `Mcp(artifact:context_read)`.
    4. `releaser-cursor-session-denies-shell-test` sets the releaser's role.
-3. Every agent test namespace and the `cli-args` tests: 724 tests, 3603 assertions, 0 failures.
+3. Every agent test namespace and the `cli-args` tests: 724 tests, 3603 assertions, 0 failures. After the
+   pre-push review's fixes: 724 tests, 3603 assertions, 0 failures.
 4. Mutants, each run against the test named, all killed:
    1. F1: `Mcp` rules name `:mcp/server` again (`cursor-mcp-rules-name-the-mcp-json-key-test`).
    2. F2: no MCP role deny in the file (`write-cursor-permissions-role-deny-test`).
@@ -84,7 +91,9 @@ off Cursor's protected-path checks.
    8. F6: cleanup rewrites `.cursor/mcp.json` instead of restoring its bytes
       (`cleanup-restores-project-cursor-mcp-json-bytes-test`).
    9. F7: a role's rewrite ignores the session's role (`write-cursor-permissions-for-session-test`).
-   10. F8: the session's first write ignores its role (`cleanup-restores-project-cursor-mcp-json-bytes-test`).
+      10. F8: the session's first write ignores its role (`cleanup-restores-project-cursor-mcp-json-bytes-test`).
+   10. F8b: the session's first write passes no role, run after the pre-push review's fix to that test, with F8
+       again (`cleanup-restores-project-cursor-mcp-json-bytes-test`).
 
 ## Known Limits
 
@@ -108,4 +117,22 @@ off Cursor's protected-path checks.
 8. Only the tools of miniforge's own server get MCP denies. A tool of another server in the project's or the user's
    `.cursor/mcp.json` is denied to no role, while the Claude hook refuses every `mcp__<other>__` tool. Whether such
    a server loads depends on Cursor's approvals file, as in Known Limit 1.
-9. Nothing was run against a live Cursor CLI.
+9. A session without a role gets only the MCP half of the Claude hook's refuse-everything: Cursor's write, read and
+   shell tools stay open unless `disallowed-tools` names them, as before this PR. This applies to
+   `with-artifact-session`, which has no caller in `src`, and to `with-session` when the context has no
+   `:agent/role`.
+10. Capsule sessions get no Cursor permission file. `write-capsule-mcp-config!` writes no `.cursor` file,
+    `write-cursor-permissions-for-session!` skips a capsule session, and `cursor-allowlist-refusal` does not check
+    one. A governed run with the Cursor backend would run `-p --force` with none of these denies. The
+    task-runner Dockerfiles in the repo do not install Cursor's CLI, so this is not known to happen today.
+11. `.cursor/mcp.json` comes back byte for byte only while it still holds what the session wrote. Otherwise cleanup
+    removes the `artifact` entry and writes the rest back reformatted (`cleanup-cursor-mcp-config!`). The
+    implementer and the tester can change the file through the shell (Known Limit 4).
+12. No rule covers files outside the worktree, such as the session directory under the system temp directory
+    (`artifact.edn`, `answers.edn`, `context-cache.edn`, `mcp-config.json`). Whether Cursor's write tool reaches
+    outside the workspace under
+    `--force` was not checked in the bundle.
+13. The MCP denies follow `mcp-tools`, the list miniforge approves for every session, not the server's tool registry
+    (`mcp-context-server/tool-registry.edn`). Both list the same six tools today; a tool added only to the registry
+    would be denied to no role.
+14. Nothing was run against a live Cursor CLI.
