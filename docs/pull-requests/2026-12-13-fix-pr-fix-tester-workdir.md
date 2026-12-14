@@ -34,8 +34,9 @@ allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Kn
 
 1. `tester/invoke-tester-session` adds the session's `:workdir` to the LLM options. The same options go to
    `cursor-allowlist-refusal` and to the LLM call, so the check judges the directory Cursor starts in.
-2. A session with no explicit worktree has the JVM's working directory as its `:workdir`, so a tester run without a
-   worktree starts where it did before.
+2. Every session has a `:workdir`: `create-session!` falls back to the JVM's working directory, and a capsule session
+   has its own. So a tester run without a worktree starts where it did before, and the options always carry the key.
+   The streamed and the plain LLM call take the same options.
 
 ## Testing Plan
 
@@ -47,7 +48,7 @@ allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Kn
    file. The file name is new on each run, and the test deletes it from both places.
 2. Mutant T1, the tester passing no `:workdir`: killed. Under Claude the file lands in the JVM's working directory;
    under Cursor the tester is refused (`:elsewhere`) and the CLI never runs.
-3. Every agent test namespace: 668 tests, 3294 assertions, 0 failures, with main merged in.
+3. Every agent test namespace: 667 tests, 3298 assertions, 0 failures, with main merged in.
 
 ## Deployment Plan
 
@@ -72,6 +73,10 @@ Write against the worktree, as before.
    PR that directory is the task worktree for the tester, as it already is for the planner, implementer and
    reviewer, so a worktree whose `bb.edn` defines a `miniforge` task would run that task as the hook.
 2. The releaser still passes no `:workdir` and stays refused under Cursor (PR 1b, Known Limits).
+3. Under Claude, Codex and OpenCode, the releaser and the LLM calls made outside a session (the reviewer's
+   enumeration retries and the curator's report) still start their CLI in the JVM's working directory. This PR
+   changes the tester only.
+4. The test drives the plain LLM call. The streamed call takes the same `mcp-opts`, so it is not tested separately.
 
 ## Related Issues/PRs
 
