@@ -24,16 +24,17 @@
    To adopt it, time each part of a call with `timed`, passing your own
    clock (a no-argument function returning milliseconds, such as one read
    from your controller or a fake in tests), a `keep!` function that
-   receives the part's span, and the span's name, its parent's name, and
-   any attributes that tell spans of one name apart. `timed` returns what
-   the part returns and throws what it throws, after keeping its span.
+   receives the part's span, a `failed!` function that receives whatever
+   kept a span from being timed, and the span's name, its parent's name,
+   and any attributes that tell spans of one name apart. `timed` returns
+   what the part returns and throws what it throws, timed or not.
    Time the whole call the same way, then pass its span and the parts'
    spans to `summary`. Nothing here keeps state, reads a global clock, or
    emits: emit the spans and the summary through your own port, such as a
    controller's event sink, so tests can read them.
 
      (let [spans (volatile! [])
-           state (latency/timed clock #(vswap! spans conj %)
+           state (latency/timed clock #(vswap! spans conj %) count-failure!
                                 {:span/name :judge/observe :span/parent :judge/call}
                                 #(observe target))] ...)"
   (:require
@@ -57,9 +58,12 @@
    and return the thunk's value. The span is `fields` (`:span/name`, and
    optionally `:span/parent` and `:span/attributes`) timed and bucketed.
    A thunk that throws has its span kept, ended at the throw and marked
-   `:span/outcome :threw`, and the same throwable is thrown on."
-  [clock keep! fields thunk]
-  (core/timed clock keep! fields thunk))
+   `:span/outcome :threw`, and the same throwable is thrown on. When
+   `clock` or `keep!` throws, the span is lost and `failed!`, which must
+   not throw, receives the throwable; the thunk still runs, and its value
+   or its throw goes on."
+  [clock keep! failed! fields thunk]
+  (core/timed clock keep! failed! fields thunk))
 
 (defn ^{:stratum 0} summary
   "From the `call` span and the `parts` spans inside it: the call's bucket,
