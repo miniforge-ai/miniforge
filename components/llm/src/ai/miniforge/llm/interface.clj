@@ -225,10 +225,11 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
-   Each output reaches the client as the Claude CLI's result object, the
-   way a buffered call reads it. A mock client starts no process, so it
-   does not carry the mark a config that requires governed execution
-   gives `create-client`'s clients.
+   Each output reaches the client as the Claude CLI's result object: a
+   buffered call reads it as its output, a streamed call as its one stream
+   line, and both take the outputs in turn. A mock client starts no
+   process on either path, so it does not carry the mark a config that
+   requires governed execution gives `create-client`'s clients.
 
    Example:
      (mock-client {:output \"Hello!\"})
@@ -238,7 +239,10 @@
                   (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
                   (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
                                      :exit exit))]
-    (update (records/create-client {:backend :claude :exec-fn exec-fn}) :config dissoc :require-governed?)))
+    (update (records/create-client {:backend :claude
+                                    :exec-fn exec-fn
+                                    :stream-exec-fn (completion/mock-stream-exec-fn exec-fn)})
+            :config dissoc :require-governed?)))
 
 ;; Completion API
 (defn ^{:stratum 0} complete

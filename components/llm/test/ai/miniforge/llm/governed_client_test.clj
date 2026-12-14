@@ -118,8 +118,12 @@
           (is (refused? response))
           (is (= (msg/t :client.system/host-cli-config-refused {:backend (name backend)})
                  (get-in response [:error :message]))))))
-    (testing "given that config, a mock client → not refused: it starts no process"
-      (is (= "ok" (:content (llm/complete (llm/mock-client {:output "ok"}) {:prompt "p"})))))
+    (doseq [kind [:complete :stream]]
+      (testing (str "given that config, a mock client, " (name kind) " → not refused, and no host process starts")
+        (let [{:keys [response starts]} (run-recorded (llm/mock-client {:output "ok"}) kind
+                                                      {:prompt "p" :empty-stream-fallback? false})]
+          (is (empty? starts))
+          (is (= "ok" (:content response))))))
     (testing "given that config, an HTTP backend client → not refused"
       (is (nil? (governed/host-exec-refusal (llm/create-client {:backend :anthropic-api}) false))))
     (testing "given that config, a governed client → refused with the governed run's message"
