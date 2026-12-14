@@ -17,6 +17,8 @@
    with that same key."
   (:require
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.runtime-signing.conformance :as conformance]
+   [ai.miniforge.runtime-signing.conformance.checks :as checks]
    [ai.miniforge.runtime-signing.custody :as custody]
    [ai.miniforge.runtime-signing.hmac :as hmac]
    [ai.miniforge.runtime-signing.key-file :as key-file]
@@ -46,6 +48,28 @@
   []
   (let [key-bytes (material/parse-key (material/fresh-key-text))]
     (custody/over-key (constantly key-bytes))))
+
+(def ^{:stratum 0} access-refused
+  "What a `run-conformance` hook returns when the target refused the
+   attempt."
+  checks/refused)
+
+(defn ^{:stratum 0} run-conformance
+  "Run the checks every key custody adapter must pass. `:make-target`
+   makes a target for each check: a map whose `:open` opens a custody over
+   the target's key. Calling `:open` again opens another over the same
+   key, as after a restart. Three optional hooks test what a target must
+   refuse. `:open-other` opens a custody over a different key. `:export!`
+   tries to read the key material, and `:sign-as-other!` to sign with the
+   key, each as an identity that is not miniforge's runtime. Both take the
+   payload bytes and return `access-refused` when the target refused; any
+   other return means the attempt worked. Returns one `{:check/id
+   :check/outcome :check/detail}` per check. Only `:check/passed` counts.
+   A check whose hook the target lacks is `:check/unrun`. One that throws,
+   in making its target or after, is `:check/failed`. No detail holds key
+   material or a signature."
+  [opts]
+  (conformance/run opts))
 
 ;------------------------------------------------------------------------------ Layer 1
 
