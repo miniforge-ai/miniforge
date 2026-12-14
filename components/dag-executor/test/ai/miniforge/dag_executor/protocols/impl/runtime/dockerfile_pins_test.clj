@@ -18,7 +18,7 @@
 (def ^{:stratum 0} pinned-ref
   "An image reference with a registry (a dot in its first segment), a tag
    and a sha256 digest."
-  #"^[a-z0-9-]+\.[a-z0-9.-]+/[^\s@:]+:[^\s@:]+@sha256:[a-f0-9]{64}$")
+  #"[a-z0-9-]+\.[a-z0-9.-]+/[^\s@:]+:[^\s@:]+@sha256:[a-f0-9]{64}")
 
 (def ^{:stratum 0} download
   "A curl or wget in command position (after RUN and its flags, an operator,
@@ -64,10 +64,11 @@
   "RUN curl -fsSLo /x https://example.test/x && echo \"$s  /x\" | sha256sum -c -\n")
 
 (def ^{:stratum 0} masked
-  "What masks a failed check in a RUN: `||`, or a `;` after the check, which
-   makes the step's status the last command's. A `;` before it, as in a
-   `case` that picks the sum, is not one."
-  #"\|\||\bsha256sum\s+(?:-c|--check)\b.*;")
+  "What masks a failed check in a RUN: `||`, or a `;` or a lone `&` after
+   the check, which makes the step's status the last command's (sh reads
+   `&>` as `&`). A `;` before it, as in a `case` that picks the sum, is not
+   one, nor `&&` or a `>&` redirect."
+  #"\|\||\bsha256sum\s+(?:-c|--check)\b.*(?:;|(?<![&>])&(?!&))")
 
 (def ^{:stratum 0} digest
   "64 hex digits, a digest for the examples."
@@ -153,41 +154,50 @@
 
 (deftest ^{:stratum 2} test-a-checked-fetch-from-pinned-images-passes
   (testing (str "given pinned FROMs (one with a platform flag), stages, scratch, a package list, scripts named after"
-                " curl, a path ending in curl, a here-string, a || with no fetch, a case before a fetch, and fetches checked against a literal, in a"
-                " subshell → no violation")
+                " curl, a path ending in curl, a here-string, a || with no fetch, a case before a fetch, a curl whose"
+                " arguments name curl, a check followed by && and a >& redirect, a fetch checked against a literal"
+                " with --check, and one in a subshell → no violation")
     (is (empty? (violations (str "FROM --platform=linux/arm64 docker.io/library/alpine:3.19@sha256:" digest " AS base\n"
                                  "FROM base\nCOPY --from=base /a /a\nFROM scratch\n"
                                  "RUN apk add curl jq\nRUN ./curl-helper.sh\nRUN ./curl.sh\nRUN ./curl_x\nRUN install -m 755 /c \"${P}/bin/curl\"\n"
                                  "RUN cat <<<\"x\"\nRUN test -f /x || true\n" checked-fetch
                                  "RUN case \"$a\" in a) s=1 ;; *) echo no >&2; exit 1 ;; esac && " (subs checked-fetch 4)
                                  "RUN curl -fsSLo /y https://example.test/y && echo \"" digest "  /y\" | sha256sum --check -\n"
-                                 "RUN (curl -fsSLo /z https://example.test/z && echo \"$s  /z\" | sha256sum -c -)\n"))))))
+                                 "RUN (curl -fsSLo /z https://example.test/z && echo \"$s  /z\" | sha256sum -c -)\n"
+                                 "RUN curl -fsSLo /w -A \"if curl\" https://example.test/w && echo \"$s  /w\" | sha256sum -c -\n"
+                                 (str/replace checked-fetch "-c -" "-c - && tar -xf /x 2>&1")))))))
 
 (deftest ^{:stratum 2} test-each-unpinned-download-is-caught
   (doseq [[label kind text]
           [["an image with no digest" :unpinned-image "FROM docker.io/library/alpine:3.19\n"]
            ["a short image name" :unpinned-image (str "FROM alpine:3.19@sha256:" digest "\n")]
+           ["an image with no registry" :unpinned-image (str "FROM library/alpine:3.19@sha256:" digest "\n")]
+           ["an image with a digest and no tag" :unpinned-image (str "FROM docker.io/library/alpine@sha256:" digest "\n")]
+           ["an image with a short digest" :unpinned-image "FROM docker.io/library/alpine:3.19@sha256:abc\n"]
            ["a FROM with a platform flag" :unpinned-image "FROM --platform=linux/arm64 docker.io/library/alpine:3.19\n"]
            ["a stage named before it is built" :unpinned-image
             (str "FROM ubuntu\nFROM docker.io/library/ubuntu:24.04@sha256:" digest " AS ubuntu\n")]
            ["an image in COPY --from" :unpinned-image "COPY --from=docker.io/library/alpine:3.19 /a /a\n"]
            ["an image in a RUN mount" :unpinned-image "RUN --mount=type=bind,from=alpine,target=/m true\n"]
-           ["a remote ADD" :remote-add "ADD https://example.test/x /x\n"]
+           ["a remote ADD with a flag" :remote-add "ADD --chmod=755 https://example.test/x /x\n"]
            ["a remote ADD over ssh" :remote-add "ADD git@example.test:o/r.git /r\n"]
            ["a heredoc RUN" :heredoc "RUN <<EOF\ncurl -fsSLo /x https://example.test/x\nEOF\n"]
            ["a heredoc into an interpreter" :heredoc "RUN python3 <<EOF\nprint(1)\nEOF\n"]
            ["a quoted, indented heredoc" :heredoc "RUN cat <<-'EOF' > /x\n\tcurl\n\tEOF\n"]
            ["a heredoc after a space" :heredoc "RUN cat << EOF > /x\nEOF\n"]
+           ["a double-quoted lower-case heredoc" :heredoc "RUN cat <<\"eof\" > /x\neof\n"]
            ["an npm install" :package-fetch "RUN npm install -g some-cli@1.0.0\n"]
            ["a pnpm i" :package-fetch "RUN pnpm i some-cli\n"]
            ["a yarn add" :package-fetch "RUN yarn add some-cli\n"]
-           ["a pip install" :package-fetch "RUN pip3 install some-cli==1.0.0\n"]
+           ["a pip install" :package-fetch "RUN pip install some-cli==1.0.0\n"]
+           ["a pip3 install" :package-fetch "RUN pip3 install some-cli==1.0.0\n"]
            ["a gem install" :package-fetch "RUN gem install some-cli\n"]
            ["a go install" :package-fetch "RUN go install example.test/cli@v1\n"]
            ["a cargo install" :package-fetch "RUN cargo install some-cli\n"]
            ["a git clone" :package-fetch "RUN git clone https://example.test/r.git /r\n"]
            ["a file piped to bash" :piped "RUN cat /i.sh | bash -\n"]
-           ["a file piped to sudo -E sh" :piped "RUN cat /i.sh | sudo -E /bin/sh\n"]
+           ["a file piped to bash with no space" :piped "RUN cat /i.sh |bash\n"]
+           ["a file piped to sudo -E /bin/sh" :piped "RUN cat /i.sh | sudo -E /bin/sh\n"]
            ["a file piped to env bash" :piped "RUN cat /i.sh | /usr/bin/env bash\n"]
            ["a file piped to ash" :piped "RUN cat /i.sh | ash\n"]
            ["a file piped to dash" :piped "RUN cat /i.sh | dash\n"]
@@ -197,12 +207,15 @@
            ["a file piped to env with an assignment" :piped "RUN cat /i.sh | env A=b sh\n"]
            ["a file piped to perl" :piped "RUN cat /i.pl | perl\n"]
            ["a file piped to ruby" :piped "RUN cat /i.rb | ruby\n"]
-           ["a file piped to python" :piped "RUN cat /i.py | env python3\n"]
+           ["a file piped to python" :piped "RUN cat /i.py | python\n"]
+           ["a file piped to env python3" :piped "RUN cat /i.py | env python3\n"]
            ["a file piped to node" :piped "RUN cat /i.js | node\n"]
            ["an unchecked curl" :unchecked-download "RUN apk add curl && curl -fsSLo /x https://example.test/x\n"]
            ["a curl with its URL first" :unchecked-download "RUN curl https://example.test/x -o /x\n"]
            ["a curl after ;" :unchecked-download "RUN true; curl -fsSLo /x https://example.test/x\n"]
            ["a curl in a subshell" :unchecked-download "RUN (curl -fsSLo /x https://example.test/x)\n"]
+           ["a curl in a spaced subshell" :unchecked-download "RUN ( curl -fsSLo /x https://example.test/x )\n"]
+           ["a curl right after &&" :unchecked-download "RUN true &&curl -fsSLo /x https://example.test/x\n"]
            ["a curl after a pipe" :unchecked-download "RUN echo 'url = \"https://example.test/x\"' | curl -K - -o /x\n"]
            ["a curl after then" :unchecked-download "RUN if true; then curl -fsSLo /x https://example.test/x; fi\n"]
            ["a curl after do" :unchecked-download "RUN for u in x; do curl -fsSLo /x https://example.test/$u; done\n"]
@@ -213,17 +226,20 @@
            ["a curl in braces" :unchecked-download "RUN { curl -fsSLo /x https://example.test/x; }\n"]
            ["a curl after RUN flags" :unchecked-download "RUN --network=default curl -fsSLo /x https://example.test/x\n"]
            ["a curl through env with a proxy" :unchecked-download
-            "RUN env HTTPS_PROXY=http://p.test:3128 curl -fsSLo /x https://example.test/x\n"]
+            "RUN env https_proxy=http://p.test:3128 curl -fsSLo /x https://example.test/x\n"]
            ["a curl through sudo -u" :unchecked-download "RUN sudo -u nobody curl -fsSLo /x https://example.test/x\n"]
-           ["a curl through timeout" :unchecked-download "RUN timeout 60 curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through timeout" :unchecked-download "RUN timeout 1m curl -fsSLo /x https://example.test/x\n"]
            ["a curl through env by path" :unchecked-download "RUN /usr/bin/env curl -fsSLo /x https://example.test/x\n"]
            ["a shell-form sh -c curl" :unchecked-download "RUN sh -c 'curl -fsSLo /x https://example.test/x'\n"]
+           ["a shell-form sh -ec curl, double-quoted" :unchecked-download "RUN sh -ec \"curl -fsSLo /x https://example.test/x\"\n"]
            ["a curl through xargs" :unchecked-download "RUN echo https://example.test/x | xargs curl -fsSLo /x\n"]
            ["a curl by path, through sudo" :unchecked-download "RUN sudo -E /usr/bin/curl -fsSLo /x https://example.test/x\n"]
            ["a busybox wget" :unchecked-download "RUN busybox wget -qO /x https://example.test/x\n"]
            ["a lower-case run" :unchecked-download "run curl -fsSLo /x https://example.test/x\n"]
            ["a tab after RUN" :unchecked-download "RUN\tcurl -fsSLo /x https://example.test/x\n"]
            ["an exec-form curl" :unchecked-download "RUN [\"curl\", \"-fsSLo\", \"/x\", \"https://example.test/x\"]\n"]
+           ["a spaced exec-form curl" :unchecked-download "RUN [ \"curl\", \"-fsSLo\", \"/x\", \"https://example.test/x\" ]\n"]
+           ["an exec-form sh -c curl with no spaces" :unchecked-download "RUN [\"sh\",\"-c\",\"curl -fsSLo /x https://example.test/x\"]\n"]
            ["an exec-form sh -c curl" :unchecked-download "RUN [\"sh\", \"-c\", \"curl -fsSLo /x https://example.test/x\"]\n"]
            ["an exec-form sh -ec curl" :unchecked-download "RUN [\"sh\", \"-ec\", \"curl -fsSLo /x https://example.test/x\"]\n"]
            ["a curl on a continuation line" :unchecked-download "RUN true && \\ \n\n    curl -fsSLo /x https://example.test/x\n"]
@@ -231,16 +247,25 @@
             "RUN echo \"$s  /x\" | sha256sum -c - && curl -fsSLo /x https://example.test/x\n"]
            ["two fetches, one check" :unchecked-download
             (str/replace checked-fetch "&& echo" "&& curl -fsSLo /y https://example.test/y && echo")]
-           ["a check sent to the background" :loose-check (str/replace checked-fetch "-c -" "-c - & true")]
+           ["three fetches, two checks" :unchecked-download
+            (str "RUN curl -fsSLo /x u && curl -fsSLo /y v && echo \"$s  /x\" | sha256sum -c - && curl -fsSLo /z w"
+                 " && echo \"$t  /z\" | sha256sum -c -\n")]
+           ["a check sent to the background" #{:loose-check :masked-check} (str/replace checked-fetch "-c -" "-c - & true")]
            ["a check piped on" :loose-check (str/replace checked-fetch "-c -" "-c - | tee /dev/null")]
            ["a check that skips missing files" :loose-check (str/replace checked-fetch "-c -" "-c --ignore-missing -")]
            ["a check of a sum computed from the file" :loose-check
             (str/replace checked-fetch "\"$s  /x\"" "\"$(sha256sum /x)\"")]
+           ["a check of a sum read from a fetched file" :loose-check
+            (str/replace checked-fetch "\"$s  /x\"" "\"$s$(cat /x.sha256)  /x\"")]
+           ["a check of a short literal sum" :loose-check (str/replace checked-fetch "$s" "abc")]
            ["a step that || masks" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x || true")]
-           ["a check that a later ; ignores" :masked-check
-            (str/replace checked-fetch "-c -" "--check - && tar -xf /x; rm -f /y")]]]
-    (testing (str "given " label " → only a " (name kind) " violation")
-      (is (= #{kind} (set (map first (violations text)))) text))))
+           ["a -c that a later ; ignores" :masked-check (str/replace checked-fetch "-c -" "-c - && tar -xf /x; rm -f /y")]
+           ["a --check that a later ; ignores" :masked-check
+            (str/replace checked-fetch "-c -" "--check - && tar -xf /x; rm -f /y")]
+           ["a step that & sends to the background" :masked-check
+            (str/replace checked-fetch "-c -" "-c - && tar -xf /x & wait")]]]
+    (testing (str "given " label " → only " (if (set? kind) (str/join " and " (map name kind)) (name kind)) " violations")
+      (is (= (if (set? kind) kind #{kind}) (set (map first (violations text)))) text))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -82,16 +82,18 @@ way it gets something unpinned, by kind:
    `echo "<variable or literal sum>  <file>" | sha256sum -c -` followed by `&&` or the end of the step. This
    catches a sum read from a fetched file or computed inline (`"$(sha256sum /x)"`), `--ignore-missing`, and
    a check piped on or sent to the background.
-8. `:masked-check`: a `RUN` that downloads and holds `||`, or a `;` after a check, which makes the step's
-   status the last command's. A `;` before the check, as in the `case` that picks the sum, is allowed.
+8. `:masked-check`: a `RUN` that downloads and holds `||`, or a `;` or a lone `&` after a check, which makes
+   the step's status the last command's (`sh` reads `&>` as `&`). A `;` before the check, as in the `case`
+   that picks the sum, is allowed, as are `&&` and a `>&` redirect after it.
 
 Instructions are read as Docker reads them: keywords in any case and followed by any whitespace,
 continuation lines joined across blank and comment lines and trailing whitespace after the `\`. The test
 asserts both bundled Dockerfiles are read and have no violations; that pinned images (one with a
 `--platform` flag), stage names, `scratch`, a package list naming `curl`, scripts named after curl, a path
-ending in `curl`, a here-string, a `||` in a step with no fetch, a `case` before a fetch, and fetches checked
-against a literal sum, with `--check` and in a subshell have none; and that each of 68 examples has exactly
-the one kind it is written for.
+ending in `curl`, a here-string, a `||` in a step with no fetch, a `case` before a fetch, a curl whose
+arguments name curl, a check followed by `&&` and a `>&` redirect, a fetch checked against a literal sum with
+`--check`, and one in a subshell have none; and that each of 85 examples has exactly the kinds it is written
+for (one, except a check sent to the background, which is both loose and masked).
 
 ## Known Limits
 
@@ -118,7 +120,9 @@ the one kind it is written for.
    whether a sum variable holds the published sum: a sum computed into a variable first
    (`s=$(sha256sum /x | cut -c1-64)`) passes, as does a check of another file. It refuses a `;` after a
    check even where a `case` or an `if` keeps the failure, and a `;` that is not a command separator
-   (`sed 's/a/b/;s/c/d/'`, `find ... -exec rm {} \;`). It does not look inside a script a step runs:
+   (`sed 's/a/b/;s/c/d/'`, `find ... -exec rm {} \;`). A check written with two spaces
+   (`sha256sum  -c`) reads as a loose check and an unchecked download, which also fails closed; no example
+   has that shape. It does not look inside a script a step runs:
    the Clojure installer is checked by its own sum, and it checks the tarball it fetches.
 
 ## Testing Plan
@@ -134,18 +138,23 @@ the one kind it is written for.
       (`sha256:5cd72f30...`) and the steps did not change.
    2. `docker.io/miniforge/task-runner-clojure:latest`: id `444200127ab9...`, digest `sha256:b101f012...`.
    3. Base `eclipse-temurin:21-jdk` arm64 image id `0e686157e87b...`, index digest `sha256:a23dfdaf...`.
-4. `dockerfile-pins-test`, `images-test` and `oci-cli-image-test` on the JVM: 16 tests, 112 assertions, 0
-   failures, 0 errors.
-5. 85 mutants of the pins test, each killed: main's Dockerfiles in place of these; only one Dockerfile read;
-   three changes to the order check (`>=`, a count with no order, never true); any image reference
-   accepted; any check accepted as pinned; four changes to `image-refs` (only `FROM` read, flags not
-   skipped, any stage name exempt, `scratch` not exempt); keywords not upper-cased; `violations` always
-   empty; and each part of each pattern dropped or narrowed in turn: 31 in the download pattern (each
-   command position, the space after `{`, wrapper, wrapper by path, wrapper argument form, the path, `wget`,
-   `-ec`, the shell-form `-c`, and each part of the name boundary), five in the checks (`--check`, the
-   literal sum, the subshell, the end of the step), 11 in `masked`, `heredoc` and `remote-add`, 11 in `package-fetch`
-   and 14 in the pipe pattern. Each mutant replaces text
-   that must be present in the pattern, so none is a silent no-op.
+4. `dockerfile-pins-test` under babashka: 4 tests, 90 assertions, 0 failures, 0 errors. The dag-executor brick
+   suite on the JVM, for the final commit, is reported in the PR description.
+5. 115 mutants of the pins test, run under babashka (which uses `java.util.regex`, as the JVM does), each killed: main's
+  Dockerfiles in place of these; only one Dockerfile
+   read; four changes to the order check (`>=`, a count with no order, never true, no running sum); any
+   image reference accepted, and three narrower ones (any character for the registry's dot, an optional
+   tag, a short digest); any check accepted as pinned; four changes to `image-refs` (only `FROM` read, flags
+   not skipped, any stage name exempt, `scratch` not exempt); keywords not upper-cased; `violations` always
+   empty; and each part of each pattern dropped or narrowed in turn: 41 in the download pattern (each
+   command position and the spaces after it, wrapper, wrapper by path, each wrapper argument form, the path,
+   `wget`, the exec-form and shell-form `-c` with their quotes and flags, each part of the name boundary, and
+   the command's tail), seven in the checks (`--check`, the literal sum and its length, a variable with
+   text after it, the subshell, the end of the step), 20 in `masked`, `heredoc` and `remote-add`, 13 in
+   `package-fetch` and 17 in the pipe pattern. Each mutant replaces text that must be present in the
+   pattern, so none is a silent no-op. A second reviewer listed 25 narrowings that the first 85 missed;
+   each has an example and a mutant now. Narrowing `\s+` in `check` to one space is not among them: it
+   only changes which kinds a step reports, never to none.
 
 ## Deployment Plan
 
