@@ -24,13 +24,13 @@
 
 (def ^{:stratum 0} download
   "A curl or wget in command position (after RUN and its flags, an operator,
-   `!`, `(`, a backtick, `{ `, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
+   `!`, `(`, a `)` that ends a case pattern, a backtick, `{ `, `if`, `then`, `do`, `else`, `until`, an exec-form bracket
    or a `-c` string), through sudo, env, busybox, timeout or xargs (by path
    or name, with their flags, arguments and assignments) or a path, up to
    the end of its command. A
    package list that names curl is not one; a URL held in a variable, or
    after the options, still is; a script named after curl is not."
-  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|`\s*|\{\s+|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\s-\w*c\s+['\"]|\b(?:if|then|do|else|until)\s+)(?:(?:\S*/)?(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
+  #"(?:^RUN\s+(?:--\S+\s+)*|&&\s*|\|\|?\s*|;\s*|\(\s*|\)\s*|`\s*|\{\s+|!\s*|\[\s*\"|\"-\w*c\",\s*\"|\s-\w*c\s+['\"]|\b(?:if|then|do|else|until)\s+)(?:(?:\S*/)?(?:sudo|env|busybox|timeout|xargs)(?:\s+(?:-\S+(?:\s+[^-\s]\S*)?|\w+=\S*|\d\S*))*\s+)*(?:\S*/)?(?:curl|wget)(?![\w.-])[^&|;]*")
 
 (def ^{:stratum 0} check
   "A sha256 check: `sha256sum -c` or `--check`."
@@ -63,8 +63,11 @@
   #"^ADD\s.*(?:://|git@)")
 
 (def ^{:stratum 0} package-fetch
-  "A fetch by a package manager with no sum in the Dockerfile."
-  #"\b(?:(?:npm|pnpm|yarn)\s+(?:install|i|add)|(?:pnpm|yarn)\s+dlx|npx|pip\d*\s+install|pipx|uvx|uv\s+tool\s+install|gem\s+install|go\s+(?:install|get)|cargo\s+install|git\s+clone|(?:clojure|clj)\s[^;&|]*-(?:P|Sdeps)|add-apt-repository|apk\s[^;&|]*\s(?:-X|--repository|--allow-untrusted))\b|\[trusted=yes\]")
+  "A fetch by a package manager with no sum in the Dockerfile, flags before
+   its subcommand included; any `clojure` or `clj` run with an option, whose
+   first run fetches its dependencies; or a package source added, or one
+   allowed unsigned."
+  #"\b(?:(?:npm|pnpm|yarn)(?:\s+(?:-\S+|global))*\s+(?:install|i|add|exec)|(?:pnpm|yarn)\s+dlx|npx|pip[\d.]*(?:\s+-\S+)*\s+install|pipx|uvx|uv\s+tool\s+install|gem\s+install|go\s+(?:install|get)|cargo\s+install|git\s+clone|(?:clojure|clj)\s+-|add-apt-repository|apk\s[^;&|]*\s(?:-X|--repository|--allow-untrusted))\b|\[(?:trusted|allow-insecure)=yes\]|--allow-(?:unauthenticated|insecure-repositories)\b|\bsources\.list|/etc/apk/repositories")
 
 (def ^{:stratum 0} checked-fetch
   "A fetch checked after it, the shape each bundled download uses."
@@ -218,10 +221,23 @@
            ["a uv pip install" :package-fetch "RUN uv pip install some-cli\n"]
            ["a go get" :package-fetch "RUN go get example.test/cli@v1\n"]
            ["a Clojure dependency prefetch" :package-fetch "RUN clj -P -M:dev\n"]
+           ["a Clojure tool install" :package-fetch "RUN clojure -Ttools install-latest :lib o/t :as t\n"]
+           ["an npm install after a flag" :package-fetch "RUN npm -g install some-cli\n"]
+           ["a yarn global add" :package-fetch "RUN yarn global add some-cli\n"]
+           ["an npm exec" :package-fetch "RUN npm exec some-cli@1.0.0\n"]
+           ["a pip install after a flag" :package-fetch "RUN pip --no-cache-dir install some-cli\n"]
+           ["a pip3.12 install" :package-fetch "RUN pip3.12 install some-cli\n"]
+           ["an apt source file written" :package-fetch
+            "RUN echo 'deb https://example.test/ x main' > /etc/apt/sources.list.d/x.list\n"]
+           ["an apk repository appended" :package-fetch "RUN echo https://example.test/r >> /etc/apk/repositories\n"]
+           ["an apt install of unsigned packages" :package-fetch "RUN apt-get install -y --allow-unauthenticated x\n"]
+           ["an apt update from insecure sources" :package-fetch "RUN apt-get update --allow-insecure-repositories\n"]
+           ["an apt source allowed insecure" :package-fetch
+            "RUN echo 'deb [allow-insecure=yes] http://example.test/ x main' > /x\n"]
            ["a Clojure -Sdeps" :package-fetch "RUN clojure -Sdeps '{:deps {a/b {:mvn/version \"1\"}}}' -M -e 1\n"]
            ["an apt repository added" :package-fetch "RUN add-apt-repository ppa:o/p\n"]
            ["an apt source marked trusted" :package-fetch
-            "RUN echo 'deb [trusted=yes] http://example.test/ x main' > /etc/apt/sources.list.d/x.list\n"]
+            "RUN echo 'deb [trusted=yes] http://example.test/ x main' > /x\n"]
            ["an apk add from an unsigned repository" :package-fetch "RUN apk add -X http://example.test/r some-cli\n"]
            ["an apk add from a named repository" :package-fetch "RUN apk add --repository http://example.test/r some-cli\n"]
            ["an apk add of an unsigned package" :package-fetch "RUN apk add --allow-untrusted /x.apk\n"]
@@ -242,6 +258,10 @@
            ["a file piped to python" :piped "RUN cat /i.py | python\n"]
            ["a file piped to env python3" :piped "RUN cat /i.py | env python3\n"]
            ["a file piped to node" :piped "RUN cat /i.js | node\n"]
+           ["a file piped to sudo env bash" :piped "RUN cat /i.sh | sudo env bash\n"]
+           ["a file piped to sudo -E -H bash" :piped "RUN cat /i.sh | sudo -E -H bash\n"]
+           ["a pipe into sh in CMD" :piped "CMD cat /i.sh | sh\n"]
+           ["a stage named after the image it pulls" :unpinned-image "FROM node AS node\n"]
            ["an unchecked curl" :unchecked-download "RUN apk add curl && curl -fsSLo /x https://example.test/x\n"]
            ["a curl with its URL first" :unchecked-download "RUN curl https://example.test/x -o /x\n"]
            ["a curl after ;" :unchecked-download "RUN true; curl -fsSLo /x https://example.test/x\n"]
@@ -261,6 +281,9 @@
             "RUN env https_proxy=http://p.test:3128 curl -fsSLo /x https://example.test/x\n"]
            ["a curl through sudo -u" :unchecked-download "RUN sudo -u nobody curl -fsSLo /x https://example.test/x\n"]
            ["a curl through timeout" :unchecked-download "RUN timeout 1m curl -fsSLo /x https://example.test/x\n"]
+           ["a curl through sudo env" :unchecked-download "RUN sudo env https_proxy=http://p.test:3128 curl -fsSLo /x u\n"]
+           ["a curl through timeout -k 5 60" :unchecked-download "RUN timeout -k 5 60 curl -fsSLo /x https://example.test/x\n"]
+           ["a curl in a case arm" :unchecked-download "RUN case \"$a\" in a) curl -fsSLo /x https://example.test/x ;; esac\n"]
            ["a curl through env by path" :unchecked-download "RUN /usr/bin/env curl -fsSLo /x https://example.test/x\n"]
            ["a shell-form sh -c curl" :unchecked-download "RUN sh -c 'curl -fsSLo /x https://example.test/x'\n"]
            ["a shell-form sh -ec curl, double-quoted" :unchecked-download "RUN sh -ec \"curl -fsSLo /x https://example.test/x\"\n"]

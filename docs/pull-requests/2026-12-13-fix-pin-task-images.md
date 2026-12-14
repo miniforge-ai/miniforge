@@ -70,14 +70,18 @@ way it gets something unpinned, by kind:
 2. `:remote-add`: an `ADD` of a URL or a git remote.
 3. `:heredoc`: a heredoc anywhere in a `RUN` (`RUN <<EOF`, `RUN sh <<EOF`), whose body the test does not
    read.
-4. `:package-fetch`: npm, pnpm, yarn, pip, pipx, uv tool, gem, go or cargo installs; `npx`, `uvx`, `pnpm dlx`,
-   `yarn dlx`, `go get` and `git clone`; a Clojure dependency fetch (`clojure` or `clj` with `-P` or
-   `-Sdeps`); an apt repository added (`add-apt-repository`) or marked `[trusted=yes]`; and `apk` with `-X`,
-   `--repository` or `--allow-untrusted`.
+4. `:package-fetch`: npm, pnpm, yarn, pip, pipx, uv tool, gem, go or cargo installs, flags before the
+   subcommand included (`npm -g install`, `yarn global add`, `pip --no-cache-dir install`, `pip3.12`);
+   `npm exec`, `npx`, `uvx`, `pnpm dlx`, `yarn dlx`, `go get` and `git clone`; any `clojure` or `clj` run with
+   an option, since its first run fetches dependencies; a package source added (`add-apt-repository`, a
+   write to `sources.list` or `/etc/apk/repositories`) or allowed unsigned (`[trusted=yes]`,
+   `[allow-insecure=yes]`, apt's `--allow-unauthenticated` and `--allow-insecure-repositories`); and `apk`
+   with `-X`, `--repository` or `--allow-untrusted`.
 5. `:piped`: a pipe into a shell or an interpreter, directly or through `sudo`, `env`, `busybox` (with their
    flags, arguments and assignments) or a path.
 6. `:unchecked-download`: a `curl` or `wget` in command position (after `RUN` and its flags, an operator,
-   `!`, `(`, a backtick, `{`, `if`, `then`, `do`, `else`, `until`, an exec-form bracket or a `-c` string in
+   `!`, `(`, a `)` that ends a case pattern, a backtick, `{`, `if`, `then`, `do`, `else`, `until`, an
+   exec-form bracket or a `-c` string in
    exec or shell form, through `sudo`, `env`, `busybox`, `timeout` or `xargs` by name or path, with their
    flags, arguments and assignments, or a path) not followed at once by `&&` and its check
    (`echo ... | sha256sum -c`), so nothing can use the file before it is checked. A script named after curl
@@ -99,7 +103,7 @@ asserts both bundled Dockerfiles are read and have no violations; that pinned im
 `--platform` flag), stage names, `scratch`, a package list naming `curl`, scripts named after curl, a path
 ending in `curl`, a here-string, a `||` in a step with no fetch, a `case` before a fetch, a curl whose
 arguments name curl, a check followed by `&&` and a `>&` redirect, a fetch checked against a literal sum with
-`--check`, and one in a subshell have none; and that each of 109 examples has exactly the kinds it is written
+`--check`, and one in a subshell have none; and that each of 127 examples has exactly the kinds it is written
 for (one, except a check sent to the background and a fetch and check inside backticks, which are both
 loose and masked).
 
@@ -118,8 +122,9 @@ loose and masked).
 6. An image already built under the same tag, for example from the old `curl | bash` Dockerfile, is kept:
    `ensure-image!` builds only a missing image. Rebuild with `podman build` (header of each Dockerfile) to
    pick up the pins.
-7. Only the arm64 builds ran. The amd64 sums come from the same published files; a wrong one fails the
-   build rather than installing the file.
+7. Only the arm64 builds ran. The amd64 sums come from the same published files. A wrong one fails the
+   build rather than installing the file; until the preflight PR lands, that failed build then falls through
+   to the registry pull Known Limit 5 describes.
 8. The test reads Dockerfile text with patterns, not a shell parser. It is there to catch a mistake; a step
    written to hide from it is left to review. It reads the common shapes, not every one: a fetch after
    `while`, `elif`, `&` or a `VAR=x` prefix, through a wrapper it does not list, through a wrapper in exec
@@ -148,22 +153,25 @@ loose and masked).
       (`sha256:5cd72f30...`) and the steps did not change.
    2. `docker.io/miniforge/task-runner-clojure:latest`: id `444200127ab9...`, digest `sha256:b101f012...`.
    3. Base `eclipse-temurin:21-jdk` arm64 image id `0e686157e87b...`, index digest `sha256:a23dfdaf...`.
-4. `dockerfile-pins-test` under babashka: 4 tests, 114 assertions, 0 failures, 0 errors. The dag-executor brick
+4. `dockerfile-pins-test` under babashka: 4 tests, 132 assertions, 0 failures, 0 errors. The dag-executor brick
    suite on the JVM, for the final commit, is reported in the PR description.
-5. 140 mutants of the pins test, run under babashka (which uses `java.util.regex`, as the JVM does), each
+5. 155 mutants of the pins test, run under babashka (which uses `java.util.regex`, as the JVM does), each
    killed: main's Dockerfiles in place of these; only one Dockerfile read; three changes to `unchecked?`
    (never true, only the first download read, the check anywhere after it); any image reference accepted,
    and three narrower ones (any character for the registry's dot, an optional tag, a short digest); any check
-   accepted as pinned; four changes to `image-refs` (only `FROM` read, flags not skipped, any stage name
-   exempt, `scratch` not exempt); keywords not upper-cased; `violations` always empty; and each part of each
-   pattern dropped or narrowed in turn: 42 in the download pattern (each command position and the spaces
-   after it, wrapper, wrapper by path, each wrapper argument form, the path, `wget`, the exec-form and
+   accepted as pinned; five changes to `image-refs` (only `FROM` read, flags not skipped, any stage name
+   exempt, a step's own stage name exempt, `scratch` not exempt); keywords not upper-cased; `violations` always empty;
+   and each part of each
+   pattern dropped or narrowed in turn: 45 in the download pattern (each command position and the spaces
+   after it, wrapper, wrapper by path, each wrapper argument form, one wrapper or one argument only, the path, `wget`,
+   the exec-form and
    shell-form `-c` with their quotes and flags, each part of the name boundary, and the command's tail), 11
    in the checks (`--check`, the literal sum and its length, a variable with text after it, the subshell, the
-   end of the step, and what must follow a download), 23 in `masked`, `heredoc` and `remote-add`, 29 in
-   `package-fetch`, 17 in the pipe pattern and two in `parser-directive`. Each mutant replaces text that must
-   be present in the pattern, so none is a silent no-op. Two further reviews listed narrowings and shapes the
-   earlier examples missed; each has an example and a mutant now. Narrowing `\s+` in `check` to one space is
+   end of the step, and what must follow a download), 23 in `masked`, `heredoc` and `remote-add`, 37 in
+   `package-fetch`, 20 in the pipe pattern (with one wrapper or one argument only, and only `RUN` read) and
+   two in `parser-directive`. Each mutant replaces text that must
+   be present in the pattern, so none is a silent no-op. Three further reviews listed narrowings and shapes
+   the earlier examples missed; each has an example and a mutant now. Narrowing `\s+` in `check` to one space is
    not among them: it only changes which kinds a step reports, never to none.
 
 ## Deployment Plan
