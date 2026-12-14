@@ -55,6 +55,13 @@
       (is (= boom (anomaly/let-ok [a boom] (reset! body-ran true) a)))
       (is (false? @body-ran)))))
 
+(deftest ^{:stratum 0} let-ok-destructures-a-value-and-stops-at-an-anomaly
+  (testing "a binding may take its value apart, and still stops at an anomaly"
+    (let [boom (anomaly/anomaly :fault "boom" {})]
+      (is (= 6 (anomaly/let-ok [{:keys [a]} {:a 1} [b c] [2 3]] (+ a b c))))
+      (is (= boom (anomaly/let-ok [{:keys [a]} boom] [:ran a])))
+      (is (= boom (anomaly/let-ok [a 1 [b] boom] [:ran a b]))))))
+
 (deftest ^{:stratum 0} let-ok-empty-bindings-runs-body
   (testing "an empty binding vector simply evaluates the body"
     (is (= :ok (anomaly/let-ok [] :ok)))))

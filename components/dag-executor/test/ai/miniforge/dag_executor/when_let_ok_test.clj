@@ -71,6 +71,12 @@
       (is (dag/ok? r))
       (is (= {:a 10 :b 15 :c 30} (:data r))))))
 
+(deftest ^{:stratum 0} destructures-a-result-and-stops-at-an-err
+  (testing "a binding may take its result apart, and still stops at an err"
+    (let [err (dag/err :boom "failed" {})]
+      (is (= [1 2] (dag/when-let-ok [{a :data} (dag/ok 1) {b :data} (dag/ok 2)] [a b])))
+      (is (= err (dag/when-let-ok [{a :data} err] [:ran a]))))))
+
 (deftest ^{:stratum 0} empty-binding-vector-evaluates-body
   (testing "no bindings is allowed; body runs directly"
     (let [r (dag/when-let-ok [] (dag/ok :no-bindings))]

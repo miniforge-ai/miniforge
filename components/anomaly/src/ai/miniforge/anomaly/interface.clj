@@ -126,7 +126,7 @@
    left-to-right; if one evaluates to an anomaly (per `anomaly?`), that
    anomaly is returned immediately and the remaining bindings and
    `body` are skipped. When no binding yields an anomaly, evaluates
-   `body` like `let`.
+   `body` like `let`. A binding may destructure its value, as in `let`.
 
    Use for railway-style pipelines over anomaly-returning steps in
    place of nested `(if (anomaly? x) x (let [...] ...))` pyramids:
@@ -142,11 +142,14 @@
   (when-not (even? (count bindings))
     (throw (IllegalArgumentException. "let-ok requires an even number of binding forms")))
   (reduce
-   (fn [acc [sym expr]]
-     `(let [~sym ~expr]
-        (if (anomaly? ~sym)
-          ~sym
-          ~acc)))
+   (fn [acc [binding expr]]
+     ;; Checked under a name of its own: a destructuring form read back as an
+     ;; expression is a new map or vector, which is never an anomaly.
+     `(let [value# ~expr]
+        (if (anomaly? value#)
+          value#
+          (let [~binding value#]
+            ~acc))))
    `(do ~@body)
    (reverse (partition 2 bindings))))
 
