@@ -486,9 +486,11 @@
           original "{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}"
           run-session! #(let [s (-> (session/create-session! {:workdir (str tmp)}) (assoc :role :reviewer) session/write-mcp-config!)]
                       (is (contains? (get (json/parse-string (slurp mcp)) "mcpServers") "artifact"))
-                      (is (some #{"Mcp(artifact:context_write)"}
-                                (get-in (json/parse-string (slurp (io/file tmp ".cursor" "cli.json"))) ["permissions" "deny"]))
-                          "the session's first write takes its role")
+                      (is (= ["Mcp(artifact:context_write)"]
+                             (filter (fn [rule] (str/starts-with? rule "Mcp("))
+                                     (get-in (json/parse-string (slurp (io/file tmp ".cursor" "cli.json")))
+                                             ["permissions" "deny"])))
+                          "the session's first write takes its role: the reviewer's one MCP deny")
                       (session/write-cursor-permissions-for-session! s ["Write"])
                       (session/cleanup-session! s))]
       (try

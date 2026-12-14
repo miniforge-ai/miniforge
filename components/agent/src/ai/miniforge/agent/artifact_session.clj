@@ -465,7 +465,9 @@
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
   "Rewrite the session's .cursor/cli.json allowlist with a role's
-   `disallowed-tools` applied (e.g. a reviewer that must not Write).
+   `disallowed-tools` applied (e.g. a reviewer that must not Write), the
+   MCP denies of the session's `:role` (every MCP tool for a session with
+   no role) and the managed denies (`write-cursor-permissions!`).
 
    No-op for capsule sessions — Cursor configs are host-only — and for a
    session with no config root, which would otherwise write into the JVM's
