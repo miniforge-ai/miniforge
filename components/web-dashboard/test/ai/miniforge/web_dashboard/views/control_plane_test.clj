@@ -190,11 +190,17 @@
 ;; Layer 1 — decision-item / decision-queue-fragment
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 1} decision-item-renders-priority-badge
-  (doseq [priority [:critical :high :medium :low]]
-    (let [d   (make-decision {:decision/priority priority})
-          out (render-str (sut/decision-item d))]
-      (is (contains-substr? out (str/upper-case (name priority)))
-          (str "Should show " (name priority) " badge")))))
+  (testing "given each known priority → its badge reads in sentence case (UI-013)"
+    (are [priority label] (contains-substr? (render-str (sut/decision-item
+                                                         (make-decision {:decision/priority priority})))
+                                            (str ">" label "</span>"))
+      :critical "Critical"
+      :high     "High"
+      :medium   "Medium"
+      :low      "Low"))
+  (testing "given a priority the catalog does not name → the badge shows its name"
+    (is (contains-substr? (render-str (sut/decision-item (make-decision {:decision/priority :urgent})))
+                          ">urgent</span>"))))
 
 (deftest ^{:stratum 1} decision-item-renders-summary
   (let [out (render-str (sut/decision-item (make-decision {:decision/summary "Choose approach"})))]

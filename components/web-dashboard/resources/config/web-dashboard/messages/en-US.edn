@@ -48,6 +48,10 @@
   :cp/no-agents-body           "Agents will appear here when they register via the API or are discovered by adapters."
   :cp/no-agents-hint           "POST /api/control-plane/agents/register"
   :cp/no-decisions             "No decisions pending — all agents are autonomous"
+  :cp/priority-critical        "Critical"
+  :cp/priority-high            "High"
+  :cp/priority-medium          "Medium"
+  :cp/priority-low             "Low"
 
   ;; control-plane — decision queue
   :cp/input-placeholder        "Type your response..."
@@ -309,6 +313,10 @@
  :dag/filter-no-pane-filters   "No filters available for this pane."
  :dag/modal-global-title       "Global Filters"
  :dag/modal-title              "Filters"
+ :dag/column-blocked           "Blocked"
+ :dag/column-ready             "Ready"
+ :dag/column-running           "Running"
+ :dag/column-done              "Done"
  :dag/scope-all-panes          "Applies to all panes"
  :dag/scope-this-pane          "This pane only"
  :dag/workflow-tasks-heading   "Workflow Tasks"
