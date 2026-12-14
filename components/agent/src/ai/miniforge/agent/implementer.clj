@@ -90,8 +90,6 @@
               :retry-prompt     (impl-prompt/submission-retry-prompt (impl-prompt/task->text input)
                                                          (:content normalized))
               :mcp-opts-fn      (fn [session]
-                                  (artifact-session/write-cursor-permissions-for-session!
-                                   session impl-session/implementer-disallowed-tools)
                                   (let [budget-usd      (budget/resolve-cost-budget-usd
                                                          :implementer config context)
                                         retry-max-turns (get @impl-prompt/implementer-prompt-data

@@ -67,7 +67,8 @@
   "miniforge-check-unsupported")
 
 (def ^{:stratum 0} unanswered-marker
-  "What `http-script` writes when the connection was refused or closed, or answered with no HTTP status line."
+  "What `http-script` writes when, before its timeout, the connection was refused or closed or its first line was no
+   HTTP status line."
   "miniforge-check-unanswered")
 
 (def ^{:stratum 0} status-pattern "A status code as `http-script` writes it." #"[1-5][0-9]{2}")
@@ -203,23 +204,27 @@
 (def ^{:stratum 1} http-script
   "Send one HTTP/1.0 GET for path $4 with Host $5 to address $2 port $3 and
    write to the termination log the status code of a first line that is an
-   HTTP/1.0 or 1.1 status line; `timed-out-marker` when no line came within
-   $1 whole seconds; else `unanswered-marker`. Without `nc`, `mkfifo`,
-   `sleep` or `head` it sends nothing and writes `unsupported-marker`. `nc`
-   writes into a FIFO, `head` reads the first line, then `nc` is killed, so
-   a held-open connection does not hold the check; a watchdog kills `nc` at
-   $1 seconds. Only `head`'s command substitution opens the FIFO: ash's own
-   open or `read` of it fails whenever a background process exits. Exits 0
-   once it has written, 1 when it cannot make the FIFO. No argument is part
-   of the script, and nothing follows a redirect."
+   HTTP/1.0 or 1.1 status line ended by LF or CRLF; `timed-out-marker` when
+   no such line came before a watchdog killed `nc` at $1 whole seconds;
+   else `unanswered-marker`. Without `nc`, `mkfifo`, `sleep` or `head` it
+   sends nothing and writes `unsupported-marker`. `nc` writes into a FIFO,
+   `head` reads the first line with its LF, then `nc` is killed, so a
+   held-open connection does not hold the check. The watchdog makes a file
+   before its kill, and only that file means timed out; a line that ends
+   as the watchdog fires may read as timed out. Only `head`'s command
+   substitution opens the FIFO: ash's own open or `read` of it fails
+   whenever a background process exits. Exits 0 once it has written, 1
+   when it cannot make the FIFO. No argument is part of the script, and
+   nothing follows a redirect."
   (str "m=/dev/termination-log; f=/tmp/response; for b in nc mkfifo sleep head; do command -v \"$b\" >/dev/null || "
        "{ printf %s " unsupported-marker " > $m; exit 0; }; done; mkfifo \"$f\" || exit 1; "
        "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$4\" \"$5\" | "
-       "nc \"$2\" \"$3\" > \"$f\" & p=$!; ( sleep \"$1\"; kill -KILL \"$p\" ) & w=$!; l=$(head -n 1 < \"$f\"); "
-       "kill -KILL \"$p\" \"$w\" 2>/dev/null; wait \"$p\"; x=$?; r=$(printf '\\r'); l=${l%\"$r\"}; "
+       "nc \"$2\" \"$3\" > \"$f\" & p=$!; e=/tmp/expired; ( sleep \"$1\"; : > \"$e\"; kill -KILL \"$p\" ) & w=$!; "
+       "l=$(head -n 1 < \"$f\"; printf .); kill -KILL \"$w\" \"$p\" 2>/dev/null; t=$(printf '\\n.'); r=$(printf '\\r'); "
+       "case $l in *\"$t\") l=${l%\"$t\"}; l=${l%\"$r\"};; *) l=;; esac; "
        "case $l in 'HTTP/1.'[01]' '[1-5][0-9][0-9]|'HTTP/1.'[01]' '[1-5][0-9][0-9]' '*) "
        "c=${l#* }; printf %s \"${c%% *}\" > $m;; "
-       "*) if [ -z \"$l\" ] && [ \"$x\" = 137 ]; then printf %s " timed-out-marker " > $m; "
+       "*) if [ -e \"$e\" ]; then printf %s " timed-out-marker " > $m; "
        "else printf %s " unanswered-marker " > $m; fi;; esac"))
 
 (defn ^{:stratum 1} http-result
