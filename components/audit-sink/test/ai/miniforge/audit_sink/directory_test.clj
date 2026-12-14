@@ -177,8 +177,8 @@
          (is (= (get-in pending [:anomaly/data :audit/receipt])
                 (select-keys (first read) [:audit/sequence :audit/digest]))))))))
 
-(deftest ^{:stratum 2} a-claim-placed-but-not-forced-is-undone-test
-  (testing "given the file ledger places the claim, then fails to force it → the ledger undoes it, the append returns the failure and nothing is stored; appended again, the record is entry 1"
+(deftest ^{:stratum 2} a-claim-the-ledger-undid-is-written-again-test
+  (testing "given the file ledger places the claim, fails to force it and undoes it → the append writes it again and returns its receipt; each record is read back once"
     (call-in-temp-root
      (fn [^File root]
        (let [dir (File. root "entries")
@@ -194,9 +194,8 @@
                       (protocol/append! (open-sink sink-id dir ledger-dir) {:n 1}))
              sink (open-sink sink-id dir ledger-dir)]
          (is @failed?)
-         (is (= :anomalies.agent-environment/ledger-unavailable (anomaly/subtype answer)))
-         (is (= [] (protocol/read-range sink 1 nil)))
-         (is (= [1 2] (mapv #(:audit/sequence (protocol/append! sink %)) [{:n 1} {:n 2}])))
+         (is (= 1 (:audit/sequence answer)))
+         (is (= 2 (:audit/sequence (protocol/append! sink {:n 2}))))
          (is (= [{:n 1} {:n 2}] (mapv :audit/record (protocol/read-range sink 1 nil)))))))))
 
 (deftest ^{:stratum 2} entry-bytes-that-are-not-utf8-break-the-chain-test

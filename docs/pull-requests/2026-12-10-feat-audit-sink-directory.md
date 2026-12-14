@@ -91,19 +91,22 @@ Infrastructure: an adapter over the local filesystem, behind the
    3. The category is `:unavailable`: the store or ledger could not
       finish. It is not `:conflict`, the case `append!` says to retry.
 6. A failed claim write is read back, because a ledger can make the write
-   and then lose the answer, as over a network. A retry would then append
-   the record twice. The file and journal ledgers undo a failed write
-   (#2818), so there the read-back finds no claim: item 6.3. When the undo
-   fails too, they refuse the key: item 6.4.
-   1. The checkpoint still holds the claim, its id included: the claim
-      is written again, and settled once that write succeeds. Its entry
-      is never stored ahead of a claim a crash could undo, which the next
-      append would report as a broken chain. If the write fails again,
-      `append-unknown`.
+   and lose the answer, or make it late, as over a network. A retry would
+   then append the record twice. The file and journal ledgers undo a
+   failed write (#2818), so there the read-back finds the revision
+   unchanged: item 6.1. When the undo fails too, they refuse the key:
+   item 6.4.
+   1. The checkpoint still holds the claim, its id included, or is still
+      at the revision the claim named. The claim is written again, and
+      settled once that write succeeds. After it the revision has moved, so
+      the first write can no longer land. The entry is never stored ahead
+      of a claim a crash could undo, which the next append would report as
+      a broken chain. If the write fails again, `append-unknown`.
    2. The entry at its sequence is its text: another append settled it,
       or stored a byte-identical record there. Text alone cannot tell
       which, so the append returns `append-unknown`, not a receipt.
-   3. Neither: it was not written. The append returns the failure, which
+   3. Neither: another append moved the revision, so the claim was not
+      written and no longer can be. The append returns the failure, which
       is safe to retry.
    4. The ledger or entry store cannot answer: `append-unknown`, with the
       receipt and the failure. A read does not show a pending claim, so
@@ -163,12 +166,12 @@ Infrastructure: an adapter over the local filesystem, behind the
    One entry store fails its first write; one ledger fails the write after
    the store. Each gives the receipt and the failure, then a next append
    that stores the record once.
-3. A failed claim write is read back. Nine cases, each followed by an
+3. A failed claim write is read back. Eleven cases, each followed by an
    append that stores its record once. A receipt must name an entry
    readable at once.
    1. Written, then failed: written again and settled.
    2. Written, then failed twice: `append-unknown`.
-   3. Not written: the failure.
+   3. Not written: written again and settled.
    4. Written, then settled by another append: `append-unknown`.
    5. Not written, another append at its sequence: the failure.
    6. Written, then the ledger unreadable: `append-unknown`.
@@ -178,12 +181,13 @@ Infrastructure: an adapter over the local filesystem, behind the
       failure, since the claim ids differ.
    9. As 8, with that append's entry linked but unconfirmed:
       `append-unknown`, not a receipt.
+   10. Not written twice: `append-unknown`, and the record is not stored.
+   11. Not written, then landing after the read-back: `append-unknown`.
 4. A lost race with an unreadable ledger after it stays a conflict. A
    claim read back whose entry cannot be stored is `append-pending`.
 5. `directory_test.clj`: the file ledger places the claim, then forcing
-   fails. The ledger undoes the claim, so the append returns the failure
-   and nothing is stored. Appended again, the record is entry 1, and it
-   and the next record read back once.
+   fails. The ledger undoes the claim, and the append writes it again and
+   returns its receipt. It and the next record read back once.
 6. Sixteen mutations of `directory/files.clj` and `directory.clj`, all
    caught:
    1. Copying over the entry instead of linking.
@@ -202,7 +206,7 @@ Infrastructure: an adapter over the local filesystem, behind the
    1. No wrapping, or wrapping a broken chain or a conflict.
    2. The receipt or the failure left out of the data.
    3. The `:conflict` category, or the `store-unavailable` subtype.
-9. Fifteen mutations of the read-back, all caught:
+9. Seventeen mutations of the read-back, all caught:
    1. The failure returned without a read-back, or a conflict read back.
    2. An unreadable ledger or entry store taken as not written, or not
       written taken as unknown.
@@ -210,14 +214,24 @@ Infrastructure: an adapter over the local filesystem, behind the
       written again, or settled at the revision before that write.
    4. Its stored text taken as the receipt or as not written, or read
       at the wrong sequence.
-   5. No claim id.
+   5. No claim id, or the claim written again only when it is still held,
+      or only when the revision has not moved.
    6. `append-unknown` with the `:conflict` category, or without its
       receipt.
 10. Three of those went uncaught until tests were added: the conflict
     read back and the missing `own-receipt` (item 4), and the stale
     revision (the readable-receipt check in item 3).
 11. The conformance tests pass unchanged. The three namespaces run 45
-    tests with 157 assertions.
+    tests with 163 assertions.
+12. Every ordering of two appends at once, checked by a script outside the
+    repository. It runs the append code over an in-memory ledger, with no
+    fault or one fault at any of the first four writes. A faulted write was
+    not made, was made but reported failed, or landed later.
+    1. All 397,756 orderings stored each record once, in one chain.
+    2. Without item 6.1's second write for an unmoved revision, a claim
+       that landed late stored its record twice.
+    3. 10,000 random orderings with two faults, and two or three appends at
+       once, also stored each record once.
 
 ## Deployment Plan
 

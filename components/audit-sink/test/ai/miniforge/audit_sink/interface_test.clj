@@ -266,6 +266,8 @@
   (let [claimed (entry/text-receipt (entry/encode 1 nil {:event/n 1}))
         publish (fn [store _ k revision entry] (ledger/write-entry! store k revision entry))
         skip (constantly nil)
+        landings (atom [skip publish])
+        land-late (fn [& args] (apply (ffirst (swap-vals! landings rest)) args))
         settle-it (fn [store other & args]
                     (apply publish store other args)
                     (audit/append! other {:event/n 2}))
@@ -283,7 +285,9 @@
     (doseq [[given before failing blind? store-blind? expected read-back]
             [["written, then failed → written again and settled" publish 1 false false claimed [1 3]]
              ["written, then failed twice → append-unknown" publish 2 false false unknown [1 3]]
-             ["not written → the failure, to retry" skip 1 false false store-down [3]]
+             ["not written → written again and settled" skip 1 false false claimed [1 3]]
+             ["not written twice → append-unknown" skip 2 false false unknown [3]]
+             ["written late, after it was read back → append-unknown" land-late 2 false false unknown [1 3]]
              ["written, then settled by another append → append-unknown" settle-it 1 false false unknown [1 2 3]]
              ["not written while another append claimed the same record → the failure" claim-same 1 false false store-down [1 3]]
              ["not written while another append claimed and linked the same record → append-unknown" link-same 1 false false unknown [1 3]]

@@ -21,8 +21,7 @@
 
 ;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
 (def ^{:stratum 0} entry-suffix
-  "What follows the sequence number in an entry file's name: an entry
-   holds one EDN map."
+  "The end of an entry file's name: an entry holds one EDN map."
   ".edn")
 
 (def ^{:stratum 0} temporary-suffix

@@ -125,26 +125,26 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} claim-outcome
-  "What an append returns once writing `claimed` as the checkpoint failed
-   at `failed`, not a lost race. A ledger can make a write and then lose
-   the answer, as over a network, so the checkpoint is read again. Still
-   `claimed`, its claim id included: the claim is written again, and
-   settled once that write succeeds, so its entry is never stored ahead of
-   a claim that may not survive a crash. Its text stored at its sequence:
-   another append settled it, or stored a byte-identical record there, so
-   `append-unknown`. Neither: it was not written, and `failed` is
-   returned, to retry. A ledger or store that cannot answer, or a claim
-   not written again, gives `append-unknown`."
-  [entries ledger k claimed failed]
+  "What an append returns once writing `claimed` at `revision` failed at
+   `failed`, not a lost race. A ledger can make that write and lose the
+   answer, or make it late, so the checkpoint is read again. Still at
+   `revision`, or `claimed`: the claim is written again, so the first
+   write can no longer land and the claim survives a crash, then settled.
+   Its text stored at its sequence: another append settled it, or stored
+   a byte-identical record, so `append-unknown`. Neither: another append
+   moved the checkpoint on, so `failed`, to retry. No answer, or no
+   second write: `append-unknown`."
+  [entries ledger k revision claimed failed]
   (let [text (:audit/pending claimed)
         unknown (anomalies/append-unknown (entry/text-receipt text) failed)
         now (ledger/read-entry ledger k)
+        open? (or (= claimed (:ledger/entry now)) (= revision (:ledger/revision now)))
         stored (delay (store/entry-text entries (next-sequence claimed)))
         again (delay (ledger/write-entry! ledger k (:ledger/revision now) claimed))]
     (cond
       (anomaly/anomaly? now) unknown
-      (and (= claimed (:ledger/entry now)) (anomaly/anomaly? @again)) unknown
-      (= claimed (:ledger/entry now)) (own-receipt claimed (settle! entries ledger k (assoc @again :ledger/entry claimed)))
+      (and open? (anomaly/anomaly? @again)) unknown
+      open? (own-receipt claimed (settle! entries ledger k (assoc @again :ledger/entry claimed)))
       (or (= text @stored) (anomaly/anomaly? @stored)) unknown
       :else failed)))
 

@@ -2,8 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.audit-sink.directory
-  "An entry store in a directory on local disk, its entries kept as
-   `directory.files` writes and reads them."
+  "An entry store in a directory on local disk (see `directory.files`)."
   (:require
    [ai.miniforge.audit-sink.anomalies :as anomalies]
    [ai.miniforge.audit-sink.directory.files :as files]

@@ -20,15 +20,14 @@
 (defn ^{:stratum 0} claim!
   "Name `record`'s entry pending in the checkpoint read as `found`, then
    store it. Its receipt, or an anomaly: a lost race for the claim gives
-   the ledger's conflict, a failure after the claim `append-pending` (see
-   `checkpoint/own-receipt`), and a failed claim write what reading it
-   back finds (see `checkpoint/claim-outcome`)."
+   the ledger's conflict. See `checkpoint/claim-outcome` for a failed claim
+   write, and `checkpoint/own-receipt` for a failure after the claim."
   [entries ledger k found record]
   (let [claimed (checkpoint/with-pending (:ledger/entry found) record (random-uuid))
         written (ledger/write-entry! ledger k (:ledger/revision found) claimed)]
     (cond
       (checkpoint/conflict? written) written
-      (anomaly/anomaly? written) (checkpoint/claim-outcome entries ledger k claimed written)
+      (anomaly/anomaly? written) (checkpoint/claim-outcome entries ledger k (:ledger/revision found) claimed written)
       :else (checkpoint/own-receipt
              claimed (checkpoint/settle! entries ledger k (assoc written :ledger/entry claimed))))))
 
