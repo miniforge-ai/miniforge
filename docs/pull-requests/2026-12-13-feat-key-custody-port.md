@@ -63,6 +63,8 @@ contain it do too.
 6. The hosting-target contract describes the port, its adapter and its
    limits. `fixtures.clj` holds the test helpers `interface_test.clj` used
    to define.
+7. `bb.edn`, `deps.edn` and four projects list the shared runner. The CLI
+   loads `runtime-signing`, so it fails to start without that.
 
 ## Design
 
