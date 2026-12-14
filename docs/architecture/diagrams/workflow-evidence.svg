@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#18364e">
+  <title id="title">Which attempt did the work?</title>
+  <desc id="desc">An interrupted run changes owners. Attempt A keeps credit for its checkpoint, but only B can start new work. A full stop retires the entire run. Authorized recovery gets a new identity.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#34658b" d="M0 0 10 5 0 10Z"/></marker>
+    <style>
+      .label { font-size: 17px; font-weight: bold; letter-spacing: 1.6px }
+      .heading { font-size: 27px; font-weight: bold }
+      .flow { fill: none; stroke: #34658b; stroke-width: 3; marker-end: url(#arrow) }
+      .target { stroke-width: 2.5; stroke-dasharray: 2 7; stroke-linecap: round }
+      .note { font-size: 19px; fill: #415d72 }
+    </style>
+  </defs>
+  <rect width="1440" height="900" fill="#fff"/>
+  <rect width="1440" height="110" fill="#1e5f96"/>
+  <text x="52" y="36" fill="#cceaff" class="label">MINIFORGE  /  ATTESTED WORKFLOW IDENTITY</text>
+  <text x="52" y="84" fill="white" font-size="40" font-weight="bold">Which attempt did the work?</text>
+  <text x="1386" y="37" class="label" text-anchor="end" fill="white">PROPOSED  /  N2 · N3 · N6 · N8</text>
+  <rect x="48" y="146" width="1344" height="530" rx="20" fill="#f4f9ff" stroke="#1e5f96" class="target"/>
+  <text x="80" y="193" class="heading">One governed run</text>
+  <text x="1360" y="192" text-anchor="end" font-weight="bold" fill="#1e5f96">Same workflow UUID and identity digest across both attempts</text>
+
+  <path class="flow" d="M88 253H1344"/>
+  <g fill="#fff" stroke="#34658b" stroke-width="4">
+    <circle cx="112" cy="253" r="10"/><circle cx="548" cy="253" r="10"/><circle cx="984" cy="253" r="10"/>
+  </g>
+  <g transform="translate(80 310)">
+    <text class="label" fill="#1e5f96">ATTEMPT A  /  FENCE 1</text>
+    <text y="45" class="heading">Save progress</text>
+    <text y="86">A finishes planning and saves</text>
+    <text y="118">a checkpoint. The controller</text>
+    <text y="150">records its digest and generation.</text>
+    <text y="182">Then A loses power.</text>
+  </g>
+  <g transform="translate(516 310)">
+    <text class="label" fill="#78510d">OWNERSHIP TRANSFER</text>
+    <text y="45" class="heading">Verify and hand off</text>
+    <text y="86">Verify the latest checkpoint.</text>
+    <text y="118">Reconcile uncertain effects.</text>
+    <text y="150">Authorize B and fence A before</text>
+    <text y="182">B can start any new work.</text>
+  </g>
+  <g transform="translate(952 310)">
+    <text class="label" fill="#11694c">ATTEMPT B  /  FENCE 2</text>
+    <text y="45" class="heading">Record the resume</text>
+    <text y="86">Save the signed resume event</text>
+    <text y="118">in the original sequence.</text>
+    <text y="150">Recheck authority, then let B</text>
+    <text y="182">begin implementation.</text>
+  </g>
+
+  <g transform="translate(80 530)">
+    <rect width="404" height="114" rx="10" fill="#e5ddf5"/>
+    <path d="M23 25h38v58l-9-6-10 6-10-6-9 6Z M32 40h20M32 51h20M32 62h12" stroke="#644994" stroke-width="3" fill="none"/>
+    <text x="83" y="45" fill="#563682" font-weight="bold">A’s checkpoint still verifies</text>
+    <text x="83" y="81" font-size="20">Its producer is still A.</text>
+  </g>
+  <g transform="translate(516 530)">
+    <rect width="404" height="114" rx="10" fill="#fbe3df"/>
+    <path d="M25 38l36 36M61 38 25 74" stroke="#a3342b" stroke-width="6" stroke-linecap="round"/>
+    <text x="83" y="45" fill="#942b23" font-weight="bold">A wakes up late</text>
+    <text x="83" y="81" font-size="20">Reject its old grant at dispatch.</text>
+  </g>
+  <g transform="translate(952 530)">
+    <rect width="408" height="114" rx="10" fill="#d7efdf"/>
+    <path d="M20 56l16 16 30-35" stroke="#11694c" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <text x="83" y="45" fill="#115c43" font-weight="bold">B owns event 17</text>
+    <text x="83" y="81" font-size="20">The receipt binds B and fence 2.</text>
+  </g>
+  <text x="52" y="731" font-weight="bold">A record binding authenticates the content digest, kind, ID and run. Attempt records also identify the owner and fence.</text>
+  <path d="M54 772H1386" stroke="#cbd9e3" stroke-width="2"/>
+  <path d="M54 812 70 796H94L110 812V836L94 852H70L54 836Z" fill="#a3342b"/>
+  <path d="M67 824h30" stroke="white" stroke-width="6"/>
+  <text x="134" y="819" class="heading" fill="#942b23">Full stop retires every attempt permanently.</text>
+  <text x="134" y="856">Recovery requires confirmed containment, reconciliation and fresh approval for a new run linked to the original.</text>
+</svg>
