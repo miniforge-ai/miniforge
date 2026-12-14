@@ -516,28 +516,27 @@
    `allowed-tools` is the agent-agnostic auto-approve set (`mcp-tools`);
    `disallowed-tools` subtracts native tools the role must not call.
 
-   Authoritative over the rules miniforge manages: any prior managed entry
-   is stripped before the role-scoped set is re-added, so rewriting with a
-   narrower `disallowed-tools` correctly shrinks the allowlist. The session
-   keeps the exact pre-session bytes in memory (`:mcp-config-restore`) and
-   cleanup puts them back (`cleanup-cursor-permissions!`), so user/project
-   rules survive byte-for-byte even when they overlap a managed rule.
-   Returns the path to the config file."
+   The allow list is the role's set only. A role's restrictions are
+   expressed by omission, so an allow the project's file already holds
+   (`Shell(*)`, `Write(**)`) is not carried into the session: it would
+   give the role a tool it drops. The project's deny rules are kept, with
+   the managed ones. Rewriting with a narrower `disallowed-tools` shrinks
+   the allowlist. The session keeps the exact pre-session bytes in memory
+   (`:mcp-config-restore`) and cleanup puts them back
+   (`cleanup-cursor-permissions!`), so the project's rules come back
+   byte-for-byte. Returns the path to the config file."
   [config-root allowed-tools disallowed-tools]
   (let [root          (or config-root (System/getProperty "user.dir"))
         dir           (io/file root ".cursor")
         config-file   (io/file dir "cli.json")
         allow         (cursor-permission-allow allowed-tools disallowed-tools)
-        managed-allow (set (keep mcp-tool->cursor-permission allowed-tools))
         managed-deny  (set cursor-permission-deny)
         existing      (when (.exists config-file)
                         (try (json/parse-string (slurp config-file))
                              (catch Exception _ {})))
-        user-allow    (remove managed-allow (get-in existing ["permissions" "allow"] []))
         user-deny     (remove managed-deny (get-in existing ["permissions" "deny"] []))
         config        (-> (or existing {})
-                          (assoc-in ["permissions" "allow"]
-                                    (vec (distinct (concat user-allow allow))))
+                          (assoc-in ["permissions" "allow"] allow)
                           (assoc-in ["permissions" "deny"]
                                     (vec (distinct (concat user-deny cursor-permission-deny)))))]
     (.mkdirs dir)

@@ -345,6 +345,31 @@
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
+(deftest ^{:stratum 0} session-allow-list-is-the-roles-only-test
+  (testing "a project cli.json with broad allows: the session file holds the role's allow only; cleanup restores it"
+    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
+                       (str "cursor-perms-broad-" (random-uuid)))
+          cli (io/file tmp ".cursor" "cli.json")
+          original (json/generate-string {"permissions" {"allow" ["Shell(*)" "Write(**)" "Read(**)"]
+                                                         "deny" ["Shell(rm)"]}})
+          disallowed ["Write" "Edit" "MultiEdit"]]
+      (try
+        (.mkdirs (.getParentFile cli))
+        (spit cli original)
+        (let [s (session/write-mcp-config! (session/create-session! {:workdir (str tmp)}))]
+          (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
+                 (get-in (json/parse-string (slurp cli)) ["permissions" "allow"]))
+              "the session's first write, with no role's disallowed tools, adds no project allow")
+          (session/write-cursor-permissions-for-session! s disallowed)
+          (let [perms (get (json/parse-string (slurp cli)) "permissions")]
+            (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
+            (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
+            (is (= (set (cons "Shell(rm)" session/cursor-permission-deny)) (set (get perms "deny")))))
+          (session/cleanup-session! s))
+        (is (= original (slurp cli)) "cleanup restores the project's exact bytes")
+        (finally
+          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
+
 (deftest ^{:stratum 0} cleanup-cursor-permissions-deletes-generated-test
   (testing "cleanup deletes the file when miniforge created it (no prior file)"
     (let [tmp (io/file (System/getProperty "java.io.tmpdir")
