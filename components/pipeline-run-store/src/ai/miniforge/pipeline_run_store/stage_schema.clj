@@ -39,7 +39,7 @@
   "One attempt at a stage, recorded before it starts. `:attempt/repeatable?`
    says whether the stage may run again when nobody knows how this attempt
    ended. An attempt with no outcome is running, or its owner died.
-   `:attempt/result-hash` is the content hash of its stored result."
+   `:attempt/result-hash` is the hash of the file that holds its result."
   [:map {:closed true}
    [:attempt/number pos-int?]
    [:attempt/epoch pos-int?]

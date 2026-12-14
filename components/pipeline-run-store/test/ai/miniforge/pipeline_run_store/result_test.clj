@@ -27,7 +27,8 @@
    [clojure.test :refer [deftest is testing use-fixtures]])
   (:import
    [java.nio.file Files]
-   [java.nio.file.attribute PosixFilePermissions]))
+   [java.nio.file.attribute PosixFilePermissions]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,7 +40,7 @@
 
 (def ^{:stratum 0} produced
   {:status  :completed
-   :records (list {:id 1 :note "ö" :seen at} {:id 2 :score 1.5M :tags #{:a}})
+   :records (list {:id 1 :note "ö" :seen at} {:id 2 :score 1.5M :tags #{1 1.0 at (Date/from at)}})
    :cursor  {:cursor/type :offset :cursor/value 2}})
 
 (defn- ^{:stratum 0} extract
@@ -113,13 +114,24 @@
     (is (empty? (result-files stale)))
     (run-store/release-run! owned)))
 
+(deftest ^{:stratum 2} test-an-attempt-of-a-replaced-execution-stores-nothing
+  (let [first-owner (extracting {})
+        replaced    (run-store/current-state first-owner)
+        _           (run-store/release-run! first-owner)
+        owned       (extracting {:replace? true})]
+    (is (= [:conflict :state/attempt-stale] (reason (end! owned replaced produced))))
+    (is (empty? (result-files (run-store/current-state owned))))
+    (run-store/release-run! owned)))
+
 (deftest ^{:stratum 2} test-a-lost-or-changed-result-is-refused
   (let [owned (extracting {})
         state (end! owned (run-store/current-state owned) produced)
         file  (first (result-files state))
         text  (slurp file)]
-    (spit file (.replace text ":id 1" ":id 3"))
-    (is (= [:unavailable :result/not-as-recorded] (reason (read! state))))
+    (doseq [[was now] [[":id 1" ":id 3"] ["1.0" ""] [":seen #mf/instant" ":seen #inst"]]]
+      (is (not= text (.replace text was now)))
+      (spit file (.replace text was now))
+      (is (= [:unavailable :result/not-as-recorded] (reason (read! state)))))
     (spit file (subs text 0 40))
     (is (= :unavailable (:anomaly/type (read! state))))
     (io/delete-file file)

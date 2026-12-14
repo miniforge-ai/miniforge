@@ -73,11 +73,13 @@
 
 (defn ^{:stratum 0} running-attempt
   "What names stage `stage-id`'s running attempt when its end is recorded,
-   or nil when no attempt at it is running."
-  [state stage-id]
+   or nil when no attempt at it is running. It names the execution too: one
+   that replaced another numbers its attempts and its owners from 1 again."
+  [{:run/keys [execution-id] :as state} stage-id]
   (let [{:stage/keys [status attempts]} (get-in state [:run/stages stage-id])]
     (when (= :running status)
       (assoc (select-keys (peek attempts) [:attempt/number :attempt/epoch])
+             :run/execution-id execution-id
              :stage/id stage-id))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -169,7 +171,8 @@
 (defn ^{:stratum 2} end-attempt
   "`state` after `attempt`, as `running-attempt` named it, ended with
    `:outcome`. `:children` are the definitions of the stages it spawned, and
-   `:result-hash` is the content hash of its stored result, if it has one.
+   `:result-hash` is the hash of the file that holds its result, if it has
+   one.
    Once some stage did not complete, the pending ones are skipped, new
    children included. Refused when `attempt` is not the one running, because
    its owner was replaced or its stage has ended, and when it is nil."
