@@ -21,8 +21,8 @@ for a rule whose files git cannot list.
 
 A push security review asked whether `scan/semantic.clj` fails open. The trace confirmed it for the
 three cases above. Per-file judge failures were already reported as violations
-(`judge-failure-violation`); this covers the rule level. Split from PR_2_LINK to keep that PR under the
-line budget.
+(`judge-failure-violation`); this covers the rule level. Split from the `pr review` standards fix (branch
+`fix/pr-review-empty-standards`) to keep that PR under the line budget.
 
 ## Layer
 
@@ -67,11 +67,17 @@ now also expect the rules the judge never ran, and `scan --semantic` printing th
 
 ### Results
 
-TEST_COUNTS
+`semantic-judge-test`, `scan-test` and `messages-test`: 26 tests, 241 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-MUTANT_RESULTS
+Each mutant was applied in memory and `semantic-judge-test` and `scan-test` were run (baseline: 23
+tests, 235 assertions, all passing). Each was killed:
+
+1. J1, a rule the judge timed out on not refused: 1 failure, 1 error.
+2. J2, a rule the judge failed on not refused: 5 failures, 1 error.
+3. J3, judging that throws refusing no rule: 4 failures.
+4. J4, a pass that cannot load its rules not refused: 1 failure.
 
 ## Deployment Plan
 
@@ -79,7 +85,8 @@ None. Operators who run `scan --semantic` without an LLM client now get exit 1.
 
 ## Related Issues/PRs
 
-1. PR_2_LINK: `pr review` and `scan` refuse standards that are missing or come from the PR.
+1. Branch `fix/pr-review-empty-standards`: `pr review` and `scan` refuse standards that are missing or
+   come from the PR.
 
 ## Checklist
 
