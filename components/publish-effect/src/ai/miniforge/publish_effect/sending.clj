@@ -32,14 +32,11 @@
 (defn- ^{:stratum 0} write-claimed!
   "Make the write of `operation`, whose attempt is recorded as under way,
    unless `moved` says why its target is not as it expects, or this process
-   no longer owns the pipeline's attempt. `earlier?` says that there was an
-   attempt before."
-  [{:keys [owner?]} service {:operation/keys [target] :as operation} earlier? moved _attempt]
-  (let [stopped (or moved (when-not (true? (owner?)) (msg/t :write/not-owner {:target target})))]
-    (cond
-      (nil? stopped) (service/write-report service operation)
-      earlier?       (service/late-report service operation stopped)
-      :else          {:effect/outcome :failed :effect/failure stopped})))
+   no longer owns the pipeline's attempt."
+  [{:keys [owner?]} service {:operation/keys [target] :as operation} moved _attempt]
+  (if-let [stopped (or moved (when-not (true? (owner?)) (msg/t :write/not-owner {:target target})))]
+    {:effect/outcome :failed :effect/failure stopped}
+    (service/write-report service operation)))
 
 (defn- ^{:stratum 0} ended
   "The outcome of `operation` after its commit returned `committed`. When
@@ -76,22 +73,21 @@
   "Make `attempt` at `operation`. The target's revision is read first, since
    that may take long. The grant is then read and checked again, as the
    attempt begins."
-  [{:keys [directory current-grant clock] :as effects} service operation earlier? {:effect/keys [id grant-id]}]
+  [{:keys [directory current-grant clock] :as effects} service operation {:effect/keys [id grant-id]}]
   (let [moved (service/moved service operation)]
     (ended effects operation id
            (fx/commit-current! directory id grant-id current-grant clock
-                               (partial write-claimed! effects service operation earlier? moved)))))
+                               (partial write-claimed! effects service operation moved)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} send!
-  "Make the next attempt at `operation`, and return the outcome. `earlier?`
-   says that there was an attempt before."
-  [effects service operation earlier?]
+  "Make the next attempt at `operation`, and return the outcome."
+  [effects service operation]
   (let [attempt (propose! effects operation)]
     (if (anomaly/anomaly? attempt)
       (outcome/outcome operation :refused (:anomaly/message attempt))
-      (commit! effects service operation earlier? attempt))))
+      (commit! effects service operation attempt))))
 
 (comment
-  (send! {} {} {:operation/key (random-uuid)} false))
+  (send! {} {} {:operation/key (random-uuid)}))

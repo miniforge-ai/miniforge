@@ -42,6 +42,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} revoking
+  "`effects`, whose grants are in directory `grants`, and `service`, when each
+   grant is revoked while the revision is read."
+  [effects service grants]
+  (let [issued (atom nil)]
+    [(update effects :authorize! (fn [authorize!] (fn [& args] (reset! issued (apply authorize! args)))))
+     (before service :revision #(grant/revoke-stored! grants (:grant-id @issued) :revocation/operator now))]))
+
 (deftest ^{:stratum 1} test-a-first-attempt-asks-for-no-earlier-one
   (is (= :refused (status (effects)
                           (assoc (service (documents)) :revision (constantly "8") :find-operation unreachable)
@@ -52,30 +60,6 @@
                       (assoc (service (documents)) :write! (fn [_] (throw (InterruptedException.))))
                       (write))]
     (is (= [:unknown true] [ended (Thread/interrupted)]))))
-
-(deftest ^{:stratum 1} test-a-write-that-arrives-late-is-found
-  (doseq [[why late asked expected states]
-          [["it is ours" #((:write! %) (write)) identity :applied [:reconciled :succeeded]]
-           ["it is ours, and the service no longer says" #((:write! %) (write)) silent :unknown
-            [:reconciled :unknown-outcome]]
-           ["it is another's" #((:write! %) (write {:title "Leave" :days 30} {:run-id (random-uuid)})) identity
-            :refused [:failed :reconciled]]]]
-    (testing (str "the target moves after the service had no write with the key, and " why)
-      (let [docs  (documents)
-            known (effects)
-            reach (service docs)
-            moved (atom reach)]
-        (status known (assoc reach :write! unreachable) (write))
-        (is (= expected
-               (status known
-                       (-> reach
-                           (before :revision #(do (late reach) (swap! moved asked)))
-                           (assoc :find-operation (fn [key] ((:find-operation @moved) key))))
-                       (write))))
-        (is (= states (records known)))
-        (is (= 1 (count (:applied @docs))))
-        (when (= :unknown expected)
-          (is (= :applied (status known reach (write))) "and it is asked again later"))))))
 
 (deftest ^{:stratum 1} test-one-delivery-of-a-key-at-a-time
   (doseq [[why other expected] [["the same write" (write) :unknown]
@@ -136,6 +120,33 @@
         (is (= :conflict (status known (silent (service docs)) (write payload (assoc change :key key)))))
         (is (= :conflict (status known (service docs) (write payload (assoc change :key key)))))
         (is (= sent (:requests @docs)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-write-that-arrives-late-is-found
+  (doseq [[whose late asked expected] [["ours" (write) identity :applied]
+                                       ["ours, and the service no longer says" (write) silent :unknown]
+                                       ["another's" (write payload {:stage-id (random-uuid)}) identity :refused]]
+          [why stop left]             [["the target moves" (fn [effects service _] [effects service]) :failed]
+                                       ["the grant is revoked" revoking :failed]
+                                       ["the grant is gone"
+                                        (fn [effects service _] [(assoc effects :current-grant (constantly nil)) service])
+                                        :proposed]]]
+    (testing (str why " once the service has said that it has no such write, and one arrives that is " whose)
+      (let [docs    (documents)
+            grants  (new-directory)
+            known   (merge (effects) (publish-effect/local-authority grants))
+            reach   (service docs)
+            now-on  (atom reach)
+            arrive! #(do ((:write! reach) late) (swap! now-on asked))
+            later   (assoc (before reach :revision arrive!) :find-operation #((:find-operation @now-on) %))]
+        (status known (assoc reach :write! unreachable) (write))
+        (let [[effects service] (stop known later grants)]
+          (is (= expected (status effects service (write)))))
+        (is (= [left :reconciled] (records known)))
+        (is (= 1 (:requests @docs)))
+        (when (= :unknown expected)
+          (is (= :applied (status known reach (write))) "and it is asked again later"))))))
 
 (comment
   (status (effects) (service (documents)) (write)))

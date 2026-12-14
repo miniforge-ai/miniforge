@@ -131,6 +131,9 @@
         full  (refusing (service docs) "quota")]
     (is (= {:operation/status :refused :operation/error "quota"}
            (dissoc (publish-effect/deliver! known full (write)) :operation/key)))
+    (testing "but not before it says that it has no such write"
+      (is (= :unknown (status known (silent (service docs)) (write))))
+      (is (= [:failed] (records known))))
     (is (= :applied (status known (service docs) (write))))
     (is (= [:failed :succeeded] (records known)))))
 
