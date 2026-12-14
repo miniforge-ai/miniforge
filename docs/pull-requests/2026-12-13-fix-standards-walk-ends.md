@@ -44,18 +44,22 @@ sees every file many times and refuses the directory for duplicate names.
 5. **Long chains of links hide nothing.** A system follows at most 40 links in one path on
    Linux, and 32 on macOS. A name that cannot be reached that way is tried under its
    directory's real path.
-6. **The walk is in `knowledge`.** That component already reads rule files, has the same
+6. **The walk is a loop.** It keeps the files it has yet to read in a list, so a deep tree
+   or a long chain of links does not run out of stack.
+7. **The walk is in `knowledge`.** That component already reads rule files, has the same
    walk to fix next, and `policy-pack` already depends on it.
 
 ## Testing Plan
 
 1. `file_tree_test.clj`: the order of `file-seq`, loops to the directory itself and to a
    parent, one folder linked twice, a linked file, a broken link, a link as the start, and
-   a chain of 45 links.
+   a chain of 45 links. The last test walks 400 directories within each other on a small
+   stack, where a walk that calls itself fails.
 2. `looping_links_test.clj`: a standards directory and a pack's `rules/`, each with a link
    to itself. Both tests fail on the old walk.
-3. 13 mutations of the changed lines. 12 were caught. The other always uses the real path.
-   It gives the same files unless a path is too long for the system.
+3. 19 mutations of the changed lines, 13 of them before the walk became a loop. 18 were
+   caught. The other always uses the real path. It gives the same files unless a path is
+   too long for the system.
 4. Not run on Windows.
 
 ## Deployment Plan

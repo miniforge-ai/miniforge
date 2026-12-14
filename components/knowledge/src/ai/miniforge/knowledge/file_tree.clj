@@ -35,30 +35,30 @@
                (.getName entry))
       (catch IOException _ entry))))
 
+(defn- ^{:stratum 0} listed-first
+  "`pending` with what `directory` lists put before it, in listing order."
+  [pending ^File directory]
+  (into pending (reverse (.listFiles directory))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} walk
-  "`[visited files]` with `directory`'s files added, unless it is in
-   `visited`. One that is gone has none."
-  [[visited files] ^File directory]
-  (let [id (identity-of directory)]
-    (if (contains? visited id)
-      [visited files]
-      (reduce (fn [[seen found :as walked] listed]
-                (let [entry ^File (reachable listed)]
-                  (cond
-                    (.isDirectory entry) (walk walked entry)
-                    (.isFile entry) [seen (conj found entry)]
-                    :else walked)))
-              [(conj visited id) files]
-              (.listFiles directory)))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} files-under
+(defn ^{:stratum 1} files-under
   "The files under `dir`, a path or a File, as a vector in the order that
    `file-seq` finds them. Links are followed, but each real directory is
    read once, under the first path that reaches it, so links that lead back
    into the tree end the walk. Empty when `dir` is not a directory."
   [dir]
-  (peek (walk [#{} []] (io/file dir))))
+  (let [root (io/file dir)]
+    (loop [pending (listed-first () root)
+           visited #{(identity-of root)}
+           files []]
+      (if (empty? pending)
+        files
+        (let [entry ^File (reachable (peek pending))
+              others (pop pending)]
+          (if (.isFile entry)
+            (recur others visited (conj files entry))
+            (let [id (identity-of entry)]
+              (recur (cond-> others (not (contains? visited id)) (listed-first entry))
+                     (conj visited id)
+                     files))))))))

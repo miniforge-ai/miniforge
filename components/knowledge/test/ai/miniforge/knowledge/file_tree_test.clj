@@ -6,6 +6,7 @@
   (:require
    [ai.miniforge.knowledge.interface :as sut]
    [babashka.fs :as fs]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -13,6 +14,17 @@
 (def ^{:private true :stratum 0} links-in-chain
   "More links than a system follows in one path: Linux takes 40, macOS 32."
   45)
+
+(def ^{:private true :stratum 0} deep-levels
+  "Directories within each other: as many as the shortest limit on a path
+   leaves room for, 1024 bytes on macOS."
+  400)
+
+(def ^{:private true :stratum 0} small-stack-bytes
+  "A stack that a call for each of those levels would not fit in."
+  (* 128 1024))
+
+(def ^{:private true :stratum 0} walk-timeout-ms "How long a walk may take." 10000)
 
 (defn- ^{:stratum 0} names-under
   "The files under `dir`, sorted, as paths relative to `root` with `/`
@@ -66,5 +78,15 @@
       (run! #(fs/create-dir (fs/path root (str %))) (range (inc links-in-chain)))
       (run! #(fs/create-sym-link (fs/path root (str %) "next") (str "../" (inc %))) (range links-in-chain))
       (run! #(fs/create-sym-link (fs/path root (str %) (str "rule-" %)) "../kept") (range (inc links-in-chain)))
-      (is (= (set (map #(str "rule-" %) (range (inc links-in-chain))))
-             (set (map fs/file-name (sut/files-under (fs/file root "0")))))))))
+      (let [files (sut/files-under (fs/file root "0"))]
+        (is (= (set (map #(str "rule-" %) (range (inc links-in-chain)))) (set (map fs/file-name files))))
+        (is (every? fs/regular-file? files) "each can be read by the path given")))))
+
+(deftest ^{:stratum 1} a-deep-tree-needs-no-deep-stack-test
+  (testing "given directories hundreds deep and a thread with a small stack → the file at the bottom is found"
+    (fs/with-temp-dir [root {}]
+      (write-files! root [(str (str/join (repeat deep-levels "d/")) "bottom")])
+      (let [found (promise)]
+        (.start (Thread. nil #(deliver found (try (mapv fs/file-name (sut/files-under (fs/file root))) (catch Throwable t t)))
+                         "small stack" small-stack-bytes))
+        (is (= ["bottom"] (deref found walk-timeout-ms :timed-out)))))))
