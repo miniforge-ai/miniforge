@@ -67,11 +67,6 @@
   [credential scope]
   (not (.isAfter ^Instant (:credential/expires-at credential) (:scope/expires-at scope))))
 
-(defn ^{:stratum 0} unexpired?
-  "Whether `credential` has not reached its expiry yet."
-  [credential]
-  (.isBefore (Instant/now) (:credential/expires-at credential)))
-
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an
    answer the port does not have, which may quote the credential."
@@ -95,11 +90,6 @@
            :scope/run-id (random-uuid)
            :scope/expires-at (.plusSeconds (Instant/now) lifetime-seconds)}
           given)))
-
-(defn ^{:stratum 1} soon
-  "The expiry of a credential the target waits out."
-  []
-  (.plusSeconds (Instant/now) short-lifetime-seconds))
 
 (defn ^{:stratum 1} false-credentials
   "Credentials the registry did not give: `credential` with another secret,

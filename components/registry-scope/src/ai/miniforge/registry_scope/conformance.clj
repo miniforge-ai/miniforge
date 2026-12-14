@@ -49,14 +49,15 @@
         [(and (schema/credential? credential) (= :uncertain status)) {:status status}]))))
 
 (defn ^{:stratum 0} issue-refused-to-others
-  "Another identity gets no credential for a scope that gets miniforge one.
-   Nil when the target has no `issue-as-other!`."
+  "Another identity gets no credential for a run, whether or not miniforge
+   has one for it. Nil when the target has no `issue-as-other!`."
   [{:keys [registry issue-as-other!]}]
   (when issue-as-other!
     (let [scope (a/scope)
-          detail {:issued? (schema/credential? (protocol/issue! registry scope))
-                  :refused? (= a/refused (issue-as-other! scope))}]
-      [(every? true? (vals detail)) detail])))
+          before (issue-as-other! scope)
+          issued? (schema/credential? (protocol/issue! registry scope))
+          refused (mapv (partial = a/refused) [before (issue-as-other! scope)])]
+      [(and issued? (every? true? refused)) {:issued? issued? :refused refused}])))
 
 (defn ^{:stratum 0} own-prefix-allowed
   "A credential covers the run it was issued for, no longer than asked,
@@ -95,14 +96,16 @@
 
 (defn ^{:stratum 0} altered-secret-refused
   "A credential works with no secret but its own, for the images it has
-   pushed, and still works after others are tried."
+   pushed, and for no prefix but its own, though it claims that of a run
+   which holds images. It still works after these are tried."
   [{:keys [registry] :as target}]
-  (let [[own other] (repeatedly 2 #(protocol/issue! registry (a/scope)))
-        before (a/own-access target own)
-        altered (update-vals (a/false-credentials own other) #(a/own-access target %))
+  (let [[own other :as issued] (repeatedly 2 #(protocol/issue! registry (a/scope)))
+        held (mapv #(a/own-access target %) issued)
+        claiming (assoc own :credential/prefix (:credential/prefix other))
+        altered (update-vals (assoc (a/false-credentials own other) :prefix/anothers claiming) #(a/own-access target %))
         after (a/own-access target own)]
-    [(and (= a/allowed before after) (every? #{a/shut-out} (vals altered)))
-     {:before before :altered altered :after after}]))
+    [(and (every? #{a/allowed} (cons after held)) (every? #{a/shut-out} (vals altered)))
+     {:held held :altered altered :after after}]))
 
 (defn ^{:stratum 0} other-host-refused
   "A credential is refused for its own repositories' names on another
@@ -123,7 +126,7 @@
    `await-expiry!`."
   [{:keys [registry await-expiry!] :as target}]
   (when await-expiry!
-    (let [scope (a/scope {:scope/expires-at (a/soon)})
+    (let [scope (a/scope {:scope/expires-at (.plusSeconds (Instant/now) a/short-lifetime-seconds)})
           credential (protocol/issue! registry scope)]
       (if (a/in-time? credential scope)
         (let [before (a/own-access target credential)
@@ -143,7 +146,7 @@
         [own twin] (repeatedly 2 #(protocol/issue! registry scope))
         before (a/own-access target own)
         revocations (vec (repeatedly 2 #(vector (a/revocation-status registry own) (a/own-access target own))))
-        unexpired? (a/unexpired? own)
+        unexpired? (.isBefore (Instant/now) (:credential/expires-at own))
         twin-access (a/own-access target twin)]
     [(and unexpired? (= a/allowed before twin-access) (every? #{[:applied a/shut-out]} revocations))
      {:unexpired? unexpired? :before before :revocations revocations :twin twin-access}]))

@@ -64,9 +64,6 @@
           [_ its-tenant its-run its-image] (re-matches #"[^/]+/([^/]{36})/([^/]{36})/(.*)" repository)]
       (and (= image its-image) (not= run its-run) (= same-tenant? (= tenant its-tenant))))))
 
-(defn- ^{:stratum 0} later [scope seconds]
-  (update scope :scope/expires-at (fn [at] (cond-> at (instance? Instant at) (.plusSeconds seconds)))))
-
 (defn- ^{:stratum 0} outcomes [make-target]
   (update-vals (group-by :check/outcome (sut/run-conformance {:make-target make-target}))
                #(set (map :check/id %))))
@@ -96,6 +93,20 @@
     (is (not-any? #{"0"} (map :credential/secret (vals (a/false-credentials {:credential/secret "0"} other)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} giving-others
+  "`target`, which gives another identity a credential for a run when
+   `gives?` does, given the run's id once miniforge has asked for it."
+  [target gives?]
+  (let [known (atom #{})]
+    (assoc (answering target {:ask (fn [scope] (swap! known conj (:scope/run-id scope)) scope)})
+           :issue-as-other! #(access (gives? (@known (:scope/run-id %)))))))
+
+(defn- ^{:stratum 1} expiring
+  "`target`, whose registry is asked for the expiry that `change` gives for
+   the one in the scope."
+  [target change]
+  (answering target {:ask #(update % :scope/expires-at (fn [at] (cond-> at (instance? Instant at) change)))}))
 
 (def ^{:stratum 1} every-check
   (into refusal-checks [:check/probe-answers :check/own-prefix-allowed :check/invalid-scope-refused
@@ -157,18 +168,13 @@
                                               (str/starts-with? (path r) (path prefix))))))
             #{:check/other-host-refused}]
            ["checks no secret when it holds the image"
-            #(let [held (atom #{})]
-               (-> (target)
-                   (update :push! (fn [push!]
-                                    (fn [credential repository]
-                                      (let [answer (push! credential repository)]
-                                        (when (= sut/access-granted answer) (swap! held conj repository))
-                                        answer))))
-                   (update :pull (fn [pull]
-                                   (fn [{:credential/keys [prefix] :as credential} repository]
-                                     (if (and (@held repository) (str/starts-with? repository prefix))
-                                       sut/access-granted
-                                       (pull credential repository)))))))
+            #(let [held (atom #{})
+                   {:keys [push!] :as t} (target)]
+               (-> (also-allowing t (fn [{:credential/keys [prefix]} r] (and (@held r) (str/starts-with? r prefix))))
+                   (assoc :push! (fn [credential r]
+                                   (let [answer (push! credential r)]
+                                     (when (= sut/access-granted answer) (swap! held conj r))
+                                     answer)))))
             #{:check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused}]
            ["refuses the first four uses of each credential"
             #(let [uses (atom {})]
@@ -182,6 +188,12 @@
                                        (let [run (get (str/split prefix #"/") 2)]
                                          (and (not (str/starts-with? r prefix)) (str/includes? r (str "/" run "/"))))))
             #{:check/outside-prefix-refused :check/other-host-refused}]
+           ["takes a credential's word for its prefix"
+            #(let [{:keys [registry] :as t} (target)]
+               (also-allowing t (fn [{:credential/keys [id secret prefix]} r]
+                                  (and (= secret (get-in @(:state registry) [:credentials id :credential/secret]))
+                                       (str/starts-with? r prefix)))))
+            #{:check/altered-secret-refused :check/expired-credential-refused}]
            ["ends a credential when it refuses something"
             #(ending-at-a-refusal (target))
             #{:check/outside-prefix-refused :check/other-host-refused :check/altered-secret-refused}]
@@ -204,11 +216,8 @@
                                                 (do (swap! asked conj id) {:revocation/status :applied})))}))
             #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}]
            ["gives a credential that is over by its revocation"
-            #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
-                                         (let [now (Instant/now)]
-                                           (cond-> scope
-                                             (and (instance? Instant expires-at) (.isAfter ^Instant expires-at (.plusSeconds now 900)))
-                                             (assoc :scope/expires-at now))))})
+            #(expiring (target) (fn [^Instant at]
+                                  (let [now (Instant/now)] (if (.isAfter at (.plusSeconds now 900)) now at))))
             #{:check/expired-credential-refused :check/revoked-credential-refused}]
            ["lets in the first credential only"
             #(let [first-id (atom nil)]
@@ -216,13 +225,12 @@
                                                  (swap! first-id (fnil identity id))
                                                  c)})
                    (refusing-also (fn [{:credential/keys [id]} _] (not= id @first-id)))))
-            #{:check/outside-prefix-refused :check/expired-credential-refused :check/revoked-credential-refused}]
+            (disj refusal-checks :check/other-host-refused)]
            ["gives no credential for less than a quarter of an hour"
-            #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
-                                         (let [least (.plusSeconds (Instant/now) 900)]
-                                           (cond-> scope
-                                             (and (instance? Instant expires-at) (.isBefore (Instant/now) expires-at) (.isBefore ^Instant expires-at least))
-                                             (assoc :scope/expires-at least))))})
+            #(expiring (target) (fn [^Instant at]
+                                  (let [now (Instant/now)
+                                        least (.plusSeconds now 900)]
+                                    (if (and (.isBefore now at) (.isBefore at least)) least at))))
             #{:check/expired-credential-refused}]
            ["gives a short-lived credential that does not work"
             #(answering (target) {:issue (fn [{:credential/keys [expires-at] :as c}]
@@ -270,14 +278,13 @@
             #(answering (target) {:probe (constantly {:registry/host "other.invalid"})})
             #{:check/own-prefix-allowed}]
            ["gives a credential that outlasts its scope"
-            #(answering (target) {:ask (fn [scope] (later scope 1))})
+            #(expiring (target) (fn [^Instant at] (.plusSeconds at 1)))
             #{:check/own-prefix-allowed :check/expired-credential-refused}]
            ["gives a credential for another run"
             #(answering (target) {:ask (fn [scope] (cond-> scope (:scope/run-id scope) (assoc :scope/run-id (random-uuid))))})
             #{:check/own-prefix-allowed}]
            ["issues for a scope that has expired"
-            #(answering (target) {:ask (fn [scope] (cond-> scope (= (Instant/ofEpochMilli 0) (:scope/expires-at scope))
-                                                     (assoc :scope/expires-at (.plusSeconds (Instant/now) 60))))})
+            #(expiring (target) (fn [at] (if (= (Instant/ofEpochMilli 0) at) (.plusSeconds (Instant/now) 60) at)))
             #{:check/invalid-scope-refused}]
            ["takes an expiry that can be changed"
             #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
@@ -293,9 +300,8 @@
            ["cannot be reached"
             #(let [t (target)] ((:disconnect! t)) t)
             (disj every-check :check/invalid-scope-refused)]
-           ["issues to anyone"
-            #(assoc (target) :issue-as-other! (constantly {}))
-            #{:check/issue-refused-to-others}]
+           ["issues to whoever asks first for a run" #(giving-others (target) nil?) #{:check/issue-refused-to-others}]
+           ["issues to anyone for a run that is known" #(giving-others (target) some?) #{:check/issue-refused-to-others}]
            ["throws" #(throw (ex-info "down" {})) every-check]]]
     (testing broken
       (is (= failed (:check/failed (outcomes make-target)))))))
@@ -313,7 +319,7 @@
 
 (deftest ^{:stratum 2} a-credential-that-outlasts-its-scope-is-not-waited-out-test
   (let [waited (atom [])
-        overlong #(assoc (answering (target) {:ask (fn [scope] (later scope 900))})
+        overlong #(assoc (expiring (target) (fn [^Instant at] (.plusSeconds at 900)))
                          :await-expiry! (partial swap! waited conj))]
     (is (contains? (:check/failed (outcomes overlong)) :check/expired-credential-refused))
     (is (= [] @waited))))

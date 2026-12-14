@@ -43,7 +43,8 @@ the opt-in `agent-environments` project uses.
    5. `:check/altered-secret-refused`: the same credential is refused with
       another secret, for images it has pushed, and still works afterwards
       with its own. Five are tried: one changed at the start, one changed
-      near the end, a longer one, none, and another credential's.
+      near the end, a longer one, none, and another credential's. It is also
+      refused when it claims another run's prefix, for that run's images.
    6. `:check/expired-credential-refused`: one asked for 30 seconds lasts no
       longer than that. It works, then stops working at its expiry, while a
       new credential works. One that lasts longer fails without a wait.
@@ -56,7 +57,8 @@ the opt-in `agent-environments` project uses.
       path for a tenant, without an expiry, with one that has passed, or
       with a `java.util.Date`, which its holder can change.
    10. `:check/issue-refused-to-others`: an identity that is not miniforge's
-       gets no credential for a scope that gets miniforge one.
+       gets no credential for a run, before miniforge has one for it or
+       after. An issuer may give a run to whoever asks for it first.
 2. The hosting-target contract describes the checks and what the adapter's
    owner supplies.
 
@@ -84,7 +86,7 @@ the opt-in `agent-environments` project uses.
 3. A target without the other host and the three hooks leaves four checks
    unrun.
 4. No result quotes a secret, even when a revocation answers with one.
-5. 71 deliberate changes to the component, one at a time, were each caught
+5. 76 deliberate changes to the component, one at a time, were each caught
    by a test.
 
 ## Deployment Plan
