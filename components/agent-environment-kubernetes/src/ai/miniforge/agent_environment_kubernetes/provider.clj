@@ -22,8 +22,8 @@
    the cluster and namespace UID the handle names, and the profile for exec,
    file and check calls; an unreadable namespace is an anomaly, never absent.
    For the readiness judge it reads the namespace's objects in one list and
-   runs HTTP checks in check pods, other checks in the workload container;
-   a cancel also deletes the check pods."
+   runs TCP and HTTP checks in check pods, command checks in the workload
+   container; a cancel also deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]

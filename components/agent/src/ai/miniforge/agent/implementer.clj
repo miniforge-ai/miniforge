@@ -32,6 +32,7 @@
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.repo-index.interface :as messages]
@@ -40,14 +41,6 @@
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} cost-known?
-  "True when `turn`'s cost is known: reported or priced, or the turn
-   measurably spent nothing."
-  [{:keys [tokens cost-usd usage-unavailable?]}]
-  (or (number? cost-usd)
-      (and (not usage-unavailable?)
-           (not (and (number? tokens) (pos? tokens))))))
 
 (defn- ^{:stratum 0} with-other-turn-spend
   "Add `turn`'s tokens and cost to `result`'s metrics. A result is built
@@ -107,7 +100,8 @@
     (if recovery-cut?
       (let [partial-artifact (impl-collect/collect-session-artifact
                               context (:session-mode raw) working-dir
-                              (:pre-session-snapshot raw))
+                              (:pre-session-snapshot raw)
+                              (llm/success? recovery-response))
             partial-files    (mapv :path (:code/files partial-artifact))]
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
                   {:data {:num-turns       (:num-turns recovery-response)
@@ -172,6 +166,9 @@
           #(impl-session/invoke-implementer-session % llm-client user-prompt effective-system-prompt
                                        config context on-chunk existing-files working-dir))
         response llm-result
+        ;; Checked before any git command reads what the session wrote;
+        ;; a stopped turn collects nothing and runs no recovery session.
+        stopped (impl-collect/session-stop context)
         ;; The LLM client cut the run at its `:max-total-ms` ceiling. The
         ;; files on disk are whatever the agent had written when the clock
         ;; ran out — mid-write on the 2026-09-04 trap-bench series 9 run,
@@ -180,7 +177,7 @@
         ;; it fails with the timeout envelope so the phase routes it as a
         ;; backend timeout (retry from the session checkpoint within the
         ;; iteration budget, then the terminal :implement/backend-timeout
-        ;; verdict). Stream-idle / stagnation keep the container-promotion
+        ;; verdict). Stream-idle keeps the container-promotion
         ;; precedence below: there the model finished writing and hung.
         cut-by-ceiling? (= :max-total (:llm/terminated-by response))
         ;; The agent ran out of --max-turns before finishing. Without this
@@ -194,7 +191,8 @@
                         (impl-collect/collect-session-artifact context
                                                                session-mode
                                                                working-dir
-                                                               pre-session-snapshot))
+                                                               pre-session-snapshot
+                                                               (llm/success? response)))
         normalized (result-boundary/normalize-llm-result
                     {:role :implement
                      :response response
@@ -272,7 +270,8 @@
           ;; No recovery turn after a ceiling or max-turns cut: the turn was
           ;; still working, not narrating; the phase-level retry resumes the
           ;; session instead.
-          recovered (when (and (not cut-by-ceiling?)
+          recovered (when (and (not stopped)
+                               (not cut-by-ceiling?)
                                (not cut-by-max-turns?)
                                (submission-recovery/submission-retry?
                                 response submitted parsed (:content normalized)))
@@ -325,9 +324,16 @@
           ;; successful stream of edits; the old path discarded a real
           ;; artifact because the LLM response was classified as failure.
           result    (cond
+                      stopped
+                      (result-boundary/error-response final (messages/t :error/session-stopped)
+                                                      {:data {:session-check stopped}})
+
                       recovery-threw
                       ;; The error the agent boundary built from the throw
-                      ;; before, now carrying the primary turn's spend.
+                      ;; before, now carrying the primary turn's spend. Built
+                      ;; from the throwable, it carries `:exception/class`,
+                      ;; which the phase reads as a cut turn: its curator does
+                      ;; not promote the task's tree, and it retries the round.
                       (response/error recovery-threw
                                       {:data (assoc (ex-data recovery-threw) :role :implementer)
                                        :tokens (:tokens normalized)
@@ -384,8 +390,12 @@
                       ;; preserve the full llm-error shape into :data so the
                       ;; phase-completed event carries :type / :stderr /
                       ;; :stdout / :timeout / :exit-code for post-mortem.
+                      ;; `:implementer/wrote-nothing?` keeps the phase's
+                      ;; curator from promoting the task's tree, which holds
+                      ;; only earlier rounds' files.
                       (result-boundary/error-response final
-                                                      (messages/t :error/llm-failed)))]
+                                                      (messages/t :error/llm-failed)
+                                                      {:data {:implementer/wrote-nothing? true}}))]
       ;; Session channel: which files the agent actually read (Codex SPEC
       ;; §7.4.2). The phase layer turns this into consultation provenance.
       ;; some?, not seq: an EMPTY reads log is "known: nothing was read",
@@ -403,7 +413,7 @@
         ;; so does an unpriced turn in a two-turn total.
         (or (some :cost-unavailable? turns)
             (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %)))) turns)
-            (and other-turn (not-every? cost-known? turns)))
+            (and other-turn (some usage/cost-unreported? turns)))
         (assoc-in [:metrics :cost-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)
         ;; §7.7.2 explicit answers: same some?-not-seq reasoning as reads.

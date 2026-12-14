@@ -25,11 +25,8 @@
    when that file is absent."
   (:require
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.response.interface :as response]
-   [clojure.string :as str]
-   [malli.core :as m]))
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -158,7 +155,7 @@
       :accept-with-warnings :accept-with-warnings
       :needs-decomposition  :needs-decomposition
       ;; Programmer-error guard — invalid policy should have failed at config
-      ;; load (ReviewConvergenceConfigSchema). Throw rather than mis-route (rule 005).
+      ;; load (review-convergence-config's schema). Throw rather than mis-route (rule 005).
       (throw (IllegalArgumentException.
               (str "Unknown warning-churn-policy: " (pr-str warning-churn-policy)))))
 
@@ -184,24 +181,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private ReviewConvergenceConfigSchema
-  "Malli schema for the convergence config keys. Open map — callers pass a
-   select-keys subset before validating (see `validate-convergence-config!`)."
-  [:map
-   [:review/warning-churn-policy
-    {:default default-warning-churn-policy}
-    [:enum :accept-with-warnings :needs-decomposition]]
-   [:review/max-warning-only-cycles
-    {:default default-max-warning-only-cycles}
-    [:int {:min 1}]]])
-
-(defn- ^{:stratum 1} convergence-config-candidate
-  [config]
-  (merge {:review/warning-churn-policy    default-warning-churn-policy
-          :review/max-warning-only-cycles default-max-warning-only-cycles}
-         (select-keys config [:review/warning-churn-policy
-                              :review/max-warning-only-cycles])))
-
 (defn ^{:stratum 1} build-review-cause
   "Build the :review/cause map for a terminal verdict, else nil."
   [verdict cause-map warning-only-count review-cycle-count review-artifact]
@@ -215,21 +194,6 @@
              (count (get review-artifact :review/warnings))))))
 
 ;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} validate-convergence-config-result
-  "Validate `config`'s convergence keys. Returns config on success or a
-   canonical invalid-input anomaly on failure. Merges the fallbacks UNDER
-   config first, so a partial override is accepted while an invalid VALUE
-   remains explicit data."
-  [config]
-  (let [merged (convergence-config-candidate config)]
-    (if (m/validate ReviewConvergenceConfigSchema merged)
-      (merge config merged)
-      (anomaly/validation-anomaly
-       (messages/ts :review/invalid-convergence-config)
-       :review-convergence/config
-       merged
-       (m/explain ReviewConvergenceConfigSchema merged)))))
 
 ;; ----------------------------------------------------------------------------
 ;; Orchestrator (pure): completed-review inputs → verdict + supporting data
@@ -288,16 +252,9 @@
      :review-cycle-count     review-cycle-count
      :feedback               feedback}))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; Three reviews in a row with no fewer blocking issues
+  (no-progress-streak [3 3 3])
 
-(defn ^{:stratum 3} validate-convergence-config!
-  "Boundary wrapper around the canonical anomaly-returning
-   `validate-convergence-config-result`. Prefer the result function; this
-   wrapper preserves fail-fast startup semantics for invalid defaults.edn."
-  [config]
-  (let [result (validate-convergence-config-result config)]
-    (when (anomaly/anomaly? result)
-      (throw (IllegalArgumentException.
-              (str (:anomaly/message result)
-                   " "
-                   (pr-str (:anomaly/data result))))))))
+  :leave-this-here)

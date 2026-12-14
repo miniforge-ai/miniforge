@@ -10,6 +10,7 @@
   (:require
    [ai.miniforge.audit-sink.conformance :as conformance]
    [ai.miniforge.audit-sink.conformance.checks :as checks]
+   [ai.miniforge.audit-sink.directory :as directory]
    [ai.miniforge.audit-sink.memory :as memory]
    [ai.miniforge.audit-sink.sink :as sink]
    [ai.miniforge.ledger-store.interface :as ledger-store]))
@@ -24,6 +25,16 @@
   "An empty entry store held in memory, for tests and fake-backed runs."
   []
   (memory/create))
+
+(defn ^{:stratum 0} directory-entries
+  "An entry store in directory `dir` on local disk, a non-blank path or a
+   File, made on the first write; invalid input otherwise. Each entry is
+   its own file, linked into place whole and never replaced, so the
+   filesystem must support hard links. A sink over it detects tampering
+   on read. Whoever can write both `dir` and the sink's ledger can defeat
+   that."
+  [dir]
+  (directory/create dir))
 
 (defn ^{:stratum 0} chained-sink
   "The sink `sink-id` over `entries` and `ledger`, whose checkpoint is

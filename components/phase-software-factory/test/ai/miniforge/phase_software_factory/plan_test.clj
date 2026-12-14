@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.plan :as plan]
+   [ai.miniforge.phase-software-factory.plan-agent :as plan-agent]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
    [clojure.test :refer [deftest is testing]]))
@@ -43,7 +44,7 @@
                     kb-helpers/inject-with-manifest
                     (fn [_store _role _tags]
                       {:formatted nil :manifest nil})]
-        (let [{:keys [task]} (plan/build-planner-task
+        (let [{:keys [task]} (plan-agent/build-planner-task
                               {:description "Add feature"
                                :title "Feature"
                                :intent "testing"
@@ -59,7 +60,7 @@
                   kb-helpers/inject-with-manifest
                   (fn [_store _role _tags]
                     {:formatted nil :manifest nil})]
-      (let [{:keys [task]} (plan/build-planner-task
+      (let [{:keys [task]} (plan-agent/build-planner-task
                             {:description "Add feature"
                              :title "Feature"
                              :intent "testing"

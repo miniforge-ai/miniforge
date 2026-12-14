@@ -21,14 +21,10 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.reviewer.decision :as decision]
+   [ai.miniforge.agent.usage :as usage]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} aggregate-cost-usd
-  [normalized-results]
-  (when-let [costs (seq (keep :cost-usd normalized-results))]
-    (reduce + 0M costs)))
 
 (defn- ^{:stratum 0} combined-review-content
   [review]
@@ -67,10 +63,10 @@
 (defn ^{:stratum 1} combine-normalized-review-results
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
-   all-parseable set is merged into a ReviewArtifact."
+   all-parseable set is merged into a ReviewArtifact. Either result holds
+   what every split spent (`usage/total`), whichever split it names."
   [normalized-results]
-  (let [tokens (reduce + 0 (map #(or (:tokens %) 0) normalized-results))
-        cost-usd (aggregate-cost-usd normalized-results)
+  (let [{:keys [tokens cost-usd] :as spent} (usage/total normalized-results)
         joined-content (str/join "\n\n--- split reviewer session ---\n\n"
                                  (map :content normalized-results))
         ;; A refused Cursor split wins, so no enumeration retry runs Cursor.
@@ -78,13 +74,12 @@
                                   normalized-results))
                    (first (remove :parsed-content normalized-results)))]
     (if failed
-      (assoc failed
-             :content joined-content
-             :tokens tokens
-             :cost-usd cost-usd
-             :response (cond-> (assoc (normalized-response failed)
-                                      :tokens tokens)
-                         cost-usd (assoc :cost-usd cost-usd)))
+      (merge failed
+             spent
+             {:content joined-content
+              :response (cond-> (assoc (normalized-response failed)
+                                       :tokens tokens)
+                          cost-usd (assoc :cost-usd cost-usd))})
       (let [review (combine-parsed-reviews (mapv :parsed-content normalized-results))
             content (combined-review-content review)
             response (cond-> {:success true
@@ -92,11 +87,10 @@
                               :content content
                               :tokens tokens}
                        cost-usd (assoc :cost-usd cost-usd))]
-        {:response response
-         :content content
-         :response-success? true
-         :llm-error nil
-         :parsed-content review
-         :tokens tokens
-         :cost-usd cost-usd
-         :usable? true}))))
+        (merge spent
+               {:response response
+                :content content
+                :response-success? true
+                :llm-error nil
+                :parsed-content review
+                :usable? true})))))

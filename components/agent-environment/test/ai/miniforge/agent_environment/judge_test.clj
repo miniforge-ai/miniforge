@@ -214,6 +214,17 @@
       (is (= [:environment/judge] (in-flight w)))
       (is (empty? @(:slept w))))))
 
+(deftest ^{:stratum 2} test-a-failed-judges-receipt-says-the-ledger-did-not-record-its-end
+  (testing "given a check that failed, and a ledger that refuses only the write after it → its failure, receipted with that step"
+    (let [failed (anomaly/anomaly :fault "check failed" {})
+          faults (atom {:reads? true})
+          w (leased-world (faked {:fake/exec-fn (constantly failed)}) {:ledger (faults/flaky (env/memory-ledger) faults)})]
+      (swap! faults assoc :writes 1)
+      (is (= failed (judge w one-check)))
+      (is (= [[:outcome/failed :fault [{:step/name :step/call-end-recorded :step/outcome :outcome/uncertain}]]]
+             (map (juxt :receipt/outcome :receipt/reason :receipt/steps) (faults/receipts-of w :environment/judge))))
+      (is (= [:environment/judge] (in-flight w))))))
+
 (deftest ^{:stratum 2} test-invalid-input-is-refused-without-a-receipt
   (let [w (leased-world (faked {}) {})
         before (count @(:receipts w))]
@@ -307,6 +318,92 @@
             result (env/judge! c (:a w) (:lease w) one-check nil)]
         (is (= expected (if (anomaly/anomaly? result) (anomaly/subtype result) (outcome result))))
         (is (= [2 [:a] [receipted] []] [@reads (checks-run w) (fx/outcomes w :environment/judge) (in-flight w)]))))))
+
+(deftest ^{:stratum 2} test-a-retrys-grant-lookup-that-fails-settles-the-judge-as-refused
+  (doseq [[label thrown] [["an unreadable authority" (RuntimeException. "authority down")]
+                          ["an interrupt" (InterruptedException. "stopped")]
+                          ["an Error" (AssertionError. "broken")]]]
+    (testing (str "given " label " at the retry's grant lookup → receipted refused, nothing in flight, a throw then thrown on")
+      (let [paused (atom false)
+            w (leased-world (unready-for 3600) {})
+            lookup (get-in w [:c :controller/current-grant])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock (get-in w [:c :controller/clock]) :sleep! (fn [_] (reset! paused true))
+                                       :current-grant #(if (compare-and-set! paused true false) (throw thrown) (lookup %))})
+            answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))
+            interrupted? (Thread/interrupted)]
+        (if (instance? RuntimeException thrown)
+          (is (= :anomalies.agent-environment/grant-unavailable (anomaly/subtype answer)))
+          (is (identical? thrown answer)))
+        (is (= [[:outcome/refused] [] (instance? InterruptedException thrown)]
+               [(fx/outcomes w :environment/judge) (in-flight w) interrupted?]))))))
+
+(deftest ^{:stratum 2} test-a-retrys-lookup-throwable-outlives-a-failed-receipt
+  (doseq [[label thrown again?] [["an interrupt" (InterruptedException. "stopped") false]
+                                 ["an Error" (AssertionError. "broken") false]
+                                 ["an Error the sink throws again" (AssertionError. "broken") true]
+                                 ["an unreadable authority" (RuntimeException. "authority down") false]]]
+    (testing (str "given " label " at the retry's grant lookup and a receipt sink that throws → "
+                  "a lookup throwable thrown with any other sink failure suppressed, else the sink's failure")
+      (let [paused (atom false)
+            sink-failure (if again? thrown (java.io.IOException. "sink down"))
+            w (leased-world (unready-for 3600) {})
+            lookup (get-in w [:c :controller/current-grant])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock (get-in w [:c :controller/clock]) :sleep! (fn [_] (reset! paused true))
+                                       :emit! #(if (= :environment/judge (:receipt/operation %))
+                                                 (throw sink-failure)
+                                                 (swap! (:receipts w) conj %))
+                                       :current-grant #(if (compare-and-set! paused true false) (throw thrown) (lookup %))})
+            answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))
+            interrupted? (Thread/interrupted)]
+        (if (instance? RuntimeException thrown)
+          (is (identical? sink-failure answer))
+          (is (= [thrown (if again? [] [sink-failure])] [answer (vec (.getSuppressed ^Throwable answer))])))
+        (is (= [[] (instance? InterruptedException thrown)] [(in-flight w) interrupted?]))))))
+
+(deftest ^{:stratum 2} test-a-retrys-lookup-throwable-outlives-a-call-span-that-fails-to-close
+  (doseq [[label thrown] [["an interrupt" (InterruptedException. "stopped")]
+                          ["an Error" (AssertionError. "broken")]]]
+    (testing (str "given " label " at the retry's grant lookup and a clock that consumes any interrupt and fails "
+                  "as the call span closes → receipted refused, nothing in flight, the lookup's throwable as it "
+                  "was, the flag as the lookup left it and the clock's failure counted")
+      (let [paused (atom false)
+            looked (atom false)
+            clock-failure (RuntimeException. "clock down")
+            w (leased-world (unready-for 3600) {})
+            lookup (get-in w [:c :controller/current-grant])
+            clock (get-in w [:c :controller/clock])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock #(if (compare-and-set! looked true false)
+                                                 (do (Thread/interrupted) (throw clock-failure))
+                                                 (clock))
+                                       :sleep! (fn [_] (reset! paused true)) :spans! (fn [_] nil)
+                                       :current-grant #(if (compare-and-set! paused true false)
+                                                         (do (reset! looked true) (throw thrown))
+                                                         (lookup %))})
+            answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))
+            interrupted? (Thread/interrupted)]
+        (is (= [thrown [] 1]
+               [answer (vec (.getSuppressed ^Throwable answer)) (:telemetry/failures (env/telemetry-failures c))]))
+        (is (= [[:outcome/refused] [] (instance? InterruptedException thrown)]
+               [(fx/outcomes w :environment/judge) (in-flight w) interrupted?]))))))
+
+(deftest ^{:stratum 2} test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage
+  (testing "given a clock read that throws once the retry's grant lookup answered → a provider throw, kept in flight"
+    (let [paused (atom false)
+          looked (atom false)
+          w (leased-world (unready-for 3600) {})
+          lookup (get-in w [:c :controller/current-grant])
+          clock (get-in w [:c :controller/clock])
+          c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                    {:clock #(if (compare-and-set! looked true false) (throw (RuntimeException. "clock down")) (clock))
+                                     :sleep! (fn [_] (reset! paused true))
+                                     :current-grant #(do (when (compare-and-set! paused true false) (reset! looked true))
+                                                         (lookup %))})
+          answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))]
+      (is (= :anomalies.agent-environment/provider-threw (anomaly/subtype answer)))
+      (is (= [[:outcome/failed] [:environment/judge]] [(fx/outcomes w :environment/judge) (in-flight w)])))))
 
 (deftest ^{:stratum 2} test-seconds-too-large-for-milliseconds-still-end-in-a-verdict
   (doseq [[label make-provider options decl expected]
@@ -473,6 +570,66 @@
         (is (= [[true nil 0] [true nil 0]] verdicts))
         (is (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
         (is (= [2 kind reason] [failures (:anomaly/type last) (anomaly/subtype last)]))))))
+
+(deftest ^{:stratum 2} test-a-span-that-cannot-be-timed-changes-nothing-but-the-batch
+  (let [timed latency/timed
+        judged (fn [broken]
+                 (let [batches (atom [])
+                       w (leased-world (unready-for 1) {:judge {:judge/retry-interval-seconds 10} :spans! (kept batches)})
+                       verdict (with-redefs [latency/timed (fn [clock keep! failed! fields thunk]
+                                                             (let [[clock keep!] (broken fields clock keep!)]
+                                                               (timed clock keep! failed! fields thunk)))]
+                                 (judge w (declaration 60 :a)))]
+                   {:same [(outcome verdict) (in-flight w) @(:slept w) (checks-run w) (Thread/interrupted)
+                           (map #(select-keys % [:receipt/outcome :receipt/reason :receipt/steps])
+                                (faults/receipts-of w :environment/judge))]
+                    :spans (keep :span/name (first @batches))
+                    :failures (env/telemetry-failures (:c w))}))
+        failing (fn [f read-number]
+                  (let [reads (atom 0)] #(if (= read-number (swap! reads inc)) (throw (RuntimeException. "down")) (f))))
+        whole (judged (fn [_ clock keep!] [clock keep!]))]
+    (is (= [[true nil 0] [] [10000] [:a :a] false] (butlast (:same whole))))
+    (doseq [span-name [:judge/observe :judge/check :judge/snapshot :judge/pause :judge/call]
+            [label breaking] [["opens" (fn [clock keep!] [(failing clock 1) keep!])]
+                              ["closes" (fn [clock keep!] [(failing clock 2) keep!])]
+                              ["is kept" (fn [clock _] [clock (fn [_] (throw (RuntimeException. "down")))])]]]
+      (testing (str "given a failure as each " span-name " span " label
+                    " → the verdict and receipt as without it, nothing in flight, the failure counted")
+        (let [{:keys [same spans failures]} (judged (fn [fields clock keep!]
+                                                      (if (= span-name (:span/name fields)) (breaking clock keep!) [clock keep!])))
+              last-failure (:telemetry/last failures)]
+          (is (= (:same whole) same))
+          (is (= (if (= :judge/call span-name) [] (remove #{span-name} (:spans whole))) spans))
+          (is (= [(count (filter #{span-name} (:spans whole))) :anomalies.agent-environment/span-lost span-name]
+                 [(:telemetry/failures failures) (anomaly/subtype last-failure)
+                  (get-in last-failure [:anomaly/data :span/name])])))))
+    (testing "given a clock interrupted as the call span closes → the verdict, and the flag set again"
+      (let [{[verdict _ _ _ flag] :same} (judged (fn [fields clock keep!]
+                                                   [clock (if (= :judge/call (:span/name fields))
+                                                            (fn [_] (throw (InterruptedException. "stopped")))
+                                                            keep!)]))]
+        (is (= [[true nil 0] true] [verdict flag]))))))
+
+(deftest ^{:stratum 2} test-an-interrupt-as-a-span-closes-stops-the-judge-as-any-interrupt-does
+  (let [timed latency/timed
+        interrupted-in (fn [options closing]
+                         (let [w (leased-world (unready-for 1) (merge {:judge {:judge/retry-interval-seconds 1 :judge/max-attempts 2}
+                                                                           :sleep! controller/pause} options))
+                               verdict (with-redefs [latency/timed (fn [clock keep! failed! fields thunk]
+                                                                     (timed clock (closing fields keep!) failed! fields thunk))]
+                                         (judge w (declaration 60 :a)))]
+                           [(outcome verdict) (checks-run w) (in-flight w) (Thread/interrupted)]))
+        in-the-pause (interrupted-in {:sleep! (fn [ms] (.interrupt (Thread/currentThread)) (controller/pause ms))}
+                                     (fn [_ keep!] keep!))]
+    (testing "given an interrupt in the pause → the call ends there, and the flag is set again"
+      (is (= [[:a] [] true] (rest in-the-pause))))
+    (testing "given one that a snapshot's span meets as it closes → the same end"
+      (is (= in-the-pause
+             (interrupted-in {:spans! (constantly nil)}
+                             (fn [fields keep!]
+                               (if (= :judge/snapshot (:span/name fields))
+                                 (fn [_] (throw (InterruptedException. "stopped")))
+                                 keep!))))))))
 
 (deftest ^{:stratum 2} test-a-judge-call-that-never-answers-blocks-no-cleanup
   (let [entered (promise)

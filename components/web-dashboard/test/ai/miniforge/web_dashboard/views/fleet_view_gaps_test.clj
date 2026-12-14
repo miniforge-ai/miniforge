@@ -33,7 +33,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} mock-layout [title body]
+(defn ^{:stratum 0} mock-layout [_pane title body]
   [:html [:head [:title title]] [:body body]])
 
 (defn ^{:stratum 0} flat-strings
@@ -134,9 +134,9 @@
 (deftest ^{:stratum 0} train-list-fragment-empty-test
   (testing "Empty train list shows empty state with CTA buttons"
     (let [html-str (str (sut/train-list-fragment []))]
-      (is (str/includes? html-str "No PR Trains Yet"))
-      (is (str/includes? html-str "Run Workflow"))
-      (is (str/includes? html-str "Discover + Sync")))))
+      (is (str/includes? html-str "No PR trains yet"))
+      (is (str/includes? html-str "Run workflow"))
+      (is (str/includes? html-str "Discover + sync")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -240,7 +240,7 @@
   (testing "Readiness without score omits score span"
     (let [result (sut/pr-readiness-fragment {:readiness/state :needs-review
                                              :readiness/score nil})]
-      (is (contains-string? result "Needs Review"))
+      (is (contains-string? result "Needs review"))
       ;; No readiness-score span
       (is (not (some #(and (vector? %) (= :span.readiness-score (first %)))
                      (tree-seq coll? seq result)))))))

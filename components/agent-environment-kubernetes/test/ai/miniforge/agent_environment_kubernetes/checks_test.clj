@@ -57,7 +57,7 @@
 (def ^{:stratum 0} placed (assoc fx/placed :target/isolation "shared-kernel"))
 
 (defn- ^{:stratum 0} probe-ended
-  "A read of an HTTP check's pod whose container ended with `exit`, having written `message`."
+  "A read of a check pod whose container ended with `exit`, having written `message`."
   [exit message]
   (fx/result 0 (json/generate-string {:kind "Pod"
                                       :status {:containerStatuses [{:name manifests/check-container-name
@@ -83,24 +83,31 @@
 (deftest ^{:stratum 1} test-a-check-in-a-pod-of-its-own-has-time-to-start
   (let [settings (fx/settings)
         grace (:kubernetes/check-grace-ms settings)]
-    (is (= (+ 5000 grace) (checks/call-ms settings command-check 5000) (checks/call-ms settings tcp-check 5000)))
-    (is (= (+ 5000 grace (:kubernetes/check-start-ms settings)) (checks/call-ms settings http-check 5000)))))
+    (is (= (+ 5000 grace) (checks/call-ms settings command-check 5000)))
+    (is (= (+ 5000 grace (:kubernetes/check-start-ms settings))
+           (checks/call-ms settings tcp-check 5000)
+           (checks/call-ms settings http-check 5000)))))
 
-(deftest ^{:stratum 1} test-an-http-result-is-what-the-probe-wrote
-  (let [ended #(checks/http-result http-check {:pod/exit-code %1 :pod/message %2 :pod/reason "Completed"})]
+(deftest ^{:stratum 1} test-a-pod-result-is-what-the-script-wrote
+  (let [ended #(checks/pod-result http-check {:pod/exit-code %1 :pod/message %2 :pod/reason "Completed"})]
     (is (= {:result/check :web :result/status 404} (ended 0 "404")))
+    (is (= {:result/check :db :result/connected? true}
+           (checks/pod-result tcp-check {:pod/exit-code 0
+                                         :pod/message checks/connected-marker
+                                         :pod/reason "Completed"})))
     (is (= {:result/check :web :result/connected? false} (ended 0 checks/unanswered-marker)))
     (is (= {:result/check :web :result/timed-out? true} (ended 0 checks/timed-out-marker)))
-    (is (= {:result/check :web :result/timed-out? true} (checks/http-result http-check {:pod/timed-out? true})))
+    (is (= {:result/check :web :result/timed-out? true} (checks/pod-result http-check {:pod/timed-out? true})))
     (is (= :anomalies.agent-environment-kubernetes/check-unsupported (anomaly/subtype (ended 0 checks/unsupported-marker))))
     (testing "any other end, a status outside 100-599 or text around it → check-probe-failed with the exit, never a status"
-      (doseq [[exit message] [[137 ""] [1 "200"] [0 "600"] [0 "099"] [0 "20"] [0 "200 OK"] [0 ""]]]
+      (doseq [[exit message] [[137 ""] [1 "200"] [1 checks/connected-marker] [0 "600"] [0 "099"] [0 "20"] [0 "200 OK"]
+                              [0 ""]]]
         (let [failed (ended exit message)]
           (is (= [:anomalies.agent-environment-kubernetes/check-probe-failed exit]
                  [(anomaly/subtype failed) (get-in failed [:anomaly/data :pod/exit-code])])
               (str exit " " message)))))
     (testing "the pod's anomaly → as it is"
-      (is (= fx/unsent (checks/http-result http-check fx/unsent))))))
+      (is (= fx/unsent (checks/pod-result http-check fx/unsent))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -117,25 +124,27 @@
   (testing "a process that outlived the check → escaped and never timed out, only with the script's closing line"
     (let [escaped (fx/remote-exit checks/escaped-exit (str "partial\n" checks/escaped-marker "\n"))]
       (is (= {:result/check :ok :result/timed-out? false :result/escaped? true}
-             (first (checked command-check budget-ms [[["exec"] escaped]]))))
-      (is (= {:result/check :db :result/timed-out? false :result/escaped? true}
-             (first (checked tcp-check budget-ms [[["exec"] escaped]])))))
+             (first (checked command-check budget-ms [[["exec"] escaped]])))))
     (is (= {:result/check :ok :result/exit-code checks/escaped-exit}
            (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/escaped-exit "")]])))))
   (testing "a program missing from the image → unsupported and not still running, only with the script's closing line"
-    (doseq [check [command-check tcp-check]]
-      (let [missing (fx/remote-exit checks/unsupported-exit (str checks/unsupported-marker "\n"))
-            result (first (checked check budget-ms [[["exec"] missing]]))]
-        (is (= [:anomalies.agent-environment-kubernetes/check-unsupported nil]
-               [(anomaly/subtype result) (get-in result [:anomaly/data :call/may-still-run?])]))))
+    (let [missing (fx/remote-exit checks/unsupported-exit (str checks/unsupported-marker "\n"))
+          result (first (checked command-check budget-ms [[["exec"] missing]]))]
+      (is (= [:anomalies.agent-environment-kubernetes/check-unsupported nil]
+             [(anomaly/subtype result) (get-in result [:anomaly/data :call/may-still-run?])])))
     (is (= {:result/check :ok :result/exit-code checks/unsupported-exit}
            (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/unsupported-exit "")]]))))))
 
-(deftest ^{:stratum 2} test-a-tcp-check-connects-to-the-cluster-ip
-  (let [[result [exec]] (checked tcp-check 4500 [])]
+(deftest ^{:stratum 2} test-a-tcp-check-connects-from-a-check-pod
+  (let [[result [create & more]] (checked tcp-check 4500 [[["get" "pod"] (probe-ended 0 checks/connected-marker)]])
+        container (get-in (json/parse-string (:stdin create) true) [:spec :containers 0])]
     (is (= {:result/check :db :result/connected? true} result))
-    (is (= ["nc" "-z" "-n" "-w" "5" fx/service-ip (str (:check/port tcp-check))] (take-last 7 (:args exec)))))
-  (is (= {:result/check :db :result/connected? false} (first (checked tcp-check budget-ms [[["exec"] (fx/remote-exit 1 "")]]))))
+    (is (= [["create" "-f" "-" "-o" "json"] nil] [(:args create) more]) "one pod, and no exec in the workload")
+    (is (= [(:kubernetes/check-image (fx/settings)) ["sh" "-c" checks/tcp-script "sh" "5" fx/service-ip "5432"]]
+           [(:image container) (:command container)])
+        "the pinned image, connecting to the cluster IP"))
+  (is (= {:result/check :db :result/connected? false}
+         (first (checked tcp-check budget-ms [[["get" "pod"] (probe-ended 0 checks/unanswered-marker)]]))))
   (testing "no such Service → not connected, and nothing runs"
     (is (= [{:result/check :db :result/connected? false} []] (checked tcp-check budget-ms [[["get" "service"] (fx/result 0 "")]]))))
   (testing "an unreadable Service → the read's anomaly, unmarked, and nothing runs"
