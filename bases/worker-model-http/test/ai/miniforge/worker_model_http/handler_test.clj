@@ -152,7 +152,7 @@
     (fn [dir]
       (let [assistant {"type" "message" "role" "assistant" "id" "msg_fixture"
                        "status" "completed" "phase" "commentary"
-                       "content" [{"type" "output_text" "text" "fixture preamble" "annotations" []}]}
+                       "content" [{"type" "output_text" "text" "fixture preamble" "annotations" [] "logprobs" []}]}
             {:keys [handler calls]} (ledger-fixture dir (fn [_ _] (answer "resp_fixture")))
             follow-up (update turn "input" conj assistant)]
         (is (= 200 (:status (handler (post follow-up)))))
@@ -197,6 +197,23 @@
         (let [record (effect/read-record dir (first (keys @records)))]
           (is (= :unknown-outcome (:effect/state record)))
           (is (= {:model/provider-id "resp_known"} (:effect/observed record))))
+        (is (= 409 (:status (handler (post turn)))))
+        (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-provider-refusal-preserves-the-settled-spend
+  (with-store
+    (fn [dir]
+      (let [result (response/provider-result
+                    {"id" "resp_refused" "status" "completed"
+                     "usage" {"input_tokens" 9 "output_tokens" 2 "total_tokens" 11}
+                     "output" [{"type" "message" "role" "assistant" "id" "msg_refused" "status" "completed"
+                                "content" [{"type" "refusal" "refusal" "fixture refusal"}]}]})
+            {:keys [handler records calls]} (ledger-fixture dir (fn [_ _] result))
+            reply (handler (post turn))
+            record (effect/read-record dir (first (keys @records)))]
+        (is (= 422 (:status reply)))
+        (is (= "model_provider_refused" (get-in (json/decode (:body reply)) ["error" "type"])))
+        (is (= [:succeeded {:model/provider-id "resp_refused"}] ((juxt :effect/state :effect/observed) record)))
         (is (= 409 (:status (handler (post turn)))))
         (is (= 1 (count @calls)))))))
 

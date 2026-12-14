@@ -58,12 +58,17 @@
              (every? output-item? output) (measured-usage? usage))
         (assoc :model/output (json/encode {"output" output "usage" usage}))))))
 
-(defn ^{:stratum 1} stream [provider-id output]
+(defn ^{:stratum 1} codex-response [provider-id output]
   (let [{:strs [output usage]} (json/decode output)
         result {"id" provider-id "status" "completed" "usage" usage}]
     (when (and (vector? output) (seq output) (every? output-item? output) (measured-usage? usage))
-      (str (event "response.created" {"response" (select-keys result ["id"])})
-           (apply str (map-indexed #(event "response.output_item.done" {"output_index" %1 "item" %2}) output))
-           (event "response.completed" {"response" result})))))
+      (if (some #(= "refusal" (get % "type")) (mapcat #(get % "content") output))
+        ;; The spend has settled. This CLI cannot consume the refusal item.
+        (error 422 "model_provider_refused")
+        {:status 200
+         :headers {"content-type" "text/event-stream" "cache-control" "no-store"}
+         :body (str (event "response.created" {"response" (select-keys result ["id"])})
+                    (apply str (map-indexed #(event "response.output_item.done" {"output_index" %1 "item" %2}) output))
+                    (event "response.completed" {"response" result}))}))))
 
 (comment (error 403 "model_request_refused"))

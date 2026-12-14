@@ -31,7 +31,8 @@
 (defn- ^{:stratum 1} text-part? [type part]
   (and (= type (get part "type")) (string? (get part "text"))
        (if (= "output_text" type)
-         (and (only-keys? part #{"type" "text" "annotations"}) (= [] (get part "annotations")))
+         (and (only-keys? part #{"type" "text" "annotations" "logprobs"})
+              (= [] (get part "annotations")) (contains? #{nil []} (get part "logprobs")))
          (only-keys? part #{"type" "text"}))))
 
 (defn ^{:stratum 1} local-tool? [{:strs [type name description parameters strict format] :as tool}]

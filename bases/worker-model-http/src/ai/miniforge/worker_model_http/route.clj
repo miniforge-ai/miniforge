@@ -45,9 +45,9 @@
       :else
       (let [{:model/keys [provider-id output] :as result}
             (model/invoke! ports profile token {:model/effect-id effect-id :model/input input})
-            sse (when (and provider-id output) (response/stream provider-id output))]
+            reply (when (and provider-id output) (response/codex-response provider-id output))]
         (cond
-          sse {:status 200 :headers {"content-type" "text/event-stream" "cache-control" "no-store"} :body sse}
+          reply reply
           (= :conflict (:anomaly/type result)) (response/error 409 "model_request_already_claimed")
           (= :unavailable (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
           (= :unknown-outcome (:effect/state result)) (response/error 502 "model_outcome_unknown")
