@@ -69,6 +69,14 @@
         (is (not (contains? (verify-entry workflow) :gates))
             "Verify keeps the registry's gate list, which includes tests-pass.")))))
 
+(deftest ^{:stratum 1} test-simple-implement-repairs-a-denial
+  (doseq [resource-path simple-workflow-resources]
+    (testing (str "given " resource-path " and a gate-denied implement → implement runs again")
+      (is (= :implement (phase-after (read-workflow resource-path)
+                                     [{:status :completed}
+                                      {:status :failed}]))
+          "The next implement attempt gets the denial in its prompt."))))
+
 (deftest ^{:stratum 1} test-simple-dag-task-runs-verify
   (testing "given a DAG task under :simple → the task's sub-workflow runs verify"
     (let [context  {:execution/workflow (read-workflow (first simple-workflow-resources))}

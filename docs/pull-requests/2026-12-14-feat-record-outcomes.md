@@ -39,6 +39,7 @@ Such a run gains `:pipeline-run/record-outcomes`. Nothing else changes.
 2. A failed transform, a sink that cannot be reached and a publish stage that never started are told apart.
 3. Records an aggregate adds up are consumed, unless they were also published themselves.
 4. A pipeline with no declaration reports no outcomes.
+5. Two publish stages that share a name report the worse of their two deliveries.
 
 ## Deployment Plan
 

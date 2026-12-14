@@ -75,6 +75,15 @@
       (let [records [{:id 7 :series "GDP" :date "2026-01"} {:id 8 :series "GDP" :date "2026-02"}]]
         (is (= [expected] (second (run-stage :publish {} record-id records))))))))
 
+(deftest ^{:stratum 2} test-joined-values-are-told-apart
+  (testing "values that hold the separator, or what it is escaped to → each record keeps an id of its own"
+    (let [records [{:a "x/y" :b "z"} {:a "x" :b "y/z"} {:a "x%2Fy" :b "z"}]
+          [result published] (run-stage :publish {} [:a :b] records)]
+      (is (= :completed (:status result)))
+      (is (= [["x%2Fy/z" "x/y%2Fz" "x%252Fy/z"]] published))))
+  (testing "one field → its value as it is"
+    (is (= [["x/y%"]] (second (run-stage :publish {} :a [{:a "x/y%"}]))))))
+
 (deftest ^{:stratum 2} test-a-publish-stage-names-every-record-before-its-sink-sees-any
   (doseq [[description records repeated]
           [["one record without an id" [{:id "a"} {:title "no id"}] nil]
