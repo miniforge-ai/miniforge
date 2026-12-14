@@ -181,7 +181,7 @@
       (knowledge/capture-feedback-learning!
        (:knowledge-store ctx) :reviewer
        (get-in ctx [:execution/input :title]) feedback))
-    (phase/emit-phase-completed! next-ctx :review
+    (phase/emit-phase-milestone! next-ctx :review
       ;; :outcome from the FINAL (verdict-corrected) status, not phase-status:
       ;; apply-verdict promotes :accept-with-warnings to :completed.
       (merge {:outcome     (phase/outcome result (= :completed (get-in next-ctx [:phase :status])))
@@ -199,8 +199,8 @@
   (let [config (phase/merge-with-defaults (get-in ctx [:phase-config]))
         {:keys [gates budget]} config
         start-time (System/currentTimeMillis)
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :review)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :review)
         reviewer-agent (agent/create-reviewer
                         (select-keys ctx [:llm-backend]))
         {:keys [task rules-manifest codex-outcome]} (review-task/build-review-task ctx)

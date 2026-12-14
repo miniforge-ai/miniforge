@@ -164,6 +164,16 @@
       (is (not (contains? phase-map :review/cause))
           "repair-requested is not a terminal verdict; no :review/cause"))))
 
+(deftest ^{:stratum 1} milestone-payload-keeps-review-cause
+  (testing "given an exhausted review → the milestone payload is a failure carrying the cause"
+    (let [captured (atom nil)]
+      (with-redefs [phase/emit-phase-milestone!
+                    (fn [_ctx _phase-kw payload]
+                      (reset! captured payload))]
+        (run-leave-review (make-leave-review-ctx :rejected 4 4 {})))
+      (is (not= :success (:outcome @captured)))
+      (is (= :exhausted (get-in @captured [:review/cause :review/verdict]))))))
+
 (use-fixtures :each
   (fn [f]
     (phase/reset-phase-loader!)

@@ -217,7 +217,7 @@
             (-> (update-in [:phase :iterations] (fnil inc 1))
                 (assoc-in [:phase :last-error]
                           (get-in result [:error :message] (messages/t :release/phase-failed)))))
-      (phase/emit-phase-completed! :release
+      (phase/emit-phase-milestone! :release
         (merge {:outcome     (phase/outcome result (= :completed phase-status))
                 :duration-ms duration-ms
                 :tokens      (:tokens metrics 0)}
@@ -279,8 +279,8 @@
 
         logger (or (get-in ctx [:execution/logger])
                    (log/create-logger {:min-level :debug :output :human}))
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :release)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :release)
         ;; Skip probe: scan only when an empty worktree means "nothing to release".
         probe (when (contains? #{:already-implemented :already-satisfied nil} impl-status)
                 (release-state/skip-probe ctx))]

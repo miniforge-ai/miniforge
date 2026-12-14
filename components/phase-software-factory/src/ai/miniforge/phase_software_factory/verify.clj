@@ -335,7 +335,7 @@
     ;; static situation mapping, so its misses classify :uncovered —
     ;; honest: no codex board addresses a failing-verify loop yet.
     (gap-wiring/record-phase-misses! next-ctx :verify)
-    (phase/emit-phase-completed! next-ctx :verify
+    (phase/emit-phase-milestone! next-ctx :verify
       (merge {:outcome     (phase/outcome result (= :completed phase-status))
               :duration-ms duration-ms
               :tokens      (get metrics :tokens 0)}
@@ -483,8 +483,8 @@
         {:keys [gates budget]} config
         start-time (System/currentTimeMillis)
 
-        ;; Emit phase-started telemetry event
-        _ (phase/emit-phase-started! ctx :verify)
+        ;; Only the milestone: the workflow runner publishes :workflow/phase-started.
+        _ (phase/emit-milestone-started! ctx :verify)
 
         ;; Fail fast if no executor environment has been acquired
         _ (require-environment! ctx)

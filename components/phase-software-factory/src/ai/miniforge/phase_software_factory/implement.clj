@@ -349,8 +349,7 @@
             (and (= :already-implemented agent-status)
                  (not invalid-already-implemented?))
             (assoc-in [:phase :skipped-reason] :already-implemented))]
-      ;; Emit phase-completed telemetry with termination reason
-      (phase/emit-phase-completed! final-ctx :implement
+      (phase/emit-phase-milestone! final-ctx :implement
         (merge {:outcome     (phase/outcome result
                                             (contains? #{:completed :already-implemented} phase-status))
                 :duration-ms duration-ms

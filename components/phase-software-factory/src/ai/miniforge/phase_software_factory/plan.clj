@@ -99,9 +99,9 @@
                         (update-in [:execution/metrics :tokens] (fnil + 0) (:tokens metrics 0))
                         (update-in [:execution/metrics :cost-usd] (fnil + 0.0) (:cost-usd metrics 0.0))
                         (update-in [:execution/metrics :duration-ms] (fnil + 0) (:duration-ms metrics 0)))]
-    ;; Emit phase-completed with the REAL outcome — never a false :success on a
+    ;; The milestone carries the REAL outcome — never a false :success on a
     ;; failure result (that produced the ✓-then-✗ double-emit).
-    (phase/emit-phase-completed! updated-ctx :plan
+    (phase/emit-phase-milestone! updated-ctx :plan
       (merge {:outcome     (phase/outcome result succeeded-or-done?)
               :duration-ms duration-ms
               :tokens      (get metrics :tokens 0)}
