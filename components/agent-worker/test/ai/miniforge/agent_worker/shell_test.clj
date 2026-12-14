@@ -33,29 +33,7 @@
   (is (= "'it'\\''s'" (shell/quote-arg "it's")))
   (is (= "'a b' '$HOME'" (shell/command-line ["a b" "$HOME"]))))
 
-(deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
-  (is (str/ends-with? (shell/cancel-script "/w/1-1" "42")
-                      "kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit $k")
-      "a failed signal removes the mark it made and fails the line; a missing mark fails it too"))
-
-(deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
-  (let [dir "/w/.miniforge/worker/1-1"
-        launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
-    (is (str/includes? launch (str "'setsid' 'sh' '-c' 'c=0; trap \"\" TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
-                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || exit 1; exec > /dev/null; "
-                                   "trap c=1 TERM; ( for f in '\\''" dir "/cancel'\\''*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && "
-                                   "exit 143; done; [ \"$c\" = 1 ] && exit 143; exec \"$@\" ) <")))
-    (is (str/includes? launch (str "' 'harness' 'claude' '-p' 2>/dev/null & echo \"$!\"); if [ -e '" dir "/launch/pid' ]; then "
-                                   "echo \"$p\"; else rm -f '" dir "/launch/pid.new'; rmdir '" dir "/launch'; exit 1; fi;")))
-    (is (not (str/includes? launch "pgid")))
-    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then p=$(")))
-    (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
-    (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
-    (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
-    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m='" dir "/cancel'-$$; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; "
-                "[ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; "
-                "exit $k")
-           (shell/cancel-script dir "42")))))
+(def ^{:stratum 0} sample-ref "42:12:44:00000000000000000000000000000001")
 
 (deftest ^{:stratum 0} test-a-launch-returns-only-once-its-wrapper-has-recorded-its-pid
   (when (.exists (io/file "/proc/self/stat"))
@@ -133,12 +111,18 @@
             "a file under a link into a directory this user cannot search")
         (finally (.setReadable locked true false) (.setExecutable locked true false))))))
 
+(defn- ^{:stratum 0} linux? []
+  (.exists (io/file "/proc/self/stat")))
+
+(defn- ^{:stratum 0} process-ref [process]
+  (str/trim (:out (sh/sh "sh" "-c" (shell/process-identity-script (str (.pid process)))))))
+
 (defn- ^{:stratum 0} decoy-group
-  "A `sleep` that leads its own process group, as a launched harness does, and the group id `ps` reports for it."
+  "A sleep in its own session, distinct from the test runner."
   []
-  (let [decoy (.start (ProcessBuilder. ["python3" "-c" "import os; os.setsid(); os.execvp('sleep', ['sleep', '30'])"]))]
-    (Thread/sleep 500)
-    [decoy (str/trim (:out (sh/sh "ps" "-o" "pgid=" "-p" (str (.pid decoy)))))]))
+  (let [decoy (.start (ProcessBuilder. ["python3" "-c" "import os; os.setsid(); os.execlp('sleep', 'sleep', '30')"]))]
+    (Thread/sleep 200)
+    decoy))
 
 (defn- ^{:stratum 0} present? [argv] (zero? (:exit (sh/sh "sh" "-c" (str "command -v " (first argv) " > /dev/null")))))
 
@@ -161,29 +145,29 @@
     (is (= {:status/state :state/failed :status/exit 255} (shell/status-of "255\n")))
     (is (= :state/unknown (:status/state (shell/status-of "256"))))
     (is (= :state/unknown (:status/state (shell/status-of "99999999999999999999")))))
-  (let [status (shell/status-script "/w/d" "42")]
-    (is (str/starts-with? status "[ -d /proc/self/task ] || exit 1;"))
-    (is (str/includes? status "read -r _ _ _ _ a < /proc/loadavg || exit 1; for f in /proc/[0-9]*/task/[0-9]*/stat; do"))
-    (is (str/includes? status "t=; { while IFS= read -r l; do t=\"$t$l \"; done < \"$f\"; } 2>/dev/null;")
-        "a stat is read whole, since a task's name can hold a newline")
-    (is (str/includes? status "case \"$t\" in *\") \"*) ;; *) [ -e \"${f%/stat}\" ] && exit 1; continue;; esac;")
-        "a stat it cannot read whole while its task remains fails the line")
-    (is (str/includes? status "if [ \"$3\" = '42' ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done;"))
-    (is (str/includes? status "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && break;")
-        "no member counts only when nothing was created during the scan")
-    (is (not (str/includes? status "$(cat")) "the scan itself starts no process")))
+  (is (= "echo gone" (shell/status-script "/w/d" "42"))))
 
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))
 
-(deftest ^{:stratum 0} test-status-stays-running-while-a-thread-outlives-its-leading-thread
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-cancel-has-no-numeric-pid-fallback
+  (is (= "exit 1" (shell/cancel-script "/w/1-1" "42")))
+  (is (= "exit 1" (shell/cancel-script "/w/1-1" "1:12:44:00000000000000000000000000000001")))
+  (let [cancel (shell/cancel-script "/w/1-1" sample-ref)]
+    (is (str/includes? cancel (str "'cancel' '" sample-ref "'")))
+    (is (str/ends-with? cancel "|| { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit $k"))))
+
+(deftest ^{:stratum 1} test-status-stays-running-while-a-thread-outlives-its-leading-thread
   (when (.exists (io/file "/proc/self/stat"))
     (let [dir (str (Files/createTempDirectory "threads" (make-array FileAttribute 0)))
           decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, threading, time; os.setsid(); "
                                                              "threading.Thread(target=time.sleep, args=(30,)).start(); "
                                                              "ctypes.CDLL(None).pthread_exit(None)")]))
           pid (str (.pid decoy))
-          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir pid))))]
+          status-ref (delay (process-ref decoy))
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir @status-ref))))]
       (try
         (Thread/sleep 500)
         (spit (str dir "/exit") "143\n")
@@ -195,14 +179,15 @@
           (is (= "143" (status))))
         (finally (.destroyForcibly decoy))))))
 
-(deftest ^{:stratum 0} test-status-reads-a-member-whose-name-holds-a-newline
+(deftest ^{:stratum 1} test-status-reads-a-member-whose-name-holds-a-newline
   (when (.exists (io/file "/proc/self/stat"))
     (let [dir (str (Files/createTempDirectory "names" (make-array FileAttribute 0)))
           decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, time; os.setsid(); "
                                                              "ctypes.CDLL(None).prctl(15, b'worker\\nhidden', 0, 0, 0); "
                                                              "time.sleep(30)")]))
           pid (str (.pid decoy))
-          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir pid))))]
+          status-ref (delay (process-ref decoy))
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir @status-ref))))]
       (try
         (Thread/sleep 500)
         (spit (str dir "/exit") "143\n")
@@ -214,36 +199,70 @@
           (is (= "143" (status))))
         (finally (.destroyForcibly decoy))))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} test-the-cancel-line-stops-a-group-under-dash-bash-and-busybox
-  (let [shells (filterv present? [["dash"] ["bash"] ["busybox" "sh"]])]
-    (is (some #{["dash"]} shells))
-    (doseq [argv shells]
-      (let [[decoy group] (decoy-group)
-            own? (and (= (str (.pid decoy)) group) (< 1 (.pid decoy)))]
-        (try
-          (testing (str "given " (first argv) " → the decoy's group, checked to be its own above 1, is stopped by TERM")
-            (is own?)
-            (when own?
-              (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/nonexistent/1-1" group)))))
-                  "a cancel mark it cannot make still signals, but reports the cancel not requested")
-              (is (.waitFor decoy 5 TimeUnit/SECONDS))
-              (is (= 143 (.exitValue decoy)))))
-          (testing (str "given " (first argv) " and no group id, or 1 → nothing is signalled and the line fails")
-            (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/w" "")))) (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/w" "1")))))))
-          (finally (.destroyForcibly decoy)))))))
-
-(deftest ^{:stratum 1} test-status-stays-running-while-a-group-member-lives
-  (when (.exists (io/file "/proc/self/stat"))
-    (let [dir (str (Files/createTempDirectory "status" (make-array FileAttribute 0)))
-          [decoy group] (decoy-group)
-          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir group))))]
+(deftest ^{:stratum 1} test-reused-group-is-never-treated-as-an-active-turn
+  (when (linux?)
+    (let [dir (str (Files/createTempDirectory "stale-group" (make-array FileAttribute 0)))
+          decoy (decoy-group)
+          [pid started namespace boot] (str/split (process-ref decoy) #":")
+          stale (str/join ":" [pid (inc (parse-long started)) namespace boot])]
       (try
-        (spit (str dir "/exit") "143\n")
-        (testing "given the exit recorded, but a member of the turn's group alive → running"
-          (is (= "running" (status))))
-        (.waitFor (.destroyForcibly decoy))
-        (testing "given the group gone → the recorded exit"
-          (is (= "143" (status))))
+        (spit (str dir "/exit") "0")
+        (let [status (sh/sh "sh" "-c" (shell/status-script dir stale))]
+          (is (= [0 "0"] [(:exit status) (str/trim (:out status))])))
+        (is (= 1 (:exit (sh/sh "sh" "-c" (shell/cancel-script dir stale)))))
+        (is (.isAlive decoy))
+        (is (empty? (filter #(str/starts-with? (.getName %) "cancel-") (.listFiles (io/file dir)))))
         (finally (.destroyForcibly decoy))))))
+
+(deftest ^{:stratum 1} test-a-cancel-signals-the-exact-group-on-supported-linux
+  (when (linux?)
+    (let [shells (filterv present? [["dash"] ["bash"] ["busybox" "sh"]])]
+      (is (some #{["dash"]} shells))
+      (when (zero? (:exit (sh/sh "sh" "-c" (shell/process-probe-script))))
+        (doseq [argv shells]
+          (let [decoy (decoy-group)
+                ref (process-ref decoy)
+                dir (str (Files/createTempDirectory "signal-group" (make-array FileAttribute 0)))]
+            (try
+              (is (re-matches shell/process-identity ref))
+              (testing (first argv)
+                (is (= 0 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script dir ref))))))
+                (is (.waitFor decoy 5 TimeUnit/SECONDS))
+                (is (= 143 (.exitValue decoy))))
+              (finally (.destroyForcibly decoy)))))))))
+
+(deftest ^{:stratum 1} test-the-wrapper-pins-the-group-until-a-surviving-tool-exits
+  (when (linux?)
+    (let [root (str (Files/createTempDirectory "surviving-tool" (make-array FileAttribute 0)))
+          dir (str root "/turn")
+          staging (str dir "/inputs")
+          ready (str root "/ready")
+          release (str root "/release")]
+      (.mkdirs (io/file staging))
+      (spit (io/file staging "prompt.txt") "test")
+      (let [tool (str "import os, pathlib, sys, time\n"
+                      "if os.fork() == 0:\n"
+                      "    pathlib.Path(sys.argv[1]).touch()\n"
+                      "    while not pathlib.Path(sys.argv[2]).exists(): time.sleep(0.01)\n")
+            launch (sh/sh "sh" "-c" (shell/launch-script root dir staging ["python3" "-c" tool ready release]))
+            ref (str/trim (:out launch))
+            status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir ref))))]
+        (try
+          (is (= 0 (:exit launch)))
+          (is (re-matches shell/process-identity ref))
+          (is (= ref (str/trim (slurp (str dir "/launch/pid")))))
+          (loop [attempt 0]
+            (when (and (< attempt 100) (not (.exists (io/file ready))))
+              (Thread/sleep 20)
+              (recur (inc attempt))))
+          (is (.exists (io/file ready)))
+          (is (= "running" (status)))
+          (is (not (.exists (io/file dir "exit"))))
+          (spit release "")
+          (let [finished (loop [attempt 0]
+                           (let [state (status)]
+                             (if (or (= "0" state) (= attempt 100))
+                               state
+                               (do (Thread/sleep 20) (recur (inc attempt))))))]
+            (is (= "0" finished)))
+          (finally (spit release "")))))))

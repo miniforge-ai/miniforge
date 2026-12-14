@@ -61,43 +61,15 @@ expose real capability differences.
    environment, so a cost that is negative, NaN or infinite counts as unreported, and costs are
    summed without overflow, so valid costs whose sum passes a long read as spent; an agent can still
    understate an earlier turn's cost, which gives at most the configured budget again.
-5. Preflight checks the CLI, a credential and `setsid` (not POSIX) inside the environment; any one
-   missing fails the selected worker. The wrapper runs under `setsid`, which does not fork for a
-   background job, so it leads its own process group whose id is the wrapper pid the controller
-   holds; no group id is read from a file the harness could rewrite. The harness runs in that
-   group. Cancel sends TERM to the whole group, so tools the harness started stop with it; the
-   wrapper only handles TERM (a handler, not an ignore, so the harness keeps the default) and then
-   records the exit. Cancel first writes a `cancel` mark in the turn directory, and the wrapper
-   starts the harness from a subshell that resets its handler and checks the mark before exec, so a
-   TERM that reaches the wrapper before the harness exists still stops the turn (exit 143). In
-   busybox, cancelling as soon as the pid appeared let the harness run on in 300 of 300 trials
-   before and none after. Each cancel makes its own mark, `cancel-<its shell pid>`, a directory made
-   with `mkdir`, which follows no link; anything named with the prefix counts as a mark, a dangling
-   link included. A cancel whose signal fails removes only its own mark, so a request reported false
-   leaves nothing to stop a later start, and a concurrent cancel that did signal keeps its mark; one
-   that can neither make nor find its mark still signals but reports false. The wrapper ignores TERM
-   while it records its pid, then closes its stdout, and the launch reads that stdout to its end
-   before it prints the pid: no caller holds the pid, so no cancel can signal the wrapper, until it
-   ignores TERM and its pid is recorded. A wrapper that ends before recording started nothing, so
-   the launch releases the claim and exits 1, and a retry launches. After recording, the wrapper
-   notes a TERM in a variable the subshell also checks. In busybox, a dangling link at the mark, a
-   cancel during a slow rename, a TERM with no mark and a cancel sent as soon as the launch returned
-   each let the harness run, or left no pid and no exit, before; each now ends the turn with 143 and
-   the pid recorded. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
-   as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
-   more than the turn. A turn is running while any live, non-zombie member of its group remains: the
-   wrapper until it records the exit, and any tool that ignored TERM and outlived it, which must not
-   be left writing to the workspace while the next turn starts. Only then does the exit file count,
-   since the harness could write it early, and only as a status of 0 to 255; other text is unknown.
-   The state comes from each thread's `/proc/<pid>/task/<tid>/stat`, not `kill -0`, because a PID 1
-   that never reaps (such as `tail -f /dev/null`) leaves zombies that `kill -0` still answers, and a
-   process whose leading thread ended shows as a zombie in its own stat while its other threads run.
-   The scan reads with shell builtins, so it starts no process, and finds no member only when the
-   pid namespace's last allocated pid (`/proc/loadavg`) did not change during it; otherwise a tool
-   forked mid-scan, after the listed members exited, goes unseen. A stat is read whole, since a
-   task's name can hold a newline; one that cannot be read whole while its task remains, a missing
-   `/proc`, or five scans that never settle exit nonzero, which is returned as `status-failed` with
-   its stderr, not read as an unsettled turn. A launch whose inputs fail to move started nothing, so
+5. Preflight checks the CLI, its credential, `setsid`, Python 3.9+ and Linux process-group pidfd
+   signaling (Linux 6.9+). A turn records the group leader's PID, start time, PID namespace and boot
+   identity before the harness starts. The wrapper reports that identity directly and stays alive
+   until its group's live members have drained. Status reads each thread's proc stat, including
+   names with newlines, and confirms the process table did not change before declaring the group
+   empty. A completed wrapper's PID may be reused, so cancellation verifies the incarnation and
+   uses the kernel's group signal through a pidfd. It leaves a cancel mark before signaling and
+   only removes its own mark after a failed signal. Unsupported signaling fails preflight.
+   A launch whose inputs fail to move started nothing, so
    it removes its claim and staged inputs and exits 1, and a retry can launch. A read the provider
    reports as `:not-found` counts as absent only once a probe in the environment finds nothing there
    and finds the nearest existing ancestor a directory it can search (a path under an unsearchable
@@ -163,38 +135,12 @@ expose real capability differences.
 
 ## Testing Plan
 
-A scripted fake environment answers the worker's shell lines: Claude and Codex command lines,
-prompt, settings and MCP files, the `--tools` list (a tool left out, and an empty list), Claude cache tokens counted as
-input and Codex's not added twice, Claude usage and resume from
-its stream, per-message tokens from a
-cut Claude turn and its resume from the init frame, a stream line that does not parse and one
-still being written, a resumed turn's remaining budget and its refusals, Codex tokens without cost and no steering, a
-missing CLI, credential or cancel tool, a launch with no pid, a launch that lost the claim, and a
-relative workdir. Shell quoting,
-status mapping, credential-name filtering, the turn directory of a workdir with a trailing slash,
-and the launch and cancel lines for the harness process group are unit-tested. The group cancel was
-run in the pinned busybox image: a harness that started a child process, cancelled through the
-recorded group id, left neither running, and the wrapper recorded exit 143. Against a decoy group,
-`kill -s TERM -<id>` sent nothing under dash (exit 2) or bash 3.2 (exit 1), while `kill -TERM -<id>`
-stopped it under all three; a unit test runs the cancel line under dash, bash and, where installed,
-busybox against a decoy group checked to be its own. The shipped native settings validate; a bad
-timeout and a missing capability are
-refused with the key named, and so are Codex settings that claim a budget or steering, and
-Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. A timed-out
-status line and a failed stream read reach the
-caller as those failures. A start or steer whose first launch reply is lost stays uncertain across
-a retry that finds the turn claimed and no pid, and is then recovered through the public API with
-no spend grant and no second launch; a steer with other text is refused meanwhile. In the pinned
-busybox image the generated lines ran end to end: the group id equalled the wrapper pid, a second
-launch printed the same pid and left the first prompt in place, a launch line that found the turn
-claimed with no pid exited 75 and removed its staged inputs, and after cancel the status stayed
-`running` while a child ignoring TERM lived, then read the recorded 143. The launch lines behaved
-the same under dash and bash; a unit test checks the status line where `/proc` exists. In the pinned
-busybox image, an unreaped
-wrapper read `running` under `kill -0` and its recorded exit under the `/proc` state. The llm parser
-test checks the
-init frame's id is announced and is not the
-resumable `:session-id`. No real harness runs in CI.
+The fake worker environment exercises CLI arguments, cached and malformed usage, lost launch
+and steer replies, stream faults, status faults and capability refusals. Linux shell tests cover
+launch publication, stale process identities, pidfd cancellation under available shells,
+threads and surviving group members, and verified exit after drain. The Linux fixture uses tools
+and decoys that it starts itself. Native harness execution against a real cluster remains a
+separate qualification.
 
 ## Deployment Plan
 
