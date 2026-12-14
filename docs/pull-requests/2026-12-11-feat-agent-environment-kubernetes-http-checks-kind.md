@@ -15,8 +15,7 @@ the status a server answers, silence and refusal, unsupported Services, quota, c
 endpoints and a stand-in network policy for the room.
 
 API surface class 1: in-process EDN, test harness only. Cluster access: none beyond what the test
-fixture's administrator account already has. Base branch: #2840
-(`fix/agent-environment-kubernetes-check-pod-hardening`), which is stacked on #2829.
+fixture's administrator account already has. Base branch: main, after #2829 and #2840.
 
 ## Layer
 
@@ -62,11 +61,12 @@ minor the install accepts; see Testing Plan.
       timeout read as timed out, between 3 s and 15 s; `headless` and `external` give
       `check-unsupported`, and no check pod is left;
    3. while a check runs, once the check pod's container runs, the `checks` Service's EndpointSlice
-      lists that pod, by its `targetRef`, as not ready;
+      lists that pod, by its `targetRef`, as not ready, in every read taken each second until the check
+      ends;
    4. with a ResourceQuota whose pod count is used up, the check ends as `check-pod-refused`, with
       kubectl's error naming the quota; with the quota removed, the check answers again;
-   5. a cancel while a check runs applies both of its steps, leaves no check pod, and the check ends
-      early with an anomaly;
+   5. a cancel once the check pod's container runs applies both of its steps, leaves no check pod, and
+      the check ends early with an anomaly;
    6. a stand-in room policy (see below): a pod in another namespace fetches the room's web Service
       before it; with it, the fetch fails three times in a row, the negative control, and checks from
       the room's own check pods still answer; once it is deleted, the fetch succeeds again before the
@@ -75,8 +75,9 @@ minor the install accepts; see Testing Plan.
 ## Design Notes
 
 The stand-in policy denies all ingress and egress in the namespace except traffic within it and DNS to
-kube-system's DNS pods. It stands in for the room's network policy, which PR 4 decides; it is not that
-policy.
+kube-system's DNS pods. Those are the rules of the room's network policy (`room/resources`,
+`:step/room-network`), which the provider applies only to a namespace with a key; this fixture's
+environment has no key, so the case applies the same rules itself, under another name.
 
 Network policy on the kind clusters: kindnet (`kindnetd` v20260820 on 1.37 and v20250512 on 1.30, which
 embed kube-network-policies) enforces ingress rules and does not enforce egress rules. Seen by hand
@@ -120,21 +121,37 @@ v1.30.13, pinned by digest), each with only images already on its node.
 2. `http_checks_test` alone, at 6c9b1d6a0, after the review fixes and the merge of #2840's head: 6
    tests, 44 assertions, no failures, on each cluster (about 4 minutes each). The other kind
    namespaces do not load `http_room`, and the review fixes touch nothing else.
-3. Kind mutants on 1.37, each reverted byte-identical, 3 of 3 killed:
+3. The whole kind suite at 780be57ac, after merging main with #2829 and #2840 (02d5dbd14): 35 tests,
+   315 assertions on each cluster (about 21 minutes each). The only failures, 9 on each cluster, were
+   in `room_key_test`'s leased-key test, which came with main (#2866). That test copies a Linux kubectl
+   into the workload, from `MINIFORGE_ROOM_TEST_KUBECTL` or the PATH, and the runs had neither: the
+   host's kubectl is a macOS binary. Its first failure says so; the 8 after it are the access checks
+   that need the binary. Rerun alone at 780be57ac with each kind node's own `/usr/bin/kubectl`, copied
+   out of the node's container: 1 test, 33 assertions, no failures, on 1.37 and on 1.30.
+4. `http_checks_test` at 8233fee18, with the cancel case waiting for the check pod's container to run
+   (Copilot review): 6 tests, 44 assertions, no failures, on 1.37. The 1.30 cluster was
+   removed after the runs above, so this change ran on 1.37 only.
+5. `http_checks_test` after 8233fee18, with the endpoint case reading the endpoints each second until
+   the check ends rather than stopping at the first read (Copilot review), on 1.37 only: 6 tests, 44 assertions,
+   no failures.
+6. Kind mutants on 1.37, each reverted byte-identical, each killed. Mutants 1 to 3 ran against the
+   cases before 8233fee18, mutant 4 against the cancel case as fixed there, and mutant 3 again against
+   the endpoint case as fixed after it:
    1. the watchdog firing after 1 s whatever the timeout: `slow` times out, `frag` and `hang` end
       before their 3 s timeout, and the cancel finds no running check (4 failures);
    2. the query cut from the request line: `host` answers 421 in the status and policy cases (2);
-   3. the check pod without its readiness gate: its endpoint reads as ready (1).
-4. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
+   3. the check pod without its readiness gate: its endpoint reads as ready (1, and 1 against the
+      fixed endpoint case);
+   4. a cancel that deletes no check pod: the pod stays, the check is no anomaly, and it runs its full
+      timeout (3). The case before the fix fails on it too. No mutant here tells the two apart: the fix
+      closes a race in which the cancel could find the pod still Pending.
+7. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
    matched any endpoint, not the running check pod; the negative control passed on one failed fetch;
    the policy's removal was not awaited; LF-only, late and closed-fragment answers, and the request
    line, were not exercised; bounds of 10 s were tight against a 20 s failure; the doc claimed a
    "no pod made" and an image on every node that the cases do not show. Not changed: the `frag` and
    `hang` lower bound, which the `slow` case now backs, and the vacuous pass without a cluster, which
    all kind namespaces share (Known Limits).
-
-The suite runs on merged main on both clusters once #2829 and #2840 merge; the counts will be added
-here.
 
 ## Deployment Plan
 
@@ -149,5 +166,5 @@ onto the check pod, then image checks (3c).
 
 - [x] HTTP checks through the provider on kind, as the provider's account
 - [x] The kind suite on Kubernetes 1.37 and 1.30
-- [ ] The kind suite on merged main, after #2829 and #2840
+- [x] The kind suite on merged main, after #2829 and #2840
 - [ ] CI green, Copilot threads resolved, squash-merged

@@ -32,7 +32,8 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.response.interface :as response]
+   [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -597,6 +598,26 @@
           (is (= unparseable-output-token-count
                  (get-in result [:metrics :tokens]))))))))
 
+(deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
+  (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"
+    (let [wt (str (fs/create-temp-dir))
+          out (str (fs/path (fs/create-temp-dir) "cli.json"))
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc) (mock-llm-response "{}"))]
+      (spit out "{}\n")
+      (fs/create-dirs (fs/path wt ".cursor"))
+      (fs/create-sym-link (fs/path wt ".cursor" "cli.json") out)
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/chat call!
+                    llm/chat-stream call!]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend (llm/create-client {:backend :cursor})
+                                                             :gates []})
+                                  {:execution/worktree-path wt} sample-artifact)]
+          (is (zero? @calls))
+          (is (= :error (:status result)))
+          (is (str/includes? (get-in result [:error :message]) "cli.json"))
+          (is (= "{}\n" (slurp out))))))))
+
 ;; ============================================================================
 ;; LLM vs gate disagreement — observability for the 2026-05-18 dogfood
 ;; finding (LLM :approved silently overridden by failing internal gates)
@@ -940,6 +961,39 @@
              "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
       (is (true? (:over-after-shed? r))))))
+
+(deftest ^{:stratum 1} test-split-review-refusal-skips-the-retry
+  (testing "split 1 unparseable, split 2 refused: the review fails with the refusal, with no retry and no other LLM call"
+    (let [checks (atom [])
+          calls (atom 0)
+          refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused: no allowlist"}}
+          call! (fn [& _] (swap! calls inc) (mock-llm-response "not a review" :tokens 1))
+          addendum "\n\n## Policy Rules — Required Behaviors\n\n1. RULE-1: a.\n\n2. RULE-2: b.\n\n3. RULE-3: c."]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/context-window-for-model-id (fn [_] 200)
+                    llm/prompt-size-telemetry
+                    (fn [system user-prompt]
+                      {:estimated-input-tokens
+                       (+ 40 (* 30 (count (re-seq #"RULE-" system)))
+                          (if (str/includes? user-prompt "_File bodies omitted") 5 80))})
+                    ;; The first session may run; every later check refuses.
+                    artifact-session/cursor-allowlist-refusal
+                    (fn [session _ _]
+                      (swap! checks conj (some? session))
+                      (when (or (nil? session) (< 1 (count @checks))) refusal))
+                    llm/chat call!
+                    llm/chat-stream call!
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                             :gates [(passing-gate :policy-check)]})
+                                  {} (assoc (review-input (code-artifact 1 5000))
+                                            :task/behavior-addendum addendum))]
+          (is (< 1 (count @checks)) "the review was split")
+          (is (every? true? @checks) "no check outside a session, so no retry ran")
+          (is (= 1 @calls))
+          (is (= :error (:status result)))
+          (is (str/includes? (str (get-in result [:error :message])) "refused: no allowlist")))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

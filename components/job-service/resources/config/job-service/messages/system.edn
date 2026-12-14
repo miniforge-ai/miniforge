@@ -29,6 +29,7 @@
   :anomalies.job-service/unreadable-catalog "The workflow catalog config is missing or is not EDN"
   :anomalies.job-service/invalid-catalog "The workflow catalog config failed validation"
   :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
+  :anomalies.job-service/invalid-approval-snapshot "The approval authority returned an invalid pending snapshot"
   :anomalies.job-service/not-found "No run with this id is visible to the caller"
   :anomalies.job-service/unknown-control "No control with this id is visible to the caller"
   :anomalies.job-service/control-id-conflict "The control id is already bound to another request or authority"

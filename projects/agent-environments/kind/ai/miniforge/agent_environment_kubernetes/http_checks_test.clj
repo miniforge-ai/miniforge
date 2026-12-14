@@ -49,7 +49,18 @@
     (let [r (poll)]
       (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
 
+(defn- ^{:stratum 0} sampled
+  "Each `(sample)`, taken a second apart, until `(done?)` holds."
+  [done? sample]
+  (loop [samples []]
+    (if (done?) samples (let [taken (sample)] (Thread/sleep 1000) (recur (conj samples taken))))))
+
 (defn- ^{:stratum 0} parsed [result] (json/parse-string (str (:kubectl/out result)) true))
+
+(defn- ^{:stratum 0} running?
+  "True while a container of `pod`, as the API returns it, is running."
+  [pod]
+  (boolean (some (comp :running :state) (get-in pod [:status :containerStatuses]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,11 +93,12 @@
     (parsed (as-admin (into ["-n" (:target/namespace target) "-o" "json"] args) nil))))
 
 (defn- ^{:stratum 1} check-pods
-  "The names of the check pods now in the room."
-  []
-  (let [{:keys [as-admin target]} *room*
-        args ["get" "pods" "-n" (:target/namespace target) "-l" (str manifests/check-label "=true") "-o" "json"]]
-    (mapv #(get-in % [:metadata :name]) (:items (parsed (as-admin args nil))))))
+  "The names of the check pods now in the room, or of those for which `keep?` holds."
+  ([] (check-pods any?))
+  ([keep?]
+   (let [{:keys [as-admin target]} *room*
+         args ["get" "pods" "-n" (:target/namespace target) "-l" (str manifests/check-label "=true") "-o" "json"]]
+     (into [] (comp (filter keep?) (map #(get-in % [:metadata :name]))) (:items (parsed (as-admin args nil)))))))
 
 (defn- ^{:stratum 1} in-room!
   "Apply `objects` in the room's namespace as an administrator."
@@ -244,7 +256,7 @@
   (when kind-cluster
     (let [{:keys [provider target]} *room*
           running (future (checked (room/http-check "hang" "/") 30000))]
-      (is (seq (polled 30 seq check-pods)))
+      (is (seq (polled 30 seq #(check-pods running?))) "a check pod's container running before the cancel")
       (testing "given a check pod running → both cancel steps applied, and the check pod gone"
         (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider target)))))
         (is (= [] (check-pods))))
@@ -275,8 +287,8 @@
 (deftest ^{:stratum 2} test-a-check-pod-is-never-a-ready-endpoint
   (when kind-cluster
     (let [running (future (checked (room/http-check "hang" "/") 8000))
-          listed (polled 30 seq started-check-endpoints)]
-      (testing "given a Service selecting the check label and a check pod whose container runs → listed by name, never ready"
+          listed (into [] cat (sampled #(realized? running) started-check-endpoints))]
+      (testing "given a Service selecting check pods and one running → listed, and not ready in any read until it ends"
         (is (seq listed))
         (is (every? #(false? (get-in % [:conditions :ready])) listed)))
       (is (true? (:result/timed-out? (first @running)))))))
