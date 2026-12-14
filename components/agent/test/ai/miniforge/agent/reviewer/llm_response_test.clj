@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.reviewer.llm-response-test
   "Tests for `ai.miniforge.agent.reviewer.llm-response` — extracted from
    `ai.miniforge.agent.reviewer-test` as part of the PR-F decomposition.
@@ -29,16 +28,17 @@
    [ai.miniforge.agent.reviewer.llm-response :as llm-response]
    [ai.miniforge.llm.interface :as llm]))
 
-;------------------------------------------------------------------------------ Fixtures
+;------------------------------------------------------------------------------ Layer 0
 
-(def ^:private approved-review-content
+;------------------------------------------------------------------------------ Fixtures
+(def ^{:stratum 0} ^:private approved-review-content
   "```clojure
 {:review/decision :approved
  :review/summary \"clean\"
  :review/issues []}
 ```")
 
-(def ^:private approved-with-nil-line-content
+(def ^{:stratum 0} ^:private approved-with-nil-line-content
   ;; The 2026-05-16 nil-line incident: a file-level concern with
   ;; explicit :line nil; the pre-fix schema silently rejected it.
   "```clojure
@@ -55,7 +55,7 @@
                   :description \"minor\"}]}
 ```")
 
-(def ^:private approved-with-nil-optional-fields-content
+(def ^{:stratum 0} ^:private approved-with-nil-optional-fields-content
   "```clojure
 {:review/decision :approved
  :review/summary \"file-level concern only\"
@@ -66,7 +66,7 @@
                   :suggestion nil}]}
 ```")
 
-(def ^:private malformed-review-issue-content
+(def ^{:stratum 0} ^:private malformed-review-issue-content
   ;; Issue severity is not an allowed enum value — parse must reject.
   "```clojure
 {:review/decision :rejected
@@ -74,42 +74,8 @@
  :review/issues [{:severity :critical :description \"bad enum\"}]}
 ```")
 
-;------------------------------------------------------------------------------ parse-review-response
-
-(deftest parse-review-response-test
-  (testing "valid EDN inside a ```clojure code block round-trips"
-    (let [parsed (llm-response/parse-review-response approved-review-content)]
-      (is (= :approved (:review/decision parsed)))))
-
-  (testing "valid bare EDN (no fence) also parses"
-    (let [parsed (llm-response/parse-review-response
-                   "{:review/decision :approved :review/summary \"ok\"}")]
-      (is (= :approved (:review/decision parsed)))))
-
-  (testing "valid EDN with malformed issue maps is treated as unparseable"
-    (is (nil? (llm-response/parse-review-response malformed-review-issue-content))))
-
-  (testing "issue with :line nil parses with :review/decision intact (2026-05-16 regression)"
-    (let [parsed (llm-response/parse-review-response approved-with-nil-line-content)]
-      (is (some? parsed) "parser must not return nil for a nil-line issue")
-      (is (= :approved (:review/decision parsed)))
-      (is (= 2 (count (:review/issues parsed))))
-      (is (nil? (:line (first (:review/issues parsed))))
-          ":line nil must round-trip, not get dropped")))
-
-  (testing "issue with :file nil, :line nil, :suggestion nil parses cleanly"
-    (let [parsed (llm-response/parse-review-response approved-with-nil-optional-fields-content)]
-      (is (some? parsed))
-      (is (= :approved (:review/decision parsed)))))
-
-  (testing "garbage in → nil out (parse failure)"
-    (is (nil? (llm-response/parse-review-response "not edn at all")))
-    (is (nil? (llm-response/parse-review-response "")))
-    (is (nil? (llm-response/parse-review-response "```clojure\n{:not :a :review}\n```")))))
-
 ;------------------------------------------------------------------------------ Failure messages
-
-(deftest review-failure-message-test
+(deftest ^{:stratum 0} review-failure-message-test
   (testing "content-present + parse failure → :unparseable catalog text"
     (is (= (msg/t :reviewer.llm-response/unparseable)
            (llm-response/review-failure-message {} "some unparseable content"))))
@@ -124,7 +90,7 @@
       (is (= (msg/t :reviewer.llm-response/invocation-failed-pre-parse)
              (llm-response/review-failure-message {} ""))))))
 
-(deftest backend-failure-message-test
+(deftest ^{:stratum 0} backend-failure-message-test
   (testing "LLM-client error message wins"
     (with-redefs [llm/get-error (fn [_] {:message "5xx upstream"})]
       (is (= "5xx upstream"
@@ -141,8 +107,7 @@
              (llm-response/backend-failure-message {} {}))))))
 
 ;------------------------------------------------------------------------------ Backend-timeout detection
-
-(deftest backend-timeout-issue?-test
+(deftest ^{:stratum 0} backend-timeout-issue?-test
   (testing "true for known timeout / stagnation patterns (case-insensitive)"
     (is (llm-response/backend-timeout-issue? "Stagnation timeout: no progress for 120119ms"))
     (is (llm-response/backend-timeout-issue? "Adaptive timeout fired"))
@@ -155,7 +120,7 @@
     (is (not (llm-response/backend-timeout-issue? nil)))
     (is (not (llm-response/backend-timeout-issue? "")))))
 
-(deftest timeout-only-review?-test
+(deftest ^{:stratum 0} timeout-only-review?-test
   (let [timeout-llm-review {:review/decision :rejected
                             :review/blocking-issues ["Stagnation timeout fired"]
                             :review/recommendations []
@@ -196,8 +161,7 @@
                  approved-gate-result))))))
 
 ;------------------------------------------------------------------------------ Enumeration-retry validator
-
-(deftest enumeration-retry?-test
+(deftest ^{:stratum 0} enumeration-retry?-test
   (testing "rejection without blockers AND no gate blockers → fires"
     (is (true? (boolean (llm-response/enumeration-retry? :rejected           [] []))))
     (is (true? (boolean (llm-response/enumeration-retry? :changes-requested  [] []))))
@@ -222,8 +186,7 @@
     (is (false? (boolean (llm-response/enumeration-retry? :conditionally-approved [] []))))))
 
 ;------------------------------------------------------------------------------ well-formed-recovery?
-
-(deftest well-formed-recovery?-test
+(deftest ^{:stratum 0} well-formed-recovery?-test
   (testing ":approved / :conditionally-approved from the retry are well-formed
             (the retry template explicitly permits self-correction)"
     (is (true? (llm-response/well-formed-recovery?
@@ -255,8 +218,7 @@
                                                      :review/issues []})))))
 
 ;------------------------------------------------------------------------------ recover-review-enumeration
-
-(deftest recover-review-enumeration-returns-approval-correction-test
+(deftest ^{:stratum 0} recover-review-enumeration-returns-approval-correction-test
   (testing "when the retry corrects to :approved, recovery returns it
             (regression guard: previously it required :blocking and
             silently dropped approvals)"
@@ -272,7 +234,7 @@
           (is (= 1 @calls) "exactly one retry LLM call")
           (is (= :approved (:review/decision recovered))))))))
 
-(deftest recover-review-enumeration-returns-enumerated-rejection-test
+(deftest ^{:stratum 0} recover-review-enumeration-returns-enumerated-rejection-test
   (testing "when the retry enumerates :blocking findings, recovery returns it"
     (let [stub "```clojure\n{:review/decision :rejected
                              :review/issues [{:severity :blocking :description \"x\"}]}\n```"]
@@ -283,7 +245,7 @@
           (is (= :rejected (:review/decision recovered)))
           (is (= 1 (count (:review/issues recovered)))))))))
 
-(deftest recover-review-enumeration-returns-nil-on-still-malformed-test
+(deftest ^{:stratum 0} recover-review-enumeration-returns-nil-on-still-malformed-test
   (testing "when the retry ALSO returns a rejection with no blockers,
             recovery returns nil (the raw rejection stands as-is, logged)"
     (let [stub "```clojure\n{:review/decision :rejected :review/issues []}\n```"]
@@ -291,3 +253,37 @@
                                {:success true :content stub})]
         (is (nil? (llm-response/recover-review-enumeration
                     :stub-client {} nil "orig" "prior")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+;------------------------------------------------------------------------------ parse-review-response
+(deftest ^{:stratum 1} parse-review-response-test
+  (testing "valid EDN inside a ```clojure code block round-trips"
+    (let [parsed (llm-response/parse-review-response approved-review-content)]
+      (is (= :approved (:review/decision parsed)))))
+
+  (testing "valid bare EDN (no fence) also parses"
+    (let [parsed (llm-response/parse-review-response
+                   "{:review/decision :approved :review/summary \"ok\"}")]
+      (is (= :approved (:review/decision parsed)))))
+
+  (testing "valid EDN with malformed issue maps is treated as unparseable"
+    (is (nil? (llm-response/parse-review-response malformed-review-issue-content))))
+
+  (testing "issue with :line nil parses with :review/decision intact (2026-05-16 regression)"
+    (let [parsed (llm-response/parse-review-response approved-with-nil-line-content)]
+      (is (some? parsed) "parser must not return nil for a nil-line issue")
+      (is (= :approved (:review/decision parsed)))
+      (is (= 2 (count (:review/issues parsed))))
+      (is (nil? (:line (first (:review/issues parsed))))
+          ":line nil must round-trip, not get dropped")))
+
+  (testing "issue with :file nil, :line nil, :suggestion nil parses cleanly"
+    (let [parsed (llm-response/parse-review-response approved-with-nil-optional-fields-content)]
+      (is (some? parsed))
+      (is (= :approved (:review/decision parsed)))))
+
+  (testing "garbage in → nil out (parse failure)"
+    (is (nil? (llm-response/parse-review-response "not edn at all")))
+    (is (nil? (llm-response/parse-review-response "")))
+    (is (nil? (llm-response/parse-review-response "```clojure\n{:not :a :review}\n```")))))
