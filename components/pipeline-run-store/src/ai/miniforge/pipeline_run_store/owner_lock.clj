@@ -68,6 +68,13 @@
                  [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rwx------"))])]
     (Files/createDirectories path (into-array FileAttribute attrs))))
 
+(defn ^{:stratum 0} while-held
+  "`(f)`, during which no other thread can release `lock`, or
+   `(otherwise)` when it has been released already."
+  [{:lock/keys [^FileChannel channel]} f otherwise]
+  (locking channel
+    (if (.isOpen channel) (f) (otherwise))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reserve!

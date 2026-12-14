@@ -29,6 +29,7 @@
    [ai.miniforge.pipeline-run-store.owner-lock :as owner-lock]
    [ai.miniforge.pipeline-run-store.record :as record]
    [ai.miniforge.pipeline-run-store.refusal :refer [refusal]]
+   [ai.miniforge.pipeline-run-store.schema :as schema]
    [ai.miniforge.pipeline-run-store.transition :as transition]
    [clojure.java.io :as io])
   (:import
@@ -74,10 +75,13 @@
                                     :current implementation}]))
 
 (defn- ^{:stratum 0} claimed
-  "Run `run-id` as this process owns it, once `(next-state state)` is
-   stored; or the anomaly that stopped it, with the claim given up."
-  [{:store/keys [owners runs]} run-id next-state]
-  (anomaly/let-ok [lock (owner-lock/claim! owners run-id)]
+  "The run of `plan` as this process owns it, once `(next-state state)` is
+   stored; or the anomaly that stopped it, with the claim given up. A value
+   that is not an admitted plan is refused before its run id names a file."
+  [{:store/keys [owners runs]} {:plan/keys [run-id] :as plan} next-state]
+  (anomaly/let-ok [_    (when-not (schema/valid-plan? plan)
+                          (refusal :invalid-input :store/not-a-plan {}))
+                   lock (owner-lock/claim! owners run-id)]
     (let [current (try
                     (anomaly/let-ok [found (record/stored runs run-id)
                                      state (next-state (:state found))]
@@ -124,7 +128,7 @@
                                              :plan           plan
                                              :execution-id   (random-uuid)
                                              :implementation implementation))))]
-    (uninterrupted #(claimed store run-id started))))
+    (uninterrupted #(claimed store plan started))))
 
 (defn ^{:stratum 1} resume!
   "Own the unfinished run of `plan` whose owner died, to go on with it.
@@ -138,20 +142,22 @@
                       (nil? state) (refusal :not-found :store/run-unknown {:run run-id})
                       reason       (refusal :conflict reason params)
                       :else        (transition/take-over state (claimant)))))]
-    (uninterrupted #(claimed store run-id resumed))))
+    (uninterrupted #(claimed store plan resumed))))
 
 (defn ^{:stratum 1} update!
   "Change the owned run's state to `(f state)`, and return it once it is on
    disk. When `f` or the write refuses, return that anomaly instead; the
-   state is then as it was."
-  [{:owned/keys [runs run-id current]} f]
-  (locking current
-    (uninterrupted
-     #(let [{:keys [state revision]} @current]
-        (anomaly/let-ok [next-state (f state)
-                         written    (record/write! runs run-id revision next-state)]
-          (reset! current written)
-          next-state)))))
+   state is then as it was. Refused once this process released the run, which
+   it cannot do while a change is under way."
+  [{:owned/keys [runs run-id lock current]} f]
+  (let [change (fn []
+                 (let [{:keys [state revision]} @current]
+                   (anomaly/let-ok [next-state (f state)
+                                    written    (record/write! runs run-id revision next-state)]
+                     (reset! current written)
+                     next-state)))]
+    (uninterrupted #(owner-lock/while-held
+                     lock change (fn [] (refusal :conflict :store/run-released {:run run-id}))))))
 
 (comment
   (run-state (open "/tmp/runs") (random-uuid)))

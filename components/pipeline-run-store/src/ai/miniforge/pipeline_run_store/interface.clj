@@ -117,8 +117,8 @@
 (defn ^{:stratum 0} update-run!
   "Replace the state of `owned` by `(f state)`, and return the new state
    once it is on disk. When `f` refuses, or the write does, return that
-   anomaly and leave the state as it was. A process that no longer owns the
-   run gets a `:conflict`."
+   anomaly and leave the state as it was. An owner that released the run, or
+   lost it, gets a `:conflict`."
   [owned f]
   (store/update! owned f))
 

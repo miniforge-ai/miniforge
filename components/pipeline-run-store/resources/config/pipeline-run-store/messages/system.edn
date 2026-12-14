@@ -30,6 +30,12 @@
   :record/owner-replaced
   "Run {run} has another owner now; this one can record nothing more in it."
 
+  :store/not-a-plan
+  "A run is claimed with its admitted plan, and this is not one."
+
+  :store/run-released
+  "This owner gave up run {run}, so it can record nothing more in it."
+
   :store/run-owned
   "Run {run} is already running, in this process or another one on this machine."
 

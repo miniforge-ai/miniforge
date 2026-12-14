@@ -20,6 +20,8 @@
    file that cannot be read or written does. Claims from another process
    are the durability gate's."
   (:require
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.pipeline-run-store.interface :as run-store]
    [ai.miniforge.pipeline-run-store.run-fixtures
     :refer [admitted child-of-extract finish later stage-id start]]
@@ -77,6 +79,23 @@
       (is (= [:unavailable :store/lock-failed] (reason (run-store/resume-run! (store) wanted))))
       (is (not (.exists elsewhere))))))
 
+(deftest ^{:stratum 0} test-only-an-admitted-plan-names-a-run
+  (run-store/release-run! (run-store/start-run! (store) wanted))
+  (let [files #(set (map str (file-seq *dir*)))
+        before (files)]
+    (doseq [plan  [nil {} (assoc admitted :plan/run-id (str "../owners/" run-id))]
+            claim [run-store/start-run! run-store/resume-run!]]
+      (is (= [:invalid-input :store/not-a-plan] (reason (claim (store) (assoc wanted :plan plan))))))
+    (is (= before (files)))))
+
+(deftest ^{:stratum 0} test-a-record-that-lost-its-state-is-kept
+  (let [runs (ledger-store/file-ledger (io/file *dir* ".runs" "runs"))]
+    (is (nil? (run-store/run-state (store) run-id)))
+    (is (= 1 (:ledger/revision (ledger/write-entry! runs [run-id] nil nil))))
+    (is (= (repeat 2 [:unavailable :record/not-a-state])
+           (map reason [(run-store/run-state (store) run-id) (run-store/start-run! (store) wanted)])))
+    (is (= 1 (:ledger/revision (ledger/read-entry runs [run-id]))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-later-owner-goes-on-with-the-run
@@ -89,10 +108,29 @@
     (is (= [1 2] (map (comp :owner/epoch :run/owner) [left found])))
     (is (= found (run-store/run-state (store) run-id)))
     (testing "and the first owner can record nothing more"
-      (is (= [:conflict :record/owner-replaced]
+      (is (= [:conflict :store/run-released]
              (reason (run-store/update-run! first-owner #(start % (:stage/id (child-of-extract "Notes #1")))))))
       (is (= found (run-store/run-state (store) run-id))))
     (run-store/release-run! second-owner)))
+
+(deftest ^{:stratum 1} test-a-released-run-takes-no-more-changes
+  (let [owner  (run-store/start-run! (store) wanted)
+        before (run-store/current-state owner)]
+    (run-store/release-run! owner)
+    (testing "although nobody has claimed it since"
+      (is (= [:conflict :store/run-released] (reason (run-store/update-run! owner extracted))))
+      (is (= before (run-store/run-state (store) run-id))))))
+
+(deftest ^{:stratum 1} test-a-run-written-by-another-takes-no-more-changes
+  (testing "an owner whose lock did not keep another write out"
+    (let [owner  (run-store/start-run! (store) wanted)
+          before (slurp (record-file))
+          _      (run-store/update-run! owner extracted)
+          _      (spit (record-file) before)]
+      (is (= [:conflict :record/owner-replaced]
+             (reason (run-store/update-run! owner #(start % (:stage/id (child-of-extract "Notes #1")))))))
+      (is (= before (slurp (record-file))))
+      (run-store/release-run! owner))))
 
 (deftest ^{:stratum 1} test-a-new-run-replaces-only-an-ended-one
   (let [start-run  #(run-store/start-run! (store) (merge wanted %))
