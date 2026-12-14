@@ -30,7 +30,8 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
    request key. The default key is the pipeline's path as typed, and another spelling would give the pipeline another
    id.
 3. `etl.report` ends the summary with the option and the id when some record can be sent again.
-4. `bases/cli` passes `--recover` to the JVM command.
+4. `bases/cli` passes `--recover` to the JVM command. Both commands read the id as text. By default the argument parser
+   reads `false` and `nil` as data, and either would start a new run.
 5. `docs/user-guide/pipeline-stages.md`: a section on recovering a run.
 
 ## Testing Plan
@@ -39,10 +40,12 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
    1. One sink takes the records and the second cannot be opened. After a recovery, the first file has each record
       once and the second has them all. The cursor moves only then.
    2. An earlier run with its own request key is found again.
-   3. Text that is no id, a run without a file, a file cut short, one that holds no run and one whose outcomes are
-      damaged are each refused. Nothing is published.
+   3. Text that is no id and a run without a file are refused. So is a file that is cut short, holds no run or has
+      damaged outcomes. Nothing is published.
 2. `report-test`: the hint appears when a record can be sent again, and not when the only open delivery is unknown.
-3. `etl-run-test`: the CLI passes the option and returns the JVM command's exit status.
+3. `etl-run-test`: the CLI passes the option and returns the JVM command's exit status. It passes `false` and `nil` on
+   as text.
+4. `main-options-test`: so does the JVM command, and `--recover` without an id is refused.
 
 ## Deployment Plan
 

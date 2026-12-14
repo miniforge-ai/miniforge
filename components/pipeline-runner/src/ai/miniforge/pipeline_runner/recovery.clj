@@ -80,7 +80,7 @@
       (nil? record-id)                                       (msg/t :run/recovery-needs-record-id params)
       (not= [id version]
             [pipeline-id (:pipeline-run/version earlier)]) (msg/t :run/recovery-of-another-pipeline params)
-      (empty? record-outcomes)                               (msg/t :run/recovery-without-outcomes params)
+      (contains? #{nil []} record-outcomes)                  (msg/t :run/recovery-without-outcomes params)
       (not (outcomes? record-outcomes))                      (msg/t :run/recovery-outcomes-malformed params))))
 
 (defn ^{:stratum 0} due-records
@@ -118,10 +118,10 @@
 (defn- ^{:stratum 1} standing
   "What of the earlier `outcome` still holds when the publish stages
    `stage-names` write their targets again, or nil when it only told of
-   those."
-  [stage-names {:record/keys [deliveries] :as outcome}]
+   those. A rejection holds until its record is read again."
+  [stage-names {:record/keys [verdict deliveries] :as outcome}]
   (let [left (without-stages stage-names outcome)]
-    (when (or (empty? deliveries) (seq (:record/deliveries left)))
+    (when (or (empty? deliveries) (= :rejected verdict) (seq (:record/deliveries left)))
       left)))
 
 (defn ^{:stratum 1} due

@@ -23,9 +23,10 @@
    temp directory it owns, so the checkout's own standards are never read."
   (:require
    [clojure.java.io :as io]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
    [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
+   [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]
    [ai.miniforge.cli.main.commands.scan :as scan]
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.main.commands.shared :as shared]
@@ -115,9 +116,9 @@
                                  scanner/pr-review                (fn [& _] (swap! scans inc) passed)
                                  pr-lifecycle/post-review!        (fn [& _] (swap! posts inc))]
                      (reset! result (pr-review/run-pr-review!
-                                     "/repo" (merge {:base-ref "origin/main" :post? true
-                                                     :pr-number 1 :commit-id "abc"}
-                                                    opts))))))]
+                                     fx/*repo* (merge {:base-ref "origin/main" :post? true
+                                                        :pr-number 1 :commit-id "abc"}
+                                                       opts))))))]
     {:result @result :scans @scans :posts @posts :output output}))
 
 (deftest ^{:stratum 1} standards-whose-files-fail-to-compile-are-left-to-the-scan-test
@@ -167,6 +168,14 @@
               (is (= [1] exits))
               (is (re-find (named-in dir) output))
               (is (zero? lists) "no PR is listed"))))
+        (testing "a default whose links loop exits 1 at once, before it compiles"
+          (let [dir (standards-dir! base {"rule.mdc" rule-mdc})]
+            (fx/write! dir {"x" [:link "."] "y" [:link "."]})
+            (let [review (future (run dir {}))
+                  result (deref review 10000 nil)]
+              (fx/write! dir {"x" nil "y" nil})
+              (deref review 60000 nil)
+              (is (= {:exits [1] :lists 0} (select-keys result [:exits :lists]))))))
         (testing "a default with a rule, or a named pack with no default, lists the PRs"
           (doseq [[default opts] [[(standards-dir! base {"rule.mdc" rule-mdc}) {}]
                                   [(standards-dir! base nil) {:pack "kubernetes-1.0.0"}]]]
@@ -193,3 +202,5 @@
       (testing "a named pack runs with no standards directory at all"
         (let [pack (str (io/file (standards-dir! base {"p.edn" (pr-str {:pack/rules []})}) "p.edn"))]
           (is (= [passed 1] ((juxt :result :scans) (review (standards-dir! base nil) {:pack pack})))))))))
+
+(use-fixtures :once fx/with-empty-repo)

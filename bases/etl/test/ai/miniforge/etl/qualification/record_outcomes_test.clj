@@ -20,7 +20,7 @@
    qualification harness, and each criterion fails when the evidence it
    judges is wrong or missing."
   (:require
-   [ai.miniforge.etl.qualification.preflight-runs :refer [with-temp-dir workspace-root]]
+   [ai.miniforge.etl.qualification.files :refer [with-temp-dir workspace-root]]
    [ai.miniforge.etl.qualification.record-outcomes :as record-outcomes]
    [ai.miniforge.etl.qualification.record-outcomes-criteria :as criteria]
    [ai.miniforge.qualification.interface :as qualification]

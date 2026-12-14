@@ -111,6 +111,21 @@
     [:pulumi/stack-dir NonBlankString]
     [:pulumi/plan-hash [:re #"\A[0-9a-f]{64}\z"]]]))
 
+(def ^{:stratum 1} PublishRequest
+  "Closed request for one write by one publish stage of a pipeline run. The
+   key is the one that the service knows the write by, and the hash is of
+   exactly what is written. `:publish/target-revision` is the revision that
+   the target must still have, or nil for a write that expects none."
+  (request-schema
+   [:= :effect/publish]
+   :preflight/publish-readiness
+   [[:publish/tenant-id :uuid]
+    [:publish/stage-id :uuid]
+    [:publish/operation-key :uuid]
+    [:publish/target NonBlankString]
+    [:publish/target-revision [:maybe NonBlankString]]
+    [:publish/payload-hash [:re #"\A[0-9a-f]{64}\z"]]]))
+
 (def ^{:stratum 1} DeployRequest
   "Closed request for one exact Kubernetes deployment.
 
@@ -146,6 +161,7 @@
     [:effect/push PushRequest]
     [:effect/comment CommentRequest]
     [:effect/provision ProvisionRequest]
+    [:effect/publish PublishRequest]
     [:effect/deploy DeployRequest]]
    inst?])
 

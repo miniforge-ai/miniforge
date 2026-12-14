@@ -18,10 +18,12 @@
 (ns ai.miniforge.cli.main.commands.etl-run-test
   "What `etl run` hands the JVM entry point it shells out to."
   (:require
+   [ai.miniforge.cli.main :as main]
    [ai.miniforge.cli.main.commands.etl :as etl]
    [ai.miniforge.cli.main.commands.etl.paths :as etl-paths]
    [ai.miniforge.cli.main.commands.etl.shell :as etl-shell]
    [ai.miniforge.cli.main.commands.shared :as shared]
+   [babashka.cli :as cli]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -45,6 +47,13 @@
            (handed-on {:recover "0b5a1c1e-0000-4000-8000-000000000001"}))))
   (testing "no --recover → no such argument"
     (is (= [["run" "pipeline.edn" "--env" "env.edn"] 3] (handed-on {})))))
+
+(deftest ^{:stratum 1} test-recover-is-read-as-typed
+  (testing "text that reads as data → handed on as text, for the JVM command to refuse"
+    (let [entry (first (filter (comp #{["etl" "run"]} :cmds) main/dispatch-table))]
+      (doseq [typed ["false" "nil" "12"]]
+        (is (= ["--recover" typed]
+               (take-last 2 (first (handed-on (cli/parse-opts ["--recover" typed] entry))))))))))
 
 (comment
   (handed-on {:recover "id"}))

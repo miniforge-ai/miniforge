@@ -21,8 +21,8 @@
    and reports one result per acceptance criterion. `bb qualify
    pipeline/record-outcomes` runs `-main`."
   (:require
+   [ai.miniforge.etl.qualification.files :refer [with-temp-dir]]
    [ai.miniforge.etl.qualification.messages :as msg]
-   [ai.miniforge.etl.qualification.preflight-runs :refer [with-temp-dir]]
    [ai.miniforge.etl.qualification.record-outcomes-criteria :as criteria]
    [ai.miniforge.etl.qualification.record-outcomes-fixtures :as fx]
    [ai.miniforge.etl.qualification.record-outcomes-runs :as runs]
