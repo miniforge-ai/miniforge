@@ -103,10 +103,12 @@ language and are upgraded on their own schedule.
 5. The fictional client planned for `projects/job-client-example` is the reference client; it uses only this
    contract.
 
-## Open items
+## Workflow input declarations
 
-1. Workflows cannot declare their inputs yet. Until they can, a workflow descriptor's `input_schema` is empty
-   and `inputs` is checked only as a JSON object.
+In the service composition, `:input-shapes` maps published workflow references to Malli object schemas.
+Schema properties use string keys, matching the decoded JSON object. Discovery generates `input_schema`
+from each declaration. The service checks inputs before saving an admission. A workflow without a declared
+shape continues to accept a JSON object.
 
 ## Consequences
 

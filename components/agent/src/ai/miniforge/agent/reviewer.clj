@@ -349,8 +349,11 @@
                     ;; re-asks once; if the retry yields no usable review
                     ;; either, the parse-failure exit below reports a
                     ;; reviewer failure.
+                    ;; A refused Cursor run gets no enumeration retry, which
+                    ;; would run Cursor outside the session.
                     initial-llm-decision (cond
-                                           (or backend-timeout? context-overflow?) nil
+                                           (or backend-timeout? context-overflow?
+                                               (artifact-session/allowlist-refused? response)) nil
                                            parse-failed? :rejected
                                            llm-review (issues/normalize-llm-decision (:review/decision llm-review)))
                     ;; Resolve the task's scope once; partitioning happens

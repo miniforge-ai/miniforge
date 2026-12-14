@@ -133,7 +133,6 @@
   :layout/add-filter-title     "Add global filter"
   :layout/save-view-title      "Save current filter set"
   :layout/save-view-label      "Save view"
-  :layout/save-view-onclick    "const name = prompt('Save view as:'); if (name && window.miniforge.filters) window.miniforge.filters.saveView(name)"
   :layout/nav-dashboard        "Dashboard"
   :layout/nav-pr-fleet         "PR Fleet"
   :layout/nav-task-status      "Task Status"
@@ -171,35 +170,39 @@
   :toast/discover-done         "Discovered {discovered} repos, added {added}."
   :toast/sync-done             "Synced repos: {synced}, tracked PRs: {tracked}"
   :toast/discover-and-sync-done "Discovery and PR sync completed."
-  :toast/link-copied           "Link copied to clipboard"
   :toast/workflow-started      "Workflow started: {name}"
   :toast/workflow-completed    "Workflow completed"
   :toast/workflow-failed       "Workflow failed: {reason}"
   :toast/phase-started         "Phase started: {phase}"
   :toast/phase-completed       "Phase completed: {phase}"
+  :toast/train-action-applied  "Train updated: {action}"
 
   ;; fleet error fallbacks (api response missing :error/:message)
   :fleet/error-add-repo        "Unable to add repo"
   :fleet/error-discover        "Repository discovery failed"
   :fleet/error-sync            "Sync failed for {count} repo(s)"
   :fleet/error-sync-fallback   "Unable to synchronize PRs"
+  :fleet/error-train-action    "Train action not applied"
 
   ;; browser prompts
   :prompt/repo-input           "Repository (owner/name):"
   :prompt/discover-owner       "Owner/org (leave blank for current user):"
   :prompt/copy-which-pane      "Copy to which pane?\n{options}"
+  :prompt/save-view-name       "Save view as:"
+
+  ;; share current view (filters in the URL)
+  :share/saved-to-url          "Filter state saved to the URL.\n\nBookmark this page to keep your current view."
+  :share/link-copied           "Shareable link copied to the clipboard.\n\nShare it to show your current filter view."
+  :share/copy-link-prompt      "Copy this shareable link:"
 
   ;; filter chip — labels + menu
   :filter/remove-title         "Remove filter"
-  :filter/cloud-only-label     "Cloud only"
   :filter/menu-pin-global      "Pin to global"
   :filter/menu-make-local      "Make pane-local"
   :filter/menu-copy            "Copy to pane"
   :filter/menu-remove          "Remove"
   :filter/copied-to-pane       "Filter copied to {pane}"
-  :filter/chip-label-op        "{field} {op} {value}"
   :filter/chip-label-value     "{field}: {value}"
-  :filter/chip-label-text      "{field}: \"{value}\""
 
 ;; === fleet.clj ===
  :fleet/last-sync-label         "Last Sync"
@@ -240,6 +243,7 @@
  :workflow/metric-started         "Started: {value}"
  :workflow/panel-progress         "Progress: {progress}%"
  :workflow/btn-cancel             "Cancel"
+ :workflow/cancel-confirm         "Cancel this workflow run?"
  :workflow/section-latest-output  "Latest Output"
  :workflow/section-event-timeline "Event Timeline"
  :workflow/runs-heading           "Workflow Runs"

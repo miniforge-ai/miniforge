@@ -30,6 +30,7 @@
    [ai.miniforge.job-store.conformance-faults :as faults]
    [ai.miniforge.job-store.interface.protocol :as protocol]
    [ai.miniforge.job-store.ledger :as ledger]
+   [ai.miniforge.job-store.ledger.entries :as entries]
    [ai.miniforge.job-store.limits :as limits]
    [ai.miniforge.job-store.memory :as memory]
    [ai.miniforge.job-store.refusal :as refusal]
@@ -72,6 +73,14 @@
   [harness]
   (faults/check-adapter harness))
 
+(defn ^{:stratum 0} probe-ledger-write!
+  "True after an acknowledged compare-and-set on the ledger a job store uses.
+   Every call makes a real write. Use bounded, scheduled probes in a deployed
+   service. A refusal or an adapter without bounded probe storage returns false."
+  [ledger]
+  (and (satisfies? ledger-store/WriteProbe ledger)
+       (true? (ledger-store/probe-write! ledger entries/write-probe-key))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ledger-backed-store
@@ -108,6 +117,15 @@
   (or (refusal-for (juxt :submission) [store (cond-> submission (map? submission) (dissoc :submission/request))])
       (request-refusal submission)
       (protocol/create-run! store submission)))
+
+(defn ^{:stratum 2} admitted-run
+  "A committed compatible claim as a create replay. Read without completing an
+   interrupted admission. Adapters without this optional lookup return nil."
+  [store scope idempotency-key request-digest]
+  (or (refusal-for (juxt :scope :idempotency-key (constantly contract/Sha256Hex))
+                   [store scope idempotency-key request-digest])
+      (when (satisfies? protocol/AdmissionLookup store)
+        (protocol/admitted-run store scope idempotency-key request-digest))))
 
 (defn ^{:stratum 2} read-run
   "`{:job-store/run r :job-store/scope s}` for `run-id`, plus

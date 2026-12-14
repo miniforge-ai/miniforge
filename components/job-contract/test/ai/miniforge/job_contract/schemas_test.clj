@@ -33,7 +33,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private names
-  ["control-request" "error-body" "events-page" "job" "job-ref" "service-descriptor" "submit-request" "workflows"])
+  ["artifact" "artifacts" "control-request" "control-status" "error-body" "events-page" "job" "job-ref" "receipts"
+   "service-descriptor" "submit-request" "workflows"])
 
 (defn- ^{:stratum 0} sha256
   [^String text]
