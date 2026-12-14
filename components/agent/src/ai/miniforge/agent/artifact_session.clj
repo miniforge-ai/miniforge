@@ -463,8 +463,8 @@
    - <session-dir>/claude-settings.json — Claude CLI hooks (passed via --settings)
    - .codex/config.toml — Codex MCP server config (cleaned up after session)
    - .cursor/mcp.json — Cursor MCP server config (cleaned up after session)
-   - .cursor/cli.json — Cursor default-deny permission allowlist
-     (cleaned up after session)
+   - .cursor/cli.json — Cursor permission rules: the role's allows and its
+     deny rules (cleaned up after session)
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,

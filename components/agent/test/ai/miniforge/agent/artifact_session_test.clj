@@ -262,7 +262,7 @@
       (is (some #(= "Write(**)" %) allow))
       (testing "Write/Edit/MultiEdit collapse to a single Write(**) rule"
         (is (= 1 (count (filter #(= "Write(**)" %) allow)))))))
-  (testing "default-deny: disallowing all write tools drops the write rule"
+  (testing "disallowing all write tools drops the write allow"
     (let [allow (session/cursor-permission-allow session/mcp-tools ["Write" "Edit" "MultiEdit"])]
       (is (not (some #(= "Write(**)" %) allow)))
       (is (some #(str/starts-with? % "Mcp(") allow))))
@@ -286,6 +286,29 @@
                  (set (get-in config ["permissions" "deny"])))))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
+
+(deftest ^{:stratum 0} write-cursor-permissions-role-deny-test
+  (let [tmp     (io/file (System/getProperty "java.io.tmpdir") (str "cursor-perms-deny-" (random-uuid)))
+        managed (set session/cursor-permission-deny)
+        deny-of (fn [disallowed]
+                  (let [root (io/file tmp (str (random-uuid)))]
+                    (.mkdirs root)
+                    (-> (session/write-cursor-permissions! (str root) session/mcp-tools disallowed)
+                        slurp
+                        json/parse-string
+                        (get-in ["permissions" "deny"])
+                        set)))]
+    (try
+      (testing "under --force only deny rules restrict Cursor: a reviewer-shaped role denies shell, reads and writes"
+        (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)"])
+               (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))))
+      (testing "a role with no disallowed tools adds no role deny"
+        (is (= managed (deny-of nil)))
+        (is (= managed (deny-of []))))
+      (testing "a dropped tool with no Cursor rule form adds no deny"
+        (is (= managed (deny-of ["Grep" "Glob" "LS" "Agent" "WebSearch" "WebFetch"]))))
+      (finally
+        (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f))))))
 
 (deftest ^{:stratum 0} write-cursor-permissions-narrows-on-rewrite-test
   (testing "rewriting with a narrower disallow set shrinks the allowlist"
@@ -346,12 +369,14 @@
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
 (deftest ^{:stratum 0} session-allow-list-is-the-roles-only-test
-  (testing "a project cli.json with broad allows: the session file holds the role's allow only; cleanup restores it"
+  (testing "a project cli.json with broad allows and another key: the session file holds the role's allow and only permissions; cleanup restores it"
     (let [tmp (io/file (System/getProperty "java.io.tmpdir")
                        (str "cursor-perms-broad-" (random-uuid)))
           cli (io/file tmp ".cursor" "cli.json")
           original (json/generate-string {"permissions" {"allow" ["Shell(*)" "Write(**)" "Read(**)"]
-                                                         "deny" ["Shell(rm)"]}})
+                                                         "deny" ["Shell(rm)"]
+                                                         "comment" "a project note"}
+                                          "approvalMode" "unrestricted"})
           disallowed ["Write" "Edit" "MultiEdit"]]
       (try
         (.mkdirs (.getParentFile cli))
@@ -360,11 +385,15 @@
           (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
                  (get-in (json/parse-string (slurp cli)) ["permissions" "allow"]))
               "the session's first write, with no role's disallowed tools, adds no project allow")
+          (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "the first write keeps no other project key")
           (session/write-cursor-permissions-for-session! s disallowed)
           (let [perms (get (json/parse-string (slurp cli)) "permissions")]
             (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
             (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
-            (is (= (set (cons "Shell(rm)" session/cursor-permission-deny)) (set (get perms "deny")))))
+            (is (= (set (concat ["Shell(rm)" "Write(**)"] session/cursor-permission-deny)) (set (get perms "deny")))
+                "the project's deny, the role's write deny and the managed denies")
+            (is (= #{"allow" "deny"} (set (keys perms))) "permissions holds no other project key")
+            (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "nor does the role's rewrite"))
           (session/cleanup-session! s))
         (is (= original (slurp cli)) "cleanup restores the project's exact bytes")
         (finally

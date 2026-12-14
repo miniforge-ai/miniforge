@@ -140,9 +140,9 @@
         max-turns (get @tester-prompt-data :prompt/max-turns 10)
         mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
                         :disallowed-tools tester-disallowed-tools)]
-    ;; Carry the role disallow-list into the Cursor backend's permission
-    ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation), or
-    ;; return the refusal when it cannot be installed.
+    ;; Carry the role disallow-list into the Cursor backend's deny rules
+    ;; (Claude/Codex honor :disallowed-tools per-invocation), or return the
+    ;; refusal when they cannot be installed.
     (or (artifact-session/cursor-allowlist-refusal session llm-client tester-disallowed-tools)
         (if on-chunk
           (llm/chat-stream llm-client user-prompt on-chunk
