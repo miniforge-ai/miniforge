@@ -26,7 +26,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} default-policy :require-complete)
+(defn ^{:stratum 0} policy
+  "The policy that `declared`, a pipeline or a run's context, has under
+   :pipeline/publication. A nil there is valid and declares nothing."
+  [declared]
+  (or (:pipeline/publication declared) :require-complete))
 
 (defn- ^{:stratum 0} left-out?
   "Whether a rule rejected the record or some publish stage did not deliver
