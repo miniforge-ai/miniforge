@@ -60,6 +60,13 @@
      :controller/judge judge-bounds
      :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}))
 
+(defn ^{:stratum 0} telemetry-failed!
+  "Count `failure` in the controller's telemetry failures and keep it as the last one. Returns nil."
+  [controller failure]
+  (swap! (:controller/telemetry-failures controller)
+         #(-> % (update :telemetry/failures inc) (assoc :telemetry/last failure)))
+  nil)
+
 (defn ^{:stratum 0} change-entry!
   "Apply `f` to key `k`'s entry by compare-and-set: the ledger's change or anomaly."
   [controller k f]

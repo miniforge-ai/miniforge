@@ -24,6 +24,7 @@
    summary of the call go to `:spans!` after its receipt."
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.judge-settings :as settings]
    [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
@@ -75,10 +76,7 @@
   (let [answer (when (seq spans)
                  (try ((:controller/spans! c) spans)
                       (catch Throwable t (refusal/thrown-anomaly :anomalies.agent-environment/spans-refused {} t))))]
-    (when (anomaly/anomaly? answer)
-      (swap! (:controller/telemetry-failures c)
-             #(-> % (update :telemetry/failures inc) (assoc :telemetry/last answer))))
-    nil))
+    (when (anomaly/anomaly? answer) (controller/telemetry-failed! c answer))))
 
 ;; Plain try: this component has no slingshot dependency (rule 211). A throw is caught only to name it in
 ;; the call's spans as `leased` receipts it, then thrown on to `leased`.
