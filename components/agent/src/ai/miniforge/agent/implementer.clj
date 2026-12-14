@@ -187,10 +187,14 @@
         ;; guard the container-promotion precedence below would promote
         ;; the partial files on disk.
         cut-by-max-turns? (llm/max-turns-cut? response)
-        file-artifact (impl-collect/collect-session-artifact context
-                                                session-mode
-                                                working-dir
-                                                pre-session-snapshot)
+        ;; A Cursor allowlist refusal is terminal: Cursor never ran, so
+        ;; nothing in the working tree is this turn's work to fall back on.
+        refused? (artifact-session/allowlist-refused? response)
+        file-artifact (when-not refused?
+                        (impl-collect/collect-session-artifact context
+                                                               session-mode
+                                                               working-dir
+                                                               pre-session-snapshot))
         normalized (result-boundary/normalize-llm-result
                     {:role :implement
                      :response response

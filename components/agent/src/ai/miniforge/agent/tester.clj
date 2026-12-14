@@ -138,8 +138,12 @@
     (artifact-session/write-context-cache-for-session! session files-map))
   (let [budget-usd (budget/resolve-cost-budget-usd :tester config context)
         max-turns (get @tester-prompt-data :prompt/max-turns 10)
-        mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
-                        :disallowed-tools tester-disallowed-tools)]
+        ;; Start the CLI in the task worktree, as the planner, implementer
+        ;; and reviewer do: the tester writes test files by relative path,
+        ;; and Cursor reads its allowlist where it starts.
+        mcp-opts (cond-> (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
+                                :disallowed-tools tester-disallowed-tools)
+                   (:workdir session) (assoc :workdir (:workdir session)))]
     ;; Carry the role disallow-list into the Cursor backend's permission
     ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation), or
     ;; return the refusal when it cannot be installed.

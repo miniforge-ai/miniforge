@@ -338,14 +338,15 @@
         (is (= :conflict (:anomaly/type result)))
         (is (= root (get-in result [:anomaly/data :config-root]))))
       (is (not (fs/exists? root {:nofollow-links true})) "the link is deleted, not followed")))
-  (doseq [[root opts] [["a default session's root" {}] ["a worktree" {:workdir (temp-dir "link-wt-")}]]]
+  (doseq [[root opts write?] [["a default session's root" {} true] ["a worktree" {:workdir (temp-dir "link-wt-")} true]
+                              ["a default session's root, with no config file written," {} false]]]
     (testing (str root " replaced by another directory at the same path, with its own .cursor/cli.json: the file is kept")
-      (let [s (-> (session/create-session! opts) session/write-mcp-config!)
+      (let [s (cond-> (session/create-session! opts) write? session/write-mcp-config!)
             perms (str (cli-config/cursor-permissions-file (:config-root s)))]
         (fs/move (:config-root s) (str (:config-root s) "-moved"))
         (fs/create-dirs (fs/parent perms))
         (spit perms "{\"user\": 1}\n")
-        (is (= :conflict (:anomaly/type (session/cleanup-session! s))))
+        (is (= (when write? :conflict) (:anomaly/type (session/cleanup-session! s))))
         (is (= "{\"user\": 1}\n" (slurp perms))))))
   (testing "a worktree given through a link when the session starts: cleanup removes the files it wrote"
     (let [wt (temp-dir "link-wt-")
