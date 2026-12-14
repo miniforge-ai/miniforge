@@ -31,7 +31,7 @@ its fixtures and configuration.
 
 | Criterion | Runs it judges |
 |-----------|----------------|
-| `:outcomes/every-record` | The partial run and both recoveries |
+| `:outcomes/every-record` | Every run whose validator gave a verdict, failed ones included |
 | `:outcomes/by-state` | The partial run: 7 rejected, 90 delivered, 2 failed, 1 unknown, by id |
 | `:outcomes/policy` | The partial run, and two under `:require-complete` |
 | `:outcomes/verdict-or-error` | A validator that times out, one whose answer cannot be read, one that is not registered |
@@ -41,7 +41,7 @@ its fixtures and configuration.
 ## Testing Plan
 
 1. `record-outcomes-test` runs the gate through the harness, where every criterion has to pass.
-2. It also changes the evidence in 29 ways, such as reporting the unknown record as delivered. Each change has to fail
+2. It also changes the evidence in 37 ways, such as reporting the unknown record as delivered. Each change has to fail
    the criterion that judges it.
 3. `bb qualify pipeline/record-outcomes` on the committed tree.
 

@@ -54,6 +54,11 @@
 
 (defn- ^{:stratum 0} as-accepted [outcomes] (mapv #(assoc % :record/verdict :accepted) outcomes))
 
+(defn- ^{:stratum 0} as-unprocessed [outcomes] (mapv #(assoc % :record/processing :failed) outcomes))
+
+(defn- ^{:stratum 0} without-rejected [outcomes]
+  (into [] (remove (comp #{:rejected} :record/verdict)) outcomes))
+
 (defn- ^{:stratum 0} counted-twice [outcomes] (conj outcomes (first outcomes)))
 
 (defn- ^{:stratum 0} without-verdicts [outcomes] (mapv #(dissoc % :record/verdict) outcomes))
@@ -99,6 +104,10 @@
              [criteria/every-record (cons :recovery outcomes-path) counted-twice "a record counted twice"]
              [criteria/every-record (cons :partial outcomes-path) without-verdicts "no verdicts"]
              [criteria/every-record [:repeatable-recovery] (constantly nil) "a run missing"]
+             [criteria/every-record (cons :partial outcomes-path) as-unprocessed "processing failed"]
+             [criteria/every-record [:complete-with-rejections :file] (constantly nil) "no file for a refused run"]
+             [criteria/every-record [:complete-with-failures :file] (constantly nil) "no file for a failed delivery"]
+             [criteria/every-record (cons :duplicate outcomes-path) without-rejected "rejected records missing"]
              [criteria/by-state (cons :partial outcomes-path) as-delivered "unknown reported as delivered"]
              [criteria/by-state (concat [:partial] counts-path [:records/by-verdict :rejected]) dec "totals off"]
              [criteria/policy [:partial :status] (constantly :completed) "partial reported as completed"]
@@ -106,6 +115,8 @@
              [criteria/policy (cons :partial outcomes-path) without-rules "rejections without their rules"]
              [criteria/policy [:complete-with-rejections :requests] (constantly [["r-001"]]) "published beside a rejection"]
              [criteria/policy [:complete-with-failures :success?] (constantly true) "failed delivery completed"]
+             [criteria/policy [:complete-with-failures :file :pipeline-run/status] (constantly :completed)
+              "a file that calls a failed run completed"]
              [criteria/verdict-or-error [:partial :stage-runs] without-evidence "no violations"]
              [criteria/verdict-or-error [:validator-timeout :stage-runs] completed "timeout completed"]
              [criteria/verdict-or-error [:validator-parse-error :requests] (constantly [["r-001"]]) "parse error published"]
@@ -120,6 +131,10 @@
              [criteria/receipts (cons :partial outcomes-path) as-delivered "open records not named"]
              [criteria/recovery [:recovery :requests] (constantly [["r-081" "r-082" "r-083"]]) "unknown record sent again"]
              [criteria/recovery [:repeatable-recovery :taken] taken-again "confirmed record taken twice"]
+             [criteria/recovery [:recovery :status] (constantly :completed) "a partial recovery reported as completed"]
+             [criteria/recovery [:repeatable-recovery :exit-code] (constantly 0) "a partial recovery exits as completed"]
+             [criteria/recovery [:recovery :file :pipeline-run/status] (constantly :completed)
+              "a file that calls a partial recovery completed"]
              [criteria/recovery (concat [:recovery] counts-path [:records/total]) dec "totals changed"]
              [criteria/recovery (concat [:recovery] delivery-totals-path) (constantly {:delivered 90 :failed 2 :unknown 1})
               "the first run's delivery totals"]

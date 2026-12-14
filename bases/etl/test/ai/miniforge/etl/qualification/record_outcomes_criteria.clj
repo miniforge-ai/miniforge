@@ -49,12 +49,23 @@
 (defn- ^{:stratum 0} delivery [{:record/keys [deliveries]}]
   (get deliveries (:publish fx/stage-names)))
 
-(defn- ^{:stratum 0} undelivered?
-  "Whether the run failed, and said so to whoever started it."
-  [{:keys [success? status exit-code]}]
-  (and (false? success?) (= :failed status) (= 1 exit-code)))
+(defn- ^{:stratum 0} ending
+  "How the run ended: what whoever started it was told, its exit status
+   included, and what its file says."
+  [{:keys [success? status exit-code file]}]
+  [success? status exit-code (:pipeline-run/status file)])
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} undelivered?
+  "Whether the run failed, and said so."
+  [run]
+  (= [false :failed 1 :failed] (ending run)))
+
+(defn- ^{:stratum 1} published-in-part?
+  "Whether the run published while it left records out, and said so."
+  [run]
+  (= [true :partial 3 :partial] (ending run)))
 
 (defn- ^{:stratum 1} unjudged?
   "Whether the run's file has every record, none with a verdict."
@@ -69,10 +80,11 @@
   (get-in (counts run) [:records/by-delivery (:publish fx/stage-names)]))
 
 (defn- ^{:stratum 1} separate-states?
-  "Whether the outcome says how the record was processed, what the rules
-   said of it and, unless they rejected it, how its delivery ended."
+  "Whether the outcome says that the record was processed, as no stage of
+   these runs fails to, what the rules said of it and, unless they rejected
+   it, how its delivery ended."
   [{:record/keys [processing verdict] :as outcome}]
-  (and (some? processing)
+  (and (= :processed processing)
        (contains? #{:accepted :rejected} verdict)
        (= (= :accepted verdict) (some? (delivery outcome)))))
 
@@ -81,7 +93,9 @@
   [f run]
   (update-vals (group-by f (outcomes run)) (comp (partial into (sorted-set)) (partial map :record/id))))
 
-(defn ^{:stratum 1} policy
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} policy
   "Under :require-complete a run that leaves a record out fails, and one
    with a rejection sends nothing. Under :allow-partial it ends :partial,
    with an exit status of its own and the rejections in its file."
@@ -94,12 +108,9 @@
              (= :publication (:error-kind (stage-run complete-with-rejections :publish)))
              (undelivered? complete-with-failures)
              (= :delivery (:error-kind (stage-run complete-with-failures :publish)))
-             (= [true :partial 3] ((juxt :success? :status :exit-code) partial))
-             (= :partial (get-in partial [:file :pipeline-run/status]))
+             (published-in-part? partial)
              (= [(count fx/rejected) #{[:required-value]}]
                 [(count rejections) (set (map :rule/ids rejections))])])))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verdict-or-error
   "A rule that rejected records ran. A validator that gave no verdict
@@ -125,15 +136,16 @@
                   broken))))
 
 (defn ^{:stratum 2} every-record
-  "Each run's file has one outcome for each of the 100 records."
+  "The file of each run whose rules gave a verdict has one outcome for each
+   of the 100 records, whatever the policy and the sink made of them."
   [observed]
-  (let [runs (map (comp observed :fixture/id) fx/deliveries)]
-    (result :outcomes/every-record :reason/every-record fx/deliveries observed
+  (let [fixtures (into fx/deliveries (concat fx/complete-policy fx/broken-receipts))]
+    (result :outcomes/every-record :reason/every-record fixtures observed
             (mapcat (fn [run]
                       [(= fx/ids (mapv :record/id (outcomes run)))
                        (= (count fx/ids) (:records/total (counts run)))
                        (every? separate-states? (outcomes run))])
-                    runs))))
+                    (map (comp observed :fixture/id) fixtures)))))
 
 (defn ^{:stratum 2} by-state
   "The file of the run that left records out has the fixture's 7 rejected,
@@ -165,12 +177,15 @@
 (defn ^{:stratum 2} recovery
   "A recovery sends only the failed records, and the unknown one only when
    the stage allows it. The service takes no confirmed record twice. The
-   delivery totals follow, and the others stay those of the first run."
+   delivery totals follow, and the others stay those of the first run. Both
+   recoveries end :partial, for the rejected records are still left out."
   [observed]
   (let [{first-run :partial :keys [recovery repeatable-recovery]} observed
         processed (juxt :records/total :records/by-processing :records/by-verdict)]
     (result :outcomes/recovery :reason/recovery fx/deliveries observed
-            [(= [(vec fx/failed)] (:requests recovery))
+            [(published-in-part? recovery)
+             (published-in-part? repeatable-recovery)
+             (= [(vec fx/failed)] (:requests recovery))
              (= [(vec fx/unknown)] (:requests repeatable-recovery))
              (= {:delivered (into fx/delivered fx/failed) :unknown fx/unknown nil fx/rejected}
                 (ids-by delivery recovery))
