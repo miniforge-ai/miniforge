@@ -132,6 +132,20 @@
     (is (nil? (options/pack-source "no-such-pack")) "a jar with no local file"))
   (is (nil? (sut/pr-rules-refusal "/no-such-repo" "origin/main" nil)) "no path, no check"))
 
+(deftest ^{:stratum 0} a-pack-file-is-the-source-before-a-bundled-pack-of-its-name-test
+  (let [dir     (str (fs/create-temp-dir {:prefix "pack-source-"}))
+        file    (str dir "/kubernetes-1.0.0")
+        bundled (str dir "/bundled.pack.edn")]
+    (spit file (pr-str {:pack/rules [] :pack/id "file"}))
+    (spit bundled (pr-str {:pack/rules [] :pack/id "bundled"}))
+    (try
+      (with-redefs [options/bundled-pack-url (constantly (io/as-url (fs/file bundled)))]
+        (testing "resolve-pack reads the file, so pack-source names it: the check before checkout
+                  looks for links on the file that is read"
+          (is (= "file" (:pack/id (options/resolve-pack file))))
+          (is (= file (options/pack-source file)))))
+      (finally (fs/delete-tree dir)))))
+
 (deftest ^{:stratum 0} a-review-of-a-pr-that-leaves-its-rules-runs-test
   (testing "a PR that changes other files, or only the standards a named pack replaces"
     (doseq [[pr-files rules] [[{"src/a.clj" "(ns a2)\n"} {:standards "rules"}]
