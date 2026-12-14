@@ -11,6 +11,7 @@
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -20,6 +21,7 @@
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -70,34 +72,76 @@
 
 (deftest ^{:stratum 2} test-kubernetes-exec-argv
   (let [lookups (atom 0)
-        executor (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
-    (with-redefs [client/get-pod-for-job (fn [_kubectl _ns job _until]
+        until-seen (atom ::none)
+        budget-from (atom ::none)
+        ;; The time the lookup takes: the clock the budget is read from
+        ;; advances only by it.
+        elapsed-ns (atom 0)
+        executor (kubernetes/create-kubernetes-executor {:namespace "capsules"})
+        argv-of (fn [job opts] (:argv (:data (proto/exec-argv executor job ["claude" "-p"] opts))))]
+    (with-redefs [deadline/remaining-ns (fn [until]
+                                          (reset! budget-from until)
+                                          (- (* deadline-ms deadline/nanos-per-ms) @elapsed-ns))
+                  client/get-pod-for-job (fn [_kubectl _ns job until]
                                            (swap! lookups inc)
-                                           (if (= "job-1" job)
-                                             (result/ok {:pod-name "pod-1"})
+                                           (reset! until-seen until)
+                                           (case job
+                                             "job-1" (result/ok {:pod-name "pod-1"})
+                                             "job-8" (result/ok {:pod-name "pod-8"})
+                                             "job-7" (do (swap! elapsed-ns + (* 15000 deadline/nanos-per-ms))
+                                                         (result/ok {:pod-name "pod-7"}))
                                              (result/err :pod-not-found "no pod")))]
       (testing "given a job → kubectl exec on its pod, the supervised command; the pod is looked up once"
         (dotimes [_ 2]
           (is (= (into [(client/executable nil) "exec" "pod-1" "-n" "capsules" "-i" "--"] supervised)
-                 (:argv (:data (proto/exec-argv executor "job-1" ["claude" "-p"] {:timeout-ms deadline-ms}))))))
+                 (argv-of "job-1" {:timeout-ms deadline-ms}))))
         (is (= 1 @lookups)))
+      (testing "given a lookup that takes 15 s of a 60 s deadline → it ends at the call's deadline; the supervisor gets 45 s of it"
+        (let [t0 (System/nanoTime)
+              argv (argv-of "job-7" {:timeout-ms deadline-ms})
+              t1 (System/nanoTime)
+              span (* deadline-ms deadline/nanos-per-ms)]
+          (is (<= (+ t0 span) @until-seen (+ t1 span)))
+          (is (= @until-seen @budget-from))
+          (is (= (into [(client/executable nil) "exec" "pod-7" "-n" "capsules" "-i" "--"]
+                       (env-deadline/supervised-argv 45000 ["claude" "-p"]))
+                 argv))))
+      (testing "given no deadline → the lookup gets none, and the command no supervisor, as execute!"
+        (reset! elapsed-ns 0)
+        (is (= [(client/executable nil) "exec" "pod-8" "-n" "capsules" "--" "claude" "-p"]
+               (argv-of "job-8" {})))
+        (is (nil? @until-seen)))
       (testing "given a job with no pod → the lookup's error"
         (is (= :pod-not-found (get-in (proto/exec-argv executor "job-2" ["claude"] {}) [:error :code]))))
       (testing "given an empty env map → not refused"
         (is (result/ok? (proto/exec-argv executor "job-1" ["claude"] {:env {}}))))
-      (testing "given env entries → refused before any lookup, naming them"
+      (testing "given env entries, keyword and string keys mixed → refused before any lookup, naming them"
         (reset! lookups 0)
-        (let [r (proto/exec-argv executor "job-3" ["claude"] {:env {"B" "2" "A" "1"}})]
-          (is (= :env-unsupported (get-in r [:error :code])))
-          (is (= (messages/t :executor/exec-argv-env {:names "[\"A\" \"B\"]"}) (get-in r [:error :message]))))
+        (doseq [[env names] [[{"B" "2" "A" "1"} "[\"A\" \"B\"]"] [{:A "1" "B" "2"} "[:A \"B\"]"]]]
+          (let [r (proto/exec-argv executor "job-3" ["claude"] {:env env})]
+            (is (= :env-unsupported (get-in r [:error :code])))
+            (is (= (messages/t :executor/exec-argv-env {:names names}) (get-in r [:error :message])))))
         (is (zero? @lookups))))
     (testing "given a lookup that throws → an exec-failed result with its message"
       (with-redefs [client/get-pod-for-job (fn [& _] (throw (ex-info "api down" {})))]
         (is (= {:code :exec-failed :message "api down"}
                (select-keys (:error (proto/exec-argv executor "job-5" ["claude"] {})) [:code :message])))))
-    (testing "given an interrupted lookup → the interrupt is rethrown and the thread's flag set"
-      (with-redefs [client/get-pod-for-job (fn [& _] (throw (InterruptedException. "stop")))]
-        (let [thrown (try (proto/exec-argv executor "job-6" ["claude"] {})
+    (testing "given a lookup that throws an Error → the Error, not a result"
+      (with-redefs [client/get-pod-for-job (fn [& _] (throw (AssertionError. "broken")))]
+        (is (thrown? AssertionError (proto/exec-argv executor "job-9" ["claude"] {})))))
+    ;; The transports answer an interrupt with a failed reply and the flag
+    ;; set; one that throws it, as a JDK wait does, clears the flag.
+    (doseq [[label opts interrupt!]
+            [["a lookup that throws it, the flag cleared" {}
+              #(with-redefs [client/get-pod-for-job (fn [& _] (throw (InterruptedException. "stop")))] (%))]
+             ["kubectl through shell/sh, with no deadline" {}
+              #(with-redefs [shell/sh (fn [& _] (throw (InterruptedException.)))] (%))]
+             ;; The deadline transport reads the flag before it starts
+             ;; kubectl, so no process is started.
+             ["the deadline transport" {:timeout-ms deadline-ms}
+              #(do (.interrupt (Thread/currentThread)) (%))]]]
+      (testing (str "given an interrupt: " label " → InterruptedException, the thread's flag set")
+        (let [thrown (try (interrupt! #(proto/exec-argv executor "job-6" ["claude"] opts))
                           nil
                           (catch InterruptedException e e))
               ;; Read (and clear) the flag before `is`, which clears it.
@@ -115,12 +159,13 @@
            (:argv (:data (dag-exec/exec-argv (podman-executor) "c1" ["claude" "-p"] {}))))))
   (testing "given an empty env map → not refused"
     (is (result/ok? (dag-exec/exec-argv (podman-executor) "c1" ["claude"] {:env {}}))))
-  (testing "given env entries → refused, naming them"
-    (let [r (dag-exec/exec-argv (podman-executor) "c1" ["claude"] {:env {"B" "2" "A" "1"}})]
-      (is (result/err? r))
-      (is (= :env-unsupported (get-in r [:error :code])))
-      (is (= (messages/t :executor/exec-argv-env {:names "[\"A\" \"B\"]"}) (get-in r [:error :message])))))
-  (doseq [opts [{:timeout-ms deadline-ms :workdir "/workspace"} {}]]
+  (testing "given env entries, keyword and string keys mixed → refused, naming them"
+    (doseq [[env names] [[{"B" "2" "A" "1"} "[\"A\" \"B\"]"] [{:A "1" "B" "2"} "[:A \"B\"]"]]]
+      (let [r (dag-exec/exec-argv (podman-executor) "c1" ["claude"] {:env env})]
+        (is (result/err? r))
+        (is (= :env-unsupported (get-in r [:error :code])))
+        (is (= (messages/t :executor/exec-argv-env {:names names}) (get-in r [:error :message]))))))
+  (doseq [opts [{:timeout-ms deadline-ms :workdir "/workspace"} {} {:timeout-ms nil}]]
     (testing (str "given the same call to execute! → the runtime runs the same arguments: " (pr-str opts))
       (let [seen (atom nil)
             started 1000]

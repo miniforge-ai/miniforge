@@ -27,13 +27,15 @@ builds the llm capsule exec functions on it. Nothing calls `exec-argv` in this P
       `:timeout-ms`, else `execute!`'s default (`default-exec-timeout-ms`, five minutes), so the command is
       always supervised as `execute!`'s is.
    2. Kubernetes: `kubernetes-exec/exec-argv` on the job's pod, from the pod cache or looked up once and
-      cached, with the deadline as the Kubernetes `execute!` takes it (none without `:timeout-ms`). Lookup
-      errors, thrown ones included, are returned as results; an interrupt is rethrown with the thread's
-      interrupt flag set.
+      cached. As in the Kubernetes `execute!`, the call's deadline is set before the lookup, the lookup ends
+      at it, and the supervisor gets what is left (no deadline without `:timeout-ms`). Lookup errors, thrown
+      ones included, are returned as results. An interrupted lookup, which the kubectl transports report as
+      a failed reply with the thread's flag set, throws `InterruptedException` with the flag still set.
    3. Worktree: `:unsupported`, since its commands run on this host. Host-guarded delegates; unavailable
       returns its selection failure.
-   4. A call with `:env` entries is refused (`:env-unsupported`, catalog message): per-call env files are
-      removed after the executor's own call, which a caller-run process cannot do.
+   4. A call with `:env` entries is refused (`:env-unsupported`, catalog message naming the keys, sorted
+      as strings so keyword and string keys can be mixed): per-call env files are removed after the
+      executor's own call, which a caller-run process cannot do.
 3. `dag-exec/exec-argv` and `dag-exec/copy-to!` on the interface.
 
 ## Known Limits
@@ -53,32 +55,40 @@ builds the llm capsule exec functions on it. Nothing calls `exec-argv` in this P
 1. A 60-second deadline puts the command under the supervisor: `sh -c <script> ...`, then the command.
 2. OCI: with a deadline and workdir, `podman exec -i -w /workspace <id>` and the supervised command; without
    a deadline, the same under `execute!`'s default deadline; `:env` entries refused with the catalog message
-   naming them, an empty `:env` map not refused; and, with and without a deadline, `exec-in-container` given
+   naming them, string keys and mixed keyword and string keys (`{:A "1" "B" "2"}`), an empty `:env` map not
+   refused; and, with a deadline, without one and with a nil `:timeout-ms`, `exec-in-container` given
    the same call passes the runtime exactly the arguments after `exec-argv`'s executable. That case starts
    the deadline at a fixed time and reads the budget from it, so time spent before it is read cannot change
    the supervisor's argument.
 3. Kubernetes: `kubectl exec <pod> -n <ns> -i --` and the supervised command, written out in the test; the
-   pod is looked up once across two calls; a missing pod returns the lookup's error; a lookup that throws
-   gives an `:exec-failed` result with its message; an interrupted lookup rethrows with the flag set; `:env`
-   entries are refused before any lookup, with the message naming them, and an empty map is not.
+   pod is looked up once across two calls; a lookup that takes 15 s of a 60 s deadline is given the call's
+   deadline and leaves the supervisor 45 s (the test sets the clock the budget is read from, so the result
+   does not depend on how long the test takes); without `:timeout-ms` the lookup gets no deadline; a missing
+   pod returns the lookup's error; a lookup that throws gives an `:exec-failed` result with its message; a
+   lookup interrupted inside `shell/sh` (no deadline) or inside the deadline transport throws
+   `InterruptedException` with the flag set; `:env` entries, mixed keys included, are refused before any
+   lookup, with the message naming them, and an empty map is not.
 4. Worktree returns `:unsupported`; host-guarded returns its delegate's answer, `:unsupported` around a
    worktree executor as `guard-host-git` builds it; unavailable returns its selection failure.
 
 ### Counts and mutants
 
-One run of `exec-argv-test` and 9 related namespaces (the dag-executor interface, executor, Kubernetes,
-deadline and OCI tests): 178 tests, 730 assertions, 0 failures, 0 errors. Each mutant below replaced one
-function, or one form in a source file, for a run of `exec-argv-test`, and each made it fail:
+The dag-executor brick suite (44 namespaces), one run: 586 tests, 2545 assertions, 0 failures, 0 errors;
+`exec-argv-test` alone holds 4 tests and 42 assertions. Each mutant below replaced one function, or one form in
+a source file, for a run of `exec-argv-test`, and each made it fail:
 
 1. `exec-args` without the workdir, and without the supervisor (the deadline dropped).
 2. The Kubernetes `exec-argv` without `-i`, so the supervisor gets no stdin.
 3. `supervised-argv` that returns the command unsupervised.
 4. The OCI `exec-argv` without `execute!`'s default deadline.
-5. The OCI and the Kubernetes `exec-argv` refusing an empty `:env` map.
-6. The Kubernetes `exec-argv` turning an interrupt into a result, rethrowing it without the flag, and
-   dropping a thrown lookup's message.
-7. `exec-in-container` passing the runtime one more argument than `exec-argv` gives.
-8. The unavailable executor giving an argv, and host-guarded giving its own argv instead of its
+5. The OCI and the Kubernetes `exec-argv` refusing an empty `:env` map, and each sorting the names with `sort`,
+   which throws on mixed keys.
+6. The Kubernetes `exec-argv`: an interrupt turned into a result; rethrown without the flag; the flag check
+   after the lookup dropped; an Error turned into a result; a thrown lookup's message dropped.
+7. The Kubernetes `exec-argv` deadline: none passed to the lookup; the supervisor given the full `:timeout-ms`;
+   a fresh deadline taken after the lookup; a default budget when there is no deadline.
+8. `exec-in-container` passing the runtime one more argument than `exec-argv` gives.
+9. The unavailable executor giving an argv, and host-guarded giving its own argv instead of its
    delegate's.
 
 ## Deployment Plan
