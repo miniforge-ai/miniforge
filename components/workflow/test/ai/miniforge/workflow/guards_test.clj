@@ -162,29 +162,6 @@
       (is (= #{:verdict/terminal? :budget/available?}
              (set (map :guard (:references result))))))))
 
-;------------------------------------------------------------------------------ Integration through validate-execution-machine
-;;
-;; Production code does not yet ship workflows that reference guards by
-;; keyword (Phase 1 lays foundation only). Construct a synthetic pipeline
-;; here that DOES, to prove the end-to-end wiring catches dangling refs at
-;; workflow validation time.
-(deftest ^{:stratum 0} validate-execution-machine-passes-on-no-guards-test
-  (testing "a workflow whose pipeline uses no guarded phases still
-            validates cleanly — Phase 1 baseline. Post-Phase-3c the
-            usual production phases (:review, :verify, :release,
-            :implement) all reference standard guards by keyword; this
-            test deliberately uses a NON-guarded-phase shape so it
-            still exercises the 'no guard refs in the pipeline' path
-            (the fixture wipes the registry for isolation, so any
-            guarded phase would trip the dangling-ref check)."
-    (let [workflow {:workflow/id :plain
-                    :workflow/pipeline [{:phase :plan}
-                                        {:phase :done}]}
-          result (workflow-fsm/validate-execution-machine workflow)]
-      (is (:valid? result))
-      (is (empty? (:errors result))
-          "no :dangling-guard-references entry when no guarded phase is in the pipeline"))))
-
 (deftest ^{:stratum 0} resolve-throws-on-unregistered-keyword-test
   (testing "an unregistered keyword that survived validation throws
             IllegalStateException at resolve time — programmer-error
@@ -247,6 +224,25 @@
           result (guards/validate-guard-references states)]
       (is (= 1 (count (:references result))))
       (is (= :budget/available? (:guard (first (:references result))))))))
+
+;------------------------------------------------------------------------------ Integration through validate-execution-machine
+;;
+;; Every phase's `:phase/fail` references the standard guards by keyword, and
+;; the fixture empties the registry. So any pipeline shows the end-to-end
+;; wiring: flagged while the guards are missing, valid once they exist.
+(deftest ^{:stratum 1} validate-execution-machine-checks-guards-of-every-phase-test
+  (let [workflow {:workflow/id :plain
+                  :workflow/pipeline [{:phase :acme/draft}
+                                      {:phase :done}]}]
+    (testing "given no registered guards → a phase of any name has its references flagged"
+      (let [result (workflow-fsm/validate-execution-machine workflow)]
+        (is (false? (:valid? result)))
+        (is (= [:dangling-guard-references] (mapv :error (:errors result))))))
+    (testing "given the guards it references are registered → the workflow is valid"
+      (guards/register-guard! :verdict/infra-retriable? always-true)
+      (let [result (workflow-fsm/validate-execution-machine workflow)]
+        (is (:valid? result))
+        (is (empty? (:errors result)))))))
 
 ;------------------------------------------------------------------------------ Resolver (Phase 2a)
 ;;

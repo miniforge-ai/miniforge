@@ -135,7 +135,12 @@ Each phase has a budget (max iterations, max tokens, max time). When a phase
 fails:
 
 1. If within budget, the phase retries with the error context
-2. If `:on-fail` is set, the pipeline redirects to that phase
+2. If `:on-fail` is set, the pipeline redirects to that phase. A run allows
+   five redirects that can lead back to the failed phase, then fails; a phase
+   that redirects to itself also stops after three failures in a row. This
+   covers phases you add yourself. A redirect that cannot lead back is not
+   limited, so end an undo phase with `:on-success :done` to make sure it
+   always runs
 3. If budget is exhausted, the workflow fails with an evidence bundle
 
 The implement → verify → review loop can iterate multiple times until all
