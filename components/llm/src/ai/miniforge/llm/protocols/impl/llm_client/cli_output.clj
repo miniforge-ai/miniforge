@@ -89,7 +89,7 @@
   [content]
   (and (string? content)
        (<= (count (str/trim content)) 300)
-       (some? (re-find #"(?i)you've hit your limit|usage limit reached|too many requests|rate limit(?:ed| exceeded| reached)\b|resets \d+[ap]m"
+       (some? (re-find #"(?i)you've hit your (?:\w+ )?limit|usage limit reached|too many requests|rate limit(?:ed| exceeded| reached)\b|resets \d+[ap]m"
                        content))))
 
 (defn ^{:stratum 0} record-parsed-progress!
