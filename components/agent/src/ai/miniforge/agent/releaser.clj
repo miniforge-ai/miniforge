@@ -143,11 +143,12 @@
   [session llm-client user-prompt effective-system config context on-chunk]
   (let [budget-usd (budget/resolve-cost-budget-usd :releaser config context)
         mcp-opts (artifact-session/session->mcp-opts session budget-usd 15)]
-    (if on-chunk
-      (llm/chat-stream llm-client user-prompt on-chunk
-                       (merge {:system effective-system} mcp-opts))
-      (llm/chat llm-client user-prompt
-                (merge {:system effective-system} mcp-opts)))))
+    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
+        (if on-chunk
+          (llm/chat-stream llm-client user-prompt on-chunk
+                           (merge {:system effective-system} mcp-opts))
+          (llm/chat llm-client user-prompt
+                    (merge {:system effective-system} mcp-opts))))))
 
 (defn ^{:stratum 0} release-summary
   [artifact]
