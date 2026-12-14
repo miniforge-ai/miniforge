@@ -22,8 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.messages :as msg]
-   [ai.miniforge.pipeline-runner.stage-result :refer [exception-context anomaly-context]]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.pipeline-runner.stage-result :refer [exception-context anomaly-context]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -81,9 +80,9 @@
   [stage-name policy ids publish!]
   (try
     (let [answer   (publish!)
-          receipts (when-not (response/anomaly-map? answer) (conn/check-receipts ids answer))]
+          receipts (when-not (anomaly/any-anomaly? answer) (conn/check-receipts ids answer))]
       (cond
-        (response/anomaly-map? answer) (unaccounted ids (anomaly-context answer))
+        (anomaly/any-anomaly? answer) (unaccounted ids (anomaly-context answer))
         (anomaly/anomaly? receipts)    (unaccounted ids {:error-message (:anomaly/message receipts)
                                                          :error-kind    :receipts
                                                          :anomaly       receipts})

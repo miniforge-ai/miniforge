@@ -16,25 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.progress-monitor
-  "Adaptive timeout monitoring based on actual progress detection.
-
-   Instead of fixed timeouts, monitors streaming activity and file system
-   changes to detect when an agent is stuck vs actively working.")
+  "Progress monitor for one LLM run: records streaming activity and file
+   writes as statistics, and enforces a hard limit on the run's total time.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Timeout thresholds and monitor state
-(def ^{:stratum 0} ^:private default-stagnation-threshold-ms
-  "Time without any progress signal before an agent is considered stuck —
-   the adaptive-timeout trip point. 2 minutes: long enough to ride out a slow
-   model turn or a quiet tool call, short enough that a genuinely hung agent
-   is caught before it burns a phase budget."
-  120000)
-
+;; Timeout threshold and monitor state
 (def ^{:stratum 0} ^:private default-max-total-ms
-  "Hard ceiling on a single monitored run regardless of progress. 10 minutes —
-   a backstop for an agent that keeps emitting just enough to look active but
-   never actually finishes. Roles override it per turn via their prompt
+  "Hard ceiling on a single monitored run, whatever its activity. 10 minutes —
+   a backstop for an agent that keeps emitting output but never actually
+   finishes. Roles override it per turn via their prompt
    config's :prompt/progress-monitor block (the implementer runs 30 minutes);
    a run that hits it is reported with `:llm/terminated-by :max-total`."
   600000)
@@ -42,7 +33,7 @@
 (def ^{:stratum 0} ^:private default-min-activity-interval-ms
   "Minimum spacing between counted progress signals; debounces a burst of
    chunks into one activity tick so rapid streaming doesn't reset the
-   stagnation clock on every token. 5 seconds."
+   last-activity time on every token. 5 seconds."
   5000)
 
 (def ^{:stratum 0} ^:private min-substantive-chunk-length
@@ -57,17 +48,15 @@
   30000)
 
 (defn ^{:stratum 0} create-progress-monitor
-   "Create a progress monitor for adaptive timeout.
+   "Create a progress monitor for one LLM run.
 
    Options:
-   - :stagnation-threshold-ms - Time without progress before considering stuck (default: default-stagnation-threshold-ms)
    - :max-total-ms - Hard limit regardless of progress (default: default-max-total-ms)
    - :min-activity-interval-ms - Minimum time between progress signals (default: default-min-activity-interval-ms)
 
    Returns monitor state atom."
-   [{:keys [stagnation-threshold-ms max-total-ms min-activity-interval-ms]
-     :or {stagnation-threshold-ms default-stagnation-threshold-ms
-          max-total-ms default-max-total-ms
+   [{:keys [max-total-ms min-activity-interval-ms]
+     :or {max-total-ms default-max-total-ms
           min-activity-interval-ms default-min-activity-interval-ms}}]
    (atom {:started-at (System/currentTimeMillis)
           :last-activity-at (System/currentTimeMillis)
@@ -75,7 +64,6 @@
           :chunk-count 0
           :unique-chunks #{}
           :file-writes #{}
-          :stagnation-threshold-ms stagnation-threshold-ms
           :max-total-ms max-total-ms
           :min-activity-interval-ms min-activity-interval-ms
           :stagnant-cycles 0}))
@@ -92,8 +80,8 @@
                     :file-writes (conj (:file-writes state) file-path))))))
 
 (defn ^{:stratum 0} record-activity!
-  "Record semantic activity that should keep the monitor alive even when
-   repeated events do not produce new substantive text.
+  "Record semantic activity (a tool call, a heartbeat) as progress even
+   when repeated events do not produce new substantive text.
 
    Arguments:
    - monitor - Progress monitor atom
@@ -110,51 +98,26 @@
   true)
 
 (defn ^{:stratum 0} check-timeout
-  "Check if the monitor has timed out.
+  "Check whether the monitor's run has exceeded its hard limit.
 
    Returns:
-   - nil if still making progress
-   - {:type :stagnation :elapsed-ms ...} if stuck without progress
-   - {:type :hard-limit :elapsed-ms ...} if exceeded max time"
+   - nil while the run is within :max-total-ms
+   - {:type :hard-limit :elapsed-ms ...} once it has exceeded it"
   [monitor]
   (let [now (System/currentTimeMillis)
         state @monitor
-        {:keys [started-at last-activity-at stagnation-threshold-ms max-total-ms]} state
-        total-elapsed (- now started-at)
-        stagnation-elapsed (- now last-activity-at)]
-
-    (cond
-      ;; Hard limit exceeded
-      (> total-elapsed max-total-ms)
-      {:type :hard-limit
-       :elapsed-ms total-elapsed
-       :max-ms max-total-ms
-       :message (format "Hard timeout: exceeded %dms limit" max-total-ms)
-       :stats {:chunks (:chunk-count state)
-               :unique-chunks (count (:unique-chunks state))
-               :files-written (count (:file-writes state))
-               :stagnant-cycles (:stagnant-cycles state)}}
-
-      ;; Stagnation detected
-      (> stagnation-elapsed stagnation-threshold-ms)
-      {:type :stagnation
-       :elapsed-ms stagnation-elapsed
-       :threshold-ms stagnation-threshold-ms
-       :message (format "Stagnation timeout: no progress for %dms" stagnation-elapsed)
-       :stats {:chunks (:chunk-count state)
-               :unique-chunks (count (:unique-chunks state))
-               :files-written (count (:file-writes state))
-               :stagnant-cycles (:stagnant-cycles state)}}
-
-      ;; Still making progress
-      :else nil)))
-
-;; Keepalive — decouples stagnation from CLI emission cadence
-(def ^{:stratum 0} ^:private keepalive-stop-join-ms
-  "How long stop! waits for the keepalive thread to exit after
-   interrupting it. 100ms is generous — the worker only needs to
-   wake from Thread/sleep, see the running? flag, and exit."
-  100)
+        {:keys [started-at max-total-ms]} state
+        total-elapsed (- now started-at)]
+    (when (> total-elapsed max-total-ms)
+      (let [message (format "Hard timeout: exceeded %dms limit" max-total-ms)]
+        {:type :hard-limit
+         :elapsed-ms total-elapsed
+         :max-ms max-total-ms
+         :message message
+         :stats {:chunks (:chunk-count state)
+                 :unique-chunks (count (:unique-chunks state))
+                 :files-written (count (:file-writes state))
+                 :stagnant-cycles (:stagnant-cycles state)}}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -198,64 +161,6 @@
 
      meaningful-progress?))
 
-(defn ^{:stratum 1} start-keepalive!
-  "Spawn a daemon thread that calls record-activity! on `monitor` every
-   `interval-ms` until the returned 0-arity stop-fn is invoked.
-
-   ## Why
-
-   Stage-3 dogfood (2026-05-07) failed at the planner with
-   'Stagnation timeout: no progress for 180047ms'. Diagnosis: the
-   claude CLI in `--input-format text` mode does not emit
-   `rate_limit_event` during the model's think phase. Without
-   those heartbeats our stream-heartbeat-based stagnation guard has
-   no signal during legitimate model thinking on heavy prompts.
-
-   Keepalive decouples the per-run liveness check from the CLI's
-   own emission cadence — as long as the LLM-client's reader thread
-   is alive (i.e., this JVM is alive and the subprocess hasn't
-   wedged the JVM), the monitor's stagnation timer keeps refreshing.
-   `max-total-ms` remains the OS-wedge backstop.
-
-   This is the pragmatic stopgap until the Stage 3 progress-detector
-   wiring (semantic loop detection) replaces the wallclock approach
-   wholesale.
-
-   ## Arguments
-     monitor     - a progress monitor atom (from create-progress-monitor)
-     interval-ms - positive integer; how often to refresh. Must be
-                   strictly less than stagnation-threshold-ms or the
-                   keepalive will fire too late to prevent stagnation.
-
-   ## Returns
-     0-arity stop-fn. Calling it interrupts the worker thread and
-     waits up to `keepalive-stop-join-ms` for it to exit, so callers
-     can rely on no further `record-activity!` calls landing once
-     stop! has returned (modulo a single in-flight tick that already
-     started before the interrupt — kept harmless by the running?
-     check guarding record-activity!)."
-  [monitor interval-ms]
-  (assert (and (integer? interval-ms) (pos? interval-ms))
-          "keepalive interval-ms must be a positive integer")
-  (let [running? (atom true)
-        thread   (Thread.
-                   (fn []
-                     (try
-                       (while @running?
-                         (Thread/sleep ^long interval-ms)
-                         (when @running?
-                           (record-activity! monitor :keepalive)))
-                       (catch InterruptedException _
-                         ;; stop! interrupted us mid-sleep; exit cleanly.
-                         nil)))
-                   "llm-progress-monitor-keepalive")]
-    (.setDaemon thread true)
-    (.start thread)
-    (fn stop! []
-      (reset! running? false)
-      (.interrupt thread)
-      (.join thread keepalive-stop-join-ms))))
-
 (defn ^{:stratum 1} get-stats
   "Get current statistics from the monitor."
   [monitor]
@@ -273,22 +178,20 @@
 (comment
   ;; Usage example
   (def monitor (create-progress-monitor
-                {:stagnation-threshold-ms default-stagnation-threshold-ms
-                 :max-total-ms default-max-total-ms}))
+                {:max-total-ms default-max-total-ms}))
 
   ;; Record streaming chunks
   (record-chunk! monitor "Analyzing the requirements...")
   (record-chunk! monitor "Creating plan...")
   (record-chunk! monitor "thinking")  ; Won't count as progress
-  (record-chunk! monitor "thinking")  ; Stagnation detected
 
   ;; Record file writes
   (record-file-write! monitor "src/foo.clj")
 
   ;; Check for timeout
   (check-timeout monitor)
-  ;; => nil (still making progress)
-  ;; or => {:type :stagnation :elapsed-ms 125000 ...}
+  ;; => nil (within the hard limit)
+  ;; or => {:type :hard-limit :elapsed-ms 600125 ...}
 
   ;; Get stats
   (get-stats monitor))

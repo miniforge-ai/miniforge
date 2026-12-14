@@ -66,11 +66,14 @@
 
 (defn- ^{:stratum 0} with-delivery
   "`outcome` after a publish stage: the delivery it reports, or
-   :not-attempted when it gave its sink nothing."
+   :not-attempted when it gave its sink nothing. When publish stages share a
+   name, the delivery furthest from :delivered is the record's."
   [outcome {:keys [stage deliveries]} id]
-  (if (= :publish (:stage/family stage))
-    (assoc-in outcome [:record/deliveries (:stage/name stage)] (get deliveries id :not-attempted))
-    outcome))
+  (let [distance {:delivered 0 :not-attempted 1 :failed 2 :unknown 3}
+        delivery (get deliveries id :not-attempted)]
+    (if (= :publish (:stage/family stage))
+      (update-in outcome [:record/deliveries (:stage/name stage)] #(max-key distance (or % delivery) delivery))
+      outcome)))
 
 (defn- ^{:stratum 0} settled
   "`outcome` after every stage. A record a side branch used up is still
