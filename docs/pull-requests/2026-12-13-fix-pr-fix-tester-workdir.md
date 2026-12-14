@@ -24,6 +24,10 @@ the JVM's working directory, which PR 1b's check resolved by path through `user.
 was moved and replaced, the check judged the replacement while Cursor started in the moved directory and read its
 `.cursor/cli.json`. The fix is here because PR 1b is at its 600-line limit.
 
+It also fixes PR 1b's split reviews (PR #2837 review thread 4907758628). When a split ran without reporting its
+usage and a later split was refused, the combined failure took its usage markers from the refusal alone, so the
+review's token count and cost read as measured.
+
 ## Motivation
 
 1. The tester's prompt asks the CLI to write its tests "directly to the appropriate test files", and its system
@@ -41,13 +45,19 @@ was moved and replaced, the check judged the replacement while Cursor started in
    `cursor-allowlist-refusal` and to the LLM call, so the check judges the directory Cursor starts in.
 2. Every session has a `:workdir`: `create-session!` falls back to the JVM's working directory, and a capsule session
    has its own. So a tester run without a worktree starts where it did before, and the options always carry the key.
-      The streamed and the plain LLM call take the same options.
+   The streamed and the plain LLM call take the same options.
 3. `cursor-allowlist-refusal` refuses a Cursor call whose options carry no `:workdir`, with the new reason
    `:no-workdir` and its own message, after the `:missing` and `:linked` checks. A call with a `:workdir` starts
    where that path resolves, as the check does, so the tester (item 1) and the planner, implementer and reviewer,
    which pass theirs, are judged on the directory Cursor starts in. Every call that goes through the check without
-   one, the
-   releaser's included, is refused under Cursor. Claude, Codex and OpenCode are not checked and do not change.
+   one, the releaser's included, is refused under Cursor. Claude, Codex and OpenCode are not checked and do not
+   change.
+4. `reviewer.combine/combine-normalized-review-results` marks a failed combined result `:usage-unavailable?` when
+   any split is, and `:cost-unavailable?` when any split's cost is unreported (`cost-unreported?`): marked so, or run
+   without reporting its usage or a cost, as `implementer.clj` reads its turns. It took both from the split it names,
+   which PR 1b made the refused one when a split is refused, so an earlier split that ran without reporting usage
+   was lost, and the summed cost of the other splits read as the whole. The reviewer's error result reports both
+   markers in its `:metrics`.
 
 ## Testing Plan
 
@@ -62,10 +72,19 @@ was moved and replaced, the check judged the replacement while Cursor started in
 3. `artifact-session-link-test/cursor-is-refused-where-its-allowlist-is-not-test`: a call with no `:workdir` is
    refused as `:no-workdir`, including when the session's config root is the JVM's working directory, where PR 1b's
    check let it run. The same session with that directory passed as `:workdir` is not refused. The refusal's
-   message names the session's config root. The allowlist write
-   is stubbed in that case, so the test writes nothing into the JVM's working directory.
+   message names the session's config root. The allowlist write is stubbed in that case, so the test writes nothing
+   into the JVM's working directory.
 4. Mutants T2, the `:no-workdir` clause removed, and T3, its message key swapped for `:elsewhere`'s: both killed.
-5. Every agent test namespace: 667 tests, 3301 assertions, 0 failures, with main merged in.
+5. `reviewer-test/test-split-review-refusal-skips-the-retry`: split 1 now runs without reporting its usage or a
+   cost, as a cut stream does, before split 2 is refused, and the failed review's `:metrics` keep
+   `:usage-unavailable?` and `:cost-unavailable?`. `split-review-failure-keeps-every-split-usage-marker-test`
+   combines a measured split, a parsed split and a refused split, in three cases for the parsed split: usage
+   unreported with its cost reported, only part of the cost reported, and neither reported.
+6. Mutants, all killed: the usage marker (UM1) or the cost marker (UM2) taken from the split the failure names; a
+   split with no usage and no cost not counted as an unknown cost (UM3); the usage marker taken from the first split
+   (UM4) or from unparsed splits only (UM5); the cost marker read from `:usage-unavailable?` (UM6) or the usage
+   marker from `cost-unreported?` (UM7); a split's own `:cost-unavailable?` ignored (UM8).
+7. Every agent test namespace: 668 tests, 3312 assertions, 0 failures, with main merged in.
 
 ## Deployment Plan
 
@@ -77,8 +96,9 @@ No migration. The tester's agent CLI now starts in the task worktree:
    (`docs/configuration.md`), which this PR does not change.
 3. Cursor runs the tester again when its session has an explicit worktree.
 4. Under Cursor, every call that goes through the check without a `:workdir` is refused (`:no-workdir`). The
-   releaser was already refused
-   unless its worktree was the JVM's working directory.
+   releaser was already refused unless its worktree was the JVM's working directory.
+5. A failed split review reports `:usage-unavailable?` or `:cost-unavailable?` in its `:metrics` when any split ran
+   without reporting them.
 
 ## Security Considerations
 
@@ -99,10 +119,13 @@ Write against the worktree, as before.
 4. The test drives the plain LLM call. The streamed call takes the same `mcp-opts`, so it is not tested separately.
 5. With a `:workdir`, the check and the CLI's start each resolve the same path, at different times. A directory
    swapped at that path between the two is a race this PR does not close; the no-`:workdir` case was a standing
-      mismatch, which it does.
+   mismatch, which it does.
 6. Calls that reach the LLM client without an agent session never go through the check, so this refusal does not
    cover them. One such path is the policy-pack semantic judge, which can run the run's Cursor client with no
    `:workdir` (issue #2937).
+7. A review that succeeds still reports no usage markers, for one session or several, and the reviewer's
+   enumeration retry and the planner's submission retry drop some of their spend or markers from the agent's
+   metrics (issue #2945). This PR changes the failed split review only.
 
 ## Related Issues/PRs
 
