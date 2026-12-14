@@ -191,7 +191,7 @@
   (exec-argv [_this environment-id command opts]
     (if (seq (:env opts))
       (result/err :env-unsupported
-                  (messages/t :executor/exec-argv-env {:names (str (vec (sort (keys (:env opts)))))}))
+                  (messages/t :executor/exec-argv-env {:names (str (vec (sort-by str (keys (:env opts)))))}))
       ;; execute!'s deadline, its default included (`exec-deadline`).
       (result/ok {:argv (apply runtime-cmd descriptor
                                (exec-args environment-id command opts
