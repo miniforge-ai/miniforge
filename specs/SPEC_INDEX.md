@@ -6,8 +6,8 @@
 
 # miniforge Specification Index
 
-**Version:** 0.31.0-draft
-**Date:** 2026-12-09
+**Version:** 0.32.0-draft
+**Date:** 2026-12-13
 **Status:** Living specification during OSS development
 
 ---
@@ -74,6 +74,9 @@ They use RFC 2119 terminology (MUST, SHALL, SHOULD, MAY).
 **File:** [normative/N1-architecture.md](normative/N1-architecture.md)
 **Status:** Complete
 **Purpose:** Stable conceptual model and layering boundaries
+
+N1 §2.34 defines the admitted run, its immutable claims and authenticated record bindings.
+The [identity and resume event example](examples/workflow-run-identity-v1.edn) fixes the v1 encoding.
 
 Defines:
 
@@ -579,6 +582,14 @@ check stay required, before a release tag rather than a stable tag. This is the 
 source for N1 §4.2.2. The associated PR record is
 `docs/pull-requests/2026-12-10-ci-auto-stable-tag.md`.
 
+On 2026-12-12 the product owner directed that execution mode be an immutable signed claim of workflow
+identity, with specification updates preceding implementation fan-out. N1 §2.34 owns the common contract;
+N2, N3, N4, N5, N6 and applicable N8/N10/N11 contracts specialize it. The concrete v1 schema and rollout
+are the proposed implementation of that direction, not evidence of existing conformance. See
+[decision and implementation handoff](../docs/pull-requests/2026-12-12-docs-attested-workflow-identity.md).
+On 2026-12-13 the product owner clarified in [#2911](https://github.com/miniforge-ai/miniforge/issues/2911)
+that fresh admission defaults to governed execution. Local execution requires an explicit signed claim.
+
 On 2026-11-04 the product owner approved separate temporary staging experiment
 authority in N7/N10. Execution defaults off; recommend-only alone remains read-only.
 Trial/load effects require exact attempt/target/payload grants, dedicated load-test
@@ -691,6 +702,10 @@ Normative specs are enforced by:
 ---
 
 ## Version History
+
+- **0.32.0-draft** (2026-12-13) - Define attested workflow run identity in N1 §2.34 and apply it to
+  recovery, event/evidence provenance, authorization, controls, effect dispatch and capsule isolation.
+  Retain legacy history for audit, not implicit authorization. Implementation and qualification are separate.
 
 - **0.31.0-draft** (2026-12-09) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
   per-capsule egress proxy, exact-host allowlist, destination guard, credential tokens, per-capsule CA, and
