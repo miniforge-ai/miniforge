@@ -27,8 +27,14 @@
    runs with a HOME and global config under the temp root and no other
    `GIT_*` variable. That global config demands signing through a signer
    that always fails, so the scanner's commit lands only if it turns
-   signing off for that commit."
-  (:require [ai.miniforge.compliance-scanner.interface :as scanner]
+   signing off for that commit.
+
+   The same repository pins that `execute!` refuses a tree holding an
+   untracked file it would write, a file its plan names or one at the PR
+   doc path: the rule's commit would take that file over."
+  (:require [ai.miniforge.compliance-scanner.execute-git :as git]
+            [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
+            [ai.miniforge.compliance-scanner.interface :as scanner]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -175,3 +181,87 @@
                      :out))))
        (testing "given the run → the repository's config file holds the same settings as before"
          (is (= before (config-settings env repo))))))))
+
+(deftest ^{:stratum 2} test-execute-refuses-a-dirty-tree
+  (let [execute (fn [env repo]
+                  (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                    (scanner/execute! (scanner/plan [(sample-violation)] repo) repo)))]
+    (testing "given the file to fix, or a file at the PR doc path, untracked → no rule runs"
+      (doseq [[label untrack!]
+              [["the file to fix" (fn [env repo]
+                                    (git! env repo "rm" "--cached" "--quiet" target-file)
+                                    (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "untrack")
+                                    (git! env repo "push" "--quiet" "origin" "main")
+                                    target-file)]
+               ["the PR doc path" (fn [_ repo]
+                                    (let [doc (pr-doc/pr-doc-filename "210" "Sample rule")]
+                                      (.mkdirs (.getParentFile (File. repo doc)))
+                                      (spit (File. repo doc) original-content)
+                                      doc))]]]
+        (call-with-sandbox
+         (fn [{:keys [env repo]}]
+           (let [file   (untrack! env repo)
+                 result (execute env repo)]
+             (is (= [:dirty-tree] (mapv #(get-in % [:anomaly/data :reason]) (get result :files-refused))) label)
+             (is (empty? (get result :prs)) label)
+             (is (= original-content (slurp (File. repo file))) label))))))
+    (testing "given a change to a tracked file under the plan outputs' directories → no rule runs"
+      (doseq [[label change!]
+              [["a new file staged under .miniforge/"
+                (fn [env repo]
+                  (.mkdirs (File. repo ".miniforge"))
+                  (spit (File. repo ".miniforge/notes.edn") "{}")
+                  (git! env repo "add" ".miniforge/notes.edn"))]
+               ["an unstaged edit to a tracked file under docs/compliance/"
+                (fn [env repo]
+                  (.mkdirs (File. repo "docs/compliance"))
+                  (spit (File. repo "docs/compliance/old.md") "a")
+                  (git! env repo "add" "docs/compliance/old.md")
+                  (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "old")
+                  (spit (File. repo "docs/compliance/old.md") "b"))]]]
+        (call-with-sandbox
+         (fn [{:keys [env repo]}]
+           (change! env repo)
+           (let [result (execute env repo)]
+             (is (= [:dirty-tree] (mapv #(get-in % [:anomaly/data :reason]) (get result :files-refused))) label)
+             (is (empty? (get result :prs)) label)
+             (is (= original-content (slurp (File. repo target-file))) label))))))
+    (testing "given a staged file the tree check misses → the rule's commit leaves it out"
+      (call-with-sandbox
+       (fn [{:keys [env repo]}]
+         (spit (File. repo "notes.txt") "x")
+         (git! env repo "add" "notes.txt")
+         (with-redefs [git/clean-tree? (constantly true)]
+           (is (= stub-pr-url (get-in (execute env repo) [:prs 0 :pr-url]))))
+         (is (not (str/includes? (:out (git! env repo "log" "--all" "--name-only" "--format="))
+                                 "notes.txt"))))))
+    (testing "given only the plan phase's report and work spec untracked → the fix runs"
+      (call-with-sandbox
+       (fn [{:keys [env repo]}]
+         (doseq [rel [".miniforge/compliance-report.edn" "docs/compliance/2026-01-01-compliance-delta.md"]]
+           (.mkdirs (.getParentFile (File. repo rel)))
+           (spit (File. repo rel) "x"))
+         (is (= stub-pr-url (get-in (execute env repo) [:prs 0 :pr-url]))))))))
+
+(deftest ^{:stratum 2} test-execute-refuses-a-fix-git-does-not-commit
+  (call-with-sandbox
+   (fn [{:keys [env origin repo]}]
+     (spit (File. repo ".gitignore") "ignored.clj\n")
+     (git! env repo "add" ".gitignore")
+     (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "ignore")
+     (git! env repo "push" "--quiet" "origin" "main")
+     (spit (File. repo "ignored.clj") original-content)
+     (let [commits   #(:out (git! env repo "rev-list" "--all" "--count"))
+           before    (commits)
+           violation (scanner/->violation :std/clojure "210" "Sample rule" "ignored.clj" target-line
+                                          "(or (:timeout m) 5000)" "(get m :timeout 5000)" true "Literal default")
+           result    (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                       (scanner/execute! (scanner/plan [violation] repo) repo))]
+       (testing "given a plan naming a file git ignores → a refusal, no commit, no push and no PR"
+         (is (= [:commit-failed] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
+         (is (empty? (:prs result)))
+         (is (= before (commits)))
+         (is (= "refs/heads/main\n" (:out (git! env origin "for-each-ref" "--format=%(refname)")))))
+       (testing "given that refusal → a clean tree, the file holding its text"
+         (is (= "" (:out (git! env repo "status" "--porcelain" "--untracked-files=all"))))
+         (is (= original-content (slurp (File. repo "ignored.clj")))))))))
