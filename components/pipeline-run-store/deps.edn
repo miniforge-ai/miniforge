@@ -1,8 +1,10 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly       {:local/root "../anomaly"}
+        ai.miniforge/content-hash  {:local/root "../content-hash"}
         ai.miniforge/ledger-store  {:local/root "../ledger-store"}
         ai.miniforge/messages      {:local/root "../messages"}
         ai.miniforge/pipeline-plan {:local/root "../pipeline-plan"}
+        babashka/fs                {:mvn/version "0.5.34"}
         metosin/malli              {:mvn/version "0.16.4"}}
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {}}}}
