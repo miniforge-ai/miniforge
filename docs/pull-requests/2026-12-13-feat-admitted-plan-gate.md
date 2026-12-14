@@ -12,8 +12,8 @@ Test code: the ETL base's qualification scenarios and a project test, plus one e
 
 ## Overview
 
-`bb qualify pipeline/admitted-plan` runs one plan through the local API, a recording backend and a fresh JVM, runs
-the probes for what those runs cannot show, and writes a report with one result per #2435 acceptance row.
+`bb qualify pipeline/admitted-plan` runs one plan through the local API, a recording backend and a fresh JVM. It runs
+the probes for what those runs cannot show. Its report has one result per #2435 acceptance row.
 
 ## Motivation
 
@@ -42,10 +42,10 @@ Criteria and the acceptance rows they cover:
 2. `fresh-jvm` (row 2): another process, given only the JSON, decodes the same plan, admits the request to the same
    identity and records the same run. The JSON holds no credential. The fresh process, which has the variable,
    resolves it when it connects; this process does not.
-3. `stage-outcomes` (row 3): one stage runs on its own and succeeds, rejects a record, fails as transient, fails as
-   permanent, or is cancelled before it connects. Artifact references are record counts by stage.
-4. `stable-children` (row 4): two attempts at the spawning stage and all three runs give the same child ids, which
-   are the ids derived from the parent's id and the children's names.
+3. `stage-outcomes` (row 3): one stage runs on its own five times. It succeeds, rejects a record, fails as transient,
+   fails as permanent, or is cancelled before it connects. Artifact references are record counts by stage.
+4. `stable-children` (row 4): two attempts at the spawning stage and all three runs give the same child ids. They are
+   the ids derived from the parent's id and the children's names.
 5. `parity` (row 5): the local API and the recording backend record the same run. It published exactly the records
    with a title and rejected the one without. Submitted twice, the plan ran once.
 6. `refused-before-effect` (row 6): an unknown spawn fn and an unknown rule type are refused with no connector call.
