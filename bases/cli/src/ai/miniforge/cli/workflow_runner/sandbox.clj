@@ -54,28 +54,22 @@
 ;; it with a credential and records the remote that persist/restore and
 ;; release authenticate against; a separate clone after acquisition left
 ;; both without one. A branch the remote lacks now fails acquisition rather
-;; than silently leaving the default branch checked out.
-(defn ^{:stratum 0} prepare-sandbox
-  "Start a container holding a clone of `spec`'s repository. Returns a result:
-   ok with :executor, :environment-id and :sandbox-workdir, or an error when
-   there is no repository to clone, no container runtime, or the container
-   did not come up."
-  [spec enriched-spec]
-  (if-let [repo-url (clone-target/infer-repo-url spec enriched-spec)]
-    (let [prep-result (dag/prepare-runtime-executor!
-                       (runtime-env/selection-config {:image-type :clojure}))]
-      (if-not (dag/ok? prep-result)
-        prep-result
-        (let [executor   (:executor (dag/unwrap prep-result))
-              env-config {:repo-url repo-url
-                          :branch (clone-target/infer-branch spec enriched-spec)}
-              env-result (dag/acquire-environment! executor (random-uuid) env-config)]
-          (if-not (dag/ok? env-result)
-            env-result
-            (dag/ok {:executor executor
-                     :environment-id (:environment-id (dag/unwrap env-result))
-                     :sandbox-workdir "/workspace"})))))
-    (dag/err :missing-repo-url (clone-target/missing-repo-url-message spec))))
+;; than silently leaving the default branch checked out. The run was refused
+;; before this when the spec has no repository to clone.
+(defn ^{:stratum 0} prepare-sandbox [spec enriched-spec]
+  (let [prep-result (dag/prepare-runtime-executor!
+                     (runtime-env/selection-config {:image-type :clojure}))]
+    (if-not (dag/ok? prep-result)
+      prep-result
+      (let [executor   (:executor (dag/unwrap prep-result))
+            env-config {:repo-url (clone-target/infer-repo-url spec enriched-spec)
+                        :branch (clone-target/infer-branch spec enriched-spec)}
+            env-result (dag/acquire-environment! executor (random-uuid) env-config)]
+        (if-not (dag/ok? env-result)
+          env-result
+          (dag/ok {:executor executor
+                   :environment-id (:environment-id (dag/unwrap env-result))
+                   :sandbox-workdir "/workspace"}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

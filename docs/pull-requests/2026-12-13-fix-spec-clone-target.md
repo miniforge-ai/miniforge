@@ -21,25 +21,24 @@ so.
 
 1. `sandbox_clone_target.clj` `infer-repo-url`: uses the working directory's `origin` only for a spec with no source
    directory. A spec read from a file always has one.
-2. `workflow_runner.clj`: a governed run with no URL to clone is refused before its container starts. A container
-   without a clone would be an empty directory.
-3. `sandbox.clj` `prepare-sandbox`: a `--sandbox` run with no URL returns an error result before a container runtime
-   is looked up. The run then ends as failed with that message.
+2. `workflow_runner.clj`: a governed or sandboxed run with no URL to clone is refused before its context is built. A
+   container without a clone would be an empty directory. The refusal comes before the backend preflight, whose own
+   failure would hide the reason, and before the spec's work item is marked as started.
+3. `sandbox.clj` `prepare-sandbox`: no longer handles a missing URL, since the run was refused before it.
 4. `en-US.edn`: the message names the directory, and the two ways out: add the remote, or set `:spec/repo-url`.
 5. `docs/user-guide/writing-specs.md`: says what `:spec/repo-url` defaults to.
 
 ### Behavior changes
 
-1. A `--sandbox` run with no repository to clone used to start in an empty container. It now fails with the message
-   above.
+1. A sandboxed run (`:spec/sandbox true`) with no repository to clone used to start in an empty container. It is now
+   refused with the message above.
 2. A local run needs no URL and is unaffected. Its worktree comes from the spec's repository on disk.
 
 ## Testing Plan
 
-1. The seven CLI test namespaces that cover clone targets, sandboxes and governed runs pass: 49 tests, 188
-   assertions.
+1. The CLI test namespaces that cover clone targets, sandboxes and governed runs pass.
 2. With the old fallback put back, `sandbox-clone-target-test` fails. With the refusal removed,
-   `governed-client-test` fails.
+   `governed-client-test` fails for a governed run and for a sandboxed one.
 
 Not tested: a governed or sandboxed run with a real container.
 

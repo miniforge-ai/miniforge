@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.workflow-runner.sandbox-clone-target-test
-  "Which repository a container clones for a spec, and the refusal of a
-   governed run that has none."
+  "Which repository a container clones for a spec, and the refusal of a run
+   that has none."
   (:require
    [ai.miniforge.cli.workflow-runner.sandbox-clone-target :as sut]
    [clojure.string :as str]
@@ -37,19 +37,18 @@
   (with-redefs-fn {#'sut/git-remote-url origins}
     #(sut/infer-repo-url spec {})))
 
-(deftest ^{:stratum 0} only-a-governed-run-needs-a-repository-to-clone-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-missing-url-is-refused-test
   (let [spec {:spec/source-dir "/spec-repo/work"}]
-    (testing "given a governed run with no URL → it is refused, naming the directory and the setting"
-      (let [message (try+ (sut/refuse-missing-repo-url-when-governed! :governed spec nil)
+    (testing "given no URL → refused, naming the directory and the setting"
+      (let [message (try+ (sut/refuse-missing-repo-url! spec nil)
                           (catch [:anomaly/category :anomalies/incorrect] {:anomaly/keys [message]}
                             message))]
         (is (str/includes? message "/spec-repo/work"))
         (is (str/includes? message ":spec/repo-url"))))
-    (testing "given a governed run with a URL, or a local run without one → it goes on"
-      (is (nil? (sut/refuse-missing-repo-url-when-governed! :governed spec "https://github.com/o/r.git")))
-      (is (nil? (sut/refuse-missing-repo-url-when-governed! :local spec nil))))))
-
-;------------------------------------------------------------------------------ Layer 1
+    (testing "given a URL → nothing"
+      (is (nil? (sut/refuse-missing-repo-url! spec spec-url))))))
 
 (deftest ^{:stratum 1} the-spec-repositorys-origin-is-cloned-test
   (testing "given a spec in another repository → that repository's origin"

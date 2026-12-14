@@ -217,7 +217,9 @@
           ;; Infer repo URL and branch for execution environment (Docker clone / worktree).
           ;; Reuses sandbox helpers which fall back to `git remote get-url origin`.
           repo-url (sandbox/infer-repo-url spec enriched-spec)
-          _ (clone-target/refuse-missing-repo-url-when-governed! mode spec repo-url)
+          sandbox? (or (:sandbox opts) (:spec/sandbox spec))
+          _ (when (or sandbox? (= :governed mode))
+              (clone-target/refuse-missing-repo-url! spec repo-url))
           ;; In governed mode, always clone main — the capsule creates a fresh
           ;; working copy, not a checkout of the host worktree's branch.
           branch   (if (= :governed mode)
@@ -271,7 +273,6 @@
                                        :execution-mode mode
                                        :runtime-config (runtime-env/selection-config))
 ))
-          sandbox? (or (:sandbox opts) (:spec/sandbox spec))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try

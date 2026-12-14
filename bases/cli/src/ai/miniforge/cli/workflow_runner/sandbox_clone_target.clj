@@ -46,11 +46,16 @@
       (get-in enriched-spec [:spec/context :git-branch])
       "main"))
 
-(defn ^{:stratum 0} missing-repo-url-message
-  "Why a container has no repository to clone for `spec`, and what to set."
-  [spec]
-  (messages/t :workflow-runner/missing-repo-url
-              {:dir (get spec :spec/source-dir (System/getProperty "user.dir"))}))
+(defn ^{:stratum 0} refuse-missing-repo-url!
+  "Throw when `repo-url` is nil: the container of a governed or sandboxed run
+   clones that URL, and without one would start empty. A local run works in a
+   worktree of the spec's repository and needs no URL."
+  [spec repo-url]
+  (when (nil? repo-url)
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :workflow-runner/missing-repo-url
+                                         {:dir (get spec :spec/source-dir (System/getProperty "user.dir"))})
+                             {:source-dir (:spec/source-dir spec)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -66,13 +71,3 @@
   (or (:spec/repo-url spec)
       (get-in enriched-spec [:spec/context :repo-url])
       (git-remote-url (get spec :spec/source-dir "."))))
-
-(defn ^{:stratum 1} refuse-missing-repo-url-when-governed!
-  "Throw when a run in `mode` is governed and `repo-url` is nil: its capsule
-   clones that URL, and without one would start empty. A local run works in
-   a worktree of the spec's repository and needs no URL."
-  [mode spec repo-url]
-  (when (and (= :governed mode) (nil? repo-url))
-    (response/throw-anomaly! :anomalies/incorrect
-                             (missing-repo-url-message spec)
-                             {:source-dir (:spec/source-dir spec)})))

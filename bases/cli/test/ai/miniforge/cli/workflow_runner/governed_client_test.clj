@@ -28,10 +28,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} spec-run-clients
-  "The client a spec run in `mode`, whose repository to clone is `repo-url`,
-   hands to workflow selection and the client it puts in the workflow
-   context, in that order. The run stops once the context is being built."
-  [mode repo-url]
+  "The client a run of `spec` in `mode`, whose repository to clone is
+   `repo-url`, hands to workflow selection and the client it puts in the
+   workflow context, in that order. The run stops once the context is being
+   built, which is before the backend preflight."
+  [mode spec repo-url]
   (let [clients (atom [])
         stream (es/create-event-stream {:sinks []})]
     (with-redefs [config-interface/user-config-requires-governed? (constantly false)
@@ -55,7 +56,7 @@
                   correlator/attach! (constantly nil)
                   setup/governed-workflow-id (fn [& _] (random-uuid))]
       (try
-        (workflow-runner/run-workflow-from-spec! {:spec/title "t"} {:execution-mode mode :quiet true})
+        (workflow-runner/run-workflow-from-spec! (assoc spec :spec/title "t") {:execution-mode mode :quiet true})
         (catch clojure.lang.ExceptionInfo e
           (when-not (::stop (ex-data e)) (throw e)))))
     @clients))
@@ -84,28 +85,40 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} refusal-with-nothing-to-clone
+  "The message a run of `spec` in `mode` is refused with when its repository
+   has no URL to clone; nil when it reaches its context."
+  [mode spec]
+  (try+ (spec-run-clients mode spec nil)
+        nil
+        (catch [:anomaly/category :anomalies/incorrect] {:anomaly/keys [message]}
+          message)))
+
 (deftest ^{:stratum 1} test-a-spec-run-marks-its-clients-by-mode
   (testing "given a governed spec run → the selection and run clients are marked"
-    (let [clients (spec-run-clients :governed "https://github.com/o/r.git")]
+    (let [clients (spec-run-clients :governed {} "https://github.com/o/r.git")]
       (is (= 2 (count clients)))
       (is (every? llm/client-governed? clients))))
   (testing "given a local spec run → neither is marked"
-    (let [clients (spec-run-clients :local nil)]
+    (let [clients (spec-run-clients :local {} nil)]
       (is (= 2 (count clients)))
       (is (not-any? llm/client-governed? clients)))))
-
-(deftest ^{:stratum 1} test-a-governed-spec-run-with-nothing-to-clone-is-refused
-  (testing "given a governed spec run with no repository to clone → refused before its context is built"
-    (let [refusal (try+ (spec-run-clients :governed nil)
-                        (catch [:anomaly/category :anomalies/incorrect] {:anomaly/keys [message]}
-                          message))]
-      (is (str/includes? (str refusal) ":spec/repo-url")))))
 
 (deftest ^{:stratum 1} test-the-preflight-skips-a-governed-client
   (testing "given a governed client → no host CLI lookup, version read or probe"
     (is (zero? (preflight-host-calls (llm/governed-client (llm/mock-client {:output "{\"ok\":true}"}))))))
   (testing "given a local client → the preflight checks the host CLI"
     (is (pos? (preflight-host-calls (llm/mock-client {:output "{\"ok\":true}"}))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-container-run-with-nothing-to-clone-is-refused
+  (testing "given a governed run with no repository to clone → refused before its context is built"
+    (is (str/includes? (str (refusal-with-nothing-to-clone :governed {})) ":spec/repo-url")))
+  (testing "given a sandboxed one → refused there too, so a failing preflight cannot hide the reason"
+    (is (str/includes? (str (refusal-with-nothing-to-clone :local {:spec/sandbox true})) ":spec/repo-url")))
+  (testing "given a local run, which clones nothing → it goes on"
+    (is (nil? (refusal-with-nothing-to-clone :local {})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
