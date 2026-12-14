@@ -27,7 +27,7 @@ default project contains it.
 
 ## Changes in Detail
 
-1. `conformance`, `interface.clj`: `run` takes `[id check]` pairs and a
+1. `conformance`, `core.clj`: `run` takes `[id check]` pairs and a
    function that makes a target.
    1. Each check gets a fresh target and returns `[passed? detail]`, or nil
       when the target lacks what it needs.
