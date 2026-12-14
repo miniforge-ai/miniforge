@@ -46,6 +46,9 @@ jobs:
         uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
         with:
           bb: latest
+          # This job makes a token that can write, so it downloads Babashka
+          # instead of restoring it from a cache.
+          invalidate-cache: true
 
       # No other job runs these tests, so a broken refresh script would
       # otherwise reach the ETL step untested.

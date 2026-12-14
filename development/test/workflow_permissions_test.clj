@@ -31,34 +31,60 @@
   (or (contains? #{nil "write-all"} permissions)
       (and (map? permissions) (some #{"write"} (vals permissions)))))
 
+(defn ^{:stratum 0} mints-token?
+  "True when a step makes a token of the GitHub App, which can write
+   whatever the job's own permissions say."
+  [{:keys [uses]}]
+  (some->> uses (re-find #"^actions/create-github-app-token@")))
+
 (defn ^{:stratum 0} third-party?
-  "True when `action` is neither this repository's nor GitHub's own."
+  "True when `action` is not GitHub's own."
   [action]
-  (not (re-find #"^(\./|actions/)" action)))
+  (not (re-find #"^actions/" action)))
 
 (defn ^{:stratum 0} restores-cache?
   "True when a step can restore what another job left in a cache: a cache
    action, the Clojure setup unless told not to, and the language setups
    when told to."
   [{:keys [uses with]}]
-  (or (re-find #"^(actions/cache|\./\.github/actions/cache-)" uses)
+  (or (re-find #"^actions/cache" uses)
       (and (re-find #"^DeLaGuardo/setup-clojure@" uses) (not (true? (:invalidate-cache with))))
       (and (re-find #"^actions/setup-" uses) (some? (:cache with)))))
 
 (defn ^{:stratum 0} pinned? [action]
   (re-find #"@[0-9a-f]{40}$" action))
 
+(defn ^{:stratum 0} actions-run
+  "The steps of `steps` that run an action, each action of this repository
+   replaced by what it runs. A workflow may name one through the folder it
+   checked the repository out to."
+  [steps]
+  (mapcat (fn [{:keys [uses] :as step}]
+            (if-let [[_ dir] (re-find #"^\./(?:.*/)?(\.github/actions/.+)$" uses)]
+              (actions-run (get-in (yaml/parse-string (slurp (str dir "/action.yml"))) [:runs :steps]))
+              [step]))
+          (filter :uses steps)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} steps-that-can-write
-  "Each step of a job with write access that runs an action."
+  "Each step that runs an action in a job with write access."
   []
   (for [file (fs/glob ".github/workflows" "*.yml")
         :let [workflow (yaml/parse-string (slurp (str file)))]
         [_ job] (:jobs workflow)
-        :when (can-write? (get job :permissions (:permissions workflow)))
-        step (filter :uses (:steps job))]
+        :when (or (can-write? (get job :permissions (:permissions workflow)))
+                  (some mints-token? (:steps job)))
+        step (actions-run (:steps job))]
     step))
+
+(deftest ^{:stratum 1} a-local-action-counts-as-what-it-runs-test
+  (testing "given a job that uses this repository's actions → the steps inside them are checked"
+    (let [cached (actions-run [{:uses "./.github/actions/cache-clojure-deps"} {:run "bb test"}])
+          set-up (map :uses (actions-run [{:uses "./source/.github/actions/setup-catalog-runtime"}]))]
+      (is (seq cached))
+      (is (every? restores-cache? cached))
+      (is (some third-party? set-up)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
