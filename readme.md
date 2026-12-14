@@ -124,9 +124,11 @@ Markdown frontmatter.
 - An LLM backend: [OpenCode](https://opencode.ai/docs) CLI, [Claude Code](https://claude.ai/claude-code)
   CLI, or [Codex](https://openai.com/codex) CLI. Provider API keys for
   miniforge agent runs are configured through OpenCode.
-- An OCI-compatible local container runtime (see below). [Podman](https://podman.io/)
-  is the recommended default; [Docker](https://www.docker.com/) is supported.
-  Other Docker-CLI hosts (Colima, OrbStack) work as `:runtime-kind :docker`.
+- For governed mode only, an OCI-compatible container runtime.
+  [Podman](https://podman.io/) is the recommended default;
+  [Docker](https://www.docker.com/) is supported. Other Docker-CLI hosts
+  (Colima, OrbStack) work as `:runtime-kind :docker`. The default local mode
+  does not use one.
 - The [GitHub CLI](https://cli.github.com/) (`gh`), signed in with
   `gh auth login`. The release phase opens pull requests with it.
 
@@ -159,9 +161,9 @@ The pre-commit hook rejects other commit emails, including commits made by minif
 Linux users install Podman through their distro package manager, such as `apt install podman` or `dnf install podman`.
 Docker users can stay on Docker by setting `MINIFORGE_RUNTIME=docker` or `:runtime-kind :docker` in config.
 
-To check the resolved runtime: `mf doctor` (which now reports the
-selected runtime + version + override hint) or `mf runtime info`
-(prints the descriptor as data).
+To check the resolved runtime, run `mf doctor` (reports the selected runtime,
+its version and how to override it) or `mf runtime info` (prints the
+descriptor as data).
 
 See the [Quickstart Guide](docs/quickstart.md) for a detailed walkthrough.
 
@@ -227,65 +229,34 @@ See [Configuration Guide](docs/user-guide/configuration.md) for all options.
 
 ## Architecture
 
-Miniforge is built on a governed workflow engine with pluggable phases, agents,
-and policy packs:
-
 ```text
-┌─────────────────────────────────────────────────────┐
-│             CLI / TUI / Web Dashboard                │
-├─────────────────────────────────────────────────────┤
-│  Meta Loop: Governance (can halt at any point)       │
-│  Progress · Test Quality · Conflicts · Resources     │
-├─────────────────────────────────────────────────────┤
-│  Team Loop: Workflow Engine (phase state machine)    │
-│  ┌──────┐ ┌──────┐ ┌───────┐ ┌──────┐ ┌─────────┐  │
-│  │Explore│ │ Plan │ │Implmnt│ │Verify│ │ Release │  │
-│  └──────┘ └──────┘ └───────┘ └──────┘ └─────────┘  │
-│              ↕           ↕         ↕         ↕       │
-│  ┌────────────────────────────────────────────────┐  │
-│  │  Inner Loop: generate → validate → repair      │  │
-│  └────────────────────────────────────────────────┘  │
-│              ↕           ↕         ↕                 │
-│  ┌────────┐  ┌────────┐  ┌──────────┐  ┌─────────┐  │
-│  │ Agents │  │ Gates  │  │ Policies │  │Evidence │  │
-│  └────────┘  └────────┘  └──────────┘  └─────────┘  │
-├─────────────────────────────────────────────────────┤
-│  Observe Loop: PR Monitor (poll → classify → fix)    │
-├─────────────────────────────────────────────────────┤
-│  DAG Executor: parallel tasks, isolated worktrees    │
-├─────────────────────────────────────────────────────┤
-│  LLM Backends (Claude, GPT, Gemini, Local)           │
-│  Intelligent model selection · budget enforcement    │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────┐
+│  Surfaces: CLI, terminal UI, web dashboard           │
+├──────────────────────────────────────────────────────┤
+│  Software development workflows                      │
+│  planner, implementer, reviewer and releaser agents  │
+├──────────────────────────────────────────────────────┤
+│  Governed workflow engine                            │
+│  phases, gates, policy packs, grants, event record   │
+├──────────────────────────────────────────────────────┤
+│  Task execution: task graph, worktrees, containers   │
+├──────────────────────────────────────────────────────┤
+│  Model backends: agent CLIs, hosted APIs, local      │
+└──────────────────────────────────────────────────────┘
 ```
 
-- **Meta-agents**: Progress monitor, test quality enforcer, conflict detector,
-  resource manager — governance agents that supervise execution and can halt
-  the factory floor. Distributed authority, not centralized control.
-- **Agents**: Planner, Implementer, Tester, Reviewer, Releaser — each
-  specialized for its phase.
-- **Gates**: Syntax, lint, no-secrets, tests-pass, coverage — policy enforcement
-  at every transition. Failures trigger repair, not silent progression.
-- **Policy packs**: Pluggable rule bundles that define what "good code" means
-  for your project. The sole extension point for customization.
-- **Evidence bundles**: Every phase produces a provenance chain — what was
-  decided, by which agent, with what inputs, and the result.
-- **DAG Executor**: Plans decompose into task graphs; tasks run in parallel
-  across isolated worktrees with per-task budget limits.
-- **PR Monitor**: After release, autonomously resolves reviewer feedback —
-  classifies comments, pushes fixes, answers questions, attempts merge.
-- **Budget enforcement**: Token, cost, and time limits are hard stops at every
-  level (per-task, per-phase, per-workflow).
-
-See [Architecture Overview](docs/user-guide/architecture.md) for details.
-See [Normative Specs](specs/normative/) for the full specification.
+Phases, agents and gates plug into the engine. See
+[Architecture Overview](docs/user-guide/architecture.md) for details and
+[Normative Specs](specs/normative/) for the full specification.
 
 ## Project Status
 
-**Open source and in active use.** Miniforge is actively developed and
-dogfooded daily. The full pipeline (spec → PR → monitor → merge) works
-end-to-end for Clojure projects, with hundreds of PRs merged using Miniforge
-on itself.
+Miniforge is open source and in active development, and it runs on its own
+repository. These are the
+[merged pull requests its runs opened here](https://github.com/miniforge-ai/miniforge/pulls?q=is%3Apr+is%3Amerged+head%3Amf%2F).
+
+Build from `main`, as the quickstart does. The last versioned release,
+v2026.04.26.1, is older than most of the controls described above.
 
 See [SPEC_INDEX.md](specs/SPEC_INDEX.md) for normative specification status
 and [ROADMAP.md](ROADMAP.md) for delivery priorities.

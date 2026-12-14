@@ -96,16 +96,17 @@ Requires a `GITHUB_TOKEN` for PR creation.
 
 ### Observe
 
-**Agent:** None (monitoring loop)
-**Duration:** Up to 72 hours (configurable)
+**Agent:** None
+**Duration:** A few seconds
 
-Monitors the PR after creation:
+Saves the PR to a watch list, then the run ends.
 
-- Polls for CI results and review comments
-- Classifies comments (change request, question, approval, noise)
-- Auto-fixes code based on reviewer feedback
-- Auto-replies to questions
-- Attempts merge when all gates pass
+`mf pr monitor` picks up from that list. It polls your open PRs for new comments
+and classifies them (change request, question, approval, noise). It does not act on them yet
+([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
+merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)). Until
+then, `mf pr respond <pr-url>` fixes the review comments on one PR, and you
+merge it.
 
 ## Gates
 
@@ -131,12 +132,12 @@ A spec runs canonical-sdlc unless it names another workflow with
 
 ## Failure and Retry
 
-Each phase has a budget (max iterations, max tokens, max time). When a phase
-fails:
+Each phase has a retry limit. When a phase fails:
 
-1. If within budget, the phase retries with the error context
+1. If retries are left, the phase runs again with the error context
 2. If `:on-fail` is set, the pipeline redirects to that phase
-3. If budget is exhausted, the workflow fails with an evidence bundle
+3. If the limit is reached, the workflow fails.
+   `mf events show <workflow-id>` lists what happened
 
 The implement → verify → review loop can iterate multiple times until all
-gates pass or the budget is exhausted.
+gates pass or the limit is reached.
