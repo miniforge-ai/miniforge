@@ -302,6 +302,12 @@
       (testing "under --force only deny rules restrict Cursor: a reviewer-shaped role denies shell, reads and writes"
         (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)"])
                (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))))
+      (testing "a role that keeps Write(**) gets no Read(**): Cursor's edit tool reads the file it edits"
+        (is (= managed (deny-of ["Read" "Grep" "Glob" "LS" "Agent"])) "implementer-shaped")
+        (is (= managed (deny-of ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])) "tester-shaped")
+        (is (= (conj managed "Shell(*)") (deny-of ["Read" "Bash" "Grep" "Glob" "Agent" "LS"])) "planner-shaped"))
+      (testing "a role that drops any write tool loses Write(**) and keeps the Read(**) deny"
+        (is (= (into managed ["Read(**)" "Write(**)"]) (deny-of ["Read" "Edit"]))))
       (testing "a role with no disallowed tools adds no role deny"
         (is (= managed (deny-of nil)))
         (is (= managed (deny-of []))))

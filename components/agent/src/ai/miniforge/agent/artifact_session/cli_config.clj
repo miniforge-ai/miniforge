@@ -463,13 +463,22 @@
   "Cursor `deny` rules for the native tools a role drops: each of
    `disallowed-tools` through `mcp-tool->cursor-permission`, the mapping
    `cursor-permission-allow` uses. A dropped tool with no Cursor rule form
-   adds no rule."
+   adds no rule.
+
+   `Read(**)` is denied only to a role that `Write(**)` is denied to:
+   Cursor's edit tool reads the file it edits under the read rules (its
+   `EditResult` has a `read_permission_denied` case), so the deny would
+   stop a writing role's edits, and it hides nothing from a role that can
+   write the file."
   [disallowed-tools]
-  (->> disallowed-tools
-       (map (comp keyword name))
-       (keep mcp-tool->cursor-permission)
-       distinct
-       vec))
+  (let [deny (->> disallowed-tools
+                  (map (comp keyword name))
+                  (keep mcp-tool->cursor-permission)
+                  distinct
+                  vec)]
+    (if (some #{"Write(**)"} deny)
+      deny
+      (filterv #(not= "Read(**)" %) deny))))
 
 (defn ^{:stratum 1} restore-config!
   "Put a project config file the session wrote back as it was before the
