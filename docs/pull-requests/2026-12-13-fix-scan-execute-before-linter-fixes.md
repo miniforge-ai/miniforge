@@ -87,8 +87,9 @@ The cli change depends on the component change; both are small, so they ship tog
    3. A run started on a detached commit ends detached on that commit.
    4. With `return-to!` failing, `:files-refused` ends with the `:return-failed` refusal.
 2. `scan_execute_test.clj`, `scan-cmd` with `--execute` on a real repository with a bare origin; the
-   policy scan, the linters and `gh` are stubbed, and the linter fix edits the file the policy rule
-   patches:
+   policy scan, the linters and `gh` are stubbed, `--standards` names a directory beside the repo that
+   holds one rule (since #2958 a scan with no rule refuses), and the linter fix edits the file the
+   policy rule patches:
    1. One PR opens, and its branch holds only the policy fix.
    2. The repo ends on `work`, and the file holds the linter edit, uncommitted.
    3. When `execute!` reports a failed return, no linter fix runs.
@@ -98,8 +99,8 @@ The cli change depends on the component change; both are small, so they ship tog
 ### Results
 
 The `cli`, `compliance-scanner` and `workflow-compliance-scanner` test suites (130 namespaces): 873 tests, 3297
-assertions, 0 failures, 0 errors. That run predates the tag fix in `start-ref`; after it, the
-`compliance-scanner` suite and `scan-execute-test` gave 144 tests, 488 assertions, 0 failures, 0 errors.
+assertions, 0 failures, 0 errors. That run predates the tag fix in `start-ref` and the merge of main. After
+both, the `compliance-scanner` suite and `scan-execute-test` gave 144 tests, 488 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
