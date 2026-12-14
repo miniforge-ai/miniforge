@@ -410,7 +410,7 @@
    :task (release/cut!)}
 
   stable
-  {:doc  "Run full test suite and tag as stable if green (for poly change detection)"
+  {:doc  "Check, compile and test the workspace, then tag it stable if green (for poly change detection)"
    :requires ([release])
    :task (release/stable!)}
 

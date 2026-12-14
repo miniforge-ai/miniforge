@@ -69,6 +69,17 @@ Infrastructure: a CI job and the bb task it runs.
 8. `bb stable` runs `bb poly:check` and `bb compile` before the tests
    (`failed-stable-check`). The guide counts both as part of stable, and the
    task ran only the tests. Those load only the code they require.
+   `bb compile` now compiles the workspace. Before, it compiled only
+   `tools/poly-test-runner/src`, the one source path on the `:poly` classpath,
+   so CI's Build job never compiled a component or base.
+   1. `compile_bricks.clj` (new): `compile-all` compiles the source of every
+      component and base, and `development/src`, on the `:dev` classpath. All
+      162 directories are on it.
+   2. `tasks/build.clj`: `bb compile` runs `build/compile-all` for the test
+      runner, then `compile-bricks/compile-all`.
+   3. It is a new file because `build.clj` has seven layers. Rule 210 allows
+      three, so the commit hook refuses any edit to it until it is split.
+      `build/compile-all`'s docstring still says it compiles all code.
 9. N1 §4.2.2, now 0.10.0-draft:
    1. Defines stable by the guide's conditions and requires the CI tag.
    2. Moves dogfooding and the P0/P1 check from stable tags to release tags.
@@ -83,7 +94,7 @@ Infrastructure: a CI job and the bb task it runs.
 
 | Guide | Job on a push to main |
 |-------|-----------------------|
-| All code compiles | Lint, Test and Build |
+| All code compiles | Build: `bb compile`, every component and base, `development/src` and the test runner |
 | All tests pass | Test: `test:poly`, `test:integration`, `test:dev` and `test:graalvm`, plus Windows and the minimum Babashka |
 | `poly check` succeeds | Structure |
 | CI uses its own tag pattern | `stable-ci-YYYYMMDD-<commit>` |
@@ -144,12 +155,25 @@ Infrastructure: a CI job and the bb task it runs.
    `^` or as `stable/*`; `stable/` read as stable in the glob, the prefix check
    or the tagged commits; and `bb stable` without `poly check`, `compile` or
    the tests, running on after a failure, or ignoring one.
-5. `clojure -M:poly info` with the new pattern gives
+5. `development/test/compile_bricks_test.clj`: 3 tests, 6 assertions, all
+   passing.
+   1. The directories are each component's and base's `src` and
+      `development/src`, not a brick of resources alone. Each is on the `:dev`
+      classpath.
+   2. The compile gets all of them, on that classpath.
+   3. `bb compile`, its commands stubbed, runs both halves.
+   4. Eight file mutations, all caught: components, bases or development source
+      left out, resources listed, the default classpath, the directories not
+      passed, and either half of `bb compile` skipped.
+6. `bb compile` for real compiles all 162 and exits 0. It took 118 seconds in all
+   on a loaded machine. With a broken namespace added that nothing loads, it
+   names the file and exits 1.
+7. `clojure -M:poly info` with the new pattern gives
    "stable since: 785ebd1 | stable-20261211".
-6. Under bb 1.12.217 against the real remote, the plan skips 785ebd15b,
+8. Under bb 1.12.217 against the real remote, the plan skips 785ebd15b,
    which `stable-20261211` already points at. For an untagged commit it
    gives `stable-ci-20261211-…`. Only the plan ran; nothing was pushed.
-7. Not run: the job itself, which runs only on pushes to main. Its first
+9. Not run: the job itself, which runs only on pushes to main. Its first
    run is this PR's merge commit.
 
 ## Deployment Plan
@@ -166,6 +190,7 @@ and a `stable-ci-*` tag should point at that commit. Until then,
 ## Checklist
 
 - [x] Pure naming and planning, tested
+- [x] `bb compile`, and so the Build job, compiles the workspace's source
 - [x] Git calls tested with stubs
 - [x] CI job gated on every other job
 - [x] A failed tag cannot turn main red
