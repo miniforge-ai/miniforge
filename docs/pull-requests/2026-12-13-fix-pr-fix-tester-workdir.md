@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 1c of 17 that replace PR #2263. Based on PR 1b (`fix/pr-fix-cursor-launch-dir`).
+PR 1c of 18 that replace PR #2263. PR 1b merged as #2837 (fd916e382), so this PR is now based on main.
 
 The tester's agent CLI started in the JVM's working directory, not in the task worktree. The tester asks it to write
 test files by relative path, so those files landed in the JVM's working directory. When miniforge works on its own
@@ -26,7 +26,8 @@ was moved and replaced, the check judged the replacement while Cursor started in
 
 It also fixes PR 1b's split reviews (PR #2837 review thread 4907758628). When a split ran without reporting its
 usage and a later split was refused, the combined failure took its usage markers from the refusal alone, so the
-review's token count and cost read as measured.
+review's token count and cost read as measured. A split that used tokens and reported no cost now leaves the
+cost incomplete too (Copilot's overview of this PR): a backend can report exact usage with no cost.
 
 ## Motivation
 
@@ -54,7 +55,10 @@ review's token count and cost read as measured.
    change.
 4. `reviewer.combine/combine-normalized-review-results` marks a failed combined result `:usage-unavailable?` when
    any split is, and `:cost-unavailable?` when any split's cost is unreported (`cost-unreported?`): marked so, or run
-   without reporting its usage or a cost, as `implementer.clj` reads its turns. It took both from the split it names,
+   (it used tokens, or its usage is unknown) with no cost reported, the rule `implementer/cost-known?` applies to its
+   turns. A backend can report exact usage with no cost: the HTTP backend leaves the cost absent when its cost table
+   cannot price the call (`cost-estimate/known-estimate`), and `normalize-llm-result` keeps it absent. A refused
+   split that spent nothing is not counted. It took both from the split it names,
    which PR 1b made the refused one when a split is refused, so an earlier split that ran without reporting usage
    was lost, and the summed cost of the other splits read as the whole. The reviewer's error result reports both
    markers in its `:metrics`.
@@ -78,13 +82,18 @@ review's token count and cost read as measured.
 5. `reviewer-test/test-split-review-refusal-skips-the-retry`: split 1 now runs without reporting its usage or a
    cost, as a cut stream does, before split 2 is refused, and the failed review's `:metrics` keep
    `:usage-unavailable?` and `:cost-unavailable?`. `split-review-failure-keeps-every-split-usage-marker-test`
-   combines a measured split, a parsed split and a refused split, in three cases for the parsed split: usage
-   unreported with its cost reported, only part of the cost reported, and neither reported.
+   combines a measured split, a parsed split and a refused split that spent nothing, in six cases for the parsed
+   split: usage unreported with its cost reported, only part of the cost reported, neither reported, exact usage
+   with no cost reported, both reported, and no token count (`:tokens nil`) with no cost. In the last two no
+   marker is set. No reviewer-level test sends a split with tokens and no cost through to `:metrics`; the failed
+   result's markers reach `:metrics` the same way for every cause, which item 5's first test covers.
 6. Mutants, all killed: the usage marker (UM1) or the cost marker (UM2) taken from the split the failure names; a
    split with no usage and no cost not counted as an unknown cost (UM3); the usage marker taken from the first split
    (UM4) or from unparsed splits only (UM5); the cost marker read from `:usage-unavailable?` (UM6) or the usage
-   marker from `cost-unreported?` (UM7); a split's own `:cost-unavailable?` ignored (UM8).
-7. Every agent test namespace: 668 tests, 3312 assertions, 0 failures, with main merged in.
+   marker from `cost-unreported?` (UM7); a split's own `:cost-unavailable?` ignored (UM8); a split that used tokens
+   and reported no cost not counted (UM9); a split that spent nothing counted when it reported no cost (UM10); a
+   token count compared without checking that it is a number (UM11).
+7. Every agent test namespace: 669 tests, 3326 assertions, 0 failures, with main merged in.
 
 ## Deployment Plan
 
@@ -98,7 +107,7 @@ No migration. The tester's agent CLI now starts in the task worktree:
 4. Under Cursor, every call that goes through the check without a `:workdir` is refused (`:no-workdir`). The
    releaser was already refused unless its worktree was the JVM's working directory.
 5. A failed split review reports `:usage-unavailable?` or `:cost-unavailable?` in its `:metrics` when any split ran
-   without reporting them.
+   without reporting them; a split that used tokens and reported no cost marks the cost.
 
 ## Security Considerations
 
