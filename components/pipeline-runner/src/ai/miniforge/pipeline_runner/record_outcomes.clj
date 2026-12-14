@@ -18,7 +18,9 @@
 (ns ai.miniforge.pipeline-runner.record-outcomes
   "What became of each record of a run, by the pipeline's declared record
    id. Processing, the quality verdict and delivery are separate answers: a
-   record may be processed, accepted and still not delivered.")
+   record may be processed, accepted and still not delivered."
+  (:require
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -100,6 +102,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} well-formed?
+  "Whether `outcome` names its record and has states `record-outcomes`
+   gives."
+  [outcome]
+  (and (map? outcome)
+       (let [{:record/keys [id processing verdict deliveries] :delivery/keys [errors]} outcome]
+         (and (string? id)
+              (not (str/blank? id))
+              (contains? processing-order processing)
+              (contains? #{:accepted :rejected :unchecked} verdict)
+              (map? deliveries)
+              (every? string? (keys deliveries))
+              (every? #{:delivered :failed :unknown :not-attempted} (vals deliveries))
+              (or (nil? errors) (map? errors))))))
+
 (defn- ^{:stratum 1} after-stage
   "`outcome`, of the record `id`, after a stage that was given the record."
   [id outcome view]
@@ -109,6 +126,14 @@
       (with-delivery view id)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} outcomes?
+  "Whether `value`, which may come from a file, is a list of outcomes as
+   `record-outcomes` returns them, no two for the same record."
+  [value]
+  (and (sequential? value)
+       (every? well-formed? value)
+       (= (count value) (count (into #{} (map :record/id) value)))))
 
 (defn ^{:stratum 2} record-outcomes
   "One outcome for each record some stage produced, in the order they first
