@@ -21,12 +21,14 @@
    commit holds the rules, and the PR's commit changes them or not."
   (:require
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.main.commands.pr-review.rule-source :as sut]
    [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]
-   [ai.miniforge.cli.main.commands.scan.options :as options]))
+   [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,6 +38,11 @@
                               ["src/a.clj" false] ["Standards/Miniforge/x.mdc" true]]]
     (is (= expected (sut/touches? "standards/miniforge" changed)) changed))
   (is (sut/touches? "" "src/a.clj") "every path touches the repo root"))
+
+(deftest ^{:stratum 0} a-rule-path-is-compared-in-git-form-test
+  (testing "a Windows path's backslashes become git's slashes"
+    (is (= "standards/miniforge/x.mdc" (sut/git-path "\\" "standards\\miniforge\\x.mdc"))))
+  (is (= "standards/miniforge" (sut/git-path "/" "standards/miniforge"))))
 
 (deftest ^{:stratum 0} a-review-of-a-pr-that-changes-its-rules-is-refused-test
   (doseq [[label base-extra pr-files rules]
@@ -109,8 +116,43 @@
           (let [moved (fx/commit! root {"rules/a.mdc" fx/loosened})]
             (fx/git! root "checkout" "-q" pr-head)
             (is (= 1 (:scans (fx/review root moved {:standards "rules"})))))))))
-  (testing "rules outside the repo are not checked, so no git runs"
-    (is (nil? (sut/pr-rules-refusal "/no-such-repo" "origin/main" (str (fs/temp-dir) "/rules"))))))
+  (testing "rules outside the worktree are not the PR's, though it changes its own"
+    (fx/with-pr {} {"rules/a.mdc" fx/loosened}
+      (fn [root base]
+        (is (nil? (sut/pr-rules-refusal root base (str (fs/temp-dir) "/rules"))))))))
+
+(deftest ^{:stratum 0} a-review-run-from-a-subdirectory-checks-the-whole-worktree-test
+  (fx/with-pr {"app/x.clj" "(ns x)\n"} {"rules/a.mdc" fx/loosened}
+    (fn [root base]
+      (let [{:keys [output scans]} (fx/review root base {:standards "app/../rules"} :from "app")]
+        (is (str/includes? output "come from the PR under review"))
+        (is (zero? scans)))))
+  (testing "a review whose repo path is in no git worktree is refused"
+    (is (str/includes? (:anomaly/message (sut/pr-rules-refusal "/no-such-repo" "origin/main"
+                                                               (str (fs/temp-dir) "/rules")))
+                       "cannot find the git worktree that holds /no-such-repo"))))
+
+(deftest ^{:stratum 0} a-review-run-from-a-git-hook-reads-the-pr-repository-test
+  (fx/with-pr {} {"packs/p.edn" (pr-str {:pack/rules [] :pack/id "loosened"})}
+    (fn [root base]
+      (let [other (str (fs/create-temp-dir {:prefix "rule-source-hook-"}))
+            hook  (assoc (release/without-repository-env (System/getenv))
+                         "GIT_DIR" (str other "/.git") "GIT_WORK_TREE" other
+                         "GIT_INDEX_FILE" (str other "/.git/index"))
+            sh    process/sh]
+        (try
+          (fx/git! other "init" "-q")
+          (fx/git! other "commit" "-q" "--allow-empty" "-m" "hook repository")
+          (testing "a git child that inherits the hook's GIT_DIR would read the hook's repository"
+            (with-redefs [process/sh            (fn [& args]
+                                                  (let [[opts & cmd] (if (map? (first args)) args (cons {} args))]
+                                                    (apply sh (cond-> opts (not (contains? opts :env)) (assoc :env hook))
+                                                           cmd)))
+                          release/local-git-env (fn [] (release/without-repository-env hook))]
+              (let [{:keys [output scans]} (fx/review root base {:pack "packs/p.edn"})]
+                (is (str/includes? output "come from the PR under review"))
+                (is (zero? scans)))))
+          (finally (fs/delete-tree other)))))))
 
 (deftest ^{:stratum 0} a-review-that-cannot-list-the-pr-changes-is-refused-test
   (fx/with-pr {} {"src/a.clj" "(ns a2)\n"}

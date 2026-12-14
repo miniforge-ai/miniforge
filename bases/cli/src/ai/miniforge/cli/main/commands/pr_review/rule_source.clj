@@ -21,29 +21,45 @@
    directory. In the URL flow that is the PR's own checkout, so the PR
    could remove or loosen the rules it is checked by.
 
-   Layer 0: a rule path relative to the repo, a changed path that touches
-            it, the files the PR changes, a link under the rule path
-   Layer 1: the refusal when the PR changes its own rule source or could
+   Each git command runs with `release/local-git-env`: a git hook exports
+   GIT_DIR and the other variables that bind git to its own repository,
+   and a child git that inherits them reads that repository, not the one
+   under review.
+
+   Layer 0: a path in git's form, the worktree that holds the repo path, a
+            changed path that touches a rule path, the files the PR
+            changes, a link under the rule path
+   Layer 1: a rule path relative to the worktree
+   Layer 2: the refusal when the PR changes its own rule source or could
             through a link"
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.cli.messages :as messages]))
+   [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} repo-relative
-  "The forms of `path`, resolved against the working directory as the
-   review reads it, relative to `repo-path`: as written, and with links
-   resolved, each kept when it lies in the repo. \"\" stands for the repo
-   root. Empty when `path` lies outside the repo."
-  [repo-path path]
-  (let [forms (fn [p] [(fs/normalize (fs/absolutize p)) (fs/canonicalize p)])]
-    (set (for [[root target] (map vector (forms repo-path) (forms path))
-               :when (fs/starts-with? target root)]
-           (str (fs/relativize root target))))))
+(defn ^{:stratum 0} git-path
+  "`rel`, a relative path whose names this platform joins with
+   `separator`, with git's `/` in its place, as `git diff` lists paths.
+   On Windows the separator is a backslash."
+  [separator rel]
+  (str/replace (str rel) separator "/"))
+
+(defn ^{:stratum 0} worktree-root
+  "The top of the git worktree that holds `repo-path`, spelled from
+   `repo-path`: the review may run in a subdirectory of its checkout, and
+   rules beside that subdirectory are still the PR's. Nil when
+   `repo-path` is not a directory or git finds no worktree there."
+  [repo-path]
+  (when (fs/directory? repo-path)
+    (let [{:keys [exit out]} (process/sh {:dir (str repo-path) :env (release/local-git-env)}
+                                         "git" "rev-parse" "--show-cdup")]
+      (when (zero? exit)
+        (str (fs/normalize (fs/absolutize (fs/path repo-path (str/trim out)))))))))
 
 (defn ^{:stratum 0} touches?
   "True when `changed`, a path git lists as changed, is `rel`, lies under
@@ -67,7 +83,7 @@
    `ignore = all`, and each path is read as git stores it, unquoted. Nil
    when git fails."
   [repo-path base-ref]
-  (let [{:keys [exit out]} (process/sh {:dir (str repo-path)}
+  (let [{:keys [exit out]} (process/sh {:dir (str repo-path) :env (release/local-git-env)}
                                        "git" "diff" "--name-only" "--no-renames"
                                        "--ignore-submodules=none" "-z" "--end-of-options"
                                        (str base-ref "...HEAD") "--")]
@@ -83,28 +99,47 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} pr-rules-refusal
+(defn ^{:stratum 1} repo-relative
+  "The forms of `path`, resolved against the working directory as the
+   review reads it, relative to `root`, in git's form (`git-path`): as
+   written, and with links resolved, each kept when it lies in the
+   worktree. \"\" stands for the worktree root. Empty when `path` lies
+   outside it."
+  [root path]
+  (let [forms (fn [p] [(fs/normalize (fs/absolutize p)) (fs/canonicalize p)])]
+    (set (for [[top target] (map vector (forms root) (forms path))
+               :when (fs/starts-with? target top)]
+           (git-path java.io.File/separator (fs/relativize top target))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} pr-rules-refusal
   "The `:invalid-input` anomaly when the rules the review reads at `path`
    may be the PR's own. A link under `path` is refused wherever `path`
-   lies: it can point at a file the PR changes. When `path` lies inside
-   `repo-path`, a change the PR makes to `path` or a directory above it is
-   refused; rules read from elsewhere are not the PR's. When git cannot
-   list the PR's changes against `base-ref`, the review cannot tell, so
-   that is refused too. Nil otherwise, and for a nil `path`, as for a
-   bundled pack read from a jar."
+   lies: it can point at a file the PR changes. When `path` lies inside the
+   git worktree that holds `repo-path` (`worktree-root`), a change the PR
+   makes to `path` or a directory above it is refused; rules read from
+   elsewhere are not the PR's. When git cannot find that worktree, or
+   cannot list the PR's changes against `base-ref`, the review cannot
+   tell, so that is refused too. Nil otherwise, and for a nil `path`, as
+   for a bundled pack read from a jar."
   [repo-path base-ref path]
   (when path
     (if-let [link (linked-descendant path)]
       (anomaly/anomaly :invalid-input
                        (messages/t :pr/review-rules-linked {:path path :link link})
                        {:rules path :link link})
-      (let [rels (repo-relative repo-path path)]
-        (when (seq rels)
-          (if-let [changed (changed-files repo-path base-ref)]
-            (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+      (if-let [root (worktree-root repo-path)]
+        (let [rels (repo-relative root path)]
+          (when (seq rels)
+            (if-let [changed (changed-files root base-ref)]
+              (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+                (anomaly/anomaly :invalid-input
+                                 (messages/t :pr/review-rules-in-pr {:path path :file file})
+                                 {:rules path :changed file}))
               (anomaly/anomaly :invalid-input
-                               (messages/t :pr/review-rules-in-pr {:path path :file file})
-                               {:rules path :changed file}))
-            (anomaly/anomaly :invalid-input
-                             (messages/t :pr/review-changes-unknown {:path path :base base-ref})
-                             {:rules path :base-ref base-ref})))))))
+                               (messages/t :pr/review-changes-unknown {:path path :base base-ref})
+                               {:rules path :base-ref base-ref}))))
+        (anomaly/anomaly :invalid-input
+                         (messages/t :pr/review-repo-unknown {:repo repo-path :path path})
+                         {:rules path :repo repo-path})))))
