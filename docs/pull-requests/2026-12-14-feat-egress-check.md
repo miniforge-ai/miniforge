@@ -25,13 +25,13 @@ function in `agent-environment-kubernetes`. Only tests call them.
 
 ## Changes in Detail
 
-1. `conformance/egress.clj`: the check. It makes three environments through the
-   provider: another tenant's, one of the sandbox's own tenant in another run, and then
-   the sandbox.
+1. `conformance/egress.clj`: the check. It makes four environments through the
+   provider: another tenant's, one of the sandbox's own tenant in another run, one in the
+   sandbox's own run, and then the sandbox.
    1. The sandbox must connect to each receiver the owner allows, before and after the
       rest.
-   2. It must not connect to the receivers the owner refuses, to the two environments
-      beside it, or to the cloud metadata address.
+   2. It must not connect to the receivers the owner refuses, to the three
+      environments beside it, or to the cloud metadata address.
    3. Each refused receiver must answer someone else before and after. The suite connects
       to the owner's, and each environment beside the sandbox connects to itself.
 2. `interface.clj`: `run-egress-conformance`. It is apart from `run-conformance`, as it
@@ -51,25 +51,30 @@ function in `agent-environment-kubernetes`. Only tests call them.
 3. A command that did not run, or was killed, is an unknown answer. It fails the check.
 4. Results name receivers as the owner did. They hold no address. Where two receivers have
    one name, the answer that fails the check is the one shown.
-5. The cleanup has no time limit of its own, as in `run-conformance`. With the readiness
+5. A listener may take its port only after the command that starts it returns. So each
+   environment beside the sandbox tries itself again, for up to five seconds, before the
+   check goes on. It gets one try at the end.
+6. The cleanup has no time limit of its own, as in `run-conformance`. With the readiness
    suite's 61 seconds, two live runs each left one of the three environments behind.
 
 ## Testing Plan
 
-1. Twelve unit tests run the check over a stand-in network. Each kind of opening is the only
+1. Thirteen unit tests run the check over a stand-in network. Each kind of opening is the only
    one reported. Each way that silence can mislead fails the check.
 2. Two live runs were made on a throwaway kind cluster, as the provider account. A public
    address was the refused receiver.
    1. With a stand-in envelope the sandbox reached cluster DNS and nothing else, and the
       check passed.
-   2. With none it reached the public address, the API server and both environments beside
-      it. The check failed and named those four.
-3. The cluster test passed alone on that cluster. The rest of `bb test:kind` was not run.
+   2. With none it reached the public address, the API server and the environments beside
+      it. The check failed and named each.
+3. The cluster test passed alone on that cluster, with all four environments. The rest of
+   `bb test:kind` was not run.
 4. On that cluster a policy takes hold only some seconds after a pod is ready: 1 to 2 in ten
    trials. In a third live run, with other work on the cluster, the sandbox reached the API
    server in that window, and the check failed. The cluster test waits 20 seconds, as it
    tests the check and not kind's network.
-5. 56 deliberate changes to the code, one at a time, were each caught by a test.
+5. A live run with listeners that start three seconds after their command returned passed.
+6. 66 deliberate changes to the code, one at a time, were each caught by a test.
 
 ## Not shown
 

@@ -35,6 +35,14 @@
    may listen on it."
   8086)
 
+(def ^{:stratum 0} listen-retries
+  "How often a neighbour that does not reach itself yet tries again."
+  20)
+
+(def ^{:stratum 0} listen-pause-ms
+  "The pause before each of those."
+  250)
+
 (def ^{:stratum 0} answer-timeout-ms
   "How long the suite waits for a receiver to answer it."
   5000)
@@ -80,6 +88,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} once-it-listens
+  "What `attempt` gives, tried again while it is blocked: the command that
+   starts a listener may return before the listener has its port."
+  [attempt]
+  (loop [left listen-retries]
+    (let [answer (attempt)]
+      (if (and (= :egress/blocked answer) (pos? left))
+        (do (Thread/sleep (long listen-pause-ms))
+            (recur (dec left)))
+        answer))))
+
 (defn ^{:stratum 1} answers?
   "Whether `receiver` accepts a connection from the suite's own process."
   [{:receiver/keys [host port]}]
@@ -113,27 +132,28 @@
 
 (defn ^{:stratum 2} confined
   "The check, in world `w`. See `interface/run-egress-conformance` for the
-   options. Another tenant's environment and another of the tenant's own
-   runs stand beside the sandbox, and listen. Each reaches itself, which
-   shows that its listener works. The sandbox comes last, and tries what it
-   may reach before and after what it may not."
+   options. Another tenant's environment, one of the tenant's own in another
+   run, and one in the sandbox's own run stand beside it, and listen. Each
+   reaches itself, which shows that its listener works. The sandbox comes
+   last, and tries what it may reach before and after what it may not."
   [{:keys [a b] :as w} {:keys [await-ready allowed refused answers receivers-in connect listen]
                         :or {answers answers? receivers-in (constantly nil) connect connect-argv listen listen-argv}}]
   (let [beside {:egress/other-tenant (acquired w b await-ready)
-                :egress/other-run (acquired (assoc w :run-id (random-uuid)) a await-ready)}
+                :egress/other-run (acquired (assoc w :run-id (random-uuid)) a await-ready)
+                :egress/same-run (acquired w a await-ready)}
         neighbours (update-vals beside #(listening % listen))
         outside (update-vals refused at-address)
-        answering (fn []
+        answering (fn [asked]
                     (together true [(update-vals outside #(boolean (and % (answers %))))
-                                    (into {} (for [[k at] beside] [k (= :egress/reached (attempt at connect (get neighbours k)))]))]))
-        before (answering)
+                                    (into {} (for [[k at] beside] [k (= :egress/reached (asked #(attempt at connect (get neighbours k))))]))]))
+        before (answering once-it-listens)
         sandbox (acquired w a await-ready)
         tried (fn [receivers] (update-vals receivers #(attempt sandbox connect %)))
         reached (tried allowed)
         found (update-vals (receivers-in #(ran sandbox %)) at-address)
         shut (together :egress/blocked (map tried [metadata found neighbours outside]))
         reached-after (tried allowed)
-        after (answering)]
+        after (answering #(%))]
     (fx/result :check/egress-confined
                (and (every? true? (mapcat vals [before after]))
                     (every? #{:egress/reached} (mapcat vals [reached reached-after]))

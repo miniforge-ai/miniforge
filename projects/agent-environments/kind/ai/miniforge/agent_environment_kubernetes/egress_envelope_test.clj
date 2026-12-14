@@ -79,10 +79,10 @@
           (testing "given the stand-in envelope → the sandbox reaches cluster DNS and nothing else"
             (let [results (checked (enveloping as-provider as-admin))]
               (is (= [:check/passed :check/passed :check/passed] (outcomes results)) (str results))))
-          (testing "given no envelope → it reaches the receiver outside, the API server and both environments beside it"
+          (testing "given no envelope → it reaches the receiver outside, the API server and the environments beside it"
             (let [[{:check/keys [detail]} :as results] (checked as-provider)]
               (is (= [:check/failed :check/passed :check/passed] (outcomes results)) (str results))
-              (is (= #{"outside" :egress/kubernetes-api :egress/other-tenant :egress/other-run}
+              (is (= #{"outside" :egress/kubernetes-api :egress/other-tenant :egress/other-run :egress/same-run}
                      (set (keep (fn [[k v]] (when (= :egress/reached v) k)) (:refused detail))))))))
         (finally
           (as-admin ["delete" "namespace" outside "--wait=false"] nil))))))

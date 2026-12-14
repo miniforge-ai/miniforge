@@ -363,8 +363,9 @@
    nothing would show what lies outside. A refused one is tried by the
    address the suite finds for it, as a sandbox that may look up no name
    would seem to be kept from it. The sandbox must also not reach
-   two other environments, one of its own tenant, nor the cloud metadata
-   address. `:receivers-in`, optional, names more that it must not reach:
+   three other environments, nor the cloud metadata address. One of the
+   three is another tenant's, one of its own tenant in another run, and one
+   in its own run. `:receivers-in`, optional, names more that it must not reach:
    given a function that runs an argv in the sandbox and returns its
    `exec!` result, nil when there is no sandbox, it returns a map like
    `:refused`.

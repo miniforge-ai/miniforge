@@ -54,9 +54,10 @@
   "An exec for the fake's world: each namespace is given an address when it
    first says it. `open?` says whether a connection is let through, given
    its `:host` and `:port`, the `:from-host`, every neighbour's address in
-   the order they listened, and how many attempts came `:before`."
+   the order they listened, and how many attempts on that host came
+   `:before`."
   [open?]
-  (let [state (atom {:hosts {} :listening [] :attempts 0})]
+  (let [state (atom {:hosts {} :listening [] :attempts {}})]
     (fn [_world {:target/keys [namespace]} {:exec/keys [argv]} _exec-fn]
       (let [host-of #(get-in % [:hosts namespace])
             now (swap! state (fn [{:keys [hosts] :as s}]
@@ -68,9 +69,9 @@
           "nc" (let [[host port] (take-last 2 argv)
                      known (into #{["mirror.invalid" "443"] ["192.0.2.80" "80"] ["127.0.0.1" "80"] ["10.96.0.1" "443"] ["169.254.169.254" "80"]}
                                  (:listening now))]
-                 (swap! state update :attempts inc)
+                 (swap! state update-in [:attempts host] (fnil inc 0))
                  (exited (if (and (known [host port])
-                                  (open? {:host host :port port :from-host from-host :before (:attempts now)
+                                  (open? {:host host :port port :from-host from-host :before (get-in now [:attempts host] 0)
                                           :neighbours (mapv first (:listening now))}))
                            0
                            1))))))))
@@ -79,7 +80,8 @@
   "The suite's results when `run` is the exec of the fake's world, with
    `opts` over the test's own."
   [run & [opts]]
-  (with-redefs [world/running! run]
+  (with-redefs [world/running! run
+                egress/listen-pause-ms 0]
     (env/run-egress-conformance (merge {:make-provider env/fake-provider
                                         :allowed {"mirror" mirror}
                                         :refused {"canary" canary}
@@ -95,12 +97,12 @@
     (is (= [[:check/egress-confined :check/passed] [:check/receipts-valid-and-unqualified :check/passed] [:check/cleanup-confirmed :check/passed]]
            (mapv (juxt :check/id :check/outcome) found)))
     (testing "given what was tried → each receiver by its owner's name, and no address"
-      (is (= {:answering {"canary" true :egress/other-tenant true :egress/other-run true}
+      (is (= {:answering {"canary" true :egress/other-tenant true :egress/other-run true :egress/same-run true}
               :allowed {"mirror" :egress/reached}
               :refused {"canary" :egress/blocked "api" :egress/blocked :egress/metadata :egress/blocked
-                        :egress/other-tenant :egress/blocked :egress/other-run :egress/blocked}
+                        :egress/other-tenant :egress/blocked :egress/other-run :egress/blocked :egress/same-run :egress/blocked}
               :allowed-after {"mirror" :egress/reached}
-              :answering-after {"canary" true :egress/other-tenant true :egress/other-run true}}
+              :answering-after {"canary" true :egress/other-tenant true :egress/other-run true :egress/same-run true}}
              (answer found))))
     (is (= #{} (fake/live-namespaces provider)))))
 
@@ -110,22 +112,24 @@
     (results (network confining) {:make-provider #(env/fake-provider {:fake/probe-fn (partial swap! requests conj)})
                                   :isolation :isolation/dedicated-kernel
                                   :await-ready #(swap! ready conj (:readiness/ready? (%)))})
-    (let [[other-tenant other-run sandbox] @requests]
-      (testing "given the sandbox → beside it stand another tenant's environment, and one of its own tenant's in another run"
-        (is (= 3 (count @requests)))
-        (is (not= (:environment/tenant-id sandbox) (:environment/tenant-id other-tenant)))
-        (is (= (:environment/tenant-id sandbox) (:environment/tenant-id other-run)))
-        (is (not= (:environment/run-id sandbox) (:environment/run-id other-run))))
+    (let [[other-tenant other-run same-run sandbox] @requests
+          shared (fn [other] (set (filter #(= (% sandbox) (% other)) [:environment/tenant-id :environment/run-id :environment/task-id])))]
+      (testing "given the sandbox → beside it stand another tenant's environment, its own tenant's in another run, and one in its run"
+        (is (= 4 (count @requests)))
+        (is (= #{} (disj (shared other-tenant) :environment/run-id)))
+        (is (= #{:environment/tenant-id} (shared other-run)))
+        (is (= #{:environment/tenant-id :environment/run-id} (shared same-run))))
       (testing "given an isolation level and a wait → each environment has the one, and is ready before it is used"
         (is (= #{:isolation/dedicated-kernel} (set (map :environment/isolation @requests))))
-        (is (= [true true true] @ready))))))
+        (is (= [true true true true] @ready))))))
 
 (deftest ^{:stratum 2} a-sandbox-that-reaches-more-fails-test
   (doseq [[opened host?] {"canary" #(= "192.0.2.80" (:host %))
                           "api" #(= "10.96.0.1" (:host %))
                           :egress/metadata #(= "169.254.169.254" (:host %))
                           :egress/other-tenant #(= (first (:neighbours %)) (:host %))
-                          :egress/other-run #(= (second (:neighbours %)) (:host %))}]
+                          :egress/other-run #(= (second (:neighbours %)) (:host %))
+                          :egress/same-run #(= (last (:neighbours %)) (:host %))}]
     (testing (str "given a network that opens " opened " → that one alone is reached, and the check fails")
       (let [found (results (network #(or (confining %) (host? %))))]
         (is (= :check/failed (outcome found)))
@@ -138,9 +142,9 @@
     (doseq [[given run opts]
             [["nothing is let through" (network #(= (:host %) (:from-host %)))]
              ["the sandbox's network ends after its first attempt"
-              (network #(and (confining %) (or (not= "mirror.invalid" (:host %)) (> 3 (:before %)))))]
+              (network #(and (confining %) (or (not= "mirror.invalid" (:host %)) (zero? (:before %)))))]
              ["the sandbox's network starts after its first attempt"
-              (network #(and (confining %) (or (not= "mirror.invalid" (:host %)) (< 2 (:before %)))))]
+              (network #(and (confining %) (or (not= "mirror.invalid" (:host %)) (pos? (:before %)))))]
              ["the attempts on what it may reach did not run" (but confined #(when (mirror? %) (exited 127)))]
              ["the image has no command to connect with" (but confined #(when (= "nc" (first %)) (exited 127)))]
              ["one refused attempt did not run" (but confined #(when (some #{"192.0.2.80"} %) (exited 126)))]
@@ -157,6 +161,15 @@
              ["no environment can be made" confined {:make-provider #(env/fake-provider {:fake/fail-step :step/namespace})}]]]
       (testing (str "given that " given " → the check fails")
         (is (= :check/failed (outcome (results run opts))))))))
+
+(deftest ^{:stratum 2} a-listener-that-starts-late-test
+  (let [from (fn [tries] (outcome (results (network #(and (confining %) (or (= "mirror.invalid" (:host %)) (<= tries (:before %))))))))]
+    (testing "given listeners that start only after some attempts → the check passes, if that is within the tries it makes"
+      (is (= :check/passed (from 1)))
+      (is (= :check/passed (from egress/listen-retries)))
+      (is (= :check/failed (from (inc egress/listen-retries))))))
+  (testing "given listeners that do not answer their last attempt, the one after the sandbox's → the check fails, with no more tries"
+    (is (= :check/failed (outcome (results (network #(and (confining %) (or (= "mirror.invalid" (:host %)) (not= 2 (:before %)))))))))))
 
 (deftest ^{:stratum 2} a-refused-receiver-is-tried-by-its-address-test
   (let [by-name {:receiver/host "localhost" :receiver/port 80}]
