@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 2 of 17 that replace PR #2263. Based on PR 1 (`fix/pr-fix-agent-config-files`). A host session with an explicit
+PR 2 of 17 that replace PR #2263. Based on PR 1c (`fix/pr-fix-tester-workdir`). A host session with an explicit
 worktree now reads only the `.miniforge/<role>.edn` files it wrote, and its cleanup puts them back as they were,
 never through a link. The implementer leaves its session checkpoint out of the files it collects, and stops a turn
 when the caller's check after the session (`:execution/session-check-fn`) returns a value. These change the
@@ -61,7 +61,19 @@ role file or `.miniforge/` with a link, so putting it back wrote outside the wor
 5. A role file counts as an earlier session's leftover (`readers/stale-roles`) only when both its size and time and
    its bytes are unchanged. A rewrite that kept the size and the time was taken as stale, so the session's result
    was skipped and cleanup put the old bytes back.
-6. A context's `:execution/session-check-fn` is called right after each agent session, before any git command
+6. A link at `.miniforge/` or at a role file when the session starts is recorded as the link and its target
+   (`fs/read-link`), and its target is never read (review thread 4893733098). `fs/regular-file?` follows links, so
+   such a file was saved as its target's bytes, and a session that deleted the link had cleanup write those bytes
+   back as a regular role file, where fallback collection could take them into the task artifact. Cleanup now puts
+   the same link back, to the same target, when the session deleted it or put a file, a directory or another link in
+   its place, or deleted all of `.miniforge/`; what the session left is deleted first, without following links,
+   and a missing `.miniforge/` is made again. A repository that commits a role
+   file or `.miniforge/` as a link keeps it, and its `git status` stays clean. `stale-roles` compares the records
+   with `=` on their seqs, so a link record and a byte array compare without a cast.
+7. The role restore follows PR 1b's config-root check: when the worktree was moved or swapped for a link since the
+   session started (`config-root-moved?`), cleanup touches no role file, and returns the refusal. Without it, a
+   worktree swapped for a link sent the restore into the link's target.
+8. A context's `:execution/session-check-fn` is called right after each agent session, before any git command
    reads what the session wrote (`implementer.collect/session-stop`). When it returns a value, the implementer
    collects nothing, starts no recovery session, and fails the turn with `:error/session-stopped` and the check's
    result. A session can write the repository's git config, and the implementer collects its files with `git
@@ -75,20 +87,37 @@ role file or `.miniforge/` with a link, so putting it back wrote outside the wor
    writes only its checkpoint collects nothing.
 2. `artifact-session-restore-test`: role files are put back as they were; a linked role file or a linked
    `.miniforge/` is left alone and the outside file is never touched; `replace-file!` replaces a link at its path.
+   `a-committed-role-link-is-put-back-test`, through `create-session!` and `cleanup-session!`, in a repository that
+   commits the link: a role file linked to an outside file and replaced by a file, `.miniforge/` linked to an outside
+   directory and replaced by a directory, and a role file linked to a file in the repository and replaced by a file
+   or by another link, and a role file linked to an outside file with all of `.miniforge/` deleted. In each case
+   the snapshot holds exactly the link and its target, `stale-roles` counts the unchanged link as an earlier
+   session's, the link and its target are the same after cleanup, the linked files keep their bytes, and `git
+   status --porcelain` exits 0 with no output. `a-linked-role-directory-is-left-alone-test` adds a role file
+   recorded as a link while `.miniforge/` is now a link to an outside directory: nothing is deleted or linked
+   through it. `a-moved-worktree-gets-no-role-restore-test`: the worktree, with and without a role file of its
+   own, swapped for a link to a directory with its own role file: that file keeps its bytes and cleanup returns
+   the refusal.
 3. `artifact-session-restore-test/a-role-file-rewritten-in-place-is-not-stale-test`: an untouched role file is
    stale; one rewritten with the same size and time, or with the same bytes and a new time, is not.
 4. `implementer-session-check-test`: a stopped turn collects nothing, starts no recovery session, and fails with
    the check's result.
 5. `artifact-session-test` and `artifact-session-error-test`: the `with-session` tests write their role file in
    the session body.
-6. Every agent test namespace, with PR 1's review fixes merged in: 664 tests, 3228 assertions, 0 failures.
+6. Every agent test namespace, with PR 1's review fixes merged in: 664 tests, 3228 assertions, 0 failures. With PR
+   1b, PR 1c and the role-link fix: 677 tests, 3355 assertions, 0 failures, with main merged in.
 7. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 10
    mutants, 9 killed here: collection after a stopping check (S1); a stopped turn that is not an error (S2) or
    gets a recovery session (S3); a role-file restore that ignores links on the path (N7) or writes through a link
    (N8); a role file judged stale by size and time alone (F3); the checkpoint collected (XC10), or a
    checkpoint-only session giving an artifact (XC10b); every role file read as this session's (XS13). Run in PR
    12, whose tests reach them: cleanup that does not put role files back (XR17), and collection after a stopping
-   check through the CLI's generate-fn (S1b).
+   check through the CLI's generate-fn (S1b). Role links, 10 mutants, all killed: the snapshot reading through links
+   (R1); the role restore ignoring a moved worktree (R2), or not checking a session with only role files (R3) or
+   with an empty role snapshot (R9); the recorded link not put back (R4), or not put back when the session deleted
+   `.miniforge/` (R7); a link the session put at the recorded path left in place (R5); a directory the session put
+   at the link's path not removed (R6); a recorded link restored through another link on its path (R8); a link
+   record compared as bytes (R10).
 
 ## Deployment Plan
 
@@ -101,11 +130,23 @@ session rewrites it; until then it is not read as a later session's result.
 A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through
 `agent-processes`), but when it exits normally nothing in miniforge stops what it started. Stopping such processes
 is a separate PR, `fix/agent-session-tree-on-exit`. Such a process can swap a role file for a link between the
-cleanup's link check and its move.
+cleanup's link check and its move. While cleanup deletes what the session left at a recorded link's path, such a
+process can also swap a directory inside it for a link between the walk's check and its read of that directory,
+and the delete then follows the link.
 
 ## Known Limits
 
-The link check and the move are not one step (see Security Considerations). Capsule sessions do not restore their
+The link check and the move are not one step (see Security Considerations). A session that writes through a
+committed role-file link, rather than replacing it, leaves the link's target changed: cleanup never writes through
+a link, so it does not put that target back, as on main. Putting back a target inside the repository is a follow-up
+after this stack, issue #2849. Reading the session's role files follows links, as on main: a role file the session
+itself
+replaced with a link is read through it (`read-worktree-artifact`), and so is a file fallback collection takes.
+`stale-roles` compares a link's record and its target's time and size, not the target's bytes, so a rewrite
+through the link that keeps the size and the time counts as an earlier session's file. Miniforge itself writes no
+role file; its session setup writes no agent CLI config file through a
+link (`linked-config?`, PR 1), and PR 2b keeps the implementer's session checkpoint from being written through
+one. Capsule sessions do not restore their
 role files. This PR's review found four ways the session check could be bypassed or ignored: a `false` result, a
 second call, a recovery session it stopped, and the phase's curator. PR 2b (`fix/pr-fix-session-check-once`) fixes
 them. Main has no session check at all.
