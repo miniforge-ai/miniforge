@@ -31,7 +31,7 @@
 
 (defn ^{:stratum 1} all-as-json-map
   "Return the full catalog with keyword keys flattened to ns/name strings,
-   suitable for direct JSON serialization into window.MINIFORGE_MESSAGES."
+   suitable for direct JSON serialization into the page's message block."
   []
   (into {}
         (map (fn [[k v]]

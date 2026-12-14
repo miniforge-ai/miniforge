@@ -35,11 +35,17 @@
   (get (inline/edn-resource "config/buzzword-bingo/messages/en-US.edn")
        :buzzword-bingo/messages))
 
-(defn- ^{:stratum 0} substitute [template params]
-  (reduce-kv (fn [s placeholder value]
-               (str/replace s (str "{" (name placeholder) "}") (str value)))
-             template
-             params))
+(defn- ^{:stratum 0} substitute
+  "Replace each {name} token in `template` with its param's value, in one
+   pass: text a value brings in is not scanned again, and a token with no
+   param stays as written."
+  [template params]
+  (let [by-name (into {} (map (fn [[k v]] [(name k) v])) params)]
+    (str/replace template #"\{([^{}]+)\}"
+                 (fn [[token param-name]]
+                   (if (contains? by-name param-name)
+                     (str (get by-name param-name))
+                     token)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

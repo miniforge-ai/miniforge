@@ -31,9 +31,10 @@
   (anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/kubectl-timeout "kubectl deadline" {}))
 
 (def ^{:stratum 0} answers
-  "The Service's type and cluster IP, and a check that exits 0."
+  "The Service's type and cluster IP, a check that exits 0, and a check pod created, as `-o json` prints it."
   [[["get" "service"] (fx/result 0 (str "ClusterIP/" fx/service-ip))]
-   [["exec"] (fx/result 0 "")]])
+   [["exec"] (fx/result 0 "")]
+   [["create"] (fx/result 0 (json/generate-string {:kind "Pod"}))]])
 
 (def ^{:stratum 0} budget-ms
   "A check's budget where its size does not matter: the scripted exec answers at once."

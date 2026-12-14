@@ -29,9 +29,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit! [kind runtime prepared input issued id]
-  (let [operation (partial invoke! kind runtime prepared input issued)]
-    (effect/commit-current! (:effects-directory runtime) id (:grant/id issued)
-                            (partial grant/current (:authority-directory runtime)) (:clock runtime) operation)))
+  (let [operation (partial invoke! kind runtime prepared input issued)
+        commit (partial effect/commit-current! (:effects-directory runtime) id (:grant/id issued)
+                        (partial grant/current (:authority-directory runtime)) (:clock runtime) operation)]
+    (if-let [track (:track-commit kind)]
+      (track runtime commit)
+      (commit))))
 
 (defn- ^{:stratum 1} record-result! [runtime prepared id result]
   (let [audited (audit! runtime prepared id)
