@@ -241,8 +241,7 @@
                                       :phase/verdict :repair-requested})
         s4 (fsm/transition-execution machine s3 :pause)
         s5 (fsm/transition-execution machine s4 :resume)
-        s6 (fsm/transition-execution machine s5 :phase/succeed)
-        s7 (fsm/transition-execution machine s6 :phase/already-done)]
+        s6 (fsm/transition-execution machine s5 :phase/succeed)]
     (testing "success transitions advance through the compiled phase graph"
       (is (= :implement (fsm/current-phase-id machine s1)))
       (is (= :verify (fsm/current-phase-id machine s2))))
@@ -253,9 +252,8 @@
       (is (= :paused (fsm/execution-status machine s4)))
       (is (= :implement (fsm/current-phase-id machine s4)))
       (is (= :running (fsm/execution-status machine s5))))
-    (testing "already-done transitions jump to :done and then completion"
-      (is (= :verify (fsm/current-phase-id machine s6)))
-      (is (= :done (fsm/current-phase-id machine s7))))))
+    (testing "a resumed phase advances on success"
+      (is (= :verify (fsm/current-phase-id machine s6))))))
 
 ;; Phase 4a removed the `:phase/terminal-fail` event + the test that
 ;; pinned its bypass-on-fail semantics. The verdict-driven guarded

@@ -24,6 +24,7 @@
    [ai.miniforge.gate.policy-pack.checks :as checks]
    [ai.miniforge.gate.registry :as registry]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -187,6 +188,21 @@
       (is (seq (:errors result)))
       (is (= ::client (:llm-client @rec)) ":llm-client derived from :llm-backend")
       (is (fn? (:complete-fn @rec)) ":complete-fn injected"))))
+
+(deftest ^{:stratum 1} semantic-rule-with-invalid-glob-blocks-before-judge-test
+  (testing "an acting rule whose exclusion does not compile blocks the gate when
+            its pack compiles, naming the pattern, and the judge never runs"
+    (let [rec    (atom nil)
+          rule   (assoc-in (semantic-rule :phases #{:verify})
+                           [:rule/applies-to :exclude-globs] ["src/{a,b"])
+          ctx    (assoc (ctx-with [(pack rule)])
+                        :llm-backend ::client
+                        :semantic-analyze-fn (recording-analyze-fn rec))
+          result (sut/check-policy-verify dirty-code-artifact ctx)]
+      (is (not (:passed? result)))
+      (is (= [:policy-pack/compile-failed] (mapv :code (:errors result))))
+      (is (str/includes? (:message (first (:errors result))) "src/{a,b"))
+      (is (nil? @rec) "the judge must not run"))))
 
 (deftest ^{:stratum 1} semantic-non-acting-rule-skips-judge-test
   (testing "a :warn semantic rule is guidance — the judge is not invoked and the

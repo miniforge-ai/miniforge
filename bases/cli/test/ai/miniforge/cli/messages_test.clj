@@ -19,7 +19,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.cli.messages :as messages]))
+   [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.cli.messages.rendering :as rendering]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,6 +33,13 @@
              (messages/t :help/usage {:binary "miniforge"})))
       (is (= (str/replace help-template "{command}" "miniforge help")
              (messages/t :main/run-help {:command "miniforge help"}))))))
+
+(deftest ^{:stratum 0} placeholders-are-substituted-in-one-pass-test
+  (testing "given a value holding another placeholder → the value stays as written"
+    (is (= "{b} then x"
+           (rendering/render-value "{a} then {b}" (array-map :a "{b}" :b "x")))))
+  (testing "given a placeholder with no param → it stays as written"
+    (is (= "x then {b}" (rendering/render-value "{a} then {b}" {:a "x"})))))
 
 (deftest ^{:stratum 0} message-catalog-falls-back-to-english-test
   (testing "unknown locales fall back to the English catalog"

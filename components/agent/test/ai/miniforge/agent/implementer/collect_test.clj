@@ -86,7 +86,8 @@
           (spit (str (fs/create-dirs (fs/path wt "cfg")) "/keep.edn") "{}\n")
           (fs/create-dirs (fs/parent (fs/path wt link)))
           (fs/create-sym-link (fs/path wt link) (get {:out (str out) :out-file (str (fs/path out "file"))} to to))
-          (doseq [args [["init" "-q"] ["add" "-A"] ["commit" "-qm" "base"]]] (apply git! wt args))
+          (doseq [args [["init" "-q"] ["config" "core.excludesFile" "/dev/null"] ["add" "-A"] ["commit" "-qm" "base"]]]
+            (apply git! wt args))
           (#'impl-session/write-session-checkpoint! wt "a-session-id")
           (is (nil? (#'impl-session/read-session-checkpoint wt)))
           (is (= "" (:out (git! wt "-c" "core.excludesFile=/dev/null" "status" "--porcelain"))))
@@ -103,16 +104,16 @@
         (testing "given no ignore rule for .miniforge/ → git does not ignore the checkpoint"
           (is (= "" (:out (git! dir "check-ignore" impl-session/session-checkpoint-path)))))
         (testing "given a session that wrote its checkpoint and one file → only that file"
-          (is (= [task-file] (:code/files (sut/collect-session-artifact {} :local dir pre nil)))))
+          (is (= [task-file] (:code/files (sut/collect-session-artifact {} :local dir pre nil true)))))
         (testing "given the same session in a capsule → only that file"
           (is (= [task-file]
                  (:code/files (sut/collect-session-artifact
-                               {:execution/execute-fn local-exec} :capsule dir pre nil))))))
+                               {:execution/execute-fn local-exec} :capsule dir pre nil true))))))
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} checkpoint-alone-is-no-artifact-test
   (testing "given a session that wrote only its checkpoint → no artifact"
     (let [dir (repo)]
       (try
-        (is (nil? (sut/collect-session-artifact {} :local dir (session! dir []) nil)))
+        (is (nil? (sut/collect-session-artifact {} :local dir (session! dir []) nil true)))
         (finally (fs/delete-tree dir))))))

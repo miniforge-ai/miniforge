@@ -1,0 +1,7 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:registry-scope/messages
+ {:scope/invalid "A registry credential needs a tenant id, a run id and an expiry still to come"
+  :registry/unreachable "The image registry could not be reached"}}
