@@ -112,30 +112,32 @@
   "Run `scan --execute` on `repo` with `standards`, git in `env`, with
    `execute` as `execute!`. The policy scan reports one auto-fixable violation in
    `target-file`, the linter fix appends `linter-line` to it, and `gh`
-   prints a PR URL without running. Returns the PR count and exit codes."
+   prints a PR URL without running. Returns the PR count, the exit codes
+   and, as `:out`, what the scan printed, errors included."
   [env repo standards execute]
   (let [sh    shell/sh
         prs   (atom 0)
         exits (atom [])
         found (compliance-scanner/->violation :std/clojure "210" "Sample rule" target-file 3
                                               "(or (:timeout m) 5000)" "(get m :timeout 5000)"
-                                              true "Literal default")]
-    (with-out-str
-      (with-redefs [shell/sh                    (fn [& args]
-                                                  (case (first args)
-                                                    "git" (apply sh (concat args [:env env]))
-                                                    "gh"  (do (swap! prs inc)
-                                                              {:exit 0 :out "https://example.invalid/pull/1\n" :err ""})
-                                                    (apply sh args)))
-                    compliance-scanner/scan     (fn [& _] {:violations [found] :files-scanned 1 :scan-duration-ms 0})
-                    compliance-scanner/execute! execute
-                    linter/run-all              (fn [& _] {:linter-results [] :violations []})
-                    linter/run-fixes            (fn [& _]
-                                                  (spit (File. (str repo) target-file) linter-line :append true)
-                                                  {:fixed [{:tech :clojure :exit 0}]})
-                    shared/exit!                (fn [code] (swap! exits conj code) nil)]
-        (sut/scan-cmd {:repo repo :standards standards :execute true})))
-    {:prs @prs :exits @exits}))
+                                              true "Literal default")
+        out   (with-out-str
+                (binding [*err* *out*]
+                  (with-redefs [shell/sh                    (fn [& args]
+                                                                (case (first args)
+                                                                  "git" (apply sh (concat args [:env env]))
+                                                                  "gh"  (do (swap! prs inc)
+                                                                            {:exit 0 :out "https://example.invalid/pull/1\n" :err ""})
+                                                                  (apply sh args)))
+                                compliance-scanner/scan     (fn [& _] {:violations [found] :files-scanned 1 :scan-duration-ms 0})
+                                compliance-scanner/execute! execute
+                                linter/run-all              (fn [& _] {:linter-results [] :violations []})
+                                linter/run-fixes            (fn [& _]
+                                                              (spit (File. (str repo) target-file) linter-line :append true)
+                                                              {:fixed [{:tech :clojure :exit 0}]})
+                                shared/exit!                (fn [code] (swap! exits conj code) nil)]
+                    (sut/scan-cmd {:repo repo :standards standards :execute true}))))]
+    {:prs @prs :exits @exits :out out}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -144,7 +146,7 @@
    (fn [{:keys [env origin repo standards]}]
      (let [result (scan! env repo standards compliance-scanner/execute!)]
        (testing "given a policy fix and a linter fix → the policy PR opens holding only the policy fix"
-         (is (= {:prs 1 :exits []} result))
+         (is (= {:prs 1 :exits []} (select-keys result [:prs :exits])))
          (is (= policy-fixed-content
                 (:out (git! env origin "show" (str "fix/compliance-210-sample-rule:" target-file))))))
        (testing "given a policy fix and a linter fix → the repo is back on work, the linter edit uncommitted"
@@ -155,9 +157,12 @@
 (deftest ^{:stratum 2} scan-execute-runs-no-linter-fix-off-the-start-branch-test
   (call-with-repo
    (fn [{:keys [env repo standards]}]
-     (let [refused (anomaly/anomaly :fault "not back" {:file "." :reason :return-failed})
+     (let [refused (anomaly/anomaly :fault "stranded on rule branch" {:file "." :reason :return-failed})
            result  (scan! env repo standards (fn [& _] {:prs [] :violations-fixed 0 :files-changed 0
                                                         :files-refused [refused]}))]
        (testing "given an execute! that could not return to the start branch → no linter fix runs"
-         (is (= {:prs 0 :exits []} result))
-         (is (= original-content (slurp (File. (str repo) target-file)))))))))
+         (is (= original-content (slurp (File. (str repo) target-file)))))
+       (testing "given an execute! that could not return to the start branch → the scan exits 1"
+         (is (= {:prs 0 :exits [1]} (select-keys result [:prs :exits]))))
+       (testing "given an execute! that could not return to the start branch → its message prints once"
+         (is (= 1 (count (re-seq #"stranded on rule branch" (:out result))))))))))
