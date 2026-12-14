@@ -75,6 +75,10 @@
    the real boundary (white-box access, same pattern as run-session*)."
   @(ns-resolve 'ai.miniforge.agent.artifact-session 'capsule-output-boundary))
 
+(def ^{:stratum 0} ^:private capsule-cleanup-command
+  "The command that removes the session directory under `capsule-workdir`."
+  (str "rm -rf " (file-artifacts/shell-quote "/workspace/.miniforge-session")))
+
 (def ^{:stratum 0} ^:private artifact-edn-stdout
   "{:code/id \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\" :code/description \"test\"}")
 
@@ -211,8 +215,6 @@
     (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-warn-" (random-uuid))
           plan-file (io/file dir ".miniforge" "plan.edn")]
       (.mkdirs (.getParentFile plan-file))
-      ;; Write a minimal parseable plan artifact to the capsule workdir
-      (spit plan-file "{:plan/summary \"stub\" :plan/tasks []}")
       (try
         (let [session {:workdir           dir
                        :explicit-workdir? true
@@ -225,7 +227,11 @@
               err    (java.io.StringWriter.)
               result (binding [*err* err]
                        (run-session* session
-                                     (constantly :ok)
+                                     ;; The session writes a minimal parseable
+                                     ;; plan artifact to the capsule workdir
+                                     (fn [_session]
+                                       (spit plan-file "{:plan/summary \"stub\" :plan/tasks []}")
+                                       :ok)
                                      session/read-capsule-session-outputs
                                      (constantly nil)   ; cleanup noop
                                      :capsule))]
@@ -282,10 +288,22 @@
           (is (str/includes? cmd (str "'" workdir))
               (str "workdir not quoted in command: " cmd)))))))
 
-;------------------------------------------------------------------------------ Layer 2
+(deftest ^{:stratum 1} with-session-governed-cleanup-on-exception-test
+  (testing "capsule session cleans up even on exception"
+    (let [log (atom [])
+          exec! (mock-execute! log)
+          context {:execution/mode :governed
+                   :execution/executor :mock
+                   :execution/environment-id "env-789"
+                   :execution/worktree-path capsule-workdir
+                   :execution/execute-fn exec!}]
+      (is (thrown? Exception
+            (session/with-session context
+              (fn [_session]
+                (throw (ex-info "test error" {}))))))
+      (is (some #(= capsule-cleanup-command %) @log)))))
 
-(def ^{:stratum 2} ^:private capsule-cleanup-command
-  (str "rm -rf " (file-artifacts/shell-quote capsule-session-dir)))
+;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} with-session-governed-mode-test
   (testing "governed mode with executor uses capsule session"
@@ -365,23 +383,6 @@
           artifact (session/read-capsule-worktree-artifact s :implement)]
       (is (= :already-implemented (:status artifact)))
       (is (= "already there" (:summary artifact))))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(deftest ^{:stratum 3} with-session-governed-cleanup-on-exception-test
-  (testing "capsule session cleans up even on exception"
-    (let [log (atom [])
-          exec! (mock-execute! log)
-          context {:execution/mode :governed
-                   :execution/executor :mock
-                   :execution/environment-id "env-789"
-                   :execution/worktree-path capsule-workdir
-                   :execution/execute-fn exec!}]
-      (is (thrown? Exception
-            (session/with-session context
-              (fn [_session]
-                (throw (ex-info "test error" {}))))))
-      (is (some #(= capsule-cleanup-command %) @log)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

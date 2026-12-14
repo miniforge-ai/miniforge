@@ -196,9 +196,10 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase - stale artifacts from previous phases
-   will appear in :worktree-artifacts but are ignored by callers that key
-   on a specific role.
+   regardless of the current phase, before and after the session, and
+   keeps only the role files the session wrote or changed. `.miniforge/`
+   is gitignored, so an earlier session's role file (an earlier round's,
+   or an earlier phase's) is still on disk; it is left out.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -220,12 +221,16 @@
    - no artifact means the implementing agent did not deliver work product."
   [session body-fn read-outputs-fn cleanup-fn mode]
   (try
-    (let [result              (body-fn session)
-          workdir             (:workdir session)
+    (let [workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          worktree-artifacts  (if (:explicit-workdir? session)
-                                (readers/collect-worktree-artifacts read-role-artifact workdir)
-                                {})
+          read-worktree       #(if (:explicit-workdir? session)
+                                 (readers/collect-worktree-artifacts read-role-artifact workdir)
+                                 {})
+          ;; Read before the session too: a role file it leaves unchanged
+          ;; is an earlier session's, not this one's output.
+          pre-session         (read-worktree)
+          result              (body-fn session)
+          worktree-artifacts  (readers/session-written-artifacts pre-session (read-worktree))
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (read-outputs-fn session)
           ;; Track whether any .miniforge/<role>.edn files existed on disk,

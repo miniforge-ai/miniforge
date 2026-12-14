@@ -42,6 +42,13 @@
   (when workdir
     (into {} (keep #(parsing/read-role-entry read-role-artifact %)) parsing/worktree-roles)))
 
+(defn ^{:stratum 0} session-written-artifacts
+  "The role artifacts in `after` that differ from those in `before`.
+   `.miniforge/` is gitignored, so a role file outlives the session that
+   wrote it; a session that leaves one unchanged did not write it."
+  [before after]
+  (into {} (remove (fn [[role artifact]] (= artifact (get before role)))) after))
+
 (defn ^{:stratum 0} linked-entry
   "The first entry on the way from `workdir` down to `f` (`workdir`
    itself excluded) that is a symbolic link, or nil. Read without
