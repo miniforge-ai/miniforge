@@ -117,7 +117,17 @@
           _ (llm/chat client "1")
           _ (llm/chat client "2")
           r3 (llm/chat client "3")]
-      (is (= "B" (llm/get-content r3))))))
+      (is (= "B" (llm/get-content r3)))))
+
+  (testing "a streamed call takes one output, and buffered calls after it the next ones"
+    (let [client (llm/mock-client {:outputs ["A" "B" "C"]})
+          r1 (llm/complete-stream client {:prompt "1" :empty-stream-fallback? false} (fn [_chunk] nil))]
+      (is (= ["A" "B" "C"] (map llm/get-content [r1 (llm/chat client "2") (llm/chat client "3")])))))
+
+  (testing "a streamed call on a mock client with a non-zero exit fails"
+    (is (not (llm/success? (llm/complete-stream (llm/mock-client {:output "Error" :exit 1})
+                                                {:prompt "p" :empty-stream-fallback? false}
+                                                (fn [_chunk] nil)))))))
 
 ;; Response helper tests
 (deftest ^{:stratum 0} response-helpers-test

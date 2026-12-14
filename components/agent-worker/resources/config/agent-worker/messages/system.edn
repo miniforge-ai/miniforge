@@ -30,6 +30,7 @@
   :anomalies.agent-worker/turn-uncertain "Another call may have started this turn, with other text or for another submission; only the same call recovers it"
   :anomalies.agent-worker/start-in-flight "This attempt is still starting; retry to get its session"
   :anomalies.agent-worker/steering-unsupported "The selected worker cannot take further input"
+  :anomalies.agent-worker/codex-version-unavailable "The governed Codex profile requires the pinned CLI version"
   :anomalies.agent-worker/launch-failed "The native harness did not start in the environment"
   :anomalies.agent-worker/status-failed "The turn's status line failed in the environment"
   :anomalies.agent-worker/launch-in-flight "The turn's launch is claimed but has recorded no pid yet, so it may still start"

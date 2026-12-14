@@ -149,6 +149,26 @@
     (is (= :anomalies.agent-worker/steering-unsupported
            (reason (worker/send-input! (:wc w) (:acting w) (:spend w) session "More."))))))
 
+(deftest ^{:stratum 1} test-governed-codex-launch-pins-the-gateway
+  (let [url "https://model.fixture.invalid/v1"
+        governed (worker/governed-codex-worker url)
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex :config/model "fixture-model") 1 prompt)
+        scripts (map nf/script-of (env/fake-commands (:provider w) (:namespace w)))
+        launch (first (nf/launched-scripts w))]
+    (is (str/ends-with? (:session/process-ref session) (str "#" nf/harness-pid)))
+    (is (some #(str/includes? % "codex-cli 0.177.3") scripts))
+    (is (some #(str/starts-with? % "test -n \"${MINIFORGE_MODEL_TOKEN:-}") scripts))
+    (is (str/includes? launch (str "model_providers.miniforge.base_url=\"" url "\"")))
+    (is (str/includes? launch "model_providers.miniforge.supports_websockets=false"))
+    (is (str/includes? launch "model_providers.miniforge.request_max_retries=0"))
+    (is (str/includes? launch "model_providers.miniforge.stream_max_retries=0"))
+    (is (str/includes? launch "shell_environment_policy.exclude=[\"MINIFORGE_MODEL_TOKEN\"]"))
+    (is (str/includes? launch "'--sandbox=workspace-write'"))
+    (doseq [bad ["http://other.invalid/v1" "https://user@model.invalid/v1"
+                 "https://model.invalid/v1?target=x" "https://model.invalid/v1#fragment"]]
+      (is (= :invalid-input (:anomaly/type (worker/governed-codex-worker bad)))))))
+
 (deftest ^{:stratum 1} test-read-and-status-failures-are-returned-not-masked
   (testing "given a status line that times out → inspect returns that failure, not an unknown state"
     (let [w (nf/native-world :worker/claude :status)
