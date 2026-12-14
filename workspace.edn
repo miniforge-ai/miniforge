@@ -30,7 +30,8 @@
             ;; Opt-in development-agent environments (#2439). No base yet, so
             ;; every brick is listed; no default project may depend on them.
             "agent-environments" {:alias "ae"
-                                  :necessary ["agent-environment" "agent-environment-kubernetes"
+                                  :necessary ["effect-transaction" "worker-model"
+                                              "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
                                               "anomaly" "audit-sink" "content-hash"
                                               "execution-grant" "file-durability"
