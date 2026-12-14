@@ -1,0 +1,70 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.worker-model.schema
+  "Closed values for the first, text-only model invocation."
+  (:require
+   [ai.miniforge.agent-environment.interface :as environment]
+   [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.tenancy.interface :as tenancy]
+   [clojure.string :as str])
+  (:import [java.time Instant]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} nonblank [:and :string [:fn (complement str/blank?)]])
+
+(def ^{:stratum 0} current-lease
+  [:map {:closed true}
+   [:model/lease environment/Lease]
+   [:model/expires-at [:fn #(instance? Instant %)]]])
+
+(def ^{:stratum 0} authenticated
+  [:map {:closed true}
+   [:model/audience [:= :worker/codex-model]]
+   [:model/acting tenancy/ActingContext]
+   [:model/binding worker/Binding]])
+
+(def ^{:stratum 0} request
+  [:map {:closed true} [:model/effect-id :uuid] [:model/input :string]])
+
+(def ^{:stratum 0} ports
+  [:map {:closed true}
+   [:effect-directory :string]
+   [:authenticate! fn?]
+   [:current-lease! fn?]
+   [:current-grant! fn?]
+   [:authorize! fn?]
+   [:generate! fn?]
+   [:clock fn?]])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} profile
+  [:map {:closed true}
+   [:model/profile [:= :native-codex]]
+   [:model/destination [:= :openai/responses]]
+   [:model/id nonblank]
+   [:model/policy-revision nonblank]
+   [:model/max-input-chars pos-int?]])
+
+(def ^{:stratum 1} result
+  [:map {:closed true}
+   [:model/provider-id nonblank]
+   [:model/output :string]])
+
+(comment ::native-codex-text-invocation)
