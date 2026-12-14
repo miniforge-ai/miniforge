@@ -27,14 +27,19 @@
                                 ;; llm's own tests require agent, a test-only dependency this
                                 ;; project does not contain; projects that do test llm.
                                 :test {:exclude ["llm"]}}
-            ;; Opt-in development-agent environments (#2439). No base yet, so
-            ;; every brick is listed; no default project may depend on them.
+            ;; Opt-in development-agent environments and model transport (#2439).
+            ;; No default project may depend on these bricks.
             "agent-environments" {:alias "ae"
-                                  :necessary ["agent-environment" "agent-environment-kubernetes"
+                                  :necessary ["effect-transaction" "worker-model" "worker-model-http"
+                                              "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
-                                              "anomaly" "audit-sink" "content-hash"
+                                              "anomaly" "audit-sink" "config" "content-hash"
                                               "execution-grant" "file-durability"
-                                              "kubernetes-target" "latency" "ledger-store" "messages" "subprocess" "tenancy"]}
+                                              "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
+                                              "redaction" "response" "subprocess" "tenancy"]
+                                  ;; llm's own tests need the agent brick, which this project
+                                  ;; does not include; they run in the projects that include it.
+                                  :test {:exclude ["llm"]}}
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"

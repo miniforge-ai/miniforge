@@ -46,6 +46,11 @@
 
 (def ^{:stratum 0} Sha256Hex [:re #"\A[0-9a-f]{64}\z"])
 
+(def ^{:stratum 0} AbsolutePath
+  "A path from the filesystem root: turn files and the harness's working
+   directory must resolve to the same place."
+  [:re #"\A/[^\x00]*\z"])
+
 (def ^{:stratum 0} Capabilities
   "What a worker declares. Steering between turns resumes the native
    session with new input; a cancel is a request whose effect inspection
@@ -56,6 +61,23 @@
    [:capabilities/cancellation [:enum :cancellation/process-signal :cancellation/none]]
    [:capabilities/budget [:enum :budget/hard-ceiling :budget/observed :budget/none]]
    [:capabilities/usage [:enum :usage/at-exit :usage/unavailable]]])
+
+(def ^{:stratum 0} backend-capability-limits
+  "Capability values a backend's command line honors, where not all: the llm Codex args take
+   neither a budget nor a session to resume, so Codex declares no budget and no steering."
+  {:codex {:capabilities/budget #{:budget/none}
+           :capabilities/steering #{:steering/none}}})
+
+(defn ^{:stratum 0} honorable-capabilities?
+  "True when `settings` declare only capability values its backend honors."
+  [limits {:native/keys [backend capabilities]}]
+  (every? (fn [[k allowed]] (contains? allowed (get capabilities k))) (get limits backend)))
+
+(defn ^{:stratum 0} entries-name-their-worker?
+  "True when each native entry's backend and declared worker are the ones its key names."
+  [config]
+  (every? (fn [[k settings]] (= [(keyword (name k)) k] [(:native/backend settings) (get-in settings [:native/capabilities :capabilities/worker])]))
+          (get config :agent-worker/native)))
 
 (def ^{:stratum 0} usage-quantities [:usage/input-tokens :usage/output-tokens :usage/cost-usd])
 
@@ -96,16 +118,37 @@
    [:worker/config-digest Sha256Hex]
    [:worker/attempt pos-int?]])
 
+(def ^{:stratum 1} NativeSettings
+  "One native worker kind's settings in config/agent-worker/native.edn: the
+   llm backend that runs it, its tool allowances and its capabilities, which
+   may not claim what the backend's command line cannot do."
+  [:and
+   [:map {:closed true}
+    [:native/backend [:enum :claude :codex]]
+    [:native/settings-file? :boolean]
+    [:native/allowed-tools [:vector NonBlank]]
+    [:native/capabilities Capabilities]]
+   [:fn {:error/message "declares a budget or steering its backend cannot honor"}
+    (partial honorable-capabilities? backend-capability-limits)]])
+
 (def ^{:stratum 1} Config
   "What was selected. `:config/worker` names exactly one worker; an
    unavailable one fails rather than being replaced."
   [:map {:closed true}
    [:config/worker :keyword]
-   [:config/workdir NonBlank]
+   [:config/workdir AbsolutePath]
    [:config/model {:optional true} NonBlank]
    [:config/max-budget-usd {:optional true} [:and Cost [:> 0]]]])
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} NativeConfig
+  "The whole native settings resource, validated when it is first read."
+  [:and
+   [:map {:closed true}
+    [:agent-worker/command-timeout-ms {:optional true} pos-int?]
+    [:agent-worker/native [:map-of [:enum :worker/claude :worker/codex] NativeSettings]]]
+   [:fn {:error/message "an entry's backend or worker is not the one its key names"} entries-name-their-worker?]])
 
 (def ^{:stratum 2} Usage
   [:and
