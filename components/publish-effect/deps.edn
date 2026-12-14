@@ -1,0 +1,7 @@
+{:paths ["src" "resources"]
+ :deps {ai.miniforge/anomaly            {:local/root "../anomaly"}
+        ai.miniforge/content-hash       {:local/root "../content-hash"}
+        ai.miniforge/effect-transaction {:local/root "../effect-transaction"}
+        ai.miniforge/messages           {:local/root "../messages"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {}}}}
