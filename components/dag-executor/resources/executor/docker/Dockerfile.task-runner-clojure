@@ -115,6 +115,52 @@ RUN case "$(dpkg --print-architecture)" in \
     rm -rf "/tmp/$file" "/tmp/gh_${GH_VERSION}_linux_${arch}" && \
     gh --version
 
+# Agent CLIs, at the fixed paths the task-capsule image contract names:
+# /opt/miniforge/bin/claude and /opt/miniforge/bin/codex. Each is pinned by
+# version, and each sum below is the one its publisher lists for that
+# version and platform: claude's from
+# https://downloads.claude.ai/claude-code-releases/<version>/manifest.json,
+# codex's from the rust-v<version> release's codex-package_SHA256SUMS on
+# github.com/openai/codex. Codex ships static musl builds, which run on
+# glibc too.
+ARG CLAUDE_VERSION=2.1.332
+ARG CLAUDE_SHA256_ARM64=50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0
+ARG CLAUDE_SHA256_AMD64=a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026
+ARG CODEX_VERSION=0.177.4
+ARG CODEX_SHA256_ARM64=708fa553af00bb0ced3695b4d461517a27274aa95bb0d4431061e71f962c0f94
+ARG CODEX_SHA256_AMD64=5723c51c71532ed4b14f842a1378b1662ec893164613f639aa61a6bdb13248e9
+
+ENV PATH=/opt/miniforge/bin:$PATH \
+    DISABLE_AUTOUPDATER=1
+
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) platform=linux-arm64; sum="$CLAUDE_SHA256_ARM64" ;; \
+      amd64) platform=linux-x64; sum="$CLAUDE_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSLo /tmp/claude \
+      "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/$platform/claude" && \
+    echo "$sum  /tmp/claude" | sha256sum -c - && \
+    install -D -m 755 /tmp/claude /opt/miniforge/bin/claude && \
+    rm /tmp/claude && \
+    /opt/miniforge/bin/claude --version
+
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) target=aarch64-unknown-linux-musl; sum="$CODEX_SHA256_ARM64" ;; \
+      amd64) target=x86_64-unknown-linux-musl; sum="$CODEX_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
+    file="codex-package-$target.tar.gz" && \
+    curl -fsSLo "/tmp/$file" \
+      "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    mkdir -p /opt/miniforge/codex /opt/miniforge/bin && \
+    tar -xzf "/tmp/$file" -C /opt/miniforge/codex && \
+    rm -rf "/tmp/$file" /opt/miniforge/codex/codex-resources/voice && \
+    chown -R 0:0 /opt/miniforge/codex && \
+    ln -s /opt/miniforge/codex/bin/codex /opt/miniforge/bin/codex && \
+    /opt/miniforge/bin/codex --version
+
 # Configure git
 RUN git config --global user.email "miniforge@miniforge.ai" && \
     git config --global user.name "Miniforge Task Runner" && \
