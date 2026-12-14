@@ -208,12 +208,15 @@
    and the anomaly is returned. With `:post?`, a post that cannot run or
    fails returns its anomaly (`maybe-post-review!`) in place of the result.
 
-   The pack and a named `:standards` path are checked here, against the
-   tree as it is now: the URL flow checks out the PR after its own check,
-   and the PR can change either. A pack that cannot be found or read, is
-   not a pack or does not parse, a named path that is not a directory, or
-   an `:out` format it cannot emit, is printed and returned as its anomaly,
-   and nothing is scanned or posted."
+   The pack and the `:standards` path are checked here, against the tree
+   as it is now: the URL flow checks out the PR after its own check, and
+   the PR can change either. A pack that cannot be found or read, is not a
+   pack or does not parse, a named path that is not a directory, or an
+   `:out` format it cannot emit, is printed and returned as its anomaly,
+   and nothing is scanned or posted. With no `:pack`, the same is done when
+   the standards path, the default included, is not a directory or defines
+   no rule (`options/standards-dir-refusal`): a review that ran no rule
+   would otherwise report no findings as a pass."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
@@ -223,7 +226,8 @@
   (let [pack-map (when pack (options/resolve-pack pack))
         refusal  (or (options/standards-refusal opts)
                      (when (anomaly/anomaly? pack-map) pack-map)
-                     (out-refusal out))]
+                     (out-refusal out)
+                     (when-not pack (options/standards-dir-refusal standards)))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))
           refusal)

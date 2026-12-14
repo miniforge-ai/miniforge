@@ -23,9 +23,12 @@
    read or is not a pack, checked before checkout and again by the review;
    and the exit code of a review whose scan refused a rule, and of each
    failure of the by-path and URL flows, including a review it could not
-   post."
+   post. The review's default standards path is a temp directory holding
+   one rule (`with-one-rule-default`), so a test that names no pack or
+   standards does not depend on the checkout's own standards."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main :as main]
    [ai.miniforge.cli.main.commands.pr :as pr]
@@ -35,9 +38,28 @@
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private shipped-default
+  "The review's default standards path, read before `with-one-rule-default`
+   replaces it."
+  @#'sut/default-standards-path)
+
+(defn- ^{:stratum 0} with-one-rule-default
+  "Run `f` with the review's default standards path at a temp directory
+   holding one rule, deleted afterwards."
+  [f]
+  (let [dir (.toFile (Files/createTempDirectory "review-standards" (make-array FileAttribute 0)))]
+    (try
+      (spit (io/file dir "rule.mdc") "---\ndewey: \"001\"\n---\nBody")
+      (with-redefs [sut/default-standards-path (str dir)]
+        (f))
+      (finally
+        (doseq [file (reverse (file-seq dir))] (.delete file))))))
 
 (deftest ^{:stratum 0} run-pr-review-reports-refused-rule-test
   (testing "a review whose scan refused a rule prints the rule, its reason and the
@@ -83,18 +105,6 @@
       (let [spec (:spec (first (filter #(= cmds (:cmds %)) main/dispatch-table)))]
         (is (contains? spec :standards) cmds)
         (is (not (contains? (:standards spec) :default)) cmds)))))
-
-(deftest ^{:stratum 0} run-pr-review-defaults-standards-test
-  (testing "with no :standards, the review compiles standards/miniforge"
-    (let [seen (atom nil)]
-      (with-out-str
-        (with-redefs [scanner/pr-review (fn [_ standards _]
-                                          (reset! seen standards)
-                                          {:pr-review/comments []
-                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
-                                                                :files-affected 0 :rules-violated 0}})]
-          (sut/run-pr-review! "/repo" {:base-ref "origin/main"})))
-      (is (= "standards/miniforge" @seen)))))
 
 (defn- ^{:stratum 0} run-review-cmd
   "Run review command `cmd` on `opts` with exits recorded and the review,
@@ -275,6 +285,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} run-pr-review-defaults-standards-test
+  (testing "with no :standards, the review compiles its default, standards/miniforge"
+    (let [seen (atom nil)]
+      (with-out-str
+        (with-redefs [scanner/pr-review (fn [_ standards _]
+                                          (reset! seen standards)
+                                          {:pr-review/comments []
+                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
+                                                                :files-affected 0 :rules-violated 0}})]
+          (sut/run-pr-review! "/repo" {:base-ref "origin/main"})))
+      (is (= "standards/miniforge" shipped-default))
+      (is (= @#'sut/default-standards-path @seen)))))
+
 (deftest ^{:stratum 1} review-commands-refuse-a-named-standards-path-that-is-not-a-directory-test
   (let [missing (str (System/getProperty "java.io.tmpdir") "/no-such-standards-" (random-uuid))
         run     run-review-cmd
@@ -360,3 +383,5 @@
         (is (= {:calls [] :exits [1]}
                (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main" :pack dir})
                             [:calls :exits])))))))
+
+(use-fixtures :once with-one-rule-default)
