@@ -25,6 +25,21 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} grace-bound
+  "The most seconds the pod policies let a pod take to stop: the Kubernetes default."
+  30)
+
+(def ^{:stratum 0} day-seconds (* 24 60 60))
+
+(def ^{:stratum 0} grace-refusal
+  "A fragment of the room pod policy's refusal of a longer grace period."
+  "at most 30 seconds to stop")
+
+(defn ^{:stratum 0} probe-with-grace
+  "A probe whose failure the kubelet answers by stopping the container within `seconds`."
+  [seconds]
+  {:exec {:command ["true"]} :terminationGracePeriodSeconds seconds})
+
 (def ^{:stratum 0} room-labels
   "The namespace selector plus the restricted standard enforced on real rooms."
   {"pod-security.kubernetes.io/enforce" "restricted"

@@ -22,8 +22,8 @@
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.agent-environment-kubernetes.room-requests
-    :refer [admitted? controller-pod deployment job reconcile refused? security-refusal? space submit
-            web-service]]
+    :refer [admitted? controller-pod day-seconds deployment grace-bound grace-refusal job probe-with-grace reconcile
+            refused? security-refusal? space submit web-service]]
    [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -38,6 +38,16 @@
         policy "miniforge-agent-environment-room-pods"]
     (testing "given a controller creating an ordinary pod → pinned image, no mounted identity"
       (is (admitted? (submit run pod))))
+    (testing "given a grace period over 30 seconds, for the pod or a liveness or startup probe → refused"
+      (doseq [seconds [(inc grace-bound) day-seconds]]
+        (is (refused? (submit run (assoc-in pod [:spec :terminationGracePeriodSeconds] seconds)) grace-refusal))
+        (doseq [probe [:livenessProbe :startupProbe]
+                :let [probed (assoc-in pod [:spec :containers 0 probe] (probe-with-grace seconds))]]
+          (is (refused? (submit run probed) grace-refusal)))))
+    (testing "given a grace period of 30 seconds, for the pod or a probe → admitted"
+      (is (admitted? (submit run (assoc-in pod [:spec :terminationGracePeriodSeconds] grace-bound))))
+      (doseq [probe [:livenessProbe :startupProbe]]
+        (is (admitted? (submit run (assoc-in pod [:spec :containers 0 probe] (probe-with-grace grace-bound)))))))
     (testing "given ConfigMap inputs → allowed without secret access"
       (is (admitted? (submit run (assoc-in pod [:spec :volumes] [{:name "site" :configMap {:name "web"}}]))))
       (is (admitted? (submit run (assoc-in pod [:spec :containers 0 :envFrom] [{:configMapRef {:name "web"}}])))))
@@ -89,10 +99,13 @@
     (testing "given a Deployment and Job created by the room key → both run real pods"
       (reconcile key-run (deployment "app" serving) "deployment/app" "Available")
       (reconcile key-run (job (assoc-in spec command-path ["true"])) "job/migration" "Complete"))
-    (testing "given a Deployment requesting a token → the ReplicaSet cannot create its pod"
-      (reconcile key-run (deployment "denied" forbidden) "deployment/denied" "ReplicaFailure")
-      (let [result (key-run ["get" "deployment" "denied" "-o" "jsonpath={.status.conditions[*].message}"] nil)]
-        (is (str/includes? (:kubectl/out result) "miniforge-agent-environment-room-pods"))))))
+    (testing "given a Deployment requesting a token or a day to stop → the ReplicaSet cannot create its pod"
+      (doseq [[app spec reason] [["denied" forbidden "miniforge-agent-environment-room-pods"]
+                                 ["lingering" (assoc serving :terminationGracePeriodSeconds day-seconds)
+                                  grace-refusal]]]
+        (reconcile key-run (deployment app spec) (str "deployment/" app) "ReplicaFailure")
+        (let [result (key-run ["get" "deployment" app "-o" "jsonpath={.status.conditions[*].message}"] nil)]
+          (is (str/includes? (:kubectl/out result) reason) app))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

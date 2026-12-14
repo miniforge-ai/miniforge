@@ -47,7 +47,13 @@
   "A fragment of each pod rule's message: the first rule a pod breaks is the one its refusal names."
   {:level "labelled with an isolation level" :class "on the RuntimeClass" :selector "with the node selector"
    :exact "exact NoSchedule ones" :listed "with the tolerations its" :placement "name no node"
-   :account "mount no service account token" :container "probe only by exec"})
+   :account "mount no service account token" :grace "at most 30 seconds to stop" :container "probe only by exec"})
+
+(def ^{:stratum 0} grace-bound
+  "The most seconds the provider pod policy lets a pod take to stop: the Kubernetes default."
+  30)
+
+(def ^{:stratum 0} day-seconds (* 24 60 60))
 
 (def ^{:stratum 0} binding-policy "miniforge-agent-environment-provider-rolebindings")
 
@@ -170,6 +176,8 @@
      "another scheduler" [:placement (on shared {:schedulerName "other-scheduler"})]
      "a mounted token" [:account (on shared {:automountServiceAccountToken true})]
      "another service account" [:account (on shared {:serviceAccountName "confinement-other"})]
+     "a grace period just over the bound" [:grace (on shared {:terminationGracePeriodSeconds (inc grace-bound)})]
+     "a grace period of a day" [:grace (on shared {:terminationGracePeriodSeconds day-seconds})]
      "a gRPC readiness probe" [:container (assoc-in shared [:spec :containers 0 :readinessProbe] {:grpc {:port 9090}})]}))
 
 (defn- ^{:stratum 1} provisioned [provider isolation]
@@ -228,9 +236,10 @@
   (when kind-cluster
     (let [dedicated (probe-pod :isolation/dedicated-kernel)
           shared (probe-pod :isolation/shared-kernel)]
-      (testing "given the provider's own pod at each isolation level → admitted"
+      (testing "given the provider's own pod at each isolation level, or with a grace period of 30 seconds → admitted"
         (is (admitted? (dry-run dedicated)))
-        (is (admitted? (dry-run shared))))
+        (is (admitted? (dry-run shared)))
+        (is (admitted? (dry-run (assoc-in shared [:spec :terminationGracePeriodSeconds] grace-bound)))))
       (is (admitted? (admin (:cluster/settings kind-cluster) ["create" "serviceaccount" "confinement-other" "-n" (get-in *confined* [:env :target/namespace])] nil)))
       (doseq [[shape [rule pod]] (pod-shapes dedicated shared)]
         (testing (str "given " shape " → refused by its rule")
