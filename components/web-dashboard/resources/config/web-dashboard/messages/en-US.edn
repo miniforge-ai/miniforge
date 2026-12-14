@@ -143,6 +143,7 @@
   ;; generic status/error labels
   :status/error                "Error"
   :status/failed-label         "Failed"
+  :status/working              "Working…"
 
   ;; table headers
   :table/status-header         "Status"
