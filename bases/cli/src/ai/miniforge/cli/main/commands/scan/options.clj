@@ -174,14 +174,19 @@
 (defn ^{:stratum 1} pack-source
   "The file `resolve-pack` reads for `pack-ref`: the path when it exists,
    else the bundled pack's file when that lies on the filesystem, as it
-   does when the CLI runs from source. Nil for a bundled pack inside a jar,
-   or for a reference that resolves to nothing."
+   does when the CLI runs from source, or the jar that holds it, which
+   may lie in the repo under review too. Nil for a bundled pack with no
+   local file, or for a reference that resolves to nothing."
   [pack-ref]
   (if (fs/exists? pack-ref)
     (str pack-ref)
-    (when-let [url (bundled-pack-url pack-ref)]
-      (when (= "file" (.getProtocol ^java.net.URL url))
-        (str (io/file url))))))
+    (when-let [^java.net.URL url (bundled-pack-url pack-ref)]
+      (let [file (case (.getProtocol url)
+                   "file" url
+                   "jar"  (.getJarFileURL ^java.net.JarURLConnection (.openConnection url))
+                   nil)]
+        (when (= "file" (some-> ^java.net.URL file .getProtocol))
+          (str (io/file file)))))))
 
 (defn ^{:stratum 1} standards-dir-refusal
   "The anomaly when `path`, the standards directory a scan with no pack

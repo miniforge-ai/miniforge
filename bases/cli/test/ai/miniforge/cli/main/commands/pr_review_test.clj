@@ -78,9 +78,9 @@
                       (with-redefs [scanner/pr-review         (fn [& _] failed)
                                     pr-lifecycle/post-review! (fn [& _] (swap! posts inc))]
                         (reset! result (sut/run-pr-review! fx/*repo* {:base-ref  "origin/main"
-                                                                    :post?     true
-                                                                    :pr-number 1
-                                                                    :commit-id "abc"})))))]
+                                                                       :post?     true
+                                                                       :pr-number 1
+                                                                       :commit-id "abc"})))))]
       (is (= failed @result))
       (is (re-find #"x: refused — rule :std/x has :exclude-globs pattern 'vendor/\{a,b'" output))
       (is (re-find #"pr-review failed: Scan incomplete: 1 rule\(s\) refused" output))

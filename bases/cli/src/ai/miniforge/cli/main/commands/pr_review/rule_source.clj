@@ -29,7 +29,8 @@
    Layer 0: a path in git's form, the worktree that holds the repo path, a
             changed path that touches a rule path, the files the PR
             changes, a link under the rule path
-   Layer 1: a rule path relative to the worktree
+   Layer 1: a rule path relative to the worktree, the refusal when the
+            rules hold a link
    Layer 2: the refusal when the PR changes its own rule source or could
             through a link"
   (:require
@@ -66,10 +67,11 @@
    it, or is a directory above it, which the PR may have replaced, such as
    with a link. Every path touches \"\", the repo root. Case is ignored:
    on a case-insensitive filesystem, such as macOS's default, a PR's
-   `Standards/x.mdc` is a file under `standards`."
+   `Standards/x.mdc` is a file under `standards`. Case is folded in no
+   locale's rules: in Turkish, `I` folds to a dotless `ı`."
   [rel changed]
-  (let [rel     (str/lower-case rel)
-        changed (str/lower-case changed)]
+  (let [rel     (.toLowerCase ^String rel java.util.Locale/ROOT)
+        changed (.toLowerCase ^String changed java.util.Locale/ROOT)]
     (or (= "" rel)
         (= rel changed)
         (str/starts-with? changed (str rel "/"))
@@ -111,35 +113,43 @@
                :when (fs/starts-with? target top)]
            (git-path java.io.File/separator (fs/relativize top target))))))
 
+(defn ^{:stratum 1} linked-refusal
+  "The `:invalid-input` anomaly when a file or directory under `path`
+   is a link (`linked-descendant`), wherever `path` lies: it can point at
+   a file the PR changes. Nil otherwise. A link back to `path` makes
+   compiling the standards walk without end, so this runs first."
+  [path]
+  (when-let [link (linked-descendant path)]
+    (anomaly/anomaly :invalid-input
+                     (messages/t :pr/review-rules-linked {:path path :link link})
+                     {:rules path :link link})))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} pr-rules-refusal
   "The `:invalid-input` anomaly when the rules the review reads at `path`
    may be the PR's own. A link under `path` is refused wherever `path`
-   lies: it can point at a file the PR changes. When `path` lies inside the
-   git worktree that holds `repo-path` (`worktree-root`), a change the PR
-   makes to `path` or a directory above it is refused; rules read from
-   elsewhere are not the PR's. When git cannot find that worktree, or
-   cannot list the PR's changes against `base-ref`, the review cannot
-   tell, so that is refused too. Nil otherwise, and for a nil `path`, as
-   for a bundled pack read from a jar."
+   lies (`linked-refusal`). When `path` lies inside the git worktree that
+   holds `repo-path` (`worktree-root`), a change the PR makes to `path`
+   or a directory above it is refused; rules read from elsewhere are not
+   the PR's. When git cannot find that worktree, or cannot list the PR's
+   changes against `base-ref`, the review cannot tell, so that is refused
+   too. Nil otherwise, and for a nil `path`, as
+   for a bundled pack with no file."
   [repo-path base-ref path]
   (when path
-    (if-let [link (linked-descendant path)]
-      (anomaly/anomaly :invalid-input
-                       (messages/t :pr/review-rules-linked {:path path :link link})
-                       {:rules path :link link})
-      (if-let [root (worktree-root repo-path)]
-        (let [rels (repo-relative root path)]
-          (when (seq rels)
-            (if-let [changed (changed-files root base-ref)]
-              (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+    (or (linked-refusal path)
+        (if-let [root (worktree-root repo-path)]
+          (let [rels (repo-relative root path)]
+            (when (seq rels)
+              (if-let [changed (changed-files root base-ref)]
+                (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+                  (anomaly/anomaly :invalid-input
+                                   (messages/t :pr/review-rules-in-pr {:path path :file file})
+                                   {:rules path :changed file}))
                 (anomaly/anomaly :invalid-input
-                                 (messages/t :pr/review-rules-in-pr {:path path :file file})
-                                 {:rules path :changed file}))
-              (anomaly/anomaly :invalid-input
-                               (messages/t :pr/review-changes-unknown {:path path :base base-ref})
-                               {:rules path :base-ref base-ref}))))
-        (anomaly/anomaly :invalid-input
-                         (messages/t :pr/review-repo-unknown {:repo repo-path :path path})
-                         {:rules path :repo repo-path})))))
+                                 (messages/t :pr/review-changes-unknown {:path path :base base-ref})
+                                 {:rules path :base-ref base-ref}))))
+          (anomaly/anomaly :invalid-input
+                           (messages/t :pr/review-repo-unknown {:repo repo-path :path path})
+                           {:rules path :repo repo-path})))))

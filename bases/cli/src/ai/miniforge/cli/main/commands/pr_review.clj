@@ -62,13 +62,16 @@
 
 (defn ^{:stratum 0} no-pack-standards-refusal
   "With no `:pack` in `opts`, the anomaly when the standards path the
-   review reads, `:standards` or else the default, is not a directory or
-   defines no rule (`options/standards-dir-refusal`). Nil with a pack.
-   `pr review-monitor` checks it before listing any PR: its pass prints
-   each review's refusal and moves on, so a pass whose every review was
-   refused would exit 0."
+   review reads, `:standards` or else the default, holds a link
+   (`rule-source/linked-refusal`), is not a directory, or defines no rule
+   (`options/standards-dir-refusal`). Nil with a pack. The link check
+   comes first: compiling follows links, and two links back to the
+   standards directory would stall it. `pr review-monitor` checks this
+   before listing any PR: its pass prints each review's refusal and
+   moves on, so a pass whose every review was refused would exit 0."
   [{:keys [pack standards] :or {standards default-standards-path}}]
-  (when-not pack (options/standards-dir-refusal standards)))
+  (when-not pack
+    (or (rule-source/linked-refusal standards) (options/standards-dir-refusal standards))))
 
 (defn- ^{:stratum 0} out-refusal
   "The `:invalid-input` anomaly when `out` is not an output format the

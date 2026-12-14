@@ -117,8 +117,8 @@
                                  pr-lifecycle/post-review!        (fn [& _] (swap! posts inc))]
                      (reset! result (pr-review/run-pr-review!
                                      fx/*repo* (merge {:base-ref "origin/main" :post? true
-                                                     :pr-number 1 :commit-id "abc"}
-                                                    opts))))))]
+                                                        :pr-number 1 :commit-id "abc"}
+                                                       opts))))))]
     {:result @result :scans @scans :posts @posts :output output}))
 
 (deftest ^{:stratum 1} standards-whose-files-fail-to-compile-are-left-to-the-scan-test
@@ -168,6 +168,12 @@
               (is (= [1] exits))
               (is (re-find (named-in dir) output))
               (is (zero? lists) "no PR is listed"))))
+        (testing "a default whose links loop exits 1 at once, before it compiles"
+          (let [dir (standards-dir! base {"rule.mdc" rule-mdc})]
+            (fx/write! dir {"x" [:link "."] "y" [:link "."]})
+            (let [result (deref (future (run dir {})) 10000 nil)]
+              (fx/write! dir {"x" nil "y" nil})
+              (is (= {:exits [1] :lists 0} (select-keys result [:exits :lists]))))))
         (testing "a default with a rule, or a named pack with no default, lists the PRs"
           (doseq [[default opts] [[(standards-dir! base {"rule.mdc" rule-mdc}) {}]
                                   [(standards-dir! base nil) {:pack "kubernetes-1.0.0"}]]]

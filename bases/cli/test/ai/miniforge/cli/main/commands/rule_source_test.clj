@@ -37,7 +37,13 @@
                               ["standards" true] ["standards/miniforge-old/x.mdc" false]
                               ["src/a.clj" false] ["Standards/Miniforge/x.mdc" true]]]
     (is (= expected (sut/touches? "standards/miniforge" changed)) changed))
-  (is (sut/touches? "" "src/a.clj") "every path touches the repo root"))
+  (is (sut/touches? "" "src/a.clj") "every path touches the repo root")
+  (testing "in a Turkish default locale, where I folds to a dotless i"
+    (let [default (java.util.Locale/getDefault)]
+      (try
+        (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr"))
+        (is (sut/touches? "standards/miniforge" "standards/MINIFORGE/x.mdc"))
+        (finally (java.util.Locale/setDefault default))))))
 
 (deftest ^{:stratum 0} a-rule-path-is-compared-in-git-form-test
   (testing "a Windows path's backslashes become git's slashes"
@@ -96,9 +102,26 @@
             (is (str/includes? output (str root "/" link " under the rules at")))
             (is (zero? scans))))))))
 
-(deftest ^{:stratum 0} a-bundled-pack-in-a-jar-is-not-checked-test
-  (with-redefs [options/bundled-pack-url (constantly (io/as-url "jar:file:/x.jar!/policy_pack/packs/b.pack.edn"))]
-    (is (nil? (options/pack-source "no-such-pack"))))
+(deftest ^{:stratum 0} a-review-of-rules-whose-links-loop-is-refused-before-they-compile-test
+  (fx/with-pr {"rules/x" [:link "."] "rules/y" [:link "."]} {}
+    (fn [root base]
+      (let [result (deref (future (fx/review root base {:standards "rules"})) 10000 nil)]
+        (fx/write! root {"rules/x" nil "rules/y" nil})
+        (is (some? result) "refused within 10 s, not stalled compiling")
+        (is (re-find #"/rules/[xy] under the rules at" (:output result)))))))
+
+(deftest ^{:stratum 0} a-bundled-pack-in-a-jar-is-checked-by-its-jar-test
+  (fx/with-pr {"packs/packs.jar" "1"} {"packs/packs.jar" "2"}
+    (fn [root base]
+      (doseq [[label jar refused?] [["a jar the PR changes" (fs/file root "packs/packs.jar") true]
+                                    ["a jar outside the repo" (fs/file (fs/temp-dir) "packs.jar") false]]]
+        (testing label
+          (with-redefs [options/bundled-pack-url
+                        (constantly (io/as-url (str "jar:" (.toURI jar) "!/policy_pack/packs/b.pack.edn")))]
+            (is (= (str jar) (options/pack-source "no-such-pack")))
+            (is (= refused? (some? (sut/pr-rules-refusal root base (options/pack-source "no-such-pack"))))))))))
+  (with-redefs [options/bundled-pack-url (constantly (io/as-url "jar:http://example.invalid/x.jar!/b.pack.edn"))]
+    (is (nil? (options/pack-source "no-such-pack")) "a jar with no local file"))
   (is (nil? (sut/pr-rules-refusal "/no-such-repo" "origin/main" nil)) "no path, no check"))
 
 (deftest ^{:stratum 0} a-review-of-a-pr-that-leaves-its-rules-runs-test
