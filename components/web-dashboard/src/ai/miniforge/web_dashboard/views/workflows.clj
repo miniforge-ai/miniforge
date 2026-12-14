@@ -131,6 +131,7 @@
     {:data-action "workflow-command"
      :data-workflow-id workflow-id
      :data-command "cancel"
+     :data-confirm (msg/t :workflow/cancel-confirm)
      :title (msg/t :workflow/btn-cancel)}
     (msg/t :workflow/btn-cancel)]])
 

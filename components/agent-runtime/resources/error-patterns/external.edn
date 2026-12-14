@@ -70,7 +70,7 @@
   ;; pure-delegate to dag-resilience/rate-limit-in-text? without
   ;; carrying its own copy.
   {:id :provider-rate-limit
-   :regex "(?i)\\brate.?limit\\b|API rate limit exceeded|rate limit exceeded|Rate limit reached|rate-limit error|\\b429\\b|Too Many Requests|too many requests|Quota exceeded|quota.?exceeded|You've hit your( rate)? limit|hit your limit|resets \\d|resets in \\d+"
+   :regex "(?i)\\brate.?limit\\b|API rate limit exceeded|rate limit exceeded|Rate limit reached|rate-limit error|\\b429\\b|Too Many Requests|too many requests|Quota exceeded|quota.?exceeded|You've hit your( rate)? limit|hit your (?:\\w+ )?limit|resets \\d|resets in \\d+"
    :vendor "External Service"
    :description "Provider or platform rate limit"
    :failure/source :external-provider
