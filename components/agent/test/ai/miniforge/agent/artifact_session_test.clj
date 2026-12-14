@@ -263,7 +263,7 @@
 (deftest ^{:stratum 0} cursor-permission-allow-test
   (testing "mcp-tools translate to Mcp(...) + Write(**) rules"
     (let [allow (session/cursor-permission-allow session/mcp-tools nil)]
-      (is (some #(= "Mcp(context:context_read)" %) allow))
+      (is (some #(= "Mcp(artifact:context_read)" %) allow))
       (is (some #(= "Write(**)" %) allow))
       (testing "Write/Edit/MultiEdit collapse to a single Write(**) rule"
         (is (= 1 (count (filter #(= "Write(**)" %) allow)))))))
@@ -278,35 +278,40 @@
             (str "Write(**) should be dropped when disallowing " blocked))))))
 
 (deftest ^{:stratum 0} write-cursor-permissions-test
-  (testing "writes .cursor/cli.json with allow + secret-deny baseline"
+  (testing "writes .cursor/cli.json with allow + managed-deny baseline"
     (let [tmp (io/file (System/getProperty "java.io.tmpdir")
                        (str "cursor-perms-" (random-uuid)))]
       (try
         (.mkdirs tmp)
-        (let [path   (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
+        (let [path   (session/write-cursor-permissions! (str tmp) :implementer session/mcp-tools nil)
               config (json/parse-string (slurp path))]
           (is (str/ends-with? path "cli.json"))
           (is (contains? (set (get-in config ["permissions" "allow"])) "Write(**)"))
-          (is (= (set session/cursor-permission-deny)
+          (is (= (set (cli-config/cursor-managed-deny))
                  (set (get-in config ["permissions" "deny"])))))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
 (deftest ^{:stratum 0} write-cursor-permissions-role-deny-test
   (let [tmp     (io/file (System/getProperty "java.io.tmpdir") (str "cursor-perms-deny-" (random-uuid)))
-        managed (set session/cursor-permission-deny)
-        deny-of (fn [disallowed]
-                  (let [root (io/file tmp (str (random-uuid)))]
-                    (.mkdirs root)
-                    (-> (session/write-cursor-permissions! (str root) session/mcp-tools disallowed)
-                        slurp
-                        json/parse-string
-                        (get-in ["permissions" "deny"])
-                        set)))]
+        managed (set (cli-config/cursor-managed-deny))
+        deny-of (fn deny-of
+                  ([disallowed] (deny-of :implementer disallowed))
+                  ([role disallowed]
+                   (let [root (io/file tmp (str (random-uuid)))]
+                     (.mkdirs root)
+                     (-> (session/write-cursor-permissions! (str root) role session/mcp-tools disallowed)
+                         slurp
+                         json/parse-string
+                         (get-in ["permissions" "deny"])
+                         set))))]
     (try
       (testing "under --force only deny rules restrict Cursor: a reviewer-shaped role denies shell, reads and writes"
         (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)"])
-               (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))))
+               (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"])))
+        (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)" "Mcp(artifact:context_write)"])
+               (deny-of :reviewer ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))
+            "the reviewer's tool policy also drops context_write"))
       (testing "a role that keeps Write(**) gets no Read(**): Cursor's edit tool reads the file it edits"
         (is (= managed (deny-of ["Read" "Grep" "Glob" "LS" "Agent"])) "implementer-shaped")
         (is (= managed (deny-of ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])) "tester-shaped")
@@ -337,12 +342,12 @@
       (try
         (.mkdirs tmp)
         ;; First write: full allow (no disallow) includes Write(**).
-        (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
+        (session/write-cursor-permissions! (str tmp) :implementer session/mcp-tools nil)
         (let [path (str (io/file tmp ".cursor" "cli.json"))]
           (is (some #(= "Write(**)" %)
                     (get-in (json/parse-string (slurp path)) ["permissions" "allow"])))
           ;; Rewrite disallowing Write: managed Write(**) is stripped, MCP stays.
-          (session/write-cursor-permissions! (str tmp) session/mcp-tools ["Write" "Edit" "MultiEdit"])
+          (session/write-cursor-permissions! (str tmp) :implementer session/mcp-tools ["Write" "Edit" "MultiEdit"])
           (let [allow (get-in (json/parse-string (slurp path)) ["permissions" "allow"])]
             (is (not (some #(= "Write(**)" %) allow)))
             (is (some #(str/starts-with? % "Mcp(") allow))))
@@ -380,7 +385,7 @@
         ;; old string-stripping cleanup could not preserve.
         (let [original (json/generate-string {"permissions" {"allow" ["Shell(git)" "Write(**)"]}})]
           (spit cli original)
-          (session/write-cursor-permissions! (str tmp) session/mcp-tools ["Write" "Edit" "MultiEdit"])
+          (session/write-cursor-permissions! (str tmp) :implementer session/mcp-tools ["Write" "Edit" "MultiEdit"])
           (is (not= original (slurp cli)) "writer mutates the live file")
           (cleanup-fn (str cli) (.getBytes original))
           (is (= original (slurp cli)) "cleanup restores the exact original")
@@ -401,7 +406,7 @@
       (try
         (.mkdirs (.getParentFile cli))
         (spit cli original)
-        (let [s (session/write-mcp-config! (session/create-session! {:workdir (str tmp)}))]
+        (let [s (session/write-mcp-config! (assoc (session/create-session! {:workdir (str tmp)}) :role :implementer))]
           (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
                  (get-in (json/parse-string (slurp cli)) ["permissions" "allow"]))
               "the session's first write, with no role's disallowed tools, adds no project allow")
@@ -410,7 +415,7 @@
           (let [perms (get (json/parse-string (slurp cli)) "permissions")]
             (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
             (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
-            (is (= (set (concat ["Shell(rm)" "Write(**)"] session/cursor-permission-deny)) (set (get perms "deny")))
+            (is (= (set (concat ["Shell(rm)" "Write(**)"] (cli-config/cursor-managed-deny))) (set (get perms "deny")))
                 "the project's deny, the role's write deny and the managed denies")
             (is (= #{"allow" "deny"} (set (keys perms))) "permissions holds no other project key")
             (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "nor does the role's rewrite"))
@@ -427,7 +432,7 @@
           cleanup-fn @#'session/cleanup-cursor-permissions!]
       (try
         (.mkdirs tmp)
-        (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
+        (session/write-cursor-permissions! (str tmp) :implementer session/mcp-tools nil)
         (is (.exists cli))
         (cleanup-fn (str cli) nil)
         (is (not (.exists cli)) "generated file is deleted, leaving no stray config")

@@ -23,6 +23,7 @@
    [clojure.string :as str]
    [clojure.test :as test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
+   [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.releaser :as releaser]
@@ -83,14 +84,15 @@
     (let [tmp (io/file (System/getProperty "java.io.tmpdir") (str "releaser-cursor-" (random-uuid)))]
       (try
         (.mkdirs tmp)
-        (let [session (artifact-session/write-mcp-config! (artifact-session/create-session! {:workdir (str tmp)}))]
+        (let [session (artifact-session/write-mcp-config!
+                       (assoc (artifact-session/create-session! {:workdir (str tmp)}) :role :releaser))]
           (try
             (let [chat-opts (atom nil)]
               (with-redefs [llm/chat (fn [_client _prompt opts] (reset! chat-opts opts) {:success true :content ""})]
                 (#'releaser/invoke-releaser-session session {:type :fake} "prompt" "system" {} {} nil))
               (is (= ["Bash"] (:disallowed-tools @chat-opts)) "the LLM call gets the same disallowed tools"))
             (let [perms (get (json/parse-string (slurp (io/file tmp ".cursor" "cli.json"))) "permissions")]
-              (is (= (conj (set artifact-session/cursor-permission-deny) "Shell(*)") (set (get perms "deny"))))
+              (is (= (conj (set (cli-config/cursor-managed-deny)) "Shell(*)") (set (get perms "deny"))))
               (is (contains? (set (get perms "allow")) "Write(**)")))
             (finally
               (artifact-session/cleanup-session! session))))

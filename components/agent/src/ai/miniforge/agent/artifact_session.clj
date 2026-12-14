@@ -485,6 +485,7 @@
                 (linked-config? (:config-root session)
                                 (cli-config/cursor-permissions-file (:config-root session))))
     (write-cursor-permissions! (:config-root session)
+                               (:role session)
                                (:mcp-allowed-tools session)
                                disallowed-tools)))
 
@@ -531,7 +532,7 @@
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
         codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
         cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
-        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
