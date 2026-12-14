@@ -48,13 +48,15 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-name-prefix container-name-uuid-slice copy-from-container copy-to-container
             create-container exec-in-container inspect-container remove-container stop-container]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
-    :refer [default-stop-timeout exec-deadline]]
+    :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]))
 
@@ -185,6 +187,15 @@
                            started))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
+
+  (exec-argv [_this environment-id command opts]
+    (if (seq (:env opts))
+      (result/err :env-unsupported
+                  (messages/t :executor/exec-argv-env {:names (str (vec (sort-by str (keys (:env opts)))))}))
+      ;; execute!'s deadline, its default included (`exec-deadline`).
+      (result/ok {:argv (apply runtime-cmd descriptor
+                               (exec-args environment-id command opts
+                                          (get opts :timeout-ms default-exec-timeout-ms) []))})))
 
   (copy-to! [_this environment-id local-path remote-path]
     (try
