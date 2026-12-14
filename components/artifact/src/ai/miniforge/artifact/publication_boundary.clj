@@ -20,10 +20,14 @@
   (let [published (publish)]
     (if (anomaly/anomaly? published) published (confirm))))
 
-(defn- ^{:stratum 0} retain-cleanup-failure [result cleanup]
+(defn ^{:stratum 0} retain-cleanup-failure
+  "One anomaly for an operation that gave `result` and whose cleanup gave
+   the anomaly `cleanup`: `result` with the cleanup's failure in its data
+   when it is an anomaly too, else `cleanup` with `result` as `key`."
+  [key result cleanup]
   (if (anomaly/anomaly? result)
     (assoc-in result [:anomaly/data :publication/cleanup-failure] cleanup)
-    (assoc-in cleanup [:anomaly/data :publication/confirmed-artifact] result)))
+    (assoc-in cleanup [:anomaly/data key] result)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -38,7 +42,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} store-with-cleanup [id store cleanup]
+  (let [result (call-with-exception-handling id store)
+        cleaned (call-with-exception-handling id :unavailable :publication/cleanup-failed cleanup)]
+    (if (anomaly/anomaly? cleaned)
+      (retain-cleanup-failure :publication/stored result cleaned)
+      result)))
+
 (defn ^{:stratum 2} publish-with-cleanup [id publish confirm cleanup]
   (let [result (call-with-exception-handling id (partial publish-and-confirm! publish confirm))
         cleaned (call-with-exception-handling id :unavailable :publication/cleanup-failed cleanup)]
-    (if (anomaly/anomaly? cleaned) (retain-cleanup-failure result cleaned) result)))
+    (if (anomaly/anomaly? cleaned) (retain-cleanup-failure :publication/confirmed-artifact result cleaned) result)))
