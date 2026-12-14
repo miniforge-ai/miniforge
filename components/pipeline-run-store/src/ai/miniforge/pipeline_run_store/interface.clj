@@ -48,8 +48,8 @@
   "`state` with process `:pid` as its owner and the next epoch, after the
    earlier owner died. A stage whose attempt was running goes back to
    pending when the attempt was recorded as repeatable. Otherwise it ends
-   `:unknown`, and every stage still pending is skipped. Refused for a run
-   that has ended."
+   `:unknown`. When some stage has ended without completing, every pending
+   stage is skipped. Refused for a run that has ended."
   [state owner]
   (transition/take-over state owner))
 
@@ -72,9 +72,10 @@
    is one of a stage outcome's kinds: `:succeeded`, `:transient-failure`,
    `:permanent-failure` or `:cancelled`. The `:children` of an attempt that
    succeeded join the run: each is a stage definition, and the stages that
-   depend on the parent wait for it too. After any other outcome, every
-   stage still pending is skipped. Refused for an attempt that is not the
-   one running, and for a child the run already has."
+   depend on the parent wait for it too. Once some stage has ended without
+   completing, every pending stage is skipped, new children included.
+   Refused for an attempt that is not the one running, nil included, and for
+   a child the run already has."
   [state attempt end]
   (transition/end-attempt state attempt end))
 
