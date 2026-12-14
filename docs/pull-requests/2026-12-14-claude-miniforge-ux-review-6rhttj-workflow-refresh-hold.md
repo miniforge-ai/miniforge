@@ -68,7 +68,7 @@ None.
 
 ## Testing Plan
 
-- Web-dashboard suite, 27 namespaces: 365 tests, 1226 assertions,
+- Web-dashboard suite, 27 namespaces: 366 tests, 1328 assertions,
   0 failures.
 - With `workflows.clj` from the base, the new test fails 4 assertions.
 - Headless Chromium against the rendered workflows page, counting
@@ -96,8 +96,8 @@ release.
 ## Related Issues/PRs
 
 - Rule: `languages/javascript.mdc` (250), JS-004 and JS-005.
-- Follows the Merge Next guard and pending-state PR, which also changes
-  `app.js`.
+- Follows #2941, the Merge Next guard and pending-state PR, now merged.
+  It also changes `app.js`.
 
 ## Checklist
 
