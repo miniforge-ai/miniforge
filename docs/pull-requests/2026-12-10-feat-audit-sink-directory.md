@@ -110,10 +110,12 @@ Infrastructure: an adapter over the local filesystem, behind the
       is safe to retry.
    4. The ledger or entry store cannot answer: `append-unknown`, with the
       receipt and the failure. A read does not show a pending claim, so
-      the caller cannot check at once. The next append to succeed stores
-      the claim if it was written. The entry at the receipt's sequence
-      then has the receipt's digest only if the record, or a
-      byte-identical one, is stored.
+      the caller cannot check at once. An append that begins after this
+      answer and succeeds stores the claim, or moves the revision so it
+      cannot land. The entry at the receipt's sequence then has the
+      receipt's digest only if the record, or a byte-identical one, is
+      stored. An append that was already running may have moved the
+      revision before the claim named it, so its success proves nothing.
    5. A lost race is a conflict before anything is written, so it is
       returned without a read-back.
 7. Limits:

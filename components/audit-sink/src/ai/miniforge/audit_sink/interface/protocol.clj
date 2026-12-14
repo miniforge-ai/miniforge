@@ -21,10 +21,10 @@
      the record gets, `:audit/receipt`, and the failure, `:audit/cause`.
      An `:anomalies.audit-sink/append-unknown` anomaly, with the same data,
      means the claim's write failed and whether it was written is not
-     known. Do not append the record again yet: once another append
-     succeeds, read the entry at the receipt's sequence. The receipt's
-     digest there means the record, or a byte-identical one, is stored;
-     any other means append it again.")
+     known. Do not append it again yet: once an append that began after this
+     answer succeeds (not one already running), read the entry at the
+     receipt's sequence. The receipt's digest there means the record, or a
+     byte-identical one, is stored; any other means append it again.")
   (read-range [sink start end]
     "The entries numbered from `start` up to, not including, `end` (nil:
      through the newest), after checking the whole chain:
