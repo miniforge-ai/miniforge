@@ -116,15 +116,22 @@
   [workflow-id]
   [:div.workflow-panel-controls
    [:button.btn.btn-sm
-    {:onclick (str "window.miniforge.postWorkflowCommand('" workflow-id "','pause')")
+    {:data-action "workflow-command"
+     :data-workflow-id workflow-id
+     :data-command "pause"
      :title (msg/t :cp/btn-pause)}
     (msg/t :cp/btn-pause)]
    [:button.btn.btn-sm
-    {:onclick (str "window.miniforge.postWorkflowCommand('" workflow-id "','resume')")
+    {:data-action "workflow-command"
+     :data-workflow-id workflow-id
+     :data-command "resume"
      :title (msg/t :cp/btn-resume)}
     (msg/t :cp/btn-resume)]
    [:button.btn.btn-sm.btn-danger
-    {:onclick (str "window.miniforge.postWorkflowCommand('" workflow-id "','cancel')")
+    {:data-action "workflow-command"
+     :data-workflow-id workflow-id
+     :data-command "cancel"
+     :data-confirm (msg/t :workflow/cancel-confirm)
      :title (msg/t :workflow/btn-cancel)}
     (msg/t :workflow/btn-cancel)]])
 
@@ -207,12 +214,13 @@
   (let [wf-id  (str (:id wf))
         status (get wf :status :unknown)]
     [:details.workflow-card
-     {:id                wf-id
-      :data-workflow-id  wf-id
-      :hx-get            (str "/api/workflow/" wf-id "/panel")
-      :hx-trigger        "toggle once"
-      :hx-target         (str "#wf-panel-" wf-id)
-      :hx-swap           "innerHTML"}
+     {:id                  wf-id
+      :data-workflow-id    wf-id
+      :data-refresh-holder ""
+      :hx-get              (str "/api/workflow/" wf-id "/panel")
+      :hx-trigger          "toggle once"
+      :hx-target           (str "#wf-panel-" wf-id)
+      :hx-swap             "innerHTML"}
      (workflow-card-summary wf status)
      [:div.workflow-card-body
       {:id               (str "wf-panel-" wf-id)
@@ -348,7 +356,7 @@
 (defn ^{:stratum 4} workflows-view
   "Workflows list page view."
   [layout workflows]
-  (layout (msg/t :layout/nav-workflows)
+  (layout :workflows (msg/t :layout/nav-workflows)
    [:div.workflows-page
     [:section.workflows-section
      [:div.workflows-header.aggregate-header
@@ -369,11 +377,13 @@
           :hx-swap "innerHTML"
           :title (msg/t :filter/add-pane-title)}
          (msg/t :action/filter)]]]]
-     ;; Refresh on WebSocket push, skip if any card is expanded (preserves open state)
+     ;; Refresh on WebSocket push. app.js skips the refresh while one of this
+     ;; panel's cards is open, so the swap does not close it.
      [:div#workflows-content
-      {:hx-get "/api/workflows"
-       :hx-trigger "refresh[!document.querySelector('.workflow-card[open]')] from:body"
-       :hx-swap "innerHTML"}
+      {:hx-get            "/api/workflows"
+       :hx-trigger        "refresh from:body"
+       :hx-swap           "innerHTML"
+       :data-hold-refresh ""}
       (workflow-list-fragment workflows)]]
 
     ;; Archived section — loads in background, static data
@@ -400,8 +410,8 @@
   "Detailed workflow view for direct URL access. Redirects to workflows page."
   [layout workflow events]
   (if (:error workflow)
-    (layout (msg/t :status/error) [:div.error (:error workflow)])
-    (layout (msg/t :workflow/detail-title {:name (:name workflow)})
+    (layout :workflows (msg/t :status/error) [:div.error (:error workflow)])
+    (layout :workflows (msg/t :workflow/detail-title {:name (:name workflow)})
      [:div.workflow-detail
       [:div.workflow-header
        [:a.back-link {:href "/workflows"} (msg/t :workflow/back-link)]

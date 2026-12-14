@@ -19,8 +19,11 @@
   "A digest is a hash of printed text, so a printer var the caller has
    bound must not reach it. Under `*print-length*` 1, `[:tag {:a 1}]` and
    `[:tag {:a 2}]` both print `[:tag ...]`; unpinned, they shared a digest.
-   A map whose keys share one namespace prints as `#:ns{...}` under either
-   `*print-namespace-maps*`, as the released CLI printed it under babashka."
+
+   `*print-namespace-maps*` is pinned to true for `content-hash` and to
+   false for `content-hash-flat-maps` (see `pinned-pr-str`). It changes
+   the text only of a map whose keys share one namespace, so it has its
+   own tests and placements below; `sample` keeps unqualified keys."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.content-hash.interface :as ch]))
@@ -43,6 +46,48 @@
    {#'*print-meta* true}
    {#'*print-dup* true}
    {#'*print-readably* nil}])
+
+(def ^{:stratum 0} ^:private namespaced-placements
+  "A map whose keys all share one namespace, which `pr-str` prints
+   `{:member/own-runs 3, ...}` under `*print-namespace-maps*` false,
+   placed at top level, nested, and as a map key, with the canonical text
+   each must print, the `#:member{...}` form, and the flat text that
+   `content-hash-flat-maps` digests.
+
+   The map-key case pairs it with a key whose namespaces differ, which
+   never prints lifted. Map keys are ordered by their printed text, so
+   pinned true the lifted key sorts first (`#` before `{`) and pinned
+   false it sorts second: the comparator's printing is covered, not only
+   the final text."
+  {"top level" [{:member/own-runs 3 :member/role :admin}
+                "#:member{:own-runs 3, :role :admin}"
+                "{:member/own-runs 3, :member/role :admin}"]
+   "nested"    [{:team {:member/own-runs 3 :member/role :admin}}
+                "{:team #:member{:own-runs 3, :role :admin}}"
+                "{:team {:member/own-runs 3, :member/role :admin}}"]
+   "map key"   [{{:member/own-runs 3 :member/role :admin}            :owner
+                 {:member/own-runs 3 :member/role :admin :team/id 7} :guest}
+                (str "{#:member{:own-runs 3, :role :admin} :owner, "
+                     "{:member/own-runs 3, :member/role :admin, :team/id 7} :guest}")
+                (str "{{:member/own-runs 3, :member/role :admin, :team/id 7} :guest, "
+                     "{:member/own-runs 3, :member/role :admin} :owner}")]})
+
+(defn- ^{:stratum 0} printed-under
+  "`value`'s plain `pr-str`, canonical text and both digests with
+   `*print-namespace-maps*` bound to `flag`."
+  [flag value]
+  (binding [*print-namespace-maps* flag]
+    {:pr-str      (pr-str value)
+     :canonical   (ch/canonical-edn value)
+     :digest      (ch/content-hash value)
+     :flat-digest (ch/content-hash-flat-maps value)}))
+
+(defn- ^{:stratum 0} sha256-hex
+  "The lowercase hex SHA-256 of `text`'s UTF-8 bytes."
+  [^String text]
+  (let [bytes (.digest (java.security.MessageDigest/getInstance "SHA-256")
+                       (.getBytes text "UTF-8"))]
+    (apply str (map (partial format "%02x") bytes))))
 
 (deftest ^{:stratum 0} values-that-differ-past-the-first-element-stay-distinct
   (binding [*print-length* 1]
@@ -95,3 +140,23 @@
           (is (not= bare (pr-str sample)) "the binding does change plain pr-str")
           (is (= edn (ch/canonical-edn sample)))
           (is (= digest (ch/content-hash sample))))))))
+
+(deftest ^{:stratum 1} namespaced-maps-hash-alike-under-either-binding
+  (doseq [[placement [value text _]] namespaced-placements]
+    (testing placement
+      (let [under-false (printed-under false value)
+            under-true  (printed-under true value)]
+        (is (not= (:pr-str under-false) (:pr-str under-true))
+            "the binding does change plain pr-str")
+        (is (= text (:canonical under-false) (:canonical under-true))
+            "the #:member{...} form under both")
+        (is (= (:digest under-false) (:digest under-true)))))))
+
+(deftest ^{:stratum 1} flat-maps-digest-prints-namespaced-maps-in-full
+  (doseq [[placement [value _ flat-text]] namespaced-placements]
+    (testing placement
+      (let [under-false (printed-under false value)
+            under-true  (printed-under true value)]
+        (is (= (sha256-hex flat-text) (:flat-digest under-false) (:flat-digest under-true))
+            "the {:member/own-runs ...} form under both, keys sorted by it")
+        (is (not= (:digest under-true) (:flat-digest under-true)))))))

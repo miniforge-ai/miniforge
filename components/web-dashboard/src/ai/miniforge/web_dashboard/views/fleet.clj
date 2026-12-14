@@ -88,14 +88,15 @@
      (c/badge (name type) {:variant variant})
      [:span.blocker-message (or message (messages/t :blocker/fallback-message))]]))
 
-(defn ^{:stratum 0} fleet-action-onclick
+(defn ^{:stratum 0} fleet-data-action
+  "The data-action name app.js binds for a fleet `action`, or nil."
   [action]
   (case action
-    :add-repo "window.miniforge.fleet.addRepo()"
-    :discover-repos "window.miniforge.fleet.discoverRepos()"
-    :sync-prs "window.miniforge.fleet.syncPrs()"
-    :discover-sync "window.miniforge.fleet.discoverAndSync()"
-    ""))
+    :add-repo "fleet-add-repo"
+    :discover-repos "fleet-discover-repos"
+    :sync-prs "fleet-sync-prs"
+    :discover-sync "fleet-discover-and-sync"
+    nil))
 
 (defn ^{:stratum 0} format-sync-time
   [ts]
@@ -103,6 +104,27 @@
     (try
       (.format (SimpleDateFormat. "yyyy-MM-dd HH:mm:ss") ts)
       (catch Exception _ nil))))
+
+(defn ^{:stratum 0} merge-next-control
+  "Merge Next for `train`. A PR marked merging can then only become merged
+   or failed, so the button names that PR in its confirmation (JS-007,
+   BSEC-004) and sends its number; the server acts only while it is still
+   the next ready PR. With no PR ready, a line says so instead."
+  [train]
+  (let [number (first (:train/ready-to-merge train))
+        pr     (and number (some #(when (= number (:pr/number %)) %) (:train/prs train)))]
+    (if pr
+      (c/button (messages/t :fleet/btn-merge-next)
+                {:variant :primary
+                 :data-action "train-action"
+                 :data-train-id (str (:train/id train))
+                 :data-train-action "merge-next"
+                 :data-pr-number (str number)
+                 :data-confirm (messages/t :fleet/merge-next-confirm
+                                           {:repo (:pr/repo pr)
+                                            :number number
+                                            :title (:pr/title pr)})})
+      [:span.train-action-hint (messages/t :fleet/merge-next-none-ready)])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -168,10 +190,9 @@
       [:h3 (messages/t :fleet/no-trains-heading)]
       [:p (messages/t :fleet/no-trains-body)]
       [:div.empty-actions
-       (c/button (messages/t :fleet/btn-run-workflow) {:variant :primary
-                                    :onclick "location.href='/workflows'"})
+       [:a.btn.btn-primary.btn-md {:href "/workflows"} (messages/t :fleet/btn-run-workflow)]
        (c/button (messages/t :fleet/btn-discover-sync) {:variant :secondary
-                                    :onclick (fleet-action-onclick :discover-sync)})]]
+                                    :data-action (fleet-data-action :discover-sync)})]]
      [:div.train-table
       [:table.fleet-table
        [:thead
@@ -186,8 +207,9 @@
         (for [train trains]
           (let [readiness-summary (:train/readiness-summary train)
                 blocked-details (:train/blocking-details train)]
-            [:tr.train-row {:onclick (str "location.href='/train/" (:train/id train) "'")}
-             [:td.train-name (:train/name train)]
+            [:tr.train-row {:data-action "follow-row-link"}
+             [:td.train-name
+              [:a.train-row-link {:href (str "/train/" (:train/id train))} (:train/name train)]]
              [:td (c/badge (name (:train/status train))
                            {:variant (case (:train/status train)
                                        :merged :success
@@ -217,12 +239,18 @@
 
 ;; Train detail view
 (defn ^{:stratum 1} train-detail-view
-  "Detailed view of a single PR train."
+  "Detailed view of a single PR train. On a body `refresh` event, which
+   app.js fires after a train action, the detail reloads itself from its
+   own page. The error view keeps the `.train-detail` wrapper, so a reload
+   that finds an error shows it rather than swapping in nothing."
   [layout train]
   (if (:error train)
-    (layout (messages/t :status/error) [:div.error (:error train)])
-    (layout (messages/t :fleet/train-detail-title {:name (:train/name train)})
-     [:div.train-detail
+    (layout :fleet (messages/t :status/error) [:div.train-detail [:div.error (:error train)]])
+    (layout :fleet (messages/t :fleet/train-detail-title {:name (:train/name train)})
+     [:div.train-detail {:hx-get     (str "/train/" (:train/id train))
+                         :hx-trigger "refresh from:body"
+                         :hx-select  ".train-detail"
+                         :hx-swap    "outerHTML"}
       [:div.train-detail-header
        [:div.train-info
         [:h2 (:train/name train)]
@@ -230,14 +258,10 @@
        [:div.train-actions
         (c/button (messages/t :cp/btn-pause)
                   {:variant :ghost
-                   :onclick (str "fetch('/api/train/action?train-id="
-                                 (:train/id train)
-                                 "&action=pause', {method: 'POST'})")})
-        (c/button (messages/t :fleet/btn-merge-next)
-                  {:variant :primary
-                   :onclick (str "fetch('/api/train/action?train-id="
-                                 (:train/id train)
-                                 "&action=merge-next', {method: 'POST'})")})]]
+                   :data-action "train-action"
+                   :data-train-id (str (:train/id train))
+                   :data-train-action "pause"})
+        (merge-next-control train)]]
 
       [:div.train-detail-grid
        ;; PR list
@@ -284,7 +308,7 @@
 (defn ^{:stratum 2} fleet-view
   "Fleet management view showing all PR trains."
   [layout fleet-state]
-  (layout (messages/t :layout/nav-pr-fleet)
+  (layout :fleet (messages/t :layout/nav-pr-fleet)
    [:div.fleet-view
     [:div.fleet-header.aggregate-header
      [:div.fleet-title-row
@@ -305,21 +329,20 @@
         (messages/t :fleet/summary-configured
                     {:count (get-in fleet-state [:summary :configured-repos] 0)})]]
       [:div.fleet-actions
-       (c/button (messages/t :fleet/btn-run-workflow)
-                 {:variant :primary
-                  :onclick "location.href='/workflows'"
-                  :title (messages/t :fleet/btn-run-workflow-title)})
+       [:a.btn.btn-primary.btn-md {:href "/workflows"
+                                   :title (messages/t :fleet/btn-run-workflow-title)}
+        (messages/t :fleet/btn-run-workflow)]
        (c/button (messages/t :fleet/btn-add-repo)
                  {:variant :secondary
-                  :onclick (fleet-action-onclick :add-repo)
+                  :data-action (fleet-data-action :add-repo)
                   :title (messages/t :fleet/btn-add-repo-title)})
        (c/button (messages/t :fleet/btn-discover-repos)
                  {:variant :secondary
-                  :onclick (fleet-action-onclick :discover-repos)
+                  :data-action (fleet-data-action :discover-repos)
                   :title (messages/t :fleet/btn-discover-repos-title)})
        (c/button (messages/t :fleet/btn-sync-prs)
                  {:variant :secondary
-                  :onclick (fleet-action-onclick :sync-prs)
+                  :data-action (fleet-data-action :sync-prs)
                   :title (messages/t :fleet/btn-sync-prs-title)})]]
      (sync-status-fragment (:last-sync fleet-state))
      [:div.pane-filter-toolbar

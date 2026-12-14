@@ -51,6 +51,33 @@
     result
     {:call/value result :call/steps []}))
 
+;; Plain try: this component has no slingshot dependency (rule 211).
+(defn ^{:stratum 0} uninterruptible
+  "`(f)`'s value, or what it threw, run on a thread of its own that nothing
+   else can reach, while this one waits. An interrupt aimed at this thread
+   can close a file channel it opens even after the flag was consumed: JDK
+   21 sets the flag first and closes the target's open channel after. So
+   `f`'s files are not this thread's. An interrupt pending or arriving while
+   this thread waits is kept and set again once `f` has returned."
+  [f]
+  (let [answer (promise)
+        run (bound-fn [] (deliver answer (try [:value (f)] (catch Throwable t [:thrown t]))))]
+    (doto (Thread. ^Runnable run "agent-environment-settle") (.setDaemon true) .start)
+    (loop [interrupted? false]
+      (let [[kind value] (try (deref answer) (catch InterruptedException _ [:interrupted]))]
+        (case kind
+          :interrupted (recur true)
+          (do (when interrupted? (.interrupt (Thread/currentThread)))
+              (if (= :thrown kind) (throw value) value)))))))
+
+(defn ^{:stratum 0} thrown-reason
+  "The reason a provider call that threw `t` is receipted under: `provider-interrupted` for an interrupt,
+   else `provider-threw`."
+  [t]
+  (if (instance? InterruptedException t)
+    :anomalies.agent-environment/provider-interrupted
+    :anomalies.agent-environment/provider-threw))
+
 (defn ^{:stratum 0} environment
   [request target uid]
   (when uid
@@ -123,15 +150,17 @@
   (assoc-in entry [:entry/admissions id :admission/end-unseen?] true))
 
 (defn ^{:stratum 0} uncleared
-  "`result` once the ledger cleared its admission, `cleared` being the
-   change, or when the call failed, bare or as its value. Else the ledger's
-   anomaly in place of the value, with its steps: the entry still shows the
-   call in flight, its outcome unknown."
+  "`result` once the ledger recorded that its call ended, `cleared` being
+   the change. Else the entry may still show the call in flight: a failed
+   call, bare or as its value, is marked `end-unrecorded`; any other has the
+   ledger's anomaly in place of its value, with its steps, its outcome
+   unknown."
   [cleared result]
   (let [value (get result :call/value result)]
-    (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? value)))
-      (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
-      result)))
+    (cond
+      (not (anomaly/anomaly? cleared)) result
+      (anomaly/anomaly? value) (controller/end-unrecorded result)
+      :else (assoc result :call/value cleared :call/reason (anomaly/subtype cleared)))))
 
 (defn ^{:stratum 0} survives-cancel?
   "True for an admission whose operation a cancelled entry still admits."
@@ -156,16 +185,29 @@
     {:call/value value :call/steps steps}))
 
 (defn ^{:stratum 0} live-grant
-  "The grant `entry`'s acquire was authorized by, read now through the
-   controller's `:current-grant`: nil when the entry records none or the
-   authority holds none, or a `grant-unavailable` anomaly when the
-   authority cannot be read."
-  [c entry]
-  (let [grant-id (:entry/grant-id entry)
-        current (when grant-id ((:controller/current-grant c) grant-id))]
-    (if (anomaly/anomaly? current)
-      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
-      current)))
+  "The grant whose id is `grant-id`, read now through the controller's
+   `:current-grant`: nil when there is no id or the authority holds none,
+   or a `grant-unavailable` anomaly when the authority cannot be read,
+   answering an anomaly or throwing an exception. An Error is thrown on,
+   and so is an interrupt, with the thread's interrupt flag set: an
+   InterruptedException or file-channel interruption, or a subclass, or an
+   InterruptedIOException of that exact class, whose subclasses, such as
+   SocketTimeoutException, report timeouts instead."
+  [c grant-id]
+  ;; Plain try: this component has no slingshot dependency (rule 211).
+  (try
+    (let [current (when grant-id ((:controller/current-grant c) grant-id))]
+      (if (anomaly/anomaly? current)
+        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
+        current))
+    (catch Exception exception
+      ;; Classes by name: Babashka does not expose the file-channel ones.
+      (let [lineage (map #(.getName ^Class %) (take-while some? (iterate #(.getSuperclass ^Class %) (class exception))))
+            interrupts #{"java.lang.InterruptedException" "java.nio.channels.ClosedByInterruptException"
+                         "java.nio.channels.FileLockInterruptionException"}]
+        (if (or (some interrupts lineage) (= "java.io.InterruptedIOException" (first lineage)))
+          (do (.interrupt (Thread/currentThread)) (throw exception))
+          (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id}))))))
 
 (defn ^{:stratum 0} subject-of
   [acting request environment]
@@ -174,6 +216,23 @@
     (receipt/request-subject acting request)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211). The provider call is the
+;; boundary where a throw becomes data.
+(defn ^{:stratum 1} answered
+  "`(call target)`, or what it threw as an anomaly, so that a provider
+   breaking its promise never to throw still has its call settled and
+   receipted. A throw says nothing of whether the call reached the
+   environment, so the anomaly is marked as one whose end was unseen:
+   `provider-threw`, or for an interrupt `provider-interrupted`, with the
+   flag set again as an interrupted answer has it."
+  [call target]
+  (try
+    (call target)
+    (catch Throwable t
+      (let [reason (thrown-reason t)]
+        (when (= :anomalies.agent-environment/provider-interrupted reason) (.interrupt (Thread/currentThread)))
+        (refusal/thrown-anomaly reason {:call/may-still-run? true} t)))))
 
 (defn ^{:stratum 1} admission-cleared
   [id entry]
@@ -195,7 +254,11 @@
 (defn ^{:stratum 1} preflight-failures
   [c request]
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
-    (if (seq declared) declared (protocol/probe (provider c) request))))
+    (cond
+      (seq declared) declared
+      (and (admission/key-asked? request) (not (satisfies? protocol/NamespaceKeyProvider (provider c))))
+      [:anomalies.agent-environment/namespace-key-unavailable]
+      :else (protocol/probe (provider c) request))))
 
 (defn ^{:stratum 1} call-refusal
   "Why `acting` may not run `operation` on `entry` under `lease`, or nil:
@@ -204,19 +267,21 @@
   (or (lease/lease-refusal entry operation lease (now c))
       (admission/principal-refusal acting (:entry/request entry))))
 
-(defn ^{:stratum 1} authority-refusal
-  "Nil when `operation` runs under no live grant, or when the grant that
-   authorized `entry` still authorizes `acting` for its request now; else
-   the refusal reason, or the anomaly when the authority cannot be read.
-   Checked at each call, so a revoked grant refuses even a call queued
-   before the revocation."
-  [c operation acting entry]
-  (let [effect (get admission/operation-effects operation)
-        grant (when effect (live-grant c entry))]
-    (cond
-      (nil? effect) nil
-      (anomaly/anomaly? grant) grant
-      :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+(defn ^{:stratum 1} grant-record-refusal
+  "Nil when, at the time read after the lookup, `request` has not expired
+   and the grant authority's own record of the grant whose id `grant` names
+   authorizes `acting` to provision it; else the refusal reason,
+   `grant-absent` when the authority holds no record, or the anomaly when
+   it cannot be read. The lookup can block, so both are judged after it.
+   The copy a caller presents only names the grant, so a copy with a
+   broader scope gains nothing."
+  [c grant acting request]
+  (let [current (live-grant c (:grant/id grant))
+        at (now c)]
+    (if (anomaly/anomaly? current)
+      current
+      (or (admission/expiry-refusal request at)
+          (admission/grant-refusal admission/provision-effect current acting request at)))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist
@@ -231,11 +296,11 @@
 
 (defn ^{:stratum 1} kept-unseen!
   "Mark `admission` on `lease`'s entry as returned with its end unseen and
-   return `result`, the provider's failure: the call may still run, so it
-   stays in flight until a confirmed stop or a verified release ends it."
+   return `result`, the provider's failure, or `uncleared`'s when the
+   ledger did not mark it: the call may still run, so it stays in flight
+   until a confirmed stop or a verified release ends it."
   [c lease admission result]
-  (controller/settle! c lease (partial admission-end-unseen (:admission/id admission)))
-  result)
+  (uncleared (controller/settle! c lease (partial admission-end-unseen (:admission/id admission))) result))
 
 (defn ^{:stratum 1} cancel-stops
   "Ids of the calls admitted on `entry` that a cancel refuses: the work a

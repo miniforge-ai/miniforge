@@ -117,14 +117,16 @@
      -p / --print  non-interactive run with tool access
      --force       required for the agent to write files in print mode;
                    this is the autonomous-execution switch (analogous to
-                   codex `approval_policy=never`)
+                   codex `approval_policy=never`): the CLI approves every
+                   tool call that no `deny` rule blocks
 
-   Tool restriction is enforced out-of-band via the default-deny
-   .cursor/cli.json permissions allowlist written by the agent session
-   (see artifact-session/write-cursor-permissions!), not via CLI flags —
-   so we do not pass --approve-mcps (which would blanket-approve every MCP
-   server). Cursor exposes no system-prompt flag, so `system` is prepended
-   to the user prompt."
+   Tool restriction is enforced out-of-band by the `deny` rules in the
+   .cursor/cli.json the agent session writes (see
+   artifact-session/write-cursor-permissions!), not via CLI flags. Under
+   --force the file's `allow` list narrows nothing. We do not pass
+   --approve-mcps (which would blanket-approve every MCP server). Cursor
+   exposes no system-prompt flag, so `system` is prepended to the user
+   prompt."
   [{:keys [prompt system model]}]
   (let [prompt (if system (str system "\n\n" prompt) prompt)]
     (cond-> ["-p" "--force"]
@@ -282,7 +284,8 @@
    none of the operator's settings, hooks, plugins or skills, rather than
    whatever tools the operator's own settings would allow it. A call
    with hook settings and no `:isolated?` gets `claude-session-args`
-   instead.
+   instead; when it also names `:tools`, it gets only those built-in
+   tools.
 
    A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
    `--effort`, which bounds how long the model thinks before it answers.
@@ -291,7 +294,7 @@
    wrote no answer in 22 minutes (dogfood run 5, 2026-12-11)."
   [{:keys [prompt system system-prompt-file max-tokens streaming? mcp-config
            mcp-allowed-tools disallowed-tools supervision budget-usd max-turns
-           model effort resume prompt-via isolated?]
+           model effort resume prompt-via isolated? tools]
     :or   {prompt-via :argv}}]
   (let [budget (or budget-usd
                    (when max-tokens (default-claude-cli-budget-usd)))
@@ -318,6 +321,10 @@
       isolate?                     (into claude-isolation-args)
       (and isolate? (not mcp-config)) (conj "--strict-mcp-config")
       (not isolate?)               (into claude-session-args)
+      ;; Allow rules pre-approve; they do not restrict, and dontAsk still
+      ;; runs a built-in tool that needs no approval. A session that names
+      ;; its tools gets only those.
+      (and (not isolate?) (some? tools)) (into ["--tools" (str/join "," tools)])
       ;; A session call's allow rules come from its settings file alone
       ;; (the role's tools); the shared list here would grant every role
       ;; context_write if the hook ever let a call fall through.

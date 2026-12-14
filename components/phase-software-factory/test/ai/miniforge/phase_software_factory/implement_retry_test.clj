@@ -18,8 +18,9 @@
 (ns ai.miniforge.phase-software-factory.implement-retry-test
   "The implement phase's in-place retries: the attempt count and last error
    an attempt carries to the next, so the phase's `:budget :iterations`
-   binds, and the network drop and backend timeout retried without
-   curating the attempt's files or ending on a gate denial of them."
+   binds, the network drop and backend timeout retried without curating
+   the attempt's files or ending on a gate denial of them, and a failed
+   call that wrote nothing left uncurated."
   (:require
    [clojure.test :refer [deftest testing is use-fixtures]]
    [ai.miniforge.agent.interface :as agent]
@@ -56,6 +57,11 @@
   "An implementer error carrying no infra signal."
   [_ _ _]
   (response/error "Agent returned an unparseable answer"))
+
+(defn ^{:stratum 0} wrote-nothing-error
+  "The implementer's error for a failed call whose session wrote nothing."
+  [message]
+  (response/error message {:data {:implementer/wrote-nothing? true}}))
 
 (def ^{:stratum 0} short-elapsed-ms
   "An elapsed time whose digits hold no HTTP status code."
@@ -105,7 +111,6 @@
   "Implementer errors for a network drop and each backend timeout type."
   {:network-drop (timeout-error :network-drop short-elapsed-ms)
    :stream-idle (timeout-error :stream-idle short-elapsed-ms)
-   :stagnation (timeout-error :stagnation short-elapsed-ms)
    :hard-limit (timeout-error :hard-limit short-elapsed-ms)})
 
 (def ^{:stratum 1} curators-by-disk
@@ -216,6 +221,23 @@
         (is (not (get-in entered [:phase :result :degraded-handoff?])))
         (is (= :retrying (get-in left [:phase :status])))
         (is (nil? (get-in left [:phase :verdict])))))))
+
+(deftest ^{:stratum 2} a-failed-call-that-wrote-nothing-is-not-curated-test
+  (doseq [[on-disk curate] curators-by-disk]
+    (testing (str "given " on-disk " in the task's tree → the agent's error stands, uncurated")
+      (let [curated? (atom false)
+            [entered] (run-attempt base-context
+                                   (constantly (wrote-nothing-error "Agent call failed"))
+                                   (flagging-curator curated? curate))]
+        (is (false? @curated?))
+        (is (= "Agent call failed" (get-in entered [:phase :result :error :message])))
+        (is (not (get-in entered [:phase :result :degraded-handoff?]))))))
+  (testing "given a rate-limit notice → :failed as rate-limited, not as an empty diff"
+    (let [[_ left] (run-attempt base-context
+                                (constantly (wrote-nothing-error "429 Too Many Requests"))
+                                no-files-curator)]
+      (is (= :failed (get-in left [:phase :status])))
+      (is (= :implement/rate-limited (get-in left [:phase :verdict]))))))
 
 (deftest ^{:stratum 2} a-rate-limited-network-drop-fails-without-retrying-test
   (testing "given a 429 marked as a network drop → :failed as rate-limited"

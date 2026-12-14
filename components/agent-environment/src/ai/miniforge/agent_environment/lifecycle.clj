@@ -25,6 +25,8 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
+   [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
+   [ai.miniforge.agent-environment.lifecycle.judge :as judge]
    [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
@@ -122,12 +124,12 @@
     {:preflight/failures failures}))
 
 (defn- ^{:stratum 0} admission-check
-  "The entry check, then for exec, copy and export the live grant, then the
+  "The entry check, then for exec, copy, export and judge the live grant, then the
    call's admission recorded in the ledger: the grant lookup can block, and a
    cancel or release that lands meanwhile must refuse the call."
   [c operation acting lease]
   (let [checked (support/entry-check c operation acting lease)
-        authority (when-not (:refusal checked) (support/authority-refusal c operation acting (:entry checked)))]
+        authority (when-not (:refusal checked) (grant-check/authority-refusal c operation acting (:entry checked)))]
     (cond
       (:refusal checked) checked
       authority (assoc checked :refusal authority)
@@ -153,19 +155,32 @@
   "Run `call` on the leased environment only after every check, each read
    from the ledger, never from what the caller holds: the acting tenant,
    the lease and the entry's state, the principal that acquired it, and
-   for exec, copy and export the grant that authorized it, as it stands
+   for exec, copy, export and judge the grant that authorized it, as it stands
    now, and the call's admission, cleared once the provider answers. A
-   refusal reaches no provider."
-  [c operation acting lease call]
+   refused call never runs. A denied grant on a keyed entry triggers only
+   key withdrawal. A call that throws is `answered`'s anomaly,
+   settled and receipted as any failure. A grant lookup that threw during
+   the call, between provider calls, is thrown on after the receipt, with
+   anything settling threw attached as suppressed. The
+   call settles and is receipted `uninterruptible`: a durable ledger's
+   file channel closes on an interrupt, even one this thread already
+   consumed, and the call's end would then go unrecorded. An interrupt the call returned with, from a
+   provider's answer or a pause cut short, or one that lands meanwhile, is
+   set again after. `settled` runs after the receipt, on the same thread,
+   its value ignored: telemetry that never delays or fails the receipt."
+  [c operation acting lease call & [settled]]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
         {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
     (cond
       forged (controller/refuse! c subject operation forged [])
-      (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
+      (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
-      :else (controller/finish! c subject operation
-                                (support/cleared! c lease admission (call (controller/target entry)))))))
+      :else (let [result (support/answered call (controller/target entry))
+                  settle #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
+                            (when settled (settled))
+                            finished)]
+              (grant-check/rethrown-after! result #(support/uninterruptible settle))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -175,11 +190,12 @@
         at (support/now c)
         refused (or (admission/identity-refusal acting request)
                     (admission/expiry-refusal request at)
-                    (admission/grant-refusal admission/provision-effect grant acting request at))
+                    (support/grant-record-refusal c grant acting request))
         failures (when-not refused (support/preflight-failures c request))
         grant-id (:grant/id grant)
         decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
+      (anomaly/anomaly? refused) (controller/refuse-anomaly! c subject :environment/acquire refused)
       refused (controller/refuse! c subject :environment/acquire refused [])
       (seq failures) (controller/refuse! c subject :environment/acquire
                                          :anomalies.agent-environment/preflight-failed
@@ -210,6 +226,16 @@
 (defn ^{:stratum 2} artifacts
   [c acting lease]
   (leased c :environment/artifacts acting lease (partial recorded-artifacts c acting lease)))
+
+(defn ^{:stratum 2} judge!
+  "A provider without the readiness port is refused before any ledger change."
+  [c acting lease declaration exit-code]
+  (if (satisfies? protocol/ReadinessProvider (support/provider c))
+    (let [telemetry (volatile! nil)]
+      (leased c :environment/judge acting lease #(judge/judged c acting lease % declaration exit-code telemetry)
+              #(judge/spans-sent! c @telemetry)))
+    (controller/refuse! c (receipt/lease-subject acting lease) :environment/judge
+                        :anomalies.agent-environment/readiness-unsupported [])))
 
 (defn ^{:stratum 2} cancel!
   [c acting lease]

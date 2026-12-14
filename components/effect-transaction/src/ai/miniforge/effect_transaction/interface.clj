@@ -22,6 +22,7 @@
    [ai.miniforge.effect-transaction.boundary.provider-dispatch :as dispatch]
    [ai.miniforge.effect-transaction.boundary.current-commit :as current]
    [ai.miniforge.effect-transaction.core :as core]
+   [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
    [ai.miniforge.effect-transaction.schema :as schema]
    [ai.miniforge.effect-transaction.store :as store]))
 
@@ -69,6 +70,16 @@
 (def ^{:stratum 0} valid?
   "True when `t` satisfies the closed EffectTransaction schema."
   core/valid?)
+
+(def ^{:stratum 0} sign-envelope
+  "Sign the decision envelope that allows an effect with the runtime key.
+   Pass the result to `propose!` as `:envelope`; commit refuses a proposal
+   without a signed allowing envelope."
+  envelope-signature/sign)
+
+(def ^{:stratum 0} envelope-signed?
+  "True only when an envelope carries this runtime's signature."
+  envelope-signature/signed?)
 
 (def ^{:stratum 0} attempt-id
   "The deterministic effect id of attempt n at an effect basis:

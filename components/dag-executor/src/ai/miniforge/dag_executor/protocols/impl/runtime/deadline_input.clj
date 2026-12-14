@@ -31,6 +31,14 @@
 (defn ^{:stratum 1} start! [child payload]
   (future (deliver! child payload)))
 
+(defn ^{:stratum 1} hold!
+  "Close `child`'s stdin at `close-at`, having written nothing: a supervisor
+   in the environment reads it, and takes its end as the caller's deadline."
+  [child close-at]
+  (future
+    (Thread/sleep (long (deadline/ceil-ms (deadline/remaining-ns close-at))))
+    (deliver! child nil)))
+
 (defn ^{:stratum 1} confirm! [worker until reply]
   (cond
     (not (zero? (:exit reply))) reply

@@ -6,26 +6,30 @@
    unless an entry is already stored there, claim the next sequence number
    in the checkpoint and store the record's entry there. A lost race to
    store a pending entry starts the append again; a lost race for the claim
-   returns the ledger's conflict."
+   returns the ledger's conflict; a failure to store the entry after the
+   claim returns `append-pending`. A claim whose write failed is read back
+   first (see `checkpoint/claim-outcome`)."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.audit-sink.anomalies :as anomalies]
-   [ai.miniforge.audit-sink.checkpoint :as checkpoint]))
+   [ai.miniforge.audit-sink.checkpoint :as checkpoint]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} claim!
   "Name `record`'s entry pending in the checkpoint read as `found`, then
    store it. Its receipt, or an anomaly: a lost race for the claim gives
-   the ledger's conflict."
+   the ledger's conflict. See `checkpoint/claim-outcome` for a failed claim
+   write, and `checkpoint/own-receipt` for a failure after the claim."
   [entries ledger k found record]
-  (let [claimed (checkpoint/with-pending (:ledger/entry found) record)
+  (let [claimed (checkpoint/with-pending (:ledger/entry found) record (random-uuid))
         written (ledger/write-entry! ledger k (:ledger/revision found) claimed)]
-    (if (anomaly/anomaly? written)
-      written
-      (let [settled (checkpoint/settle! entries ledger k (assoc written :ledger/entry claimed))]
-        (checkpoint/own-receipt claimed settled)))))
+    (cond
+      (checkpoint/conflict? written) written
+      (anomaly/anomaly? written) (checkpoint/claim-outcome entries ledger k (:ledger/revision found) claimed written)
+      :else (checkpoint/own-receipt
+             claimed (checkpoint/settle! entries ledger k (assoc written :ledger/entry claimed))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -47,7 +51,8 @@
 (defn ^{:stratum 2} append-entry!
   "Append `record` under ledger key `k`, after storing any entry left
    pending. Its receipt, or an anomaly: a lost race for the claim gives the
-   ledger's conflict, to retry."
+   ledger's conflict, to retry; `append-pending` means the record is
+   claimed and must not be appended again."
   [entries ledger k record]
   (loop []
     (let [answer (append-step! entries ledger k record)]
@@ -55,5 +60,5 @@
 
 (comment
   (require '[ai.miniforge.audit-sink.memory :as memory]
-           '[ai.miniforge.agent-environment.interface :as agent-environment])
-  (append-entry! (memory/create) (agent-environment/memory-ledger) [:audit-sink "repl"] {:event :start}))
+           '[ai.miniforge.ledger-store.interface :as ledger-store])
+  (append-entry! (memory/create) (ledger-store/memory-ledger) [:audit-sink "repl"] {:event :start}))

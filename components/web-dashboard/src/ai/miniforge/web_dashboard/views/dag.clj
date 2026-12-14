@@ -14,18 +14,11 @@
 (ns ai.miniforge.web-dashboard.views.dag
   "DAG kanban board views for workflow task visualization."
   (:require
-   [clojure.string :as str]
    [ai.miniforge.web-dashboard.messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Filter modal (shared across panes)
-(defn ^{:stratum 0} js-escape
-  [s]
-  (-> (str s)
-      (str/replace "\\" "\\\\")
-      (str/replace "'" "\\\\'")))
-
 (defn ^{:stratum 0} option-raw-value
   [value]
   (if (keyword? value)
@@ -47,8 +40,7 @@
              :name (str "filter-" (name filter-id))
              :data-filter-id (name filter-id)
              :data-scope scope
-             :onchange (str "window.miniforge.filters.toggleFilter('"
-                          (name filter-id) "', true, '" scope "', this.checked);")}]
+             :data-action "toggle-filter"}]
     [:span (msg/t :value/yes)]]])
 
 (defn ^{:stratum 0} text-filter-input
@@ -62,14 +54,14 @@
       :placeholder (msg/t :dag/filter-search-placeholder {:label filter-label})
       :data-filter-id (name filter-id)
       :data-scope scope
-      :onchange (str "window.miniforge.filters.setTextFilter('"
-                   (name filter-id) "', '" scope "', this.value, '" text-op "');")}]))
+      :data-action "set-text-filter"
+      :data-filter-op text-op}]))
 
 ;; DAG kanban view
 (defn ^{:stratum 0} dag-kanban-view
   "Task status kanban board for workflow visualization."
   [layout state]
-  (layout (msg/t :layout/nav-task-status)
+  (layout :task-status (msg/t :layout/nav-task-status)
           [:div.kanban-view
            [:div.kanban-header
             [:div.kanban-title-row
@@ -86,26 +78,36 @@
                  :title (msg/t :filter/add-pane-title)}
                 (msg/t :action/filter)]]]]]
            [:div.kanban-board
-            (for [status [:blocked :ready :running :done]]
+            ;; Column names come from the catalog in sentence case (UI-013).
+            (for [[status column-label-key] [[:blocked :dag/column-blocked]
+                                             [:ready   :dag/column-ready]
+                                             [:running :dag/column-running]
+                                             [:done    :dag/column-done]]
+                  :let [filter-label (msg/t :dag/filter-by-status-title {:status (name status)})]]
               [:div.kanban-column {:class (name status)}
                [:div.column-header
                 [:h3
-                 {:class "column-filter-label"
-                  :title (msg/t :dag/filter-by-status-title {:status (name status)})
-                  :onclick (str "window.miniforge.filters.addFilter('entity-status', ':=', '" (name status) "', 'global');")}
-                 (str/upper-case (name status))]
+                 [:button.column-filter-label
+                  {:type "button"
+                   :data-action "add-filter"
+                   :data-filter-id "entity-status"
+                   :data-filter-value (name status)
+                   :title filter-label
+                   :aria-label filter-label}
+                  (msg/t column-label-key)]]
                 [:span.column-count
                  (count (filter #(= status (:status %)) (:tasks state)))]]
                [:div.column-content
                 (for [task (filter #(= status (:status %)) (:tasks state))]
-                  (let [repo (:repo task)
-                        repo-js (str/replace (str repo) "'" "\\\\'")]
+                  (let [repo (:repo task)]
                     [:div.kanban-card
                      [:div.card-header
                       [:span.card-id
                        [:button.card-meta-filter
                         {:title (msg/t :dag/filter-by-repo-title {:repo repo})
-                         :onclick (str "event.stopPropagation(); window.miniforge.filters.addFilter('repository', ':=', '" repo-js "', 'global');")}
+                         :data-action "add-filter"
+                         :data-filter-id "repository"
+                         :data-filter-value repo}
                         repo]
                        (str " #" (:id task))]
                       (when (seq (:dependencies task))
@@ -128,8 +130,7 @@
             :value raw-value
             :data-filter-id (name filter-id)
             :data-scope scope
-            :onchange (str "window.miniforge.filters.toggleFilter('"
-                         (name filter-id) "', '" (js-escape raw-value) "', '" scope "', this.checked);")}]
+            :data-action "toggle-filter"}]
    [:span (str display-value (when count (str " (" count ")")))]]))
 
 (defn ^{:stratum 1} cloud-option
@@ -142,7 +143,7 @@
       :data-filter-id (name filter-id)
       :data-filter-value raw-value
       :data-scope scope
-      :onclick "window.miniforge.filters.toggleCloudFilter(this);"}
+      :data-action "toggle-cloud-filter"}
      [:span.filter-option-cloud-label display-value]
      (when count
        [:span.filter-option-cloud-count count])]))
@@ -165,8 +166,8 @@
         :placeholder (msg/t :dag/filter-set-placeholder {:label filter-label})
         :data-filter-id (name filter-id)
         :data-scope scope
-        :onchange (str "window.miniforge.filters.setTextFilter('"
-                     (name filter-id) "', '" scope "', this.value, ':=');")}]])))
+        :data-action "set-text-filter"
+        :data-filter-op ":="}]])))
 
 (defn ^{:stratum 2} static-enum-options
   [filter-id scope values facet-counts cloud?]
@@ -231,8 +232,8 @@
 (defn ^{:stratum 6} filter-modal-fragment
   "Filter selection modal content with faceted counts."
   [{:keys [filters facets scope _pane] :or {filters [] facets {} scope "local"}}]
-  [:div.filter-modal
-   [:div.filter-modal-overlay {:onclick "this.parentElement.remove()"}]
+  [:div.filter-modal {:data-filter-modal "true"}
+   [:div.filter-modal-overlay {:data-action "close-filter-modal"}]
    [:div.filter-modal-content
     [:div.filter-modal-header
      [:h3
@@ -244,12 +245,13 @@
         (msg/t :dag/scope-all-panes)
         (msg/t :dag/scope-this-pane))]
      [:button.filter-modal-close
-      {:onclick "this.parentElement.parentElement.parentElement.remove()"
-       :title (msg/t :action/close)}
+      {:data-action "close-filter-modal"
+       :title (msg/t :action/close)
+       :aria-label (msg/t :action/close)}
       "×"]]
     [:div.filter-modal-body
      (filter-modal-body-fragment filters facets scope)]
     [:div.filter-modal-footer
      [:button.btn.btn-sm.btn-ghost
-      {:onclick "this.parentElement.parentElement.parentElement.remove()"}
+      {:data-action "close-filter-modal"}
       (msg/t :action/done)]]]])

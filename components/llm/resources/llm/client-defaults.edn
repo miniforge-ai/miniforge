@@ -38,14 +38,11 @@
  ;; write many files (2026-09-04 trap-bench series 9 cut two of them at
  ;; this 10-minute default).
  :stream
- {:default-stagnation-threshold-ms 120000
-  :default-max-total-ms 600000
+ {:default-max-total-ms 600000
   :default-min-activity-interval-ms 5000
-  ;; Hard "no stdout line at all" timeout. Distinct from stagnation:
-  ;; stagnation tracks meaningful progress (parsed events that refresh
-  ;; activity), while line-timeout fires whenever stdout is empty for
-  ;; this long regardless of what the parser would have done with the
-  ;; line. Opus on a 100k-token first-turn prompt empirically goes
+  ;; Hard "no stdout line at all" timeout: it fires whenever stdout is
+  ;; empty for this long, regardless of what the parser would have done
+  ;; with the line. Opus on a 100k-token first-turn prompt empirically goes
   ;; silent on stdout for 180-300s after the initial system+rate_limit
   ;; pair (next line is the first assistant chunk). 180s used to fire
   ;; before the model could emit anything (event-log-tool-visibility
@@ -73,6 +70,10 @@
  {;; Wait per phase (SIGTERM, then SIGKILL) when miniforge's exit stops the
   ;; agent CLIs still running; exit waits at most twice this.
   :exit-stop-grace-ms 1000
+  ;; How much longer than its two grace periods the exit waits for the group
+  ;; stops of agents that already exited: time for their ps listings. A
+  ;; stop still pending after that is left running.
+  :exit-stop-slack-ms 1000
   ;; Per JVM os.name, a prefix (skipped when not on PATH) that execs the
   ;; agent CLI, keeping its pid and pipes, in a session beyond a terminal's
   ;; Ctrl-C.

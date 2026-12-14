@@ -19,13 +19,14 @@
   "Synthetic tenants, grants and requests the conformance checks run on.
    A world is one fresh controller with its own receipt log."
   (:require
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface :as stores]
    [ai.miniforge.tenancy.interface :as tenancy])
   (:import
    [java.time Instant]))
@@ -59,6 +60,43 @@
 (def ^{:stratum 0} probe-text
   "Content a write then read must return unchanged."
   "conformance probe")
+
+(def ^{:stratum 0} short-budget-ms "The budget a bounded read or command check is given." 100)
+
+(def ^{:stratum 0} slack-ms "How far past its budget a port or judge call the suite bounds may return." 1000)
+
+(def ^{:stratum 0} declared-timeout-seconds "The timeout each declaration the suite judges carries." 60)
+
+(def ^{:stratum 0} passing-check "A readiness check every environment image passes."
+  {:check/name :conformance-true :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} sleeping-check "A command check that runs until it is interrupted."
+  {:check/name :conformance-sleep :check/kind :check/command :check/timeout-seconds 30 :check/argv ["sleep" "20"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} start-poll-ms "How often the suite looks for a started check." 5)
+
+(defn ^{:stratum 0} monotonic-ms "Milliseconds on the JVM's monotonic clock." [] (quot (System/nanoTime) 1000000))
+
+(def ^{:stratum 0} interrupt-answer-ms "How long an interrupted check may take to return." 5000)
+
+(def ^{:stratum 0} cleanup-budget-ms
+  "How long a readiness check's cleanup may take, each release's deprovision and confirm-gone read
+   included, before the suite fails the check: the port declares no cleanup budget."
+  60000)
+
+(def ^{:stratum 0} check-answer-ms
+  "How long one readiness check may run, acquire and await included, before the suite fails it and
+   interrupts it: far past every budget the check gives the port, so only a port that never answers
+   reaches it."
+  600000)
+
+(def ^{:stratum 0} no-answer "A bounded call's value when the suite had to interrupt it." :conformance/no-answer)
+
+(def ^{:stratum 0} absent-check "A readiness check on a Service no environment has."
+  {:check/name :conformance-absent :check/kind :check/tcp :check/timeout-seconds 5
+   :check/service "mf-conformance-absent" :check/port 80})
 
 (defn ^{:stratum 0} acting-for [tenant-name now]
   (tenancy/establish-acting (tenancy/operator-identity tenant-name now) now))
@@ -110,6 +148,38 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} declaring [& checks]
+  {:declaration/contract readiness/contract-version :declaration/timeout-seconds declared-timeout-seconds
+   :declaration/checks (vec checks)})
+
+;; Plain try: this component has no slingshot dependency (rule 211).
+(defn ^{:stratum 1} within
+  "How `(f)` ended, run on a daemon thread for at most `ms` of wall-clock time: `:within/returned` on its
+   own, with `:within/value`; `:within/threw`, the throwable as the value; or `:within/interrupted`, still
+   running at `ms`. Its thread is then interrupted, and `:within/value` is what it returned within
+   `interrupt-answer-ms` after, or `no-answer`: waiting lets its receipts land before the check's
+   cleanup. An interrupt of the waiting caller interrupts the call too and is thrown on. A daemon
+   thread, so a call that ignores the interrupt cannot keep the JVM alive."
+  [ms f]
+  (let [answer (promise)
+        run (bound-fn [] (deliver answer (try [:within/returned (f)] (catch Throwable t [:within/threw t]))))
+        running (doto (Thread. ^Runnable run "conformance-call") (.setDaemon true) .start)
+        [ended value] (try (deref answer ms nil) (catch InterruptedException e (.interrupt running) (throw e)))]
+    (if ended
+      {:within/ended ended :within/value value}
+      (do (.interrupt running)
+          {:within/ended :within/interrupted
+           :within/value (second (deref answer interrupt-answer-ms [nil no-answer]))}))))
+
+(defn ^{:stratum 1} on-time
+  "The value of a call `within` saw return on its own; what it threw, thrown again; `no-answer` for a call
+   the suite had to interrupt, whatever it returned after: the port did not keep its budget."
+  [{:within/keys [ended value]}]
+  (case ended
+    :within/returned value
+    :within/threw (throw value)
+    no-answer))
+
 (def ^{:stratum 1} probe-command
   "A command every environment image can run and exit zero."
   {:exec/argv ["true"] :exec/timeout-ms exec-timeout-ms})
@@ -122,7 +192,7 @@
   (let [now (Instant/now)
         receipts (atom [])
         grants (atom {})
-        store (or ledger-store (memory-ledger/create))
+        store (or ledger-store (stores/memory-ledger))
         c (controller/create {:provider provider
                               :clock #(Instant/now)
                               :emit! #(swap! receipts conj %)

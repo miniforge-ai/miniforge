@@ -67,11 +67,12 @@
    a trusted launch's or image's tuple (an http.proxy) stays in effect from
    the container env, unsent, and the credential's come last and win.
    `git-trace-off-env` keeps an inherited trace setting from writing the
-   header to a file the capsule can read."
-  [descriptor container-id https-url auth]
+   header to a file the capsule can read. Reading the count ends at `until`
+   (`container-git-count`)."
+  [descriptor container-id https-url auth until]
   (let [cred (git-credential-env https-url auth)]
     (if (seq cred)
-      (let [container-config {"GIT_CONFIG_COUNT" (str (container-git-count descriptor container-id))}]
+      (let [container-config {"GIT_CONFIG_COUNT" (str (container-git-count descriptor container-id until))}]
         (merge (combine-git-env container-config cred) git-trace-off-env))
       cred)))
 
@@ -113,11 +114,12 @@
         (exec! cmd nil)))))
 
 (defn ^{:stratum 1} remote-credential-env
-  "Credential env (`capsule-credential-env`) for the git remote recorded
-   when `environment-id` was bootstrapped, or {} when none was recorded."
-  [descriptor git-remotes environment-id]
+  "Credential env (`capsule-credential-env`, ending at `until`) for the git
+   remote recorded when `environment-id` was bootstrapped, or {} when none
+   was recorded."
+  [descriptor git-remotes environment-id until]
   (if-let [remote (some-> git-remotes deref (get environment-id))]
-    (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote))
+    (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote) until)
     {}))
 
 (defn ^{:stratum 1} bootstrap-workspace!
@@ -145,7 +147,7 @@
           clone-cmd ["git" "clone" "--branch" (str branch) "--" clone-url workdir]
           result (-> (if auth (credential-git-check (exec! ["git" "--version"])) (result/ok nil))
                      (chain-container-command
-                      #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth)))
+                      #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth nil)))
                      ;; Use --local (not --global) since container rootfs is read-only
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.email" "miniforge@miniforge.ai"]))

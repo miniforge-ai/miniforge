@@ -30,6 +30,7 @@
      :compliance-plan     reads classified violations, writes files, stores plan
      :compliance-execute  reads plan, applies fixes, commits, creates PRs"
   (:require
+   [ai.miniforge.anomaly.interface            :as anomaly]
    [ai.miniforge.compliance-scanner.interface :as compliance-scanner]
    [ai.miniforge.phase.interface              :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]))
@@ -83,22 +84,26 @@
 (defn ^{:stratum 0} leave-compliance-scan
   "Post-processing for compliance scan phase.
 
-   Records violation count in metrics."
+   Records violation count in metrics. A scan that refused a rule fails the
+   phase as `error-compliance-scan` does, with the refusals under
+   `[:phase :error :data :rules-refused]`: it is not counted as completed."
   [ctx]
   (let [start-time    (get-in ctx [:phase :started-at])
         end-time      (System/currentTimeMillis)
         duration-ms   (- end-time start-time)
-        scan-result   (get-in ctx [:phase :result :output])
-        violation-count (count (get scan-result :violations []))]
+        result        (get-in ctx [:phase :result])
+        scan-result   (:output result)
+        violation-count (count (get scan-result :violations []))
+        failed?       (not (phase/result-succeeded? result))]
     (-> ctx
         (assoc-in [:phase :ended-at] end-time)
         (assoc-in [:phase :duration-ms] duration-ms)
         (assoc-in [:phase :status] (phase-gate/completed-status (:phase ctx)))
         (assoc-in [:phase :metrics] {:violation-count violation-count
                                      :duration-ms     duration-ms})
-        (assoc-in [:execution/phase-results :compliance-scan :result]
-                  (get-in ctx [:phase :result]))
-        (phase-gate/count-completed :compliance-scan)
+        (assoc-in [:execution/phase-results :compliance-scan :result] result)
+        (cond-> failed?       (update :phase phase/fail-phase (:error result))
+                (not failed?) (phase-gate/count-completed :compliance-scan))
         (update-in [:execution/metrics :duration-ms] (fnil + 0) duration-ms))))
 
 (defn ^{:stratum 0} error-compliance-scan
@@ -141,21 +146,25 @@
 (defn ^{:stratum 0} leave-compliance-plan
   "Post-processing for compliance plan phase.
 
-   Records task count in metrics."
+   Records task count in metrics. A plan whose work spec or delta report
+   was not written fails the phase as `leave-compliance-scan` does, with the
+   writer's refusal as the error: it is not counted as completed."
   [ctx]
   (let [start-time  (get-in ctx [:phase :started-at])
         end-time    (System/currentTimeMillis)
         duration-ms (- end-time start-time)
-        task-count  (get-in ctx [:phase :result :output :task-count] 0)]
+        result      (get-in ctx [:phase :result])
+        task-count  (get-in result [:output :task-count] 0)
+        failed?     (not (phase/result-succeeded? result))]
     (-> ctx
         (assoc-in [:phase :ended-at] end-time)
         (assoc-in [:phase :duration-ms] duration-ms)
         (assoc-in [:phase :status] (phase-gate/completed-status (:phase ctx)))
         (assoc-in [:phase :metrics] {:task-count  task-count
                                      :duration-ms duration-ms})
-        (assoc-in [:execution/phase-results :compliance-plan :result]
-                  (get-in ctx [:phase :result]))
-        (phase-gate/count-completed :compliance-plan)
+        (assoc-in [:execution/phase-results :compliance-plan :result] result)
+        (cond-> failed?       (update :phase phase/fail-phase (:error result))
+                (not failed?) (phase-gate/count-completed :compliance-plan))
         (update-in [:execution/metrics :duration-ms] (fnil + 0) duration-ms))))
 
 (defn ^{:stratum 0} error-compliance-plan
@@ -202,15 +211,24 @@
 (defn ^{:stratum 1} enter-compliance-scan
   "Execute compliance scan phase.
 
-   Calls compliance-scanner/scan and stores ScanResult in context."
+   Calls compliance-scanner/scan and stores ScanResult in context. When the
+   scan refused a rule the result is an error carrying the refusals, since
+   the scan did not run every rule; `leave-compliance-scan` fails the phase."
   [ctx]
   (let [start-time     (System/currentTimeMillis)
         repo-path      (resolve-repo-path ctx)
         standards-path (resolve-standards-path ctx)
         rules          (resolve-rules ctx)
-        scan-result    (compliance-scanner/scan repo-path standards-path {:rules rules})]
+        scan-result    (compliance-scanner/scan repo-path standards-path {:rules rules})
+        incomplete     (compliance-scanner/incomplete-scan-anomaly scan-result)]
     (phase/enter-context ctx :compliance-scan nil [] default-scan-config start-time
-                                {:status :success :output scan-result})))
+                         (if incomplete
+                           {:status :error
+                            :output scan-result
+                            :error  {:message (:anomaly/message incomplete)
+                                     :data    (select-keys (:anomaly/data incomplete)
+                                                           [:rules-refused])}}
+                           {:status :success :output scan-result}))))
 
 ;; :compliance-classify interceptor
 (defn ^{:stratum 1} enter-compliance-classify
@@ -229,19 +247,27 @@
   "Execute compliance plan phase.
 
    Reads classified violations, generates plan, writes work spec and delta
-   report to disk, stores plan output in context."
+   report to disk, stores plan output in context. When either writer
+   refused, as for a path through a symbolic link in the scanned repo, the
+   result is an error carrying the first refusal and no plan, so no fix is
+   applied from it; `leave-compliance-plan` fails the phase."
   [ctx]
   (let [start-time     (System/currentTimeMillis)
         repo-path      (resolve-repo-path ctx)
         standards-path (resolve-standards-path ctx)
         classified     (get-in ctx [:execution/phase-results :compliance-classify :result :output :classified-violations] [])
-        the-plan       (compliance-scanner/plan classified repo-path)]
-    (compliance-scanner/write-work-spec! (:work-spec the-plan) repo-path)
-    (compliance-scanner/write-delta-report! repo-path standards-path classified the-plan)
+        the-plan       (compliance-scanner/plan classified repo-path)
+        spec-written   (compliance-scanner/write-work-spec! (:work-spec the-plan) repo-path)
+        report-written (compliance-scanner/write-delta-report! repo-path standards-path classified the-plan)
+        refused        (first (filter anomaly/anomaly? [spec-written report-written]))]
     (phase/enter-context ctx :compliance-plan nil [] default-plan-config start-time
-                                {:status :success
-                                 :output {:plan       the-plan
-                                          :task-count (count (:dag-tasks the-plan))}})))
+                         (if refused
+                           {:status :error
+                            :error  {:message (:anomaly/message refused)
+                                     :data    (:anomaly/data refused)}}
+                           {:status :success
+                            :output {:plan       the-plan
+                                     :task-count (count (:dag-tasks the-plan))}}))))
 
 ;; :compliance-execute interceptor
 (defn ^{:stratum 1} enter-compliance-execute

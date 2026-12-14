@@ -21,7 +21,7 @@
    Runs the test suite directly inside the executor environment.
    No tester agent: the implementer wrote both source and test files;
    this phase validates them by running the test suite.
-   Default gates: [:pre-verify-lint :tests-pass :policy-verify]"
+   Default gates: [:lint :tests-pass :policy-verify]"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
@@ -63,6 +63,11 @@
    and matched by `leave-verify` to skip the redirect-to-implement path
    (retrying implement won't fix a stalled test process)."
   "timed out")
+
+(def ^{:stratum 0} ^:private already-done-statuses
+  "Implement result statuses that report the task already done without
+   changing code. The :tests-pass gate fails such a claim when no test ran."
+  #{:already-implemented :already-satisfied})
 
 (def ^{:stratum 0} default-test-timeout-ms
   "Default wall-clock budget for `run-tests!` before the test process is
@@ -106,7 +111,7 @@
 
 (def ^{:stratum 0} ^:private verify-rate-limit-pattern
   "Pattern for non-actionable verify failures caused by provider throttling."
-  #"(?i)rate.?limit|429|you've hit your limit|quota.?exceeded")
+  #"(?i)rate.?limit|429|you've hit your (?:\w+ )?limit|quota.?exceeded")
 
 (defn- ^{:stratum 0} test-error-result
   "Build a test-results map representing an error (exception, unparseable output, etc.)."
@@ -259,10 +264,11 @@
         agent-status (:status result)
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
         ;; A parse-error or output-capture failure's message carries
-        ;; test output, which can hold any text: it is never read as a
-        ;; timeout or a rate limit.
+        ;; test output, as does an uncounted run's list of compile errors,
+        ;; which can hold any text: it is never read as a timeout or a
+        ;; rate limit.
         output-text? (some #(true? (get-in result [:metrics %]))
-                           [:parse-error? :output-limit? :output-unsettled?])
+                           [:parse-error? :output-limit? :output-unsettled? :compile-errors?])
         ;; A run that counted failing tests reports their names and
         ;; counts, never a provider's reply: a test named for rate limits,
         ;; or 429 failures, is not a rate limit. The timeout check stays
@@ -535,6 +541,16 @@
                      ;; tells it apart from a run that counted no tests.
                      (:no-tests? test-results)
                      (assoc :no-tests? true)
+                     ;; Implement reported the task already done; a claim
+                     ;; needs a test that ran.
+                     (contains? already-done-statuses
+                                (get-in ctx [:execution/phase-results :implement :result :status]))
+                     (assoc :already-done-claim? true)
+                     ;; The summary quotes the run's compile errors, which can
+                     ;; hold any text; a timed-out run's summary never does.
+                     (and (seq (:compile-errors test-results))
+                          (not (:timed-out? test-results)))
+                     (assoc :compile-errors? true)
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
