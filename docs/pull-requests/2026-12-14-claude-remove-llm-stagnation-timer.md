@@ -67,7 +67,9 @@ value. `:max-total-ms` and `:min-activity-interval-ms` are unchanged.
 
 - `progress_monitor_test.clj` (project) and `llm/interface_test.clj`: the
   stagnation and keepalive tests are removed; the hard-limit tests stay. A
-  new case checks that recent activity does not stop the hard limit.
+  new case checks that recent activity does not stop the hard limit. Another
+  pins the removal: a monitor idle for 5 minutes, inside its hard limit,
+  reports no timeout. It fails on the base commit with `:stagnation`.
 - `planner_test.clj` and `reviewer_test.clj`: the stagnation floor constants
   and assertions are removed; the `:max-total-ms` floors stay. The reviewer's
   miniforge-ai/miniforge#1159 regression test now drives a hard-limit timeout
@@ -101,6 +103,9 @@ value. `:max-total-ms` and `:min-activity-interval-ms` are unchanged.
   project `progress-monitor-test` and `meta-agent-test`. 548 tests, 3157
   assertions, 4 failures. All 4 are in `network-probe-proxy-test`, and the
   same 4 fail on the base commit.
+- [x] The idle-monitor case, added after Copilot's review: `progress-monitor-test`
+  passes on this branch (7 tests, 39 assertions) and fails that case on the
+  base commit, where `check-timeout` returns `:stagnation` after 300000 ms.
 - [x] clj-kondo on every changed file: no new findings.
 - [x] Pre-commit hook on each commit.
 

@@ -113,7 +113,17 @@
       (pm/record-activity! monitor :stream-heartbeat)
       (let [timeout (pm/check-timeout monitor)]
         (is (some? timeout))
-        (is (= :hard-limit (:type timeout)))))))
+        (is (= :hard-limit (:type timeout))))))
+
+  (testing "given no activity for 5 minutes within the hard limit → no timeout"
+    ;; A reused monitor whose last activity predates the current session
+    ;; (#1159): the removed stagnation timer ended such a session at once.
+    (let [monitor (pm/create-progress-monitor {:max-total-ms 600000})
+          five-minutes-ago (- (System/currentTimeMillis) 300000)]
+      (swap! monitor assoc
+             :started-at five-minutes-ago
+             :last-activity-at five-minutes-ago)
+      (is (nil? (pm/check-timeout monitor))))))
 
 (deftest ^{:stratum 0} get-stats-test
   (testing "returns current statistics"
