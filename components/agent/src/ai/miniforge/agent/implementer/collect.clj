@@ -23,7 +23,8 @@
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.implementer.session :as impl-session]
-   [ai.miniforge.agent.result-boundary :as result-boundary]))
+   [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,27 +64,42 @@
     (when (seq files)
       (assoc artifact :code/files files))))
 
+(defn- ^{:stratum 0} collect-written-artifact
+  "Collect the files this session wrote, measured against its pre-session
+   snapshot."
+  [context session-mode working-dir pre-session-snapshot]
+  (if (= :capsule session-mode)
+    (when-let [exec! (:execution/execute-fn context)]
+      (file-artifacts/collect-written-files-via-executor
+       pre-session-snapshot
+       exec!
+       (:execution/executor context)
+       (:execution/environment-id context)
+       working-dir))
+    (file-artifacts/collect-written-files pre-session-snapshot
+                                          working-dir)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} collect-session-artifact
   "Collect a file artifact from the promoted or written working tree,
    without the session checkpoint (`without-session-checkpoint`); nil,
-   and no git command run, when `session-stop` stops it."
-  [context session-mode working-dir pre-session-snapshot]
+   and no git command run, when `session-stop` stops it.
+
+   The promoted tree holds every change since the task base, earlier
+   rounds' included. When the call failed, nothing is collected unless
+   this session wrote files itself."
+  [context session-mode working-dir pre-session-snapshot call-succeeded?]
   (when-not (session-stop context)
-    (or (without-session-checkpoint
-         (collect-promoted-artifact context session-mode working-dir))
-        (without-session-checkpoint
-         (if (= :capsule session-mode)
-           (when-let [exec! (:execution/execute-fn context)]
-             (file-artifacts/collect-written-files-via-executor
-              pre-session-snapshot
-              exec!
-              (:execution/executor context)
-              (:execution/environment-id context)
-              working-dir))
-           (file-artifacts/collect-written-files pre-session-snapshot
-                                                 working-dir))))))
+    (let [promoted #(without-session-checkpoint
+                     (collect-promoted-artifact context session-mode working-dir))
+          written  #(without-session-checkpoint
+                     (collect-written-artifact context session-mode working-dir
+                                               pre-session-snapshot))]
+      (if call-succeeded?
+        (or (promoted) (written))
+        (when-let [own (written)]
+          (or (promoted) own))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -98,7 +114,8 @@
    context working-dir]
   (let [file-artifact (when-not (artifact-session/allowlist-refused? llm-result)
                         (collect-session-artifact context session-mode working-dir
-                                                  pre-session-snapshot))]
+                                                  pre-session-snapshot
+                                                  (llm/success? llm-result)))]
     (result-boundary/normalize-llm-result
      {:role :implement
       :response llm-result

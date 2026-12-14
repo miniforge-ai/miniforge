@@ -107,7 +107,8 @@
     (if recovery-cut?
       (let [partial-artifact (impl-collect/collect-session-artifact
                               context (:session-mode raw) working-dir
-                              (:pre-session-snapshot raw))
+                              (:pre-session-snapshot raw)
+                              (llm/success? recovery-response))
             partial-files    (mapv :path (:code/files partial-artifact))]
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
                   {:data {:num-turns       (:num-turns recovery-response)
@@ -197,7 +198,8 @@
                         (impl-collect/collect-session-artifact context
                                                                session-mode
                                                                working-dir
-                                                               pre-session-snapshot))
+                                                               pre-session-snapshot
+                                                               (llm/success? response)))
         normalized (result-boundary/normalize-llm-result
                     {:role :implement
                      :response response
@@ -335,7 +337,10 @@
 
                       recovery-threw
                       ;; The error the agent boundary built from the throw
-                      ;; before, now carrying the primary turn's spend.
+                      ;; before, now carrying the primary turn's spend. Built
+                      ;; from the throwable, it carries `:exception/class`,
+                      ;; which the phase reads as a cut turn: its curator does
+                      ;; not promote the task's tree, and it retries the round.
                       (response/error recovery-threw
                                       {:data (assoc (ex-data recovery-threw) :role :implementer)
                                        :tokens (:tokens normalized)
@@ -392,8 +397,12 @@
                       ;; preserve the full llm-error shape into :data so the
                       ;; phase-completed event carries :type / :stderr /
                       ;; :stdout / :timeout / :exit-code for post-mortem.
+                      ;; `:implementer/wrote-nothing?` keeps the phase's
+                      ;; curator from promoting the task's tree, which holds
+                      ;; only earlier rounds' files.
                       (result-boundary/error-response final
-                                                      (messages/t :error/llm-failed)))]
+                                                      (messages/t :error/llm-failed)
+                                                      {:data {:implementer/wrote-nothing? true}}))]
       ;; Session channel: which files the agent actually read (Codex SPEC
       ;; §7.4.2). The phase layer turns this into consultation provenance.
       ;; some?, not seq: an EMPTY reads log is "known: nothing was read",
