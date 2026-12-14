@@ -45,6 +45,12 @@ paths, never mounted from the host, so what runs is what the image digest pins.
 
 The same layers, with the glibc claude build and no extra packages.
 
+### `dockerfile-pins-test`
+
+For each bundled Dockerfile, the number of `curl` or `wget` runs with an option must equal the number of
+downloads the test reads, so a fetch written in a shape it does not read (Known Limit 8 of #3036) fails the
+test instead of passing unread.
+
 ## Known Limits
 
 1. The image contract PR sets the image's user and checks the fixed paths at acquire; this PR only puts
@@ -69,9 +75,12 @@ The same layers, with the glibc claude build and no extra packages.
       `sha256:5fd897525cb64486c87a42a2633b721fd2f06c079ae99ef74066f30ff82c2a45`.
    2. `docker.io/miniforge/task-runner-clojure:latest`: id `4d26ee8df73d`, digest
       `sha256:b0f682679b6eb018645456138c41eb8720f1917fd16a4803427bb8afa759eaef`.
-4. `dockerfile-pins-test` (4 tests, 148 assertions, under babashka) passes on these Dockerfiles. It finds 2
-   fetch steps in the Alpine image and 7 in the Ubuntu one, each checked against a sum the Dockerfile gives.
-   The dag-executor brick suite on the final commit is reported in the PR description.
+4. `dockerfile-pins-test` (4 tests, 150 assertions, under babashka) passes on these Dockerfiles. It reads 2
+   fetch steps in the Alpine image and 7 in the Ubuntu one, each checked against a sum the Dockerfile gives,
+   and now asserts those counts match the Dockerfiles' `curl` and `wget` runs. A mutant that writes the
+   claude fetch after `while`, a shape the test does not read as a download, fails that assertion for both
+   images; on the test before this PR it stays green. The dag-executor brick suite on the final commit is
+   reported in the PR description.
 
 ## Deployment Plan
 
@@ -80,7 +89,7 @@ the CLIs.
 
 ## Related Issues/PRs
 
-1. Stacked on #3036, which pins the images and adds the pins test.
+1. #3036 (merged): pins every download in the task images and adds the pins test.
 2. #2847: governed runs refuse a host agent CLI.
 
 ## Checklist
