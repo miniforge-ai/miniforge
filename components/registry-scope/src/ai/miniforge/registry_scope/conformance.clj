@@ -112,10 +112,10 @@
   [{:keys [registry seed!] :as target} places]
   (let [own (protocol/issue! registry (a/scope))
         before (a/own-access target own)
-        seeded (mapv seed! (places own))
+        seeded (mapv #(= a/granted (seed! %)) (places own))
         access (mapv #(a/attempts target own %) (places own))
         after (a/own-access target own)]
-    [(and (= a/allowed before after) (every? #{a/granted} seeded) (every? #{a/denied} access))
+    [(and (= a/allowed before after) (every? true? seeded) (every? #{a/denied} access))
      {:before before :seeded seeded :access access :after after}]))
 
 (defn ^{:stratum 0} expired-refused

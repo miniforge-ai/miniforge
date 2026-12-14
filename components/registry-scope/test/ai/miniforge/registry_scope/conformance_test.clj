@@ -172,7 +172,7 @@
                       :pull (fn [c r] (if (@held r) sut/access-granted (pull c r)))))
             #{:check/unowned-names-refused :check/other-host-refused}]
            ["takes only some of its owner's images"
-            #(assoc (target) :seed! (fn [r] (access (re-find #"(0/app|group/tool)$" r))))
+            #(assoc (target) :seed! (fn [r] (access (re-find #"(/[^/]{37}/app|group/tool)$" r))))
             #{:check/unowned-names-refused :check/other-host-refused}]
            ["checks no secret when it holds the image"
             #(let [held (atom #{})
@@ -318,7 +318,8 @@
          (:check/unrun (outcomes #(dissoc (target) :seed! :await-expiry! :disconnect! :issue-as-other!))))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
-  (testing "given a registry whose every secret is one known text, and which answers a revocation with it → no result quotes it"
-    (let [known #(answering (target) {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/secret "SECRET")))
-                                      :revoke (constantly {:revocation/status "SECRET"})})]
+  (testing "given a registry whose every secret is one known text, and which answers a revocation and its owner with it → no result quotes it"
+    (let [known #(answering (assoc (target) :seed! (constantly "SECRET"))
+                            {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/secret "SECRET")))
+                             :revoke (constantly {:revocation/status "SECRET"})})]
       (is (not (str/includes? (pr-str (sut/run-conformance {:make-target known})) "SECRET"))))))

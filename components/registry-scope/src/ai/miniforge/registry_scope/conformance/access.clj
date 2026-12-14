@@ -52,9 +52,8 @@
                              [(first parts) "app"]])))
 
 (def ^{:private true :stratum 0} near-end
-  "How far from its end a secret is altered. Base64 text can decode to the
-   same bytes when only its last character changes, so alter one that
-   counts."
+  "How far from its end a secret is altered: base64 text can decode to the
+   same bytes when only its last character changes."
   4)
 
 (defn- ^{:stratum 0} altered
