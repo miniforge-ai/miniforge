@@ -118,11 +118,11 @@
   (str "HTTP/1.1 " status-line "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"))
 
 (defn- ^{:stratum 0} loopback-server
-  "A server on a free port of the loopback address. One on every address
-   could lose its connections to another process that listens on that port
-   of 127.0.0.1 alone."
+  "A server on a free port of 127.0.0.1, where `local-proxy-env` sends the
+   probe. One on every address could lose its connections to another process
+   that listens on that port of 127.0.0.1 alone."
   ^java.net.ServerSocket []
-  (java.net.ServerSocket. 0 0 (java.net.InetAddress/getLoopbackAddress)))
+  (java.net.ServerSocket. 0 0 (java.net.InetAddress/getByName "127.0.0.1")))
 
 (defn- ^{:stratum 0} local-proxy-env
   "Environment that routes https probes through the proxy on `server`."

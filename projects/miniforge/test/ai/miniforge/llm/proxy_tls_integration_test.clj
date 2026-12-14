@@ -89,7 +89,7 @@
   "The probe's verdict through a TLS proxy with the certificate of `context`,
    asked for under the name `host`."
   [^SSLContext context host]
-  (with-open [server (.createServerSocket (.getServerSocketFactory context) 0 1 (InetAddress/getLoopbackAddress))]
+  (with-open [server (.createServerSocket (.getServerSocketFactory context) 0 1 (InetAddress/getByName host))]
     (let [served (future (open-tunnel! server))
           verdict (sut/probe-network probe-url {:env {"HTTPS_PROXY" (str "https://" host ":" (.getLocalPort server))}})]
       (deref served sut/default-probe-timeout-ms nil)

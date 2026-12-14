@@ -20,8 +20,10 @@
    network probe cannot leave this to http-kit, which answers a
    `:tunnel? true` request with an error since 2.9.0."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
+   (java.io BufferedReader)
    (java.net InetSocketAddress Socket URI)
    (javax.net.ssl SSLSocket SSLSocketFactory)))
 
@@ -36,15 +38,17 @@
   "The CONNECT request for a `host:port` target."
   "CONNECT %1$s HTTP/1.1\r\nHost: %1$s\r\nUser-Agent: miniforge\r\n\r\n")
 
-(def ^{:stratum 0} ^:private status-prefix-length
-  "Bytes in `HTTP/1.1 200`: the answer up to its status code."
-  (count "HTTP/1.1 200"))
-
-(defn- ^{:stratum 0} status-code
-  "The status code in the first bytes of an HTTP/1 answer; nil when they
-   are something else, or the proxy closed before sending them."
-  [^bytes prefix]
-  (some-> (re-matches #"HTTP/1\.\d (\d{3})" (String. prefix "US-ASCII")) second parse-long))
+(defn- ^{:stratum 0} final-status
+  "The status code of the first answer on `answers` that is not an interim
+   (1xx) one; nil when that is not HTTP/1, or the proxy closed before
+   sending it."
+  [^BufferedReader answers]
+  (loop [status-line (.readLine answers)]
+    (let [status (some->> status-line (re-find #"^HTTP/1\.\d (\d{3})\b") second parse-long)]
+      (if (and status (<= 100 status 199))
+        (do (dorun (take-while seq (repeatedly #(.readLine answers))))
+            (recur (.readLine answers)))
+        status))))
 
 (defn- ^{:stratum 0} over-tls
   "A TLS connection to the proxy named `host` over the connected `socket`.
@@ -72,7 +76,7 @@
       (doto (.getOutputStream connection)
         (.write (.getBytes ^String (format connect-request target) "US-ASCII"))
         (.flush))
-      {:status (status-code (.readNBytes (.getInputStream connection) (int status-prefix-length)))})))
+      {:status (final-status (io/reader (.getInputStream connection) :encoding "US-ASCII"))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

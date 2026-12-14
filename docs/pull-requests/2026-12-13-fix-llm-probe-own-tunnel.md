@@ -39,7 +39,8 @@ Adapter, in the `llm` component.
 ## Changes in Detail
 
 1. `proxy_connect.clj`, new: opens a connection to the proxy, sends the
-   CONNECT, and reads the answer's status code.
+   CONNECT, and reads the status code of the final answer. Interim answers
+   (`1xx`, such as `103 Early Hints`) are skipped.
    1. One deadline covers finding the proxy, connecting, TLS and the answer.
       The connection is closed when it passes.
    2. An `https://` proxy is asked over TLS. Its certificate must be trusted
@@ -52,8 +53,8 @@ Adapter, in the `llm` component.
 
 ### Decisions
 
-The probe reads only the first 12 bytes of the answer (`HTTP/1.1 200`). An
-answer that is not HTTP has no status, which counts as unreachable, as before.
+The probe reads only the status line of the final answer. An answer that is
+not HTTP has no status, which counts as unreachable, as before.
 
 ## Testing Plan
 
@@ -62,7 +63,7 @@ answer that is not HTTP has no status, which counts as unreachable, as before.
    that an `https://` proxy is sent nothing in the clear.
 2. `network_probe_proxy_test.clj` passes on http-kit 2.8.0 and 2.9.0. It also
    checks that a plain http probe still needs no tunnel.
-3. 12 deliberate changes to the new code, one at a time, were each caught by
+3. 21 deliberate changes to the new code, one at a time, were each caught by
    a test.
 4. `proxy_tls_integration_test.clj`, against a local TLS proxy: a trusted
    certificate gives its answer. An untrusted certificate, or one for another

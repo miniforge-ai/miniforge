@@ -56,6 +56,11 @@
     (.write (.getBytes text))
     (.flush)))
 
+(defn- ^{:stratum 0} loopback-server
+  "A server on a free port of the address that `plain-url` names."
+  ^ServerSocket []
+  (ServerSocket. 0 1 (InetAddress/getByName "127.0.0.1")))
+
 (defn- ^{:stratum 0} plain-url [port]
   (str "http://127.0.0.1:" port))
 
@@ -66,7 +71,7 @@
    the proxy's URL from its port. Returns the response and what `serve`
    returned."
   [serve {:keys [url timeout]}]
-  (with-open [server (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
+  (with-open [server (loopback-server)]
     (let [served (future (with-open [socket (.accept server)] (serve socket)))
           response @(sut/request {:url target-url
                                   :proxy-url (url (.getLocalPort server))
@@ -84,16 +89,18 @@
       lines)))
 
 (defn- ^{:stratum 1} trickling
-  "Send an answer a byte at a time until the client goes away."
-  [socket]
-  (try
-    (doseq [c (cycle "HTTP/1.1 ")]
-      (send-text socket (str c))
-      (Thread/sleep (quot short-timeout-ms 4)))
-    (catch java.io.IOException _ :client-gone)))
+  "Send `text` again and again, with a pause each time, until the client
+   goes away."
+  [text]
+  (fn [socket]
+    (try
+      (doseq [part (repeat text)]
+        (send-text socket part)
+        (Thread/sleep (quot short-timeout-ms 4)))
+      (catch java.io.IOException _ :client-gone))))
 
 (deftest ^{:stratum 1} a-proxy-that-cannot-be-reached-is-an-error-test
-  (let [port (with-open [server (ServerSocket. 0)] (.getLocalPort server))]
+  (let [port (with-open [server (loopback-server)] (.getLocalPort server))]
     (is (instance? java.net.ConnectException
                    (:error @(sut/request {:url target-url :proxy-url (plain-url port) :timeout long-timeout-ms}))))))
 
@@ -111,7 +118,11 @@
 (deftest ^{:stratum 2} the-answer-is-read-up-to-its-status-test
   (doseq [[answer status] {"HTTP/1.0 407 Proxy Authentication Required\r\n\r\n" 407
                            "HTTP/1.1 502\r\n\r\n" 502
+                           "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 100\r\n\r\nHTTP/1.1 200 OK\r\n\r\n" 200
+                           "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 502 Bad Gateway\r\n\r\n" 502
+                           "HTTP/1.1 103 Early Hints\r\nLink: </a>" nil
                            "HTTP/1.1 20" nil
+                           "HTTP/1.1 2000\r\n\r\n" nil
                            "SSH-2.0-OpenSSH_9.9\r\n" nil
                            "" nil}]
     (testing (pr-str answer)
@@ -127,8 +138,10 @@
       "the connection is closed at the deadline"))
 
 (deftest ^{:stratum 2} one-deadline-covers-the-exchange-test
-  (testing "a proxy whose every byte comes before the deadline, but whose status does not"
-    (is (= {} (:response (ask trickling {:url plain-url :timeout short-timeout-ms}))))))
+  (doseq [[sends text] {"part of a status" "HTTP/1.1 "
+                        "interim answers and no final one" "HTTP/1.1 103 Early Hints\r\n\r\n"}]
+    (testing (str "a proxy whose every byte comes before the deadline, but that sends " sends)
+      (is (= {} (:response (ask (trickling text) {:url plain-url :timeout short-timeout-ms})))))))
 
 (deftest ^{:stratum 2} an-https-proxy-is-asked-over-tls-test
   (let [{:keys [response served]} (ask (fn [^Socket socket]
