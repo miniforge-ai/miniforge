@@ -42,6 +42,13 @@
     :validate (execute-validate-stage stage-def context records)
     (execute-transform-stage stage-def context records)))
 
+(defn- ^{:stratum 0} with-read-ids
+  "`failure`, of a stage that produced some of `records` without an id, with
+   the ids of the others under :stage/read-ids. The records go, and the run
+   still says what became of each one it can name."
+  [failure record-id records]
+  (assoc failure :stage/read-ids (filterv some? (record-identity/record-ids record-id records))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-stage
@@ -57,7 +64,7 @@
       (let [result   (dispatch stage-def connectors context inputs)
             produced (record-identity/problem record-id name (:records result) false)]
         (if produced
-          (stage-result id name :failed produced)
+          (stage-result id name :failed (with-read-ids produced record-id (:records result)))
           result)))))
 
 (comment

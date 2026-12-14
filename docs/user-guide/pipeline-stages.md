@@ -188,7 +188,9 @@ Deliveries are listed by stage name, so with a declaration each publish stage
 needs a name of its own. A pipeline in which two share one is refused, and a
 stage that spawns a publish stage with a taken name fails.
 
-When a stage's spawn function fails, the records it read are `:failed`.
+When a stage's spawn function fails, the records it read are `:failed`. So are
+those that a stage produced beside a record without an id. The record without
+one cannot be listed; the stage's error says how many there were.
 
 Without a declaration each stage names its records by position. A position does
 not hold from one stage to the next, so the run lists no outcomes.

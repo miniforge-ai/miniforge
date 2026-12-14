@@ -78,6 +78,17 @@
       (is (= {"a" :failed "b" :failed} (column :record/processing outcomes)))
       (is (= {"a" {"Publish" :not-attempted} "b" {"Publish" :not-attempted}} (column :record/deliveries outcomes))))))
 
+(deftest ^{:stratum 1} test-records-read-beside-one-without-an-id-are-accounted-for
+  (testing "an ingest stage reads a record with an id and one without → it fails, and the first one is listed as failed"
+    (let [stages   [(stage "Ingest" :ingest {} []) (stage "Publish" :publish {} ["Ingest"])]
+          finished (run {:pipeline/record-id :id} stages [{:id "a"} {:other "no id"}] (sink-answering {}))]
+      (is (= :failed (:pipeline-run/status finished)))
+      (is (= [{:record/id         "a"
+               :record/processing :failed
+               :record/verdict    :unchecked
+               :record/deliveries {"Publish" :not-attempted}}]
+             (:pipeline-run/record-outcomes finished))))))
+
 (deftest ^{:stratum 1} test-records-a-transform-adds-up
   (let [ingest  (stage "Ingest" :ingest {} [])
         sum     (stage "Sum" :aggregate {:stage/transform {:transform/type :summed}} ["Ingest"])
