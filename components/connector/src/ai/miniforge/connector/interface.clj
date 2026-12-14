@@ -20,6 +20,7 @@
             [ai.miniforge.connector.cursor :as cursor]
             [ai.miniforge.connector.handles :as handles]
             [ai.miniforge.connector.protocol :as protocol]
+            [ai.miniforge.connector.receipt :as receipt]
             [ai.miniforge.connector.result :as result]
             [ai.miniforge.connector.retry :as retry]
             [ai.miniforge.connector.state :as state]
@@ -94,7 +95,8 @@
   (protocol/checkpoint connector handle connector-id cursor-state))
 
 (defn ^{:stratum 0} publish
-  "Write records to sink connector."
+  "Write records to sink connector. `opts` must hold :publish/record-ids, one
+   distinct string per record; the sink returns one receipt per id."
   [connector handle schema-name records opts]
   (protocol/publish connector handle schema-name records opts))
 
@@ -202,11 +204,27 @@
     :checkpoint/status :committed, :checkpoint/cursor cursor-state}."
   result/checkpoint-result)
 
+;; -- Publish Receipts --
+(def ^{:stratum 0} receipt
+  "One record's receipt, from a record id, a status (:acknowledged, :failed or
+   :unknown) and, when something went wrong, an error message."
+  receipt/receipt)
+
 (def ^{:stratum 0} publish-result
-  "Build the SinkConnector/publish result map from `records-written` and
-   `records-failed`. Returns {:publish/records-written records-written,
-   :publish/records-failed records-failed}."
-  result/publish-result)
+  "The SinkConnector/publish result holding `receipts`, one per record."
+  receipt/publish-result)
+
+(def ^{:stratum 0} acknowledge-all
+  "The publish result of a sink that wrote every record or none, from the
+   record ids."
+  receipt/acknowledge-all)
+
+(def ^{:stratum 0} check-receipts
+  "From the record ids a sink was given and its publish result, the receipts
+   as {record-id receipt} when there is exactly one for each; otherwise an
+   :invalid-input anomaly whose :receipt/problems name each malformed,
+   duplicate, contradictory, unrequested or missing receipt."
+  receipt/check-receipts)
 
 ;; -- Shared Validation Helpers --
 ;;

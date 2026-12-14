@@ -62,13 +62,15 @@
 
 (defn- ^{:stratum 0} outcome-kind
   "How a stage ended. A failure is transient only when its anomaly category
-   says a retry may succeed; any other failure is permanent, so a stage with
-   effects is not retried on a guess."
+   says a retry may succeed and no record went to a sink; any other failure
+   is permanent, so a stage with effects is not retried on a guess."
   [result]
-  (case (:status result)
-    :completed :succeeded
-    :cancelled :cancelled
-    (if (response/retryable? (:anomaly/category result)) :transient-failure :permanent-failure)))
+  (let [retryable? (and (response/retryable? (:anomaly/category result))
+                        (empty? (:publish/deliveries result)))]
+    (case (:status result)
+      :completed :succeeded
+      :cancelled :cancelled
+      (if retryable? :transient-failure :permanent-failure))))
 
 (defn- ^{:stratum 0} rejected-count
   "Records the stage's quality pack filtered out because an error-severity
