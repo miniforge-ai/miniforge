@@ -54,6 +54,15 @@ The description states what exists, what is missing, and the four feeds:
 
 `:workflow/cancelled` adds nothing, as N3 §3.21 requires.
 
+SLI-6 also needs a producer change. The CLI's terminal `:workflow/failed`
+event carries no `:failure/class` today, so the spec has the CLI classify the
+run's failure with the failure-classifier interface and pass the class.
+`:failure/class` is an existing optional field of the event.
+
+The scope lists the agent interface (`agent/interface.clj` and
+`agent/interface/meta.clj`) next to `agent/meta/**`, because the CLI reaches
+the meta loop only through that interface.
+
 SLI-3, SLI-5 and SLI-7 are out of scope because no event carries their
 observations yet. Each needs an N3 event change first.
 
@@ -101,8 +110,15 @@ Each statement in the spec was traced to code or to a normative spec:
   every run that ended had exactly one terminal event, and DAG task logs had
   none.
 - `:workflow/failed` carries `:failure/class` only when the publisher passes
-  one. `:workflow/phase-completed` carries `:phase/duration-ms` when the phase
+  one. The CLI's `publish-completion-event` passes none. The runner's own
+  failed event (`runner_events.clj`) classifies through
+  `runner_failure_event.clj`, but `workflow_runner` runs the pipeline with
+  `:skip-lifecycle-events true`, so it is never published.
+- `:workflow/phase-completed` carries `:phase/duration-ms` when the phase
   result has a duration. Gate events carry `:gate/id`.
+- The CLI calls the meta loop as `agent/record-workflow-outcome!`, defined in
+  `agent/interface.clj` and delegating to `agent/interface/meta.clj`. No CLI
+  namespace requires an agent namespace outside the interface.
 - `sli.clj` reads `:status`, `[:metrics :duration-ms]`, `:passed?` and
   `:failure/class`, and filters windows on `:timestamp`. Envelopes set
   `:event/timestamp` to a `java.util.Date`.

@@ -26,7 +26,17 @@
   terminal event comes from the CLI lifecycle: the pipeline and DAG task
   sub-workflows run with :skip-lifecycle-events. The process-wide meta-loop
   context (control meta-loop-context!) holds a separate operator stream.
-  Nothing carries a run's events into the metrics store.
+  Nothing carries a run's events into the metrics store. The CLI reaches the
+  meta loop only through the agent interface (agent/interface.clj, which
+  delegates to agent/interface/meta.clj).
+
+  The CLI's terminal :workflow/failed event (workflow_runner lifecycle.clj
+  publish-completion-event) carries no :failure/class: it calls
+  workflow-failed without the optional class. The workflow runner's own
+  :workflow/failed event (runner_events.clj) carries a class from the
+  failure-classifier interface (runner_failure_event.clj), but
+  workflow_runner runs the pipeline with :skip-lifecycle-events, so that
+  event is never published.
 
   This spec feeds the metrics store from each run's event stream, for the
   SLIs whose observations those events already carry:
@@ -36,7 +46,9 @@
     :workflow/cancelled adds nothing (N3 §3.21: consumers that count
     failures MUST NOT count a cancellation).
   - SLI-6: a :workflow/failed event that carries :failure/class also adds a
-    :failure-events entry {:failure/class, :timestamp}.
+    :failure-events entry {:failure/class, :timestamp}. The CLI's terminal
+    :workflow/failed event gains the class, from the failure-classifier
+    interface applied to the run's failure.
   - SLI-2: a :workflow/phase-completed event that carries :phase/duration-ms
     adds a :phase-metrics entry {:phase, :metrics {:duration-ms}, :timestamp}.
   - SLI-4: the first :gate/passed or :gate/failed for each pair of workflow
@@ -61,7 +73,9 @@
 
  :spec/intent
  {:type :feature
-  :scope ["components/agent/src/ai/miniforge/agent/meta/**"
+  :scope ["components/agent/src/ai/miniforge/agent/interface.clj"
+          "components/agent/src/ai/miniforge/agent/interface/meta.clj"
+          "components/agent/src/ai/miniforge/agent/meta/**"
           "components/agent/test/ai/miniforge/agent/meta/**"
           "bases/cli/src/ai/miniforge/cli/workflow_runner.clj"
           "bases/cli/src/ai/miniforge/cli/workflow_runner/**"
@@ -94,14 +108,14 @@
   "Subscribe with the event-stream interface's subscribe!, and unsubscribe when the run ends, so a finished run's stream is not held."
   "Count each run once: the subscription replaces workflow_runner's direct record-workflow-outcome! call. The runner still runs a meta-loop cycle after each run."
   "The store keeps only entries inside the longest configured SLI window. Gate and phase events arrive many times per run, and a long-lived process must not grow without bound."
-  "Follow Polylith interface-only deps."
-  "Do not change components/reliability, and do not add events or event fields: the SLIs no event feeds stay out of scope."]
+  "Follow Polylith interface-only deps: the CLI reaches the new meta-loop operation through the agent interface, and classifies failures through the failure-classifier interface."
+  "Do not change components/reliability, and do not add events or event fields: the SLIs no event feeds stay out of scope. :failure/class is an existing optional field of :workflow/failed."]
 
  :spec/acceptance-criteria
  [{:criterion "A run's :workflow/completed or :workflow/failed event adds one :workflow-metrics entry to the meta-loop store"
    :verification "Publish the event on an attached run stream; the store holds one entry with the run's status, and compute-cycle! reports SLI-1"}
-  {:criterion "A :workflow/failed event with :failure/class adds one :failure-events entry"
-   :verification "compute-cycle! reports SLI-6 from it"}
+  {:criterion "A failed CLI run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
+   :verification "A runner invocation that fails publishes :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from it"}
   {:criterion "A :workflow/phase-completed event with :phase/duration-ms adds one :phase-metrics entry"
    :verification "compute-cycle! reports SLI-2 from it"}
   {:criterion "The first :gate/passed or :gate/failed for a workflow id and gate id adds one :gate-metrics entry, and later evaluations of that pair add none"
