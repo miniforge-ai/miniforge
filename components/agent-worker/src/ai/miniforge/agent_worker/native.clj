@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.agent-worker.interface.protocol :as protocol]
    [ai.miniforge.agent-worker.messages :as msg]
+   [ai.miniforge.agent-worker.native.governed-codex :as governed]
    [ai.miniforge.agent-worker.native.settings :as settings]
    [ai.miniforge.agent-worker.native.shell :as shell]
    [ai.miniforge.agent-worker.native.turn :as turn]
@@ -72,3 +73,16 @@
       native (->NativeWorker native)
       :else (anomaly/sub-anomaly :unavailable :anomalies.agent-worker/worker-unavailable
                                  (msg/t :anomalies.agent-worker/worker-unavailable) {:worker kind}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-governed-codex
+  "A Codex worker for the service-owned Responses gateway URL."
+  [base-url]
+  (if (governed/base-url? base-url)
+    (anomaly/let-ok [worker (create :worker/codex)]
+      (assoc-in worker [:native :native/governed-base-url] base-url))
+    (anomaly/sub-anomaly :invalid-input :anomalies.agent-worker/native-config-invalid
+                         (msg/t :anomalies.agent-worker/native-config-invalid) {})))
+
+(comment ::native-worker)
