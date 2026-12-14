@@ -140,14 +140,6 @@
    Checks :event-stream and :execution/event-stream keys."
   telemetry/resolve-event-stream)
 
-(def ^{:stratum 0} emit-phase-started!
-  "Emit a :workflow/phase-started event. Safe no-op when event-stream is absent."
-  telemetry/emit-phase-started!)
-
-(def ^{:stratum 0} emit-phase-completed!
-  "Emit a :workflow/phase-completed event. Safe no-op when event-stream is absent."
-  telemetry/emit-phase-completed!)
-
 (def ^{:stratum 0} create-streaming-callback-or-noop
   "Create a phase-scoped streaming callback, or no-op if unavailable.
    Never returns nil — always returns a callable function."
@@ -163,17 +155,17 @@
 
 (def ^{:stratum 0} emit-milestone-started!
   "Emit a :phase/milestone-started event when a milestone checkpoint begins.
-   Called automatically from emit-phase-started!; also available for direct use."
+   Called from phase :enter functions."
   telemetry/emit-milestone-started!)
 
 (def ^{:stratum 0} emit-milestone-completed!
   "Emit a :phase/milestone-completed event when a milestone checkpoint succeeds.
-   Called automatically from emit-phase-completed! on :success outcome."
+   Called from emit-phase-milestone! on :success outcome."
   telemetry/emit-milestone-completed!)
 
 (def ^{:stratum 0} emit-milestone-failed!
   "Emit a :phase/milestone-failed event when a milestone checkpoint fails.
-   Called automatically from emit-phase-completed! on non-:success outcome."
+   Called from emit-phase-milestone! on non-:success outcome."
   telemetry/emit-milestone-failed!)
 
 (def ^{:stratum 0} emit-phase-milestone!
