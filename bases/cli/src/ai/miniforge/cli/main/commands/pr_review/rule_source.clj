@@ -69,20 +69,18 @@
               written  (str (fs/normalize (fs/absolutize (fs/path repo-path up))))]
           [physical (when (= physical (str (fs/canonicalize written))) written)])))))
 
-(defn ^{:stratum 0} touches?
-  "True when `changed`, a path git lists as changed, is `rel`, lies under
-   it, or is a directory above it, which the PR may have replaced, such as
-   with a link. Every path touches \"\", the repo root. Case is ignored:
-   on a case-insensitive filesystem, such as macOS's default, a PR's
-   `Standards/x.mdc` is a file under `standards`. Case is folded in no
-   locale's rules: in Turkish, `I` folds to a dotless `ı`."
-  [rel changed]
-  (let [rel     (.toLowerCase ^String rel java.util.Locale/ROOT)
-        changed (.toLowerCase ^String changed java.util.Locale/ROOT)]
-    (or (= "" rel)
-        (= rel changed)
-        (str/starts-with? changed (str rel "/"))
-        (str/starts-with? rel (str changed "/")))))
+(defn ^{:stratum 0} fold
+  "`path` as a case-insensitive filesystem, such as macOS's default,
+   compares names: upper case then lower case, so that a letter whose
+   lower case is not ASCII folds too (macOS opens `ſtandards`, with a
+   long s, as `standards`), then composed (NFC), as macOS compares a
+   decomposed name. Case is folded in no locale's rules: in Turkish, `I`
+   folds to a dotless `ı`. Folding more than the filesystem does only
+   refuses more."
+  [^String path]
+  (java.text.Normalizer/normalize
+   (.toLowerCase (.toUpperCase path java.util.Locale/ROOT) java.util.Locale/ROOT)
+   java.text.Normalizer$Form/NFC))
 
 (defn ^{:stratum 0} changed-files
   "The paths the PR's own commits change, `git diff --name-only
@@ -131,6 +129,20 @@
                            (inc hops)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} touches?
+  "True when `changed`, a path git lists as changed, is `rel`, lies under
+   it, or is a directory above it, which the PR may have replaced, such as
+   with a link. Every path touches \"\", the repo root. Both are compared
+   `fold`ed: on a case-insensitive filesystem, a PR's `Standards/x.mdc` or
+   `ſtandards/x.mdc` is a file under `standards`."
+  [rel changed]
+  (let [rel     (fold rel)
+        changed (fold changed)]
+    (or (= "" rel)
+        (= rel changed)
+        (str/starts-with? changed (str rel "/"))
+        (str/starts-with? rel (str changed "/")))))
 
 (defn ^{:stratum 1} repo-relative
   "The forms of `path`, resolved against the working directory as the
