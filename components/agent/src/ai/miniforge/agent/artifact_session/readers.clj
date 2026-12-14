@@ -42,13 +42,22 @@
 
 (defn ^{:stratum 0} session-written-roles
   "The roles whose raw file content in `after` differs from `before` (maps
-   of role to content). `.miniforge/` is gitignored, so a role file
-   outlives the session that wrote it; a session that leaves one unchanged
-   did not write it. The raw content is compared because parsing is not
-   repeatable: an instant-shaped `created-at` that does not parse reads as
-   the current time."
+   of role to content, or to `::unread` when the read failed).
+   `.miniforge/` is gitignored, so a role file outlives the session that
+   wrote it; a session that leaves one unchanged did not write it. The raw
+   content is compared because parsing is not repeatable: an instant-shaped
+   `created-at` that does not parse reads as the current time. A role whose
+   file could not be read before the session is left out: without that
+   baseline, an earlier session's file would look written."
   [before after]
-  (into #{} (keep (fn [[role content]] (when (not= content (get before role)) role))) after))
+  (into #{}
+        (keep (fn [[role content]]
+                (let [baseline (get before role)]
+                  (when (and (string? content)
+                             (not= ::unread baseline)
+                             (not= content baseline))
+                    role))))
+        after))
 
 (defn ^{:stratum 0} read-worktree-role-content
   "The raw content of <workdir>/.miniforge/<role>.edn, or nil when the file
@@ -60,14 +69,24 @@
         (not-empty (slurp f))))))
 
 (defn ^{:stratum 0} read-capsule-role-content
-  "The raw content of <workdir>/.miniforge/<role>.edn inside a capsule, or
-   nil when the file is missing or empty."
+  "The raw content of <workdir>/.miniforge/<role>.edn inside a capsule, nil
+   when the file is missing or empty, or `::unread` when the read failed:
+   the executor returned an error, or the file exists and `cat` could not
+   read it. The command exits 0 for a missing file, so a failed read is
+   never taken for a missing one."
   [session role]
   (when (and session role)
     (let [path (.getPath (parsing/worktree-artifact-file (:workdir session) role))
+          quoted (file-artifacts/shell-quote path)
           result ((:exec! session) (:executor session) (:environment-id session)
-                  (str "cat " (file-artifacts/shell-quote path)) {:workdir (:workdir session)})]
-      (not-empty (get-in result [:data :stdout] "")))))
+                  (str "cat " quoted " 2>/dev/null || test ! -e " quoted)
+                  {:workdir (:workdir session)})]
+      (if (and (true? (:ok? result)) (= 0 (get-in result [:data :exit-code])))
+        (not-empty (get-in result [:data :stdout] ""))
+        (do (parsing/emit-system-message! :warn/capsule-role-file-unread path
+                                          (or (get-in result [:error :message])
+                                              (str "exit " (pr-str (get-in result [:data :exit-code])))))
+            ::unread)))))
 
 (defn ^{:stratum 0} linked-entry
   "The first entry on the way from `workdir` down to `f` (`workdir`
@@ -279,14 +298,16 @@
 (defn ^{:stratum 1} read-capsule-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn inside a capsule.
 
-  Returns the parsed artifact map or nil. Missing files and parse failures are
-   treated as non-fatal, matching host-mode read-worktree-artifact behavior."
+  Returns the parsed artifact map or nil. Missing files, failed reads and
+   parse failures are treated as non-fatal, matching host-mode
+   read-worktree-artifact behavior."
   [session role]
-  (when-let [content (read-capsule-role-content session role)]
-    (parsing/parse-edn-content content
-                               (comp parsing/parse-uuid-strings edn/read-string)
-                               :warn/capsule-worktree-artifact-parse
-                               (.getPath (parsing/worktree-artifact-file (:workdir session) role)))))
+  (let [content (read-capsule-role-content session role)]
+    (when (string? content)
+      (parsing/parse-edn-content content
+                                 (comp parsing/parse-uuid-strings edn/read-string)
+                                 :warn/capsule-worktree-artifact-parse
+                                 (.getPath (parsing/worktree-artifact-file (:workdir session) role))))))
 
 (defn ^{:stratum 1} read-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn if present.
@@ -385,7 +406,7 @@
 
 (defn ^{:stratum 1} role-content-reader-for-mode
   "Like `role-reader-for-mode`, but the fn returns the role file's raw
-   content, unparsed."
+   content, unparsed, or `::unread` when a capsule read failed."
   [mode session workdir]
   (case mode
     :capsule #(read-capsule-role-content session %)

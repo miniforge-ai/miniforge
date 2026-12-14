@@ -20,6 +20,7 @@
    Verifies with-session dispatches correctly between host and capsule modes."
   (:require
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.agent.artifact-session :as session]
@@ -36,21 +37,16 @@
     (.delete f)))
 
 (defn- ^{:stratum 0} local-cat-exec!
-  "Stub exec! that reads 'cat <path>' from the local filesystem.
-   Handles single-quoted paths produced by shell-quote (e.g. cat '/tmp/foo').
-   All other commands (mkdir, rm, git status, etc.) succeed with empty output.
-   Used for tests that need a real workdir on disk without a live executor."
+  "Stub exec! that runs file reads (`cat '<path>' ...`, with a path quoted
+   by shell-quote) in a local shell, so they read the local filesystem as
+   they would read the capsule's. All other commands (mkdir, rm, git
+   status, etc.) succeed with empty output. Used for tests that need a
+   real workdir on disk without a live executor."
   [_executor _env-id cmd _opts]
-  (if (str/starts-with? cmd "cat ")
-    (let [raw  (subs cmd 4)
-          path (if (and (str/starts-with? raw "'") (str/ends-with? raw "'"))
-                 (subs raw 1 (dec (count raw)))
-                 raw)
-          f    (io/file path)]
+  (if (str/starts-with? cmd "cat '")
+    (let [{:keys [exit out err]} (shell/sh "sh" "-c" cmd)]
       {:ok?  true
-       :data {:exit-code (if (.exists f) 0 1)
-              :stdout    (if (.exists f) (slurp f) "")
-              :stderr    ""}})
+       :data {:exit-code exit :stdout out :stderr err}})
     {:ok? true :data {:exit-code 0 :stdout "" :stderr ""}}))
 
 ;; run-session is private; accessed via ns-resolve for white-box testing.
@@ -263,7 +259,45 @@
                           :capsule))
           ;; Both sources absent → WARN must have been written
           (is (str/includes? (str err) "WARN: no artifact found")
-              "WARN must fire when both MCP and worktree artifacts are absent"))
+              "WARN must fire when both MCP and worktree artifacts are absent")
+          (is (not (str/includes? (str err) "could not read capsule role file"))
+              "a missing role file is absent, not a failed read"))
+        (finally
+          (delete-dir! dir))))))
+
+(deftest ^{:stratum 1} capsule-role-file-with-unread-baseline-is-not-written-test
+  (testing "an unchanged role file whose pre-session read failed is not the session's"
+    ;; A failed read must not look like a missing file: the earlier
+    ;; session's implement.edn would then count as written by this one.
+    (let [dir       (str (System/getProperty "java.io.tmpdir") "/caps-unread-" (random-uuid))
+          implement (io/file dir ".miniforge" "implement.edn")
+          failed    (atom false)
+          exec!     (fn [executor env-id cmd opts]
+                      (if (and (str/includes? cmd "implement.edn") (compare-and-set! failed false true))
+                        (result/err :exec-failed "container not ready")
+                        (local-cat-exec! executor env-id cmd opts)))]
+      (.mkdirs (.getParentFile implement))
+      (spit implement "{:code/summary \"an earlier session's\" :code/files []}")
+      (try
+        (let [session {:workdir           dir
+                       :explicit-workdir? true
+                       :capsule?          true
+                       :artifact-path     (str dir "/.miniforge-session/artifact.edn")
+                       :exec!             exec!
+                       :executor          ::stub
+                       :environment-id    "env-3"}
+              err    (java.io.StringWriter.)
+              result (binding [*err* err]
+                       (run-session* session
+                                     (constantly :ok)
+                                     session/read-capsule-session-outputs
+                                     (constantly nil)
+                                     :capsule))]
+          (is (true? @failed) "the pre-session read of implement.edn failed")
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "without a baseline, the unchanged file is not the session's output")
+          (is (str/includes? (str err) "WARN: could not read capsule role file")
+              "the failed read is logged"))
         (finally
           (delete-dir! dir))))))
 
