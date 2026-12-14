@@ -411,6 +411,13 @@
                                  :error {:message "You've hit your limit · resets 7pm"}}
                                 :implement)
             result (verify/leave-verify ctx)]
+        (is (= :verify/rate-limited (get-in result [:phase :verdict])))))
+
+    (testing "rate-limit variant: the weekly limit, whose reset names a date"
+      (let [ctx (make-leave-ctx {:status :error
+                                 :error {:message "You've hit your weekly limit · resets Dec 13, 3pm (UTC)"}}
+                                :implement)
+            result (verify/leave-verify ctx)]
         (is (= :verify/rate-limited (get-in result [:phase :verdict])))))))
 
 (deftest ^{:stratum 1} leave-verify-emits-exhausted-when-no-on-fail-test

@@ -23,7 +23,7 @@
    carry — those patterns are vendor-scoped or anchored on verbs
    (`exceeded`, `reached`). Both matchers union so the workflow-phase
    path catches everything either side knows."
-  #"(?i)rate.?limit|429|hit your limit|quota.?exceeded")
+  #"(?i)rate.?limit|429|hit your (?:\w+ )?limit|quota.?exceeded")
 
 (defn- ^{:stratum 0} backoff-ms
   "Exponential backoff duration for retry iteration, capped."

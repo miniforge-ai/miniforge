@@ -174,6 +174,13 @@
   (testing "file-globs must be a vector of strings"
     (is (not (sv/valid? types/RuleApplicability {:file-globs [42]}))))
 
+  (testing "a glob that does not compile is refused under either key, and the error names it"
+    (doseq [k [:file-globs :exclude-globs]]
+      (let [{:keys [valid? errors]} (sv/validate types/RuleApplicability {k ["src/**" "vendor/{a,b"]})]
+        (is (false? valid?) (str k))
+        (is (nil? (first (get errors k))) "the valid pattern carries no error")
+        (is (re-find #"^'vendor/\{a,b' is not a valid glob" (first (get-in errors [k 1]))) (str k)))))
+
   (testing "resource-patterns accepts strings and regex patterns"
     (is (sv/valid? types/RuleApplicability {:resource-patterns ["pattern"]}))
     (is (sv/valid? types/RuleApplicability {:resource-patterns [#"regex"]})))
