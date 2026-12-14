@@ -23,8 +23,10 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
+   (java.lang ProcessHandle)
    (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,8 +47,10 @@
         (is (= 1 (:exit (sh/sh "sh" "-c" (str/replace (launch) "c=0; trap" "c=0; exit 9; trap")))))
         (is (not (.exists (io/file dir "launch"))))
         (stage!)
-        (is (zero? (:exit (sh/sh "sh" "-c" (launch)))))
-        (is (.exists pid)))
+        (let [launched (sh/sh "sh" "-c" (launch))]
+          (is (zero? (:exit launched)))
+          (is (re-matches shell/process-identity (str/trim (:out launched))))
+          (is (= (:out launched) (slurp pid)) "the identity printed is the one recorded")))
       (testing "given a slow wrapper → the pid is printed only once recorded, so no cancel reaches it before it ignores TERM"
         (let [dir2 (str root "/1-2")
               staging2 (str dir2 "/inputs-1")]
@@ -54,7 +58,24 @@
           (spit (io/file staging2 "prompt.txt") "hi")
           (is (zero? (:exit (sh/sh "sh" "-c" (str/replace (shell/launch-script root dir2 staging2 ["true"]) "c=0; trap"
                                                          "c=0; sleep 1; trap")))))
-          (is (.exists (io/file dir2 "launch/pid"))))))))
+          (is (.exists (io/file dir2 "launch/pid")))))
+      (testing "given a call killed before its wrapper reports → the wrapper still records itself and runs the harness"
+        (let [dir3 (str root "/1-3")
+              staging3 (str dir3 "/inputs-1")
+              exit (io/file dir3 "exit")
+              _ (.mkdirs (io/file staging3))
+              _ (spit (io/file staging3 "prompt.txt") "hi")
+              call (.start (ProcessBuilder. ["sh" "-c" (str/replace (shell/launch-script root dir3 staging3 ["true"]) "c=0; trap"
+                                                                    "c=0; sleep 2; trap")]))]
+          (Thread/sleep 1000)
+          (.waitFor (.destroyForcibly call))
+          (is (not (.exists (io/file dir3 "launch/pid"))) "killed before the wrapper reports")
+          (loop [n 0]
+            (when (and (< n 50) (str/blank? (when (.exists exit) (slurp exit))))
+              (Thread/sleep 100)
+              (recur (inc n))))
+          (is (= "0\n" (slurp exit)))
+          (is (.exists (io/file dir3 "launch/pid"))))))))
 
 (deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim
   (let [root (str (Files/createTempDirectory "launch" (make-array FileAttribute 0)))
@@ -108,11 +129,32 @@
             "a file under a link into a directory this user cannot search")
         (finally (.setReadable locked true false) (.setExecutable locked true false))))))
 
+(defn- ^{:stratum 0} linux? []
+  (.exists (io/file "/proc/self/stat")))
+
+(defn- ^{:stratum 0} process-ref
+  "A live process's identity, as a wrapper records its own: pid and start time."
+  [process]
+  (let [stat (:out (sh/sh "cat" (str "/proc/" (.pid process) "/stat")))]
+    (str (.pid process) "." (nth (str/split (subs stat (+ 2 (str/last-index-of stat ") "))) #" ") 19))))
+
+(defn- ^{:stratum 0} decoy-group
+  "A sleep in its own session, distinct from the test runner."
+  []
+  (let [decoy (.start (ProcessBuilder. ["python3" "-c" "import os; os.setsid(); os.execlp('sleep', 'sleep', '30')"]))]
+    (Thread/sleep 200)
+    decoy))
+
+(defn- ^{:stratum 0} present? [argv] (zero? (:exit (sh/sh "sh" "-c" (str "command -v " (first argv) " > /dev/null")))))
+
 (deftest ^{:stratum 0} test-a-workdir-with-a-trailing-slash-gives-no-empty-segment
   (is (= "/work/.miniforge/worker/1-1" (shell/run-dir "/work/" 1 1) (shell/run-dir "/work" 1 1))))
 
 (deftest ^{:stratum 0} test-a-process-ref-splits-at-its-last-hash
-  (is (= ["/work#1/.miniforge/worker/1-1" "4242"] (shell/split-ref (shell/process-ref "/work#1/.miniforge/worker/1-1" "4242")))))
+  (is (= ["/work#1/.miniforge/worker/1-1" "4242.7"] (shell/split-ref (shell/process-ref "/work#1/.miniforge/worker/1-1" "4242.7")))))
+
+(deftest ^{:stratum 0} test-a-turns-mark-is-not-part-of-a-later-turns
+  (is (not (str/includes? (shell/turn-mark "/w/1-10") (shell/turn-mark "/w/1-1")))))
 
 (deftest ^{:stratum 0} test-status-output-maps-to-states
   (testing "given an exit status file → completed, failed, or cancelled by SIGTERM"
@@ -128,5 +170,127 @@
     (is (= :state/unknown (:status/state (shell/status-of "256"))))
     (is (= :state/unknown (:status/state (shell/status-of "99999999999999999999"))))))
 
+(deftest ^{:stratum 0} test-status-tells-the-turns-group-from-the-process-table
+  (let [dir (str (Files/createTempDirectory "table" (make-array FileAttribute 0)))
+        line (str/replace (shell/status-script dir "42.7") "/proc/" (str dir "/proc/"))
+        stat (fn [state start] (str "42 (a ) b\nc) " state " 1 42 " (str/join (repeat 16 "0 ")) start " 0\n"))]
+    (.mkdirs (io/file dir "proc/self/task"))
+    (.mkdirs (io/file dir "proc/42/task/42"))
+    (spit (str dir "/proc/loadavg") "0.00 0.00 0.00 1/1 42\n")
+    (spit (str dir "/exit") "0\n")
+    (doseq [[given text expected] [["the wrapper alive → running" (stat "S" 7) [0 "running"]]
+                                   ["the wrapper a zombie → the recorded exit" (stat "Z" 7) [0 "0"]]
+                                   ["its pid given to a later process → the recorded exit" (stat "S" 8) [0 "0"]]
+                                   ["a stat that cannot be read whole → the line fails" "42 (a" [1 ""]]]]
+      (testing (str "given " given)
+        (doseq [file ["/proc/42/stat" "/proc/42/task/42/stat"]] (spit (str dir file) text))
+        (let [result (sh/sh "sh" "-c" line)]
+          (is (= expected [(:exit result) (str/trim (:out result))])))))))
+
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))
+
+(deftest ^{:stratum 0} test-a-cancel-refuses-an-id-that-names-more-than-a-turn
+  (doseq [id ["" "0.7" "1.7" "x.7"]]
+    (is (= 1 (:exit (sh/sh "sh" "-c" (shell/cancel-script "/nonexistent" id)))) (pr-str id))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-status-stays-running-while-a-thread-outlives-its-leading-thread
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [dir (str (Files/createTempDirectory "threads" (make-array FileAttribute 0)))
+          decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, threading, time; os.setsid(); "
+                                                             "threading.Thread(target=time.sleep, args=(30,)).start(); "
+                                                             "ctypes.CDLL(None).pthread_exit(None)")]))
+          pid (str (.pid decoy))
+          status-ref (delay (process-ref decoy))
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir @status-ref))))]
+      (try
+        (Thread/sleep 500)
+        (spit (str dir "/exit") "143\n")
+        (testing "given the leading thread ended, a zombie in its own stat, while another thread runs → running"
+          (is (= "Z" (str/trim (:out (sh/sh "sh" "-c" (str "t=$(cat /proc/" pid "/stat); set -- ${t##*) }; echo \"$1\""))))))
+          (is (= "running" (status))))
+        (.waitFor (.destroyForcibly decoy))
+        (testing "given the process gone → the recorded exit"
+          (is (= "143" (status))))
+        (finally (.destroyForcibly decoy))))))
+
+(deftest ^{:stratum 1} test-status-reads-a-member-whose-name-holds-a-newline
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [dir (str (Files/createTempDirectory "names" (make-array FileAttribute 0)))
+          decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, time; os.setsid(); "
+                                                             "ctypes.CDLL(None).prctl(15, b'worker\\nhidden', 0, 0, 0); "
+                                                             "time.sleep(30)")]))
+          pid (str (.pid decoy))
+          status-ref (delay (process-ref decoy))
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir @status-ref))))]
+      (try
+        (Thread/sleep 500)
+        (spit (str dir "/exit") "143\n")
+        (testing "given the group's only member named with a newline → running"
+          (is (= "worker\nhidden\n" (:out (sh/sh "cat" (str "/proc/" pid "/comm")))))
+          (is (= "running" (status))))
+        (.waitFor (.destroyForcibly decoy))
+        (testing "given the process gone → the recorded exit"
+          (is (= "143" (status))))
+        (finally (.destroyForcibly decoy))))))
+
+(deftest ^{:stratum 1} test-reused-group-is-never-treated-as-an-active-turn
+  (when (linux?)
+    (let [dir (str (Files/createTempDirectory "stale-group" (make-array FileAttribute 0)))
+          decoy (decoy-group)
+          [pid started] (str/split (process-ref decoy) #"\.")
+          stale (str pid "." (dec (parse-long started)))]
+      (try
+        (spit (str dir "/exit") "0")
+        (let [status (sh/sh "sh" "-c" (shell/status-script dir stale))]
+          (is (= [0 "0"] [(:exit status) (str/trim (:out status))])))
+        (is (= 1 (:exit (sh/sh "sh" "-c" (shell/cancel-script dir stale)))))
+        (is (.isAlive decoy))
+        (is (empty? (filter #(str/starts-with? (.getName %) "cancel-") (.listFiles (io/file dir)))))
+        (finally (.destroyForcibly decoy))))))
+
+(deftest ^{:stratum 1} test-a-cancel-signals-the-exact-group
+  (when (linux?)
+    (let [shells (filterv present? [["dash"] ["bash"] ["busybox" "sh"]])]
+      (is (some #{["dash"]} shells))
+      (doseq [argv shells
+              [marked? exit] [[true 0] [false 1]]]
+        (let [decoy (decoy-group)
+              ref (process-ref decoy)
+              dir (str (Files/createTempDirectory "signal-group" (make-array FileAttribute 0)))]
+          (try
+            (testing (str (first argv) " given a cancel mark it " (if marked? "can" "cannot") " make → signalled, exit " exit)
+              (is (= exit (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script (str dir (when-not marked? "/none")) ref))))))
+              (is (.waitFor decoy 5 TimeUnit/SECONDS))
+              (is (= 143 (.exitValue decoy))))
+            (finally (.destroyForcibly decoy))))))))
+
+(deftest ^{:stratum 1} test-a-tool-that-outlives-its-wrapper-is-the-turns-by-its-mark
+  (when (linux?)
+    (doseq [[given tool marked?] [["a tool that inherited the turn's environment" "sleep 30" true]
+                                  ["a tool started with an empty environment" "env -i sleep 30" false]]]
+      (let [root (str (Files/createTempDirectory "outlives" (make-array FileAttribute 0)))
+            dir (str root "/1-1")
+            staging (str dir "/inputs-1")
+            line #(sh/sh "sh" "-c" %)
+            wait! (fn [done?] (loop [n 0] (or (done?) (when (< n 50) (Thread/sleep 100) (recur (inc n))))))
+            _ (.mkdirs (io/file staging))
+            _ (spit (io/file staging "prompt.txt") "hi")
+            id (str/trim (:out (line (shell/launch-script root dir staging ["sh" "-c" (str tool " & echo $! > '" root "/tool'")]))))
+            status #(line (shell/status-script dir id))]
+        (is (wait! #(not (.exists (io/file "/proc" (first (str/split id #"\.")))))) "the wrapper has ended and been reaped")
+        (let [survivor (.orElseThrow (ProcessHandle/of (parse-long (str/trim (slurp (str root "/tool"))))))]
+          (try
+            (if marked?
+              (testing (str "given " given " → running, and a cancel stops it")
+                (is (= "running\n" (:out (status))))
+                (is (zero? (:exit (line (shell/cancel-script dir id)))))
+                (is (wait! #(= "0\n" (:out (status))))))
+              (testing (str "given " given " → neither running nor ended can be told, and a cancel signals nothing")
+                (is (= 1 (:exit (status))))
+                (is (str/includes? (:err (status)) "carries no turn mark"))
+                (is (= 1 (:exit (line (shell/cancel-script dir id)))))
+                (is (.isAlive survivor))))
+            (finally (.destroyForcibly survivor))))))))
