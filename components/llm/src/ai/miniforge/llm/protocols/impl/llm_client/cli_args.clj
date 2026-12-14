@@ -92,7 +92,11 @@
 
    A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
    `-c model_reasoning_effort=<level>`, which bounds how long the model
-   reasons before it answers."
+   reasons before it answers.
+
+   The system prompt goes in `developer_instructions`, which Codex sends
+   as a developer message after its own instructions. Codex exits at once
+   on a `-c` setting it does not know."
   [{:keys [prompt model system prompt-via network-access? effort]
     :or {prompt-via :stdin}}]
   (let [stdin? (= prompt-via :stdin)]
@@ -105,7 +109,7 @@
       (true? network-access?) (into ["-c" "sandbox_workspace_write.network_access=true"])
       model  (into ["-m" model])
       effort (into ["-c" (str "model_reasoning_effort=" (name effort))])
-      system (into ["-c" (str "system_prompt=" (json/generate-string system))])
+      system (into ["-c" (str "developer_instructions=" (json/generate-string system))])
       stdin? (conj "-")
       (not stdin?) (conj prompt))))
 
