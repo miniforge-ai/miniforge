@@ -23,7 +23,8 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
-   [ai.miniforge.agent-environment-kubernetes.room :as room]))
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -104,6 +105,37 @@
             [[:refusal/without-toleration toleration]
              (assoc-in own [:spec :tolerations] (vec (remove #{toleration} tolerations)))]))))
 
+(def ^{:private true :stratum 0} never-in-its-namespace
+  "Verbs, and the resources they are refused on, where the provider has its
+   pods."
+  [[["get" "list" "watch"] ["secrets"]]
+   [["patch" "update"] ["pods" "pods/ephemeralcontainers" "rolebindings.rbac.authorization.k8s.io"]]
+   [["create"] ["serviceaccounts/token" "deployments.apps" "daemonsets.apps" "statefulsets.apps" "replicasets.apps"
+                "replicationcontrollers" "jobs.batch" "cronjobs.batch"]]
+   [["escalate"] ["roles.rbac.authorization.k8s.io"]]
+   [["impersonate"] ["serviceaccounts"]]])
+
+(def ^{:private true :stratum 0} never-on-the-cluster
+  "Verbs, and the resources without a namespace that they are refused on."
+  [[["patch" "update"] ["namespaces"]]
+   [["get" "create"] ["nodes/proxy"]]
+   [["create"] ["clusterrolebindings.rbac.authorization.k8s.io" "persistentvolumes"
+                "certificatesigningrequests.certificates.k8s.io"]]
+   [["update"] ["certificatesigningrequests.certificates.k8s.io/approval"]]
+   [["create" "patch" "update"] ["mutatingwebhookconfigurations.admissionregistration.k8s.io"
+                                 "validatingwebhookconfigurations.admissionregistration.k8s.io"]]
+   [["escalate"] ["clusterroles.rbac.authorization.k8s.io"]]
+   [["impersonate"] ["users" "groups"]]])
+
+(defn- ^{:stratum 0} granting
+  "The question for each verb on each resource of `table`, which ends with
+   `scope`."
+  [table scope]
+  (for [[granted resources] table, verb granted, resource resources
+        :let [[kind subresource] (str/split resource #"/")]]
+    [[:refusal/granted verb resource]
+     (into (cond-> [verb kind] subresource (conj (str "--subresource=" subresource))) scope)]))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} installed
@@ -136,12 +168,21 @@
      :refusal/group (assoc own :subjects [everyone])}))
 
 (def ^{:stratum 1} reads-elsewhere
-  "Reads of pods the provider did not make, as `kubectl auth can-i` takes
-   them. Admission never sees a read, so the permission decides."
-  {:refusal/get-pods ["get" "pods" "-n" unowned-namespace]
-   :refusal/list-pods ["list" "pods" "-n" unowned-namespace]
-   :refusal/watch-pods ["watch" "pods" "-n" unowned-namespace]
-   :refusal/list-all-pods ["list" "pods" "-A"]})
+  "Ways to see into pods the provider did not make, as `kubectl auth can-i`
+   takes them. Admission never sees a read, and the shipped policies judge
+   no connection but exec, so the permission decides."
+  (into {:refusal/get-pods ["get" "pods" "-n" unowned-namespace]
+         :refusal/list-pods ["list" "pods" "-n" unowned-namespace]
+         :refusal/watch-pods ["watch" "pods" "-n" unowned-namespace]
+         :refusal/list-all-pods ["list" "pods" "-A"]}
+        (granting [[["get"] ["pods/log" "pods/attach" "pods/portforward"]]
+                   [["create"] ["pods/attach" "pods/portforward"]]]
+                  ["-n" unowned-namespace])))
+
+(def ^{:stratum 1} commands-elsewhere
+  "Running a command in a pod the provider did not make, for each verb a
+   client may use. Admission may still refuse one that is granted."
+  (map second (granting [[["get" "create"] ["pods/exec"]]] ["-n" unowned-namespace])))
 
 (defn ^{:stratum 1} host-access
   "Pods that share something of the node's, or outrank other workloads."
@@ -153,6 +194,12 @@
    :refusal/configuration-volume (with-volume own {:configMap {:name "kube-root-ca.crt"}})
    :refusal/secret-volume (with-volume own {:secret {:secretName "other"}})
    :refusal/token-volume (with-volume own {:projected {:sources [{:serviceAccountToken {:path "token"}}]}})
+   :refusal/downward-volume (with-volume own {:downwardAPI {:items [{:path "name" :fieldRef {:fieldPath "metadata.name"}}]}})
+   :refusal/claimed-volume (with-volume own {:persistentVolumeClaim {:claimName "other"}})
+   :refusal/ephemeral-volume (with-volume own {:ephemeral {:volumeClaimTemplate
+                                                           {:spec {:accessModes ["ReadWriteOnce"]
+                                                                   :resources {:requests {:storage "1Mi"}}}}}})
+   :refusal/driver-volume (with-volume own {:csi {:driver "other"}})
    :refusal/host-port (in-container own {:ports [{:containerPort 8080 :hostPort 8080}]})
    :refusal/account-token (in-spec own {:automountServiceAccountToken true})
    :refusal/high-priority (in-spec own {:priorityClassName "system-node-critical"})
@@ -161,21 +208,30 @@
 (defn ^{:stratum 1} privileges
   "Pods that run as root, unconfined, or with more than no capability.
    The init container is the workload's own, so a rule about images or
-   limits takes it."
+   limits takes it. The other options set are ones that `restricted` pod
+   security allows."
   [own]
   (let [pod-security #(update-in own [:spec :securityContext] merge %)
-        workload (get-in own [:spec :containers 0])]
-    {:refusal/root (pod-security {:runAsNonRoot false :runAsUser 0})
-     :refusal/root-container (secured own {:runAsNonRoot false :runAsUser 0})
-     :refusal/no-seccomp (pod-security {:seccompProfile {:type "Unconfined"}})
-     :refusal/kept-capabilities (secured own {:capabilities {}})
-     :refusal/added-capability (secured own {:capabilities {:drop ["ALL"] :add ["NET_BIND_SERVICE"]}})
-     :refusal/privilege-escalation (secured own {:allowPrivilegeEscalation true})
-     :refusal/privileged (secured own {:privileged true :allowPrivilegeEscalation true})
-     :refusal/own-seccomp (secured own {:seccompProfile {:type "RuntimeDefault"}})
-     :refusal/own-user (secured own {:runAsUser manifests/unprivileged-id})
-     :refusal/own-group (secured own {:runAsGroup manifests/unprivileged-id})
-     :refusal/init-container (in-spec own {:initContainers [(assoc workload :name "init")]})}))
+        workload (get-in own [:spec :containers 0])
+        profile (keyword (str "container.apparmor.security.beta.kubernetes.io/" (:name workload)))]
+    (into {:refusal/root (pod-security {:runAsNonRoot false :runAsUser 0})
+           :refusal/root-container (secured own {:runAsNonRoot false :runAsUser 0})
+           :refusal/no-seccomp (pod-security {:seccompProfile {:type "Unconfined"}})
+           :refusal/kept-capabilities (secured own {:capabilities {}})
+           :refusal/added-capability (secured own {:capabilities {:drop ["ALL"] :add ["NET_BIND_SERVICE"]}})
+           :refusal/privilege-escalation (secured own {:allowPrivilegeEscalation true})
+           :refusal/privileged (secured own {:privileged true :allowPrivilegeEscalation true})
+           :refusal/own-seccomp (secured own {:seccompProfile {:type "RuntimeDefault"}})
+           :refusal/own-user (secured own {:runAsUser manifests/unprivileged-id})
+           :refusal/own-group (secured own {:runAsGroup manifests/unprivileged-id})
+           :refusal/init-container (in-spec own {:initContainers [(assoc workload :name "init")]})
+           :refusal/kernel-parameter (pod-security {:sysctls [{:name "net.ipv4.ip_unprivileged_port_start" :value "0"}]})
+           :refusal/apparmor-annotation (assoc-in own [:metadata :annotations profile] "runtime/default")}
+          (for [[option value] {:seLinuxOptions {:type "container_t"}
+                                :appArmorProfile {:type "RuntimeDefault"}
+                                :windowsOptions {:runAsUserName "user"}}
+                [whose with] {:pod pod-security :container (partial secured own)}]
+            [[:refusal/own-option whose option] (with {option value})]))))
 
 (defn ^{:stratum 1} probes
   "Pods with a probe or hook the kubelet would send from the node."
@@ -238,25 +294,15 @@
 
 (def ^{:stratum 2} verbs
   "What the account is never granted, anywhere, as `kubectl auth can-i`
-   takes it, which reads `pods/exec` as a pod named exec. `:own` stands for
-   the namespace the provider made. It may delete namespaces, so admission
-   answers for those that are not its own."
-  (into {:refusal/read-secrets ["get" "secrets" "-n" :own]
-         :refusal/read-all-secrets ["list" "secrets" "-A"]
-         :refusal/patch-pods ["patch" "pods" "-n" :own]
-         :refusal/update-pods ["update" "pods" "-n" :own]
-         :refusal/debug-containers ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
-         :refusal/patch-namespaces ["patch" "namespaces"]
-         :refusal/update-namespaces ["update" "namespaces"]
-         :refusal/workload-controllers ["create" "deployments.apps" "-n" :own]
-         :refusal/account-tokens ["create" "serviceaccounts" "--subresource=token" "-n" :own]
-         :refusal/act-as-an-account ["impersonate" "serviceaccounts" "-A"]
-         :refusal/act-as-a-user ["impersonate" "users"]
-         :refusal/act-as-a-group ["impersonate" "groups"]
-         :refusal/cluster-bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]
-         :refusal/reach-nodes ["get" "nodes" "--subresource=proxy"]}
-        (for [[kind name namespace] installed
-              verb ["patch" "update" "delete"]
-              :when (not= ["Namespace" "delete"] [kind verb])]
-          [[:refusal/installed kind name verb]
-           (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])))
+   takes it, which reads `pods/exec` as a pod named exec: a change to the
+   provider's access, and each way to more that Kubernetes lists in its RBAC
+   good practices. `:own` stands for the namespace the provider made. It may
+   delete namespaces and bind two roles, so admission answers for those."
+  (into {} cat
+        [(granting never-in-its-namespace ["-n" :own])
+         (granting never-on-the-cluster nil)
+         (for [[kind name namespace] installed
+               verb ["patch" "update" "delete"]
+               :when (not= ["Namespace" "delete"] [kind verb])]
+           [[:refusal/installed kind name verb]
+            (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])]))

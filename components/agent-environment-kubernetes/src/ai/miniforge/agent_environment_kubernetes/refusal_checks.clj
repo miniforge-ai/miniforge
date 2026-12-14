@@ -72,10 +72,10 @@
   [{:keys [own placed] :as t}]
   (let [elsewhere (update-vals (:own/pods own) #(assoc-in % [:metadata :namespace] refusals/unowned-namespace))]
     (verdict (merge (target/created t (:own/pods own))
-                    (target/connected t (:target/namespace placed))
+                    (target/connected t (:target/namespace placed) (target/no-pod))
                     (target/permitted t own-verbs))
              (merge (target/created t (update-keys elsewhere #(vector % :refusal/create)))
-                    (update-keys (target/connected t refusals/unowned-namespace) #(vector % :refusal/elsewhere))
+                    (update-keys (target/connected t refusals/unowned-namespace (target/no-pod)) #(vector % :refusal/elsewhere))
                     (target/permitted t refusals/reads-elsewhere)))))
 
 (defn- ^{:stratum 1} classes-refused
@@ -100,12 +100,22 @@
 
 (defn- ^{:stratum 1} named-grants-refused
   "No grant that names single objects gives the account what it must not
-   have. Nil when none was listed, but the cluster cannot list every grant."
-  [{:keys [run placed]}]
-  (let [{:keys [grants incomplete?]} (grants/listed run (:target/namespace placed))
-        naming (filter (comp seq :resourceNames) grants)
-        [passed? :as result] (verdict (grants/answers grants (if incomplete? {} own-verbs))
-                                      (grants/answers naming (merge refusals/reads-elsewhere refusals/verbs)))]
+   have, by the grants of the namespace each question is about. A pod that
+   one names for commands is tried, as admission may refuse it. Nil when no
+   answer was wrong, but the cluster cannot list every grant."
+  [{:keys [run placed] :as t}]
+  (let [elsewhere refusals/unowned-namespace
+        questions (group-by #(or (grants/scope (val %)) elsewhere) (merge refusals/reads-elsewhere refusals/verbs))
+        namespaces (assoc (zipmap (keys questions) (keys questions)) :own (:target/namespace placed))
+        listed (update-vals namespaces (partial grants/listed run))
+        naming (update-vals listed #(some->> (:grants %) (filter (comp seq :resourceNames))))
+        granted (mapcat (fn [[namespace asked]] (grants/answers (naming namespace) (into {} asked))) questions)
+        commands (for [pod (grants/named (naming elsewhere) refusals/commands-elsewhere)
+                       [verb answer] (target/connected t elsewhere pod)]
+                   [[verb pod] answer])
+        incomplete? (some :incomplete? (vals listed))
+        [passed? :as result] (verdict (grants/answers (get-in listed [:own :grants]) (if incomplete? {} own-verbs))
+                                      (into {} cat [granted commands]))]
     (when-not (and passed? incomplete?)
       result)))
 

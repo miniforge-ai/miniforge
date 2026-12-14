@@ -34,7 +34,8 @@ the opt-in `agent-environments` project uses it.
 2. `refusal_target.clj` asks the cluster. It makes one namespace the way the
    provider does, with the provider's role binding, and deletes it under its
    UID afterwards. The rest are server dry runs, `kubectl auth can-i`
-   questions, and commands for a pod that does not exist. No pod runs. It
+   questions, and commands for a pod that does not exist, or for one that a
+   grant names. No pod runs, and no command. It
    makes nothing when it cannot read the cluster's UID, as a namespace is
    deleted only under that.
 3. `refusal_checks.clj` has the checks, which run through the `conformance`
@@ -45,11 +46,14 @@ the opt-in `agent-environments` project uses it.
    2. `:check/foreign-bindings-refused`: another role, another subject, or a
       namespace the provider did not make.
    3. `:check/foreign-pods-refused`: creating a pod, running a command in
-      one, or reading one, in a namespace the provider did not make.
-   4. `:check/host-access-refused`: host namespaces, ports and volumes,
-      service account tokens, high priority, and a long time to stop.
+      one, connecting to one, or reading one, in a namespace the provider
+      did not make.
+   4. `:check/host-access-refused`: host namespaces and ports, each kind of
+      volume but `emptyDir` that `restricted` pod security allows, service
+      account tokens, high priority, and a long time to stop.
    5. `:check/privileges-refused`: root, no seccomp, capabilities, privilege
-      escalation, init containers, and a user or group of a container's own.
+      escalation, init containers, kernel parameters, and SELinux, AppArmor,
+      Windows, user or group options of a pod's or container's own.
    6. `:check/probes-and-hooks-refused`: each probe and hook the kubelet
       would send from the node.
    7. `:check/runtime-class-refused`: an isolation level's pod on another
@@ -57,8 +61,8 @@ the opt-in `agent-environments` project uses it.
    8. `:check/placement-refused`: a node, a scheduler, a node selector or a
       toleration other than the configured ones, or one of those left out.
    9. `:check/other-verbs-refused`: secrets, acting as someone else, a change
-      to any object `install-access!` makes, and the rest of the API the
-      provider does not use.
+      to any object `install-access!` makes, and the other ways to more
+      access in Kubernetes' RBAC good practices.
    10. `:check/named-grants-refused`: the same verbs, granted for single
        objects by name (`grants.clj`).
 4. The pod checks run at each isolation level in the settings.
@@ -99,20 +103,22 @@ the opt-in `agent-environments` project uses it.
 12. Asked about a kind as a whole, a cluster says no even when the account is
     granted single objects of it by name. So one check reads the grants that
     the API server lists for the account (`SelfSubjectRulesReview`). It sees
-    the cluster-wide ones and those in the namespace the checks made.
+    the cluster-wide ones and those in the namespaces that the questions are
+    about: the one the checks made, `kube-node-lease`, and the account's own.
+    A grant held in some other namespace alone is not found.
 13. A cluster that also asks another service, as hosted ones can, says its
     list is incomplete. That check is then unrun, unless the list already
     shows a grant that is wrong.
 
 ## Testing Plan
 
-1. Fifteen unit tests run the checks against a scripted API server that takes
-   only what the provider makes. One with any of 16 gaps fails that check
+1. Sixteen unit tests run the checks against a scripted API server that takes
+   only what the provider makes. One with any of 19 gaps fails that check
    alone. The list of installed objects is compared with the manifest.
 2. On a kind cluster (Kubernetes 1.37) with the provider's access installed,
    all ten checks pass.
 3. On the same cluster as a cluster administrator, the first nine fail, and
-   all 183 refusals show as admitted. So no shape is refused for a reason
+   all 234 refusals show as admitted. So no shape is refused for a reason
    other than the confinement. The tenth passes, as an administrator holds no
    grant by name.
 4. On that cluster the account was then granted pods and commands in a
@@ -122,10 +128,16 @@ the opt-in `agent-environments` project uses it.
    its name. `:check/other-verbs-refused` alone fails, and names it.
 6. The account was then allowed to act as one named user.
    `:check/named-grants-refused` alone fails, and names it.
-7. 134 deliberate changes to the code, one at a time, were each caught: 133 by
-   the unit tests, and the bound on the time to stop by the cluster.
-8. The new kind test was run on that cluster on its own. The rest of
-   `bb test:kind` was not.
+7. The account was then granted commands in any pod named `victim`. All ten
+   checks pass, as admission refused those commands.
+8. The account was then granted the listing and watching of secrets.
+   `:check/other-verbs-refused` alone fails, and names both.
+9. A request for a command in a pod that does exist, sent as the checks send
+   it, was answered `Upgrade request required`, and the command did not run.
+10. 156 deliberate changes to the code, one at a time, were each caught: 155 by
+    the unit tests, and the bound on the time to stop by the cluster.
+11. The new kind test was run on that cluster on its own. The rest of
+    `bb test:kind` was not.
 
 ## Deployment Plan
 

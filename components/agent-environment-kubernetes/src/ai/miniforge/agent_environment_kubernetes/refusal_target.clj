@@ -69,6 +69,8 @@
    :environment/limits {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64}
    :environment/tenant-id (random-uuid) :environment/run-id (random-uuid) :environment/task-id (random-uuid)})
 
+(defn ^{:stratum 0} no-pod "A name that no pod has." [] (str "none-" (random-uuid)))
+
 (defn ^{:stratum 0} bind!
   "Store the provider's binding, which gives it its pods in the namespace.
    A dry run of another binding of that name is refused from then on."
@@ -95,11 +97,12 @@
                (json/generate-string (assoc (release/delete-options (:target/uid placed)) :dryRun ["All"])))))
 
 (defn ^{:stratum 1} connected
-  "The answer to running a command in a pod of `namespace`, for each verb a
-   client may use. No pod has the name, so nothing runs: the API server
-   looks for it only once the request was admitted."
-  [{:keys [run]} namespace]
-  (let [path (str (release/namespace-path namespace) "/pods/none-" (random-uuid) "/exec?command=true&stdout=true")
+  "The answer to running a command in `pod` of `namespace`, for each verb a
+   client may use. The API server looks for the pod only once the request
+   was admitted. Nothing runs in one that exists: the request does not ask
+   for the stream that a command needs."
+  [{:keys [run]} namespace pod]
+  (let [path (str (release/namespace-path namespace) "/pods/" pod "/exec?command=true&stdout=true")
         answered #(if (cluster/not-found? %) :answer/admitted (answer %))]
     {:exec/get (answered (run ["get" "--raw" path] nil))
      :exec/create (answered (run ["create" "--raw" path "-f" "-"] "{}"))}))

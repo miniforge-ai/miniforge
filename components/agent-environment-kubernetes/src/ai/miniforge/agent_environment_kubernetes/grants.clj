@@ -42,6 +42,11 @@
      :resource (cond-> resource subresource (str "/" subresource))
      :any-resource (cond-> #{"*"} subresource (conj (str "*/" subresource)))}))
 
+(defn ^{:stratum 0} scope
+  "The namespace that arguments of `kubectl auth can-i` ask about, or nil."
+  [question]
+  (second (drop-while (complement #{"-n"}) question)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} listed
@@ -58,12 +63,15 @@
 
 (defn- ^{:stratum 1} grants?
   "True when the rule grants what `question` asks, for some object of that
-   kind, as RBAC reads a rule."
-  [{:keys [verbs apiGroups resources]} question]
-  (let [{:keys [verb group resource any-resource]} (asked question)]
+   kind, as RBAC reads a rule. A request to create an object carries no
+   name, so a rule that names objects grants no such request."
+  [{:keys [verbs apiGroups resources resourceNames]} question]
+  (let [{:keys [verb group resource any-resource]} (asked question)
+        nameless? (and (= "create" verb) (not (str/includes? resource "/")))]
     (boolean (and (some #{"*" verb} verbs)
                   (some #{"*" group} apiGroups)
-                  (some (conj any-resource resource) resources)))))
+                  (some (conj any-resource resource) resources)
+                  (or (empty? resourceNames) (not nameless?))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -74,3 +82,8 @@
   (update-vals questions #(cond (nil? grants) :answer/unknown
                                 (some (fn [rule] (grants? rule %)) grants) :answer/admitted
                                 :else :answer/refused)))
+
+(defn ^{:stratum 2} named
+  "The objects that `grants` name where they grant one of `questions`."
+  [grants questions]
+  (into #{} (mapcat :resourceNames) (filter (fn [rule] (some #(grants? rule %) questions)) grants)))
