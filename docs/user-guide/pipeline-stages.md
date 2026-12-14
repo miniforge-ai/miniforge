@@ -204,7 +204,7 @@ out:
 | Policy | A rule rejected a record | Some records were not delivered |
 |--------|--------------------------|---------------------------------|
 | `:require-complete`, the default | The publish stages after that rule fail before they open their sink | The run fails |
-| `:allow-partial` | The accepted records are published and the run ends `:partial` | The run ends `:partial`, or fails when nothing was delivered |
+| `:allow-partial` | The accepted records are published and the run ends `:partial`. With none left to publish, the stage fails and its sink is not opened | The run ends `:partial`, or fails when nothing was delivered |
 
 `:allow-partial` needs a `:pipeline/record-id`. The run's record outcomes then
 name each record that was left out, and why.
@@ -212,4 +212,4 @@ name each record that was left out, and why.
 An incremental pipeline keeps its previous cursor when a delivery failed or is
 unknown, so the next run reads those records again. It also publishes again
 the records that were delivered, so its sink should overwrite by id. A run
-that only rejected records moves its cursor on.
+that rejected some records and delivered the rest moves its cursor on.

@@ -23,6 +23,7 @@
             [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-runner.delivery :as delivery]
             [ai.miniforge.pipeline-runner.messages :as msg]
+            [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.stage-result
              :refer [stage-result timestamps exception-context anomaly-context]])
@@ -142,12 +143,16 @@
    completes when the sink acknowledges every record, or some of them when
    the context's :pipeline/publication is :allow-partial; its result lists
    each record's delivery under :publish/deliveries. A stage whose connector
-   is missing or does not connect has no deliveries: no record was sent."
+   is missing or does not connect has no deliveries: no record was sent.
+   Nor is one when rules rejected every record: the stage fails, and what its
+   target holds stays."
   [{:stage/keys [id name connector-ref config]} connectors context input-records]
-  (let [connector (get connectors connector-ref)]
-    (if (nil? connector)
-      (stage-result id name :failed
-                    {:error-message (msg/t :run/connector-not-found {:ref connector-ref})})
+  (let [connector (get connectors connector-ref)
+        refused   (if connector
+                    (publication/nothing-left name (:quality/rejections context) input-records)
+                    {:error-message (msg/t :run/connector-not-found {:ref connector-ref})})]
+    (if refused
+      (stage-result id name :failed refused)
       (let [handle (atom nil)]
         (try
           (let [auth           (or (extract-auth config) (:auth context {}))

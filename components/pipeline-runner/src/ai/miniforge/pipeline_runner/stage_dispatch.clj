@@ -29,12 +29,14 @@
 
 (defn- ^{:stratum 0} dispatch
   "Call the executor for the stage's :stage/family."
-  [stage-def connectors context {:keys [datasets records]}]
+  [stage-def connectors context {:keys [datasets records] :quality/keys [rejections]}]
   (case (:stage/family stage-def)
     :ingest   (execute-ingest-stage stage-def connectors context)
     :publish  (execute-publish-stage stage-def
                                      connectors
-                                     (assoc context :publish/datasets datasets)
+                                     (assoc context
+                                            :publish/datasets datasets
+                                            :quality/rejections rejections)
                                      records)
     :validate (execute-validate-stage stage-def context records)
     (execute-transform-stage stage-def context records)))
