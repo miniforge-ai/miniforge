@@ -15,7 +15,8 @@ files that earlier rounds had already written.
 
 Two places did that promotion: the implementer agent's own file
 collection, and the implement phase's curator, which runs on a failed
-call too. Both are closed here.
+call too. Both are closed here. A turn that ended in an exception is now
+treated as a cut turn: it is retried, and the curator does not run on it.
 
 ## Motivation
 
@@ -78,12 +79,24 @@ a degraded handoff.
    recovery's error without either mark, so the curator ran. A check of the
    session's writes after the throw was rejected: the throw may be the
    stall watchdog's interrupt, the thread can still be flagged, and the git
-   call that check needs would then throw too. The recovery ran because
-   the primary turn produced nothing, and it stopped before it finished, so
-   it is marked as a cut turn (`:implementer/cut-by :recovery-threw`). Its
-   files, if any, may be partial; they stay in the task's tree for the
-   next round's curator. The new agent test fails on the code without the
-   change (1 failure).
+   call that check needs would then throw too. The third push marked that
+   error as a cut turn (`:implementer/cut-by :recovery-threw`).
+7. Copilot's review of the third push found the same gap one level up:
+   when the primary turn throws, the agent boundary
+   (`protocols/impl/specialized.clj`) turns the throw into an error with
+   neither mark, and the curator ran. Instead of a fourth mark, the cut-turn
+   check now covers every thrown turn. An error built from a throwable
+   carries `:exception/class` (`response/builder.clj`), and only three
+   places build an implementer error that way: the agent boundary, the
+   recovery turn's catch, and `enter-implement`'s own catch. Each is a turn
+   that stopped before it finished, so `turn-cut-in-result?` reads
+   `:exception/class` beside `:implementer/cut-by`, and the
+   `:recovery-threw` mark is removed. The LLM client throws only for
+   interrupts and process or IO failures; a rate-limit or timeout comes back
+   as an error response, so it keeps its own handling. A thrown turn's
+   files, if any, may be partial; they stay in the task's tree for the next
+   round's curator. The new phase test fails on the code without the
+   `turn-cut-in-result?` change (7 failures).
 
 ## Changes in Detail
 
@@ -105,14 +118,16 @@ a degraded handoff.
    The final `:else` branch of `invoke-with-llm` (the call failed and
    produced no artifact, even after the recovery turn) adds
    `:implementer/wrote-nothing? true` to the error's `:data`. The
-   `recovery-threw` branch adds `:implementer/cut-by :recovery-threw`.
+   `recovery-threw` branch's comment says its error is read as a cut turn.
 3. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_result.clj`:
-   new `wrote-nothing-in-result?` (Layer 0) reads that mark. The
-   `turn-cut-in-result?` docstring names the new cut.
+   new `wrote-nothing-in-result?` (Layer 0) reads that mark.
+   `turn-cut-in-result?` is also true when the error's `:data` carries
+   `:exception/class`.
 4. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj`:
    `enter-implement` skips the curator when `wrote-nothing-in-result?`
    holds, and keeps the implementer's error, beside the cut-turn and
-   infra-timeout cases. The two cut-turn comments name the new cut.
+   infra-timeout cases. The two cut-turn comments name an exception as a
+   cut.
 5. `components/agent/test/ai/miniforge/agent/implementer_test.clj`:
    factories `llm-error-response`, `created-file` and `collected-artifact`
    (the shape `synthetic-artifact` builds), a helper
@@ -122,8 +137,8 @@ a degraded handoff.
      worktree, returns an error with no `:code/files` and with
      `:implementer/wrote-nothing?`; the recovery turn runs and is refused
      too; no file-artifact fallback is logged.
-   - A failed call whose recovery turn throws returns an error marked
-     `:implementer/cut-by :recovery-threw`, with no `:code/files`.
+   - A failed call whose recovery turn throws returns an error that keeps
+     the exception's class, with no `:code/files`.
    - A failed call (adaptive timeout) that wrote a file returns success
      with the task's whole change, the earlier round's file included.
 6. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/implement_retry_test.clj`:
@@ -134,8 +149,10 @@ a degraded handoff.
    ends the phase `:failed` with the `:implement/rate-limited` verdict,
    where the curator's empty diff gave `:implement/empty-diff`.
 7. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/implement_test.clj`:
-   `implement-retries-a-cut-turn-without-curating-it-test` also runs with
-   `:recovery-threw`: the curator is not called and the turn is retried.
+   `implement-retries-a-thrown-turn-without-curating-it-test`: an
+   implementer whose call throws, with earlier rounds' files in the task's
+   tree and with none. The curator is not called, the thrown error stands,
+   no degraded handoff is made, and the phase is retried.
 
 ### Behavior changes
 
@@ -148,11 +165,15 @@ a degraded handoff.
   Any other error fails the implement gates, which fail closed on the
   missing output, so it ends with `:repair-requested` (or `:exhausted`
   without an `:on-fail` phase), and the termination reason is `:normal`.
-- A failed or empty call whose recovery turn throws is retried as a cut
-  turn, uncurated, within the iteration budget. It used to reach the
-  curator: on a first round with nothing on disk it ended with the
-  terminal `:implement/empty-diff`; with earlier rounds' files on disk it
-  promoted them to verify unchanged.
+- A turn that throws, in the primary call or the recovery turn, is
+  retried as a cut turn, uncurated, within the iteration budget. It used
+  to reach the curator: on a first round with nothing on disk it ended
+  with the terminal `:implement/empty-diff`; with earlier rounds' files on
+  disk it promoted them to verify unchanged. A throw that recurs on every
+  round now uses the iteration budget before the phase fails. An exception
+  that escapes the agent boundary is caught by `enter-implement` itself as
+  a failure with no status; it ends the phase `:failed`, uncurated, where
+  the curator could promote earlier rounds' files.
 - A cut turn's `:partial-files` (max-turns or max-total) lists nothing
   when the cut session wrote nothing. Before, it listed the earlier
   rounds' files. The field is diagnostic only; cut turns are not promoted
@@ -189,18 +210,14 @@ implementer prompt does not ask the agent to commit.
 
 ## Testing Plan
 
-1. The implement phase and implementer namespaces
-   (`implement-retry-test`, `implement-test`, `implement-spend-test`,
-   `implement-result-usage-test`, `artifact-persistence-test`,
-   `implementer-test`, `implementer-extended-test`,
-   `implementer-rejection-spend-test`): 163 tests, 748 assertions,
-   0 failures.
+1. `implement-test`, `implement-retry-test` and `implementer-test`:
+   106 tests, 602 assertions, 0 failures.
 2. The new tests against the code without this PR's source changes:
    `implement-retry-test` and `implementer-test`, 7 failures, as expected.
-   The thrown-recovery test against the code without the `invoke-with-llm`
-   change: 1 failure.
+   The thrown-turn test against the code without the
+   `turn-cut-in-result?` change: 7 failures.
 3. All 100 test namespaces of `components/agent` and
-   `components/phase-software-factory`: 1030 tests, 4642 assertions,
+   `components/phase-software-factory`: 1032 tests, 4647 assertions,
    0 failures.
 4. clj-kondo and stratum-lint on the changed files: clean; each file is a
    fixed point of `stratum-lint --fix`.

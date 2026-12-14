@@ -178,9 +178,9 @@
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
         ;; A turn cut before the agent finished (--max-turns, the
-        ;; :max-total ceiling, or a recovery turn that threw).
-        ;; enter-implement did not curate it, so nothing was promoted; the
-        ;; turn is retried like a stall.
+        ;; :max-total ceiling, or an exception). enter-implement did not
+        ;; curate it, so nothing was promoted; the turn is retried like a
+        ;; stall.
         turn-cut? (implement-result/turn-cut-in-result? result)
         ;; Curator's empty-diff verdict: the implementer wrote no files to the
         ;; environment. Retrying with the same prompt won't change that — the
@@ -433,9 +433,9 @@
         ;; A cancelled agent turn gets no curator; a turn that succeeded keeps its work.
         cancelled-turn? (and (run-control/run-stopped? ctx) (response/error? impl-result))
         ;; A turn cut before the agent finished (--max-turns, the
-        ;; :max-total ceiling, or a recovery turn that threw) gets no
-        ;; curator either: it would collect the partial files and promote
-        ;; them. The implementer's error stands,
+        ;; :max-total ceiling, or an exception) gets no curator either: it
+        ;; would collect the partial files and promote them, with earlier
+        ;; rounds' files. The implementer's error stands,
         ;; and leave-implement retries the turn within the iteration budget.
         turn-cut? (implement-result/turn-cut-in-result? impl-result)
         ;; Nor a network drop or backend timeout: its files may be mid-write.

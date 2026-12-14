@@ -682,10 +682,10 @@
       (is (= 2 @chat-calls) "the submission-recovery turn ran and was refused too")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback)))))
 
-  (testing "a failed call whose recovery turn throws is a cut turn"
+  (testing "a failed call whose recovery turn throws keeps the exception's class"
     ;; The recovery turn stops before it finishes (an interrupt, a read
-    ;; failure). Its error must keep the phase's curator off the task's
-    ;; tree, as a refused recovery does.
+    ;; failure). The phase reads `:exception/class` as a cut turn, which
+    ;; keeps its curator off the task's tree.
     (let [[logger _] (log/collecting-logger {:min-level :trace})
           earlier-rounds (collected-artifact
                           [(created-file "src/earlier_round.clj" "(ns earlier-round)")])
@@ -701,7 +701,7 @@
                                               nil earlier-rounds)]
       (is (response/error? result))
       (is (= 2 @chat-calls) "the submission-recovery turn ran and threw")
-      (is (= :recovery-threw (get-in result [:error :data :implementer/cut-by]))
+      (is (= "clojure.lang.ExceptionInfo" (get-in result [:error :data :exception/class]))
           "the phase's curator must not promote the task's tree")
       (is (nil? (get-in result [:output :code/files])))))
 
