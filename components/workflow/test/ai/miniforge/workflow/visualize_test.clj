@@ -37,22 +37,18 @@
                        {:phase :release   :on-fail :implement}
                        {:phase :done}]})
 
-(deftest ^{:stratum 0} tolerates-plain-flat-transitions-test
-  (testing "non-guarded phases (Phase 4 didn't migrate :plan or :done)
-            still produce single edges for :phase/fail rather than
-            multiple branches — bare-keyword transition shape"
-    (let [;; Trim down to a workflow with only non-guarded phases so the
-          ;; guarded-array branches don't dominate the output.
-          machine (fsm/compile-execution-machine
+(deftest ^{:stratum 0} phases-without-on-fail-have-no-redirect-edge-test
+  (testing "a workflow whose phases name no :on-fail draws its plain edges
+            and no redirect-counting one"
+    (let [machine (fsm/compile-execution-machine
                     {:workflow/id :plain
                      :workflow/pipeline [{:phase :plan}
                                          {:phase :done}]})
           out     (visualize/machine->mermaid machine)]
       (is (str/includes? out "plan --> ")
           ":phase-0-plan name is sanitized to 'plan' family")
-      ;; The guarded-array-only token must NOT appear for plain phases
       (is (not (str/includes? out "{:redirect/inc-count}"))
-          "non-guarded phase machines emit no redirect-counting edge"))))
+          "nothing redirects, so nothing is counted"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
