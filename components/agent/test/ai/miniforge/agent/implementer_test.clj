@@ -1162,8 +1162,8 @@
 (deftest ^{:stratum 1} implementer-stream-idle-cut-keeps-file-promotion-test
   (testing "a stream-idle after successful writes still promotes the files (iter-20 precedence)"
     ;; Only :max-total refuses promotion: there the client cut a turn that
-    ;; was still writing. Stream-idle / stagnation mean the model finished
-    ;; and hung, so the work on disk is the work.
+    ;; was still writing. Stream-idle means the model finished and hung,
+    ;; so the work on disk is the work.
     (let [[logger _] (log/collecting-logger {:min-level :trace})
           fallback-artifact {:code/files [{:path "src/done.clj"
                                            :content "(ns done)"
