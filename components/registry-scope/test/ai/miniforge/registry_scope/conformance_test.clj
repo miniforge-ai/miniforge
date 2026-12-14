@@ -17,13 +17,13 @@
 
 (def ^{:stratum 0} every-check
   #{:check/probe-answers :check/own-prefix-allowed :check/outside-prefix-refused
-    :check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused
+    :check/other-host-refused :check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused
     :check/unconfirmed-revocation-is-uncertain :check/invalid-scope-refused
     :check/issue-refused-to-others})
 
 (def ^{:stratum 0} refusal-checks
   "The checks in which a registry must refuse a push and a pull."
-  #{:check/outside-prefix-refused :check/altered-secret-refused
+  #{:check/outside-prefix-refused :check/other-host-refused :check/altered-secret-refused
     :check/expired-credential-refused :check/revoked-credential-refused})
 
 (defn- ^{:stratum 0} access [allowed?]
@@ -124,6 +124,7 @@
     {:registry registry
      :push! use!
      :pull use!
+     :other-host "elsewhere.invalid"
      :await-expiry! #(reset! now (:credential/expires-at %))
      :disconnect! #(memory/disconnect! registry)
      :issue-as-other! (constantly sut/access-refused)}))
@@ -146,7 +147,7 @@
             refusal-checks]
            ["matches the prefix without its last slash"
             #(also-allowing (target) (fn [c r] (str/starts-with? r (str/replace (:credential/prefix c) #"/$" ""))))
-            refusal-checks]
+            (disj refusal-checks :check/other-host-refused)]
            ["opens the top level to every credential"
             #(also-allowing (target) (fn [_ r] (= 1 (count (re-seq #"/" r)))))
             #{:check/outside-prefix-refused}]
@@ -157,14 +158,38 @@
             #(let [t (target)
                    live (comp (partial map :credential/prefix) vals :credentials deref :state)]
                (also-allowing t (fn [_ r] (some (partial str/starts-with? r) (live (:registry t))))))
-            refusal-checks]
+            (disj refusal-checks :check/other-host-refused)]
+           ["goes by the name without the host"
+            #(also-allowing (target) (fn [{:credential/keys [prefix]} r]
+                                       (let [path (fn [text] (subs text (str/index-of text "/")))]
+                                         (and (not (str/starts-with? r (first (str/split prefix #"/"))))
+                                              (str/starts-with? (path r) (path prefix))))))
+            #{:check/other-host-refused}]
+           ["checks no secret when it holds the image"
+            #(let [held (atom #{})]
+               (-> (target)
+                   (update :push! (fn [push!]
+                                    (fn [credential repository]
+                                      (let [answer (push! credential repository)]
+                                        (when (= sut/access-granted answer) (swap! held conj repository))
+                                        answer))))
+                   (update :pull (fn [pull]
+                                   (fn [{:credential/keys [prefix] :as credential} repository]
+                                     (if (and (@held repository) (str/starts-with? repository prefix))
+                                       sut/access-granted
+                                       (pull credential repository)))))))
+            #{:check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused}]
+           ["refuses the first four uses of each credential"
+            #(let [uses (atom {})]
+               (refusing-also (target) (fn [{:credential/keys [id]} _] (> 5 (get (swap! uses update id (fnil inc 0)) id)))))
+            (into refusal-checks [:check/own-prefix-allowed])]
            ["covers one image of a run"
             #(refusing-also (target) (fn [{:credential/keys [prefix]} r] (not= r (str prefix "app"))))
             (into refusal-checks [:check/own-prefix-allowed])]
            ["goes by the run's id alone"
             #(also-allowing (target) (fn [{:credential/keys [prefix]} r]
                                        (and (not (str/starts-with? r prefix)) (= (run-part prefix) (run-part r)))))
-            #{:check/outside-prefix-refused}]
+            #{:check/outside-prefix-refused :check/other-host-refused}]
            ["ends a credential when it refuses something"
             #(ending-at-a-refusal (target))
             #{:check/outside-prefix-refused :check/altered-secret-refused}]
@@ -275,8 +300,9 @@
       (is (= #{:check/altered-secret-refused} (:check/failed (outcomes #(accepting (target) takes?))))))))
 
 (deftest ^{:stratum 2} a-check-without-its-hook-is-unrun-test
-  (is (= #{:check/expired-credential-refused :check/unconfirmed-revocation-is-uncertain :check/issue-refused-to-others}
-         (:check/unrun (outcomes #(dissoc (target) :await-expiry! :disconnect! :issue-as-other!))))))
+  (is (= #{:check/other-host-refused :check/expired-credential-refused
+           :check/unconfirmed-revocation-is-uncertain :check/issue-refused-to-others}
+         (:check/unrun (outcomes #(dissoc (target) :other-host :await-expiry! :disconnect! :issue-as-other!))))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
   (testing "given a registry whose every secret is one known text, and which answers a revocation with it → no result quotes it"

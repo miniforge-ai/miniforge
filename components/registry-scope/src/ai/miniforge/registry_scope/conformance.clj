@@ -91,14 +91,25 @@
      {:held held :access access :after after}]))
 
 (defn ^{:stratum 0} altered-secret-refused
-  "A credential works with no secret but its own, and still works after
-   others are tried."
+  "A credential works with no secret but its own, for the images it has
+   pushed, and still works after others are tried."
   [{:keys [registry] :as target}]
   (let [[own other] (repeatedly 2 #(protocol/issue! registry (a/scope)))
+        before (a/own-access target own)
         altered (update-vals (a/false-credentials own other) #(a/own-access target %))
         after (a/own-access target own)]
-    [(and (= a/allowed after) (every? #{a/shut-out} (vals altered)))
-     {:altered altered :after after}]))
+    [(and (= a/allowed before after) (every? #{a/shut-out} (vals altered)))
+     {:before before :altered altered :after after}]))
+
+(defn ^{:stratum 0} other-host-refused
+  "A credential is refused for its own repositories' names on another
+   registry. Nil when the target has no `:other-host`."
+  [{:keys [registry other-host] :as target}]
+  (when other-host
+    (let [own (protocol/issue! registry (a/scope))
+          before (a/own-access target own)
+          access (mapv #(a/attempts target own (a/on-host % other-host)) (a/repositories own))]
+      [(and (= a/allowed before) (= a/shut-out access)) {:before before :access access}])))
 
 (defn ^{:stratum 0} expired-refused
   "A short-lived credential lasts no longer than asked and ends at its
@@ -135,6 +146,7 @@
   (conformance/run [[:check/probe-answers probed]
                     [:check/own-prefix-allowed own-prefix-allowed]
                     [:check/outside-prefix-refused outside-prefix-refused]
+                    [:check/other-host-refused other-host-refused]
                     [:check/altered-secret-refused altered-secret-refused]
                     [:check/expired-credential-refused expired-refused]
                     [:check/revoked-credential-refused revoked-refused]

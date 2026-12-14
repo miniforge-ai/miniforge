@@ -8,7 +8,7 @@
 
 ## Overview
 
-This PR adds nine checks that every adapter of the `RegistryScope` port must
+This PR adds ten checks that every adapter of the `RegistryScope` port must
 pass. The fake passes them. API surface class 1: in-process protocols and
 EDN values.
 
@@ -35,24 +35,26 @@ the opt-in `agent-environments` project uses.
    3. `:check/outside-prefix-refused`: it reaches no other run of its
       tenant, no other tenant, and no run of another tenant with the same
       run id. Each holds an image. Nor does it reach the tenant's level, the
-      top level, another host, or a name that begins with the prefix's text.
-      It still works afterwards.
-   4. `:check/altered-secret-refused`: the same credential is refused with
-      another secret, and still works afterwards with its own. Five are
-      tried: one changed at the start, one changed near the end, a longer
-      one, none, and another credential's.
-   5. `:check/expired-credential-refused`: one asked for 30 seconds lasts no
+      top level, or a name that begins with the prefix's text. It still
+      works afterwards.
+   4. `:check/other-host-refused`: another registry refuses it for the same
+      names. One token may be valid in several regions.
+   5. `:check/altered-secret-refused`: the same credential is refused with
+      another secret, for images it has pushed, and still works afterwards
+      with its own. Five are tried: one changed at the start, one changed
+      near the end, a longer one, none, and another credential's.
+   6. `:check/expired-credential-refused`: one asked for 30 seconds lasts no
       longer than that. It works, then stops working at its expiry, while a
       new credential works.
-   6. `:check/revoked-credential-refused`: it is refused after the first
+   7. `:check/revoked-credential-refused`: it is refused after the first
       revocation and after a second. The run's other credential keeps
       working.
-   7. `:check/unconfirmed-revocation-is-uncertain`: with the registry cut
+   8. `:check/unconfirmed-revocation-is-uncertain`: with the registry cut
       off, a revocation is not called applied.
-   8. `:check/invalid-scope-refused`: no credential without a run, with a
+   9. `:check/invalid-scope-refused`: no credential without a run, with a
       path for a tenant, without an expiry, or with one that has passed.
-   9. `:check/issue-refused-to-others`: an identity that is not miniforge's
-      gets no credential for a scope that gets miniforge one.
+   10. `:check/issue-refused-to-others`: an identity that is not miniforge's
+       gets no credential for a scope that gets miniforge one.
 2. The hosting-target contract describes the checks and what the adapter's
    owner supplies.
 
@@ -74,12 +76,13 @@ the opt-in `agent-environments` project uses.
 
 ## Testing Plan
 
-1. The fake passes all nine checks.
+1. The fake passes all ten checks.
 2. Broken registries each fail the checks that cover their fault, and no
    others. Two tables in `conformance_test.clj` list them.
-3. A target without the three optional hooks leaves three checks unrun.
+3. A target without the other host and the three hooks leaves four checks
+   unrun.
 4. No result quotes a secret, even when a revocation answers with one.
-5. 57 deliberate changes to the component, one at a time, were each caught
+5. 63 deliberate changes to the component, one at a time, were each caught
    by a test.
 
 ## Deployment Plan

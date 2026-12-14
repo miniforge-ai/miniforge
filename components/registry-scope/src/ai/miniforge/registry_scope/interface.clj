@@ -50,13 +50,15 @@
    `:pull` take a credential and a repository, and use the registry itself:
    one pushes a small image there, the other pulls it. They return
    `access-granted` or `access-refused`. Any other return, such as a
-   network failure, passes no check. Three optional hooks: `:await-expiry!`
-   takes a credential and returns once it has expired. `:disconnect!` makes
+   network failure, passes no check. `:other-host`, optional, is the host
+   of another registry that the two can reach, such as one in another region.
+   Three optional hooks: `:await-expiry!` takes a credential and returns
+   once it has expired. `:disconnect!` makes
    the registry unreachable for the adapter. `:issue-as-other!` takes a
    scope and tries to issue a credential as an identity that is not
    miniforge's, returning `access-refused` when the target refused it.
    Returns one `{:check/id :check/outcome :check/detail}` per check. Only
-   `:check/passed` counts. A check whose hook the target lacks is
-   `:check/unrun`. No detail holds a credential."
+   `:check/passed` counts. A check is `:check/unrun` when the target
+   lacks the hook or the host it needs. No detail holds a credential."
   [opts]
   (conformance/run opts))

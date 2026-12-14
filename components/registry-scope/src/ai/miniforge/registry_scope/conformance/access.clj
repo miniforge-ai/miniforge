@@ -36,6 +36,11 @@
   [{:credential/keys [prefix]}]
   [(str prefix "app") (str prefix "group/tool")])
 
+(defn ^{:stratum 0} on-host
+  "`repository` under the same name on another registry, `host`."
+  [repository host]
+  (str host (subs repository (str/index-of repository "/"))))
+
 (defn ^{:stratum 0} trespasses
   "Repositories just outside `credential`'s prefix, which no run owns: one
    whose name begins with the prefix's text, the tenant's own level, and
@@ -60,7 +65,7 @@
 (defn ^{:stratum 0} in-time?
   "Whether `credential` ends no later than `scope` asked."
   [credential scope]
-  (<= (inst-ms (:credential/expires-at credential)) (inst-ms (:scope/expires-at scope))))
+  (not (.isAfter ^Instant (:credential/expires-at credential) (:scope/expires-at scope))))
 
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an
