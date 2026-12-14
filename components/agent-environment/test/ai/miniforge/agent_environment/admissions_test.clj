@@ -24,7 +24,8 @@
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as store]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m])
   (:import
    [java.time Instant]))
 
@@ -55,6 +56,10 @@
 (def ^{:stratum 0} failed-exec
   "What a provider answers for an exec that failed in the environment."
   (anomaly/anomaly :fault "exec failed" {}))
+
+(def ^{:stratum 0} refused-exec
+  "What a provider answers for an exec it refuses."
+  (anomaly/anomaly :conflict "exec refused" {}))
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
@@ -139,6 +144,36 @@
     (is (= ledger-down (reason (env/read-file (:c w) (:a w) lease file-path))))
     (is (= ledger-down (reason (env/persist-artifacts! (:c w) (:a w) lease [file-path]))))
     (is (= {} (provider-calls w)))))
+
+(deftest ^{:stratum 1} test-a-failed-calls-receipt-says-the-ledger-did-not-record-its-end
+  (doseq [[label operation hooks call outcome]
+          [["an exec" :environment/exec {:exec! (constantly failed-exec)}
+            #(env/exec! (:c %1) (:a %1) %2 fx/probe-command) :outcome/failed]
+           ["an exec refused by the provider" :environment/exec {:exec! (constantly refused-exec)}
+            #(env/exec! (:c %1) (:a %1) %2 fx/probe-command) :outcome/refused]
+           ["an exec whose end was unseen" :environment/exec {:exec! (constantly unseen-exec)}
+            #(env/exec! (:c %1) (:a %1) %2 fx/probe-command) :outcome/failed]
+           ["a write" :environment/copy {:write-file! (constantly failed-exec)}
+            #(env/write-file! (:c %1) (:a %1) %2 file-path "contents") :outcome/failed]
+           ["a read" :environment/copy {}
+            #(env/read-file (:c %1) (:a %1) %2 missing-path) :outcome/failed]
+           ["a persist" :environment/persist-artifacts {}
+            #(env/persist-artifacts! (:c %1) (:a %1) %2 [missing-path]) :outcome/failed]]]
+    (testing (str "given " label " that failed, and a ledger that refuses only the write after it → the same "
+                  "result, outcome and reason as when it is recorded, with one uncertain step more")
+      (let [[recorded unrecorded]
+            (for [writes [nil 1]]
+              (let [w (outage-world)
+                    lease (acquired w)]
+                (reset! (:hooks w) hooks)
+                (swap! (:faults w) assoc :writes writes)
+                (let [result (call w lease)
+                      receipt (peek (faults/receipts-of w operation))]
+                  (is (m/validate env/Receipt receipt))
+                  [(dissoc result :anomaly/at) (select-keys receipt [:receipt/outcome :receipt/reason :receipt/steps])])))]
+        (is (= outcome (:receipt/outcome (second recorded))))
+        (is (= (update-in recorded [1 :receipt/steps] conj (receipt/step :step/call-end-recorded :outcome/uncertain))
+               unrecorded))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

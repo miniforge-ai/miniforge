@@ -144,14 +144,14 @@
 ;; ============================================================================
 (deftest ^{:stratum 0} train-detail-view-error-test
   (testing "Error train renders error message"
-    (let [layout (fn [title body] [:html [:head [:title title]] [:body body]])
+    (let [layout (fn [_pane title body] [:html [:head [:title title]] [:body body]])
           result (sut/train-detail-view layout {:error "Train not found"})]
       (is (some #(and (string? %) (str/includes? % "Train not found"))
                (flatten (tree-seq coll? seq result)))))))
 
 (deftest ^{:stratum 0} train-detail-view-renders-prs-test
   (testing "Train detail renders PR cards with readiness info"
-    (let [layout (fn [title body] [:html [:head [:title title]] [:body body]])
+    (let [layout (fn [_pane title body] [:html [:head [:title title]] [:body body]])
           train {:train/id (random-uuid)
                  :train/name "My Train"
                  :train/description "A test train"

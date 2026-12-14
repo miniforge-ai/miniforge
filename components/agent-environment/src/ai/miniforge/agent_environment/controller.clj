@@ -139,6 +139,20 @@
       [(receipt/step :step/namespace-key-withdrawn outcome)]
       [])))
 
+(defn ^{:stratum 0} end-unrecorded
+  "`result`, a failed call's, marked so that its receipt says the ledger
+   did not record the call's end."
+  [result]
+  (vary-meta result assoc ::end-unrecorded? true))
+
+(defn- ^{:stratum 0} end-steps
+  "The step that explains a later cancel's uncertain drain, for a call the
+   ledger may still show in flight; none for any other."
+  [result]
+  (if (::end-unrecorded? (meta result))
+    [(receipt/step :step/call-end-recorded :outcome/uncertain)]
+    []))
+
 (defn ^{:stratum 0} claim-for
   [controller now]
   (lease/claim (:controller/id controller)
@@ -168,16 +182,19 @@
   "Receipt a provider call's `{:call/value :call/steps}` or anomaly and
    return the value or the anomaly. A call whose provider steps ran but
    whose ledger record failed also carries `:call/reason`, so its receipt
-   says what applied and why the ledger does not show it."
+   says what applied and why the ledger does not show it. A failed call
+   whose end the ledger did not record keeps its outcome and reason, with
+   that step last."
   [controller subject operation result]
   (if (anomaly/anomaly? result)
     (let [steps (withdrawal-steps result)
           outcome (if (seq steps) :outcome/refused (refusal/result-outcome result))]
-      (record! controller subject operation outcome steps (failure-reason result))
+      (record! controller subject operation outcome (concat steps (end-steps result)) (failure-reason result))
       result)
-    (do (record! controller subject operation (receipt/steps-outcome (:call/steps result)) (:call/steps result)
-                 (:call/reason result))
-        (:call/value result))))
+    (let [steps (:call/steps result)]
+      (record! controller subject operation (receipt/steps-outcome steps) (concat steps (end-steps result))
+               (:call/reason result))
+      (:call/value result))))
 
 (defn ^{:stratum 1} claim!
   "Apply `request`'s acquire decision to the ledger by compare-and-set and
