@@ -171,8 +171,8 @@
                      "[ \"$c\" = 1 ] && exit " sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
-                     "; result=$?; "
-                     (process-command "drain") " \"$$\" && echo \"$result\" > " (quote-arg (turn-file dir "exit")))
+                     "; result=$?; trap \"\" TERM; until "
+                     (process-command "drain") " \"$$\"; do sleep 1; done; echo \"$result\" > " (quote-arg (turn-file dir "exit")))
         discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")
         release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
     (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "

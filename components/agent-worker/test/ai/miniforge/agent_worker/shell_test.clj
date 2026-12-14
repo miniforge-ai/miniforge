@@ -252,14 +252,19 @@
           dir (str root "/turn")
           staging (str dir "/inputs")
           ready (str root "/ready")
+          draining (str root "/draining")
           release (str root "/release")]
       (.mkdirs (io/file staging))
       (spit (io/file staging "prompt.txt") "test")
-      (let [tool (str "import os, pathlib, sys, time\n"
+      (let [tool (str "import os, pathlib, signal, sys, time\n"
                       "if os.fork() == 0:\n"
+                      "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
                       "    pathlib.Path(sys.argv[1]).touch()\n"
                       "    while not pathlib.Path(sys.argv[2]).exists(): time.sleep(0.01)\n")
-            launch (sh/sh "sh" "-c" (shell/launch-script root dir staging ["python3" "-c" tool ready release]))
+            original (shell/launch-script root dir staging ["python3" "-c" tool ready release])
+            delayed (str/replace original "; result=$?; trap \"\" TERM; until "
+                                 (str "; result=$?; trap \"\" TERM; touch " draining "; sleep 1; until "))
+            launch (sh/sh "sh" "-c" delayed)
             ref (str/trim (:out launch))
             status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir ref))))]
         (try
@@ -267,12 +272,16 @@
           (is (re-matches shell/process-identity ref))
           (is (= ref (str/trim (slurp (str dir "/launch/pid")))))
           (loop [attempt 0]
-            (when (and (< attempt 100) (not (.exists (io/file ready))))
+            (when (and (< attempt 100) (not (and (.exists (io/file ready)) (.exists (io/file draining)))))
               (Thread/sleep 20)
               (recur (inc attempt))))
           (is (.exists (io/file ready)))
           (is (= "running" (status)))
           (is (not (.exists (io/file dir "exit"))))
+          (when (zero? (:exit (sh/sh "sh" "-c" (shell/process-probe-script))))
+            (is (.exists (io/file draining)))
+            (is (= 0 (:exit (sh/sh "sh" "-c" (shell/cancel-script dir ref)))))
+            (is (= "running" (status))))
           (spit release "")
           (let [finished (loop [attempt 0]
                            (let [state (status)]
