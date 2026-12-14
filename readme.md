@@ -8,36 +8,49 @@
 
 # Miniforge
 
-Write a spec. Get a pull request.
+Miniforge is an open source runtime that governs AI coding agents.
 
-Miniforge is an autonomous software factory. You describe what you want in plain English or structured EDN.
-Miniforge plans the work, writes the code, runs tests, reviews itself, and opens a PR. No prompt engineering. No
-copy-paste. Full SDLC.
+It limits what each agent can reach, checks every change before it moves on,
+and holds a deploy until a signed grant allows it. The main workflow under
+those controls takes a written spec to a pull request. You review the pull
+request and merge it.
 
-## Before and After
+## What It Governs
 
-```text
-BEFORE                              AFTER
-──────                              ─────
-1. Write a ticket                   1. Write a spec
-2. Create a branch                  2. mf run spec.edn
-3. Read the codebase                3. Review the PR
-4. Write code                       4. Merge
-5. Run tests
-6. Fix failures
-7. Lint
-8. Fix lint
-9. Commit
-10. Push
-11. Open PR
-12. Write PR description
-13. Wait for CI
-14. Wait for review
-15. Address feedback
-16. Re-push
-17. Wait for re-review
-18. Merge
-```
+1. **What may run.** Each agent role has a list of allowed tools in Claude Code
+   and OpenCode, and anything not on the list is refused. Changes pass checks
+   for syntax, lint, secrets, tests and policy rules. The test check fails when
+   no test ran.
+2. **Under whose authority.** A merge or a deploy that Miniforge performs needs
+   a signed grant for one target and one use. A merge grant lasts 15 minutes
+   and a deploy grant 30. Only a repository owner, member or collaborator can
+   ask for a change in a pull request comment. Anyone else's comment never
+   reaches an agent.
+3. **In what isolation.** Each task works in its own git worktree. Running the
+   task in a container is called governed mode, and it is not finished.
+4. **With what evidence.** Each run writes its phases, gate results and
+   failures to an event record on your machine. Secrets are redacted before an
+   event is written. `mf events list` and `mf events show <workflow-id>` read
+   the record.
+
+The [governance page](https://miniforge.ai/governance) links each control to
+the pull request that added it, and lists the work in progress.
+
+## Known Limits
+
+1. By default an agent runs as your user, on your machine, with your files,
+   network and credentials. Its file tools are held to the task's worktree, but
+   a shell command can reach outside it.
+2. Do not rely on `--execution-mode governed` yet: the agent process still
+   starts on the host. [#2847](https://github.com/miniforge-ai/miniforge/pull/2847)
+   makes such a run refuse to start instead.
+3. Codex gets no tool list from Miniforge and relies on its own sandbox. Cursor
+   gets a coarser list than Claude Code and OpenCode.
+4. Policy packs you add guide the agents. Only the pack that ships with
+   Miniforge can stop a change.
+5. Pushing a branch and opening a pull request are recorded, but need no grant.
+6. The grant signing key is a file that any process running as your user can
+   read.
 
 ## How It Works
 
