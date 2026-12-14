@@ -33,10 +33,10 @@
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
-                                              "anomaly" "audit-sink" "config" "content-hash"
+                                              "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
-                                              "redaction" "response" "subprocess" "tenancy"]
+                                              "redaction" "registry-scope" "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
