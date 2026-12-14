@@ -76,24 +76,26 @@
             (d/q '[:find ?e :where [?e :artifact/id]] db))))
 
   (link [_this parent-id child-id]
-    (try
-      (when (= parent-id child-id)
-        (throw (ex-info (messages/t :link/self) {:artifact/id child-id})))
-      ;; One transaction: a missing artifact refuses both sides.
-      (d/transact! conn [[:db/add [:artifact/id parent-id] :artifact/children child-id]
-                         [:db/add [:artifact/id child-id] :artifact/parents parent-id]])
-      (when logger
-        (log/debug logger :system :artifact/linked
-                   {:data {:parent-id parent-id
-                           :child-id child-id}}))
-      true
-      (catch Exception e
-        (when logger
-          (log/error logger :system :artifact/link-failed
-                     {:message (.getMessage e)
-                      :data {:parent-id parent-id
-                             :child-id child-id}}))
-        false)))
+    (let [refused (fn [message]
+                    (when logger
+                      (log/error logger :system :artifact/link-failed
+                                 {:message message
+                                  :data {:parent-id parent-id
+                                         :child-id child-id}}))
+                    false)]
+      (if (= parent-id child-id)
+        (refused (messages/t :link/self))
+        (try
+          ;; One transaction: a missing artifact refuses both sides.
+          (d/transact! conn [[:db/add [:artifact/id parent-id] :artifact/children child-id]
+                             [:db/add [:artifact/id child-id] :artifact/parents parent-id]])
+          (when logger
+            (log/debug logger :system :artifact/linked
+                       {:data {:parent-id parent-id
+                               :child-id child-id}}))
+          true
+          (catch Exception e
+            (refused (.getMessage e)))))))
 
   (close [_this]
     ;; A change that was not stored has thrown or returned false already.

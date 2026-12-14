@@ -68,7 +68,7 @@
         (is (true? (sut/close-store store)))
         (let [reopened (open)
               linked [(assoc parent :artifact/children [child-id]) (assoc child :artifact/parents [parent-id])]]
-          (is (vector? (sut/query reopened {})))
           (is (= (set linked) (set (sut/query reopened {}))))
           (is (= [(second linked)] (sut/query reopened {:artifact/type :spec})))
+          (is (every? vector? (map #(sut/query reopened %) [{} {:artifact/type :spec} {:artifact/type :none}])))
           (is (true? (sut/close-store reopened))))))))
