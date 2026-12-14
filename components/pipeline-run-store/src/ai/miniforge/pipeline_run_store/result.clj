@@ -16,11 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-run-store.result
-  "What each attempt at a stage produced, kept outside the run's state: one
-   record per attempt, written once. The state holds the SHA-256 of the
-   record's file, so a result that was lost or changed since is refused when
-   it is read. Plain try: this component has no slingshot dependency (rule
-   211)."
+  "What each attempt at a stage produced, kept outside the run's state. The
+   state holds the SHA-256 of the record that has it, so a result that was
+   lost or changed since is refused when it is read.
+
+   An attempt has one record, and the next one only when it could not be
+   recorded as ended with that: its owner then tries again. Plain try: this
+   component has no slingshot dependency (rule 211)."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger-store]
@@ -61,23 +63,18 @@
 
 (defn ^{:stratum 2} write!
   "Store the `result` of an attempt at a stage, and return the hash of its
-   file once that is on disk. Refused when EDN cannot hold the result, and
-   when the attempt has one already."
+   record once that is on disk. Refused when EDN cannot hold the result."
   [dir state {stage-id :stage/id :attempt/keys [number]} result]
   (let [directory (execution-directory dir state)
-        k         [stage-id number]
-        written   (ledger/write-entry! (ledger-store/journal-ledger directory) k nil result)]
-    (cond
-      (= :encode (get-in written [:anomaly/data :ledger/operation]))
-      (refusal :invalid-input :result/not-storable {:stage stage-id :attempt number})
-
-      (= :conflict (:anomaly/type written))
-      (refusal :conflict :result/exists {:stage stage-id :attempt number})
-
-      :else
-      (anomaly/let-ok [_       written
-                       records (ledger-store/ledger-history directory k)]
-        (:history/hash (peek records))))))
+        results   (ledger-store/journal-ledger directory)
+        k         [stage-id number]]
+    (anomaly/let-ok [earlier (ledger/read-entry results k)]
+      (let [written (ledger/write-entry! results k (:ledger/revision earlier) result)]
+        (if (= :encode (get-in written [:anomaly/data :ledger/operation]))
+          (refusal :invalid-input :result/not-storable {:stage stage-id :attempt number})
+          (anomaly/let-ok [_       written
+                           records (ledger-store/ledger-history directory k)]
+            (:history/hash (peek records))))))))
 
 (defn ^{:stratum 2} stored
   "The result of the last attempt at stage `stage-id`, or nil when `state`
@@ -87,8 +84,8 @@
   (let [{:attempt/keys [number result-hash]} (peek (get-in state [:run/stages stage-id :stage/attempts]))]
     (when result-hash
       (anomaly/let-ok [records (ledger-store/ledger-history (execution-directory dir state) [stage-id number])]
-        (let [found (peek records)]
-          (if (= result-hash (:history/hash found))
+        (let [found (first (filter #(= result-hash (:history/hash %)) records))]
+          (if found
             (:ledger/entry found)
             (refusal :unavailable :result/not-as-recorded {:stage stage-id :attempt number})))))))
 

@@ -104,6 +104,28 @@
     (is (= 1 (count (:run/ended-stages (end! owned before produced)))))
     (run-store/release-run! owned)))
 
+(deftest ^{:stratum 2} test-an-attempt-whose-end-was-not-recorded-can-end-again
+  (let [corrected (assoc produced :records [{:id 3}])
+        states    (.toPath (io/file *dir* ".runs" "runs"))
+        allow!    #(Files/setPosixFilePermissions states (PosixFilePermissions/fromString %))
+        unwritten (fn [owned state]
+                    (allow! "r-x------")
+                    (try (end! owned state produced)
+                         (finally (allow! "rwx------"))))
+        malformed (fn [owned state]
+                    (run-store/end-attempt! owned (run-store/running-attempt state (extract state))
+                                            {:outcome :succeeded :children [] :result produced}))]
+    (doseq [[why failed-end refused] [["the state could not be written" unwritten :unavailable]
+                                      ["the end had no time" malformed :invalid-input]]]
+      (testing (str "its result was stored, but " why)
+        (let [owned  (extracting {:replace? true})
+              before (run-store/current-state owned)]
+          (is (= refused (:anomaly/type (failed-end owned before))))
+          (is (= before (run-store/current-state owned)))
+          (is (= 1 (count (result-files before))))
+          (is (= corrected (read! (end! owned before corrected))))
+          (run-store/release-run! owned))))))
+
 (deftest ^{:stratum 2} test-an-attempt-that-is-not-running-stores-nothing
   (let [first-owner (extracting {})
         stale       (run-store/current-state first-owner)

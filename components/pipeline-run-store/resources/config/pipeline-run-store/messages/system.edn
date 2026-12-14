@@ -33,9 +33,6 @@
   :result/not-storable
   "What attempt {attempt} of stage {stage} produced does not read back from EDN as it was, so it cannot be stored."
 
-  :result/exists
-  "Attempt {attempt} of stage {stage} has a stored result already."
-
   :result/not-as-recorded
   "The stored result of attempt {attempt} of stage {stage} is missing, or is not the one its run recorded."
 
