@@ -30,6 +30,14 @@
   (when-let [costs (seq (keep :cost-usd normalized-results))]
     (reduce + 0M costs)))
 
+(defn- ^{:stratum 0} cost-unreported?
+  "True when a split's cost is unknown or only part of it is known: it is
+   marked so, or the split ran without reporting its usage or a cost."
+  [normalized]
+  (boolean (or (:cost-unavailable? normalized)
+               (and (:usage-unavailable? normalized)
+                    (not (number? (:cost-usd normalized)))))))
+
 (defn- ^{:stratum 0} combined-review-content
   [review]
   (str "```clojure\n" (pr-str review) "\n```"))
@@ -67,7 +75,10 @@
 (defn ^{:stratum 1} combine-normalized-review-results
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
-   all-parseable set is merged into a ReviewArtifact."
+   all-parseable set is merged into a ReviewArtifact. A failed result is
+   marked `:usage-unavailable?` when any split is, and `:cost-unavailable?`
+   when any split's cost is unreported (`cost-unreported?`), whichever
+   split it names."
   [normalized-results]
   (let [tokens (reduce + 0 (map #(or (:tokens %) 0) normalized-results))
         cost-usd (aggregate-cost-usd normalized-results)
@@ -82,6 +93,8 @@
              :content joined-content
              :tokens tokens
              :cost-usd cost-usd
+             :usage-unavailable? (boolean (some :usage-unavailable? normalized-results))
+             :cost-unavailable? (boolean (some cost-unreported? normalized-results))
              :response (cond-> (assoc (normalized-response failed)
                                       :tokens tokens)
                          cost-usd (assoc :cost-usd cost-usd)))
