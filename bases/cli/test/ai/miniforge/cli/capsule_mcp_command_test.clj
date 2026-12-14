@@ -29,23 +29,22 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} capsule-commands
-  "Run write-capsule-mcp-config! with a recording exec!. Returns the MCP
-   server's {\"command\" \"args\"} from the written config, and the hook
-   command."
+  "Run write-capsule-mcp-config! with a recording session-file writer.
+   Returns the MCP server's {\"command\" \"args\"} from the written config,
+   and the hook command."
   []
-  (let [scripts (atom [])
-        exec!   (fn [_executor _env-id script _opts] (swap! scripts conj script) {:exit-code 0})
+  (let [files   (atom nil)
         result  (session/write-capsule-mcp-config!
-                 {:exec!           exec!
-                  :executor        :capsule
-                  :environment-id  "env-1"
-                  :dir             "/tmp/session"
-                  :mcp-config-path "/tmp/session/mcp-config.json"
-                  :workdir         "/workspace"})
-        config  (->> (first @scripts)
-                     (re-find #"(?s)<< 'MCPEOF'\n(.*)\nMCPEOF")
-                     second
-                     json/parse-string)]
+                 {:exec!                (fn [& _] {:exit-code 0})
+                  :write-session-files! (fn [_executor _env-id session-id written]
+                                          (reset! files written)
+                                          {:ok? true :data {:dir (str "/run/miniforge-session/" session-id)}})
+                  :executor             :capsule
+                  :environment-id       "env-1"
+                  :session-id           "s-1"
+                  :dir                  "/tmp/miniforge-artifacts-s-1"
+                  :workdir              "/workspace"})
+        config  (json/parse-string (get @files "mcp-config.json"))]
     {:server (get-in config ["mcpServers" "context"])
      :hook   (get-in result [:supervision :hook-eval-cmd])}))
 

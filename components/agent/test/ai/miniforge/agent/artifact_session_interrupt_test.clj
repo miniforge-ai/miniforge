@@ -25,7 +25,7 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.artifact-session :as session]
-   [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [ai.miniforge.agent.capsule-session-support :as support]
    [ai.miniforge.dag-executor.result :as result]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,9 +34,21 @@
   "Workdir of the fake capsule."
   "/workspace")
 
-(def ^{:stratum 0} ^:private capsule-cleanup-command
-  "The command that removes the session directory under `capsule-workdir`."
-  (str "rm -rf " (file-artifacts/shell-quote "/workspace/.miniforge-session")))
+(defn- ^{:stratum 0} capsule-cleanup-command?
+  "True for the command that removes a capsule session's writable directory."
+  [command]
+  (.startsWith ^String command "rm -rf '/tmp/miniforge-artifacts-"))
+
+(defn- ^{:stratum 0} interruptible-session-files
+  "Session-file functions whose removal waits interruptibly first, as the
+   Kubernetes executor's kubectl call does, then records the call."
+  [calls]
+  (let [fns (support/session-files-context calls)
+        remove! (:execution/remove-session-files-fn fns)]
+    (assoc fns :execution/remove-session-files-fn
+           (fn [executor env-id session-id]
+             (.await (java.util.concurrent.CountDownLatch. 0))
+             (remove! executor env-id session-id)))))
 
 (defn- ^{:stratum 0} interruptible-execute!
   "Fake executor that behaves like the OCI runtime under an interrupt: it
@@ -68,11 +80,12 @@
 (defn- ^{:stratum 0} capsule-context
   "Governed execution context for the fake capsule, using `execute-fn`."
   [execute-fn]
-  {:execution/mode :governed
-   :execution/executor :mock
-   :execution/environment-id "env-interrupt"
-   :execution/worktree-path "/workspace"
-   :execution/execute-fn execute-fn})
+  (merge {:execution/mode :governed
+          :execution/executor :mock
+          :execution/environment-id "env-interrupt"
+          :execution/worktree-path "/workspace"
+          :execution/execute-fn execute-fn}
+         (support/session-files-context (atom []))))
 
 (defn- ^{:stratum 0} interrupted-agent-call!
   "Body that fails the way an interrupted stream-exec-fn does: flag set,
@@ -86,11 +99,13 @@
 (deftest ^{:stratum 1} interrupted-agent-call-still-removes-capsule-session-test
   (testing "capsule session cleanup completes under an interrupt, and the flag survives it"
     (let [log (atom [])
-          context {:execution/mode :governed
-                   :execution/executor :mock
-                   :execution/environment-id "env-interrupt"
-                   :execution/worktree-path capsule-workdir
-                   :execution/execute-fn (interruptible-execute! log)}
+          calls (atom [])
+          context (merge {:execution/mode :governed
+                          :execution/executor :mock
+                          :execution/environment-id "env-interrupt"
+                          :execution/worktree-path capsule-workdir
+                          :execution/execute-fn (interruptible-execute! log)}
+                         (interruptible-session-files calls))
           thrown (try
                    (session/with-session context interrupted-agent-call!)
                    nil
@@ -100,8 +115,10 @@
           flag-restored? (Thread/interrupted)]
       (is (instance? InterruptedException thrown)
           "the interruption still reaches the caller")
-      (is (some #{capsule-cleanup-command} @log)
+      (is (some capsule-cleanup-command? @log)
           "the session directory removal ran to completion")
+      (is (= :remove (first (last @calls)))
+          "the session files' removal ran to completion")
       (is (true? flag-restored?)
           "the interrupt flag is set again after the cleanup"))))
 
