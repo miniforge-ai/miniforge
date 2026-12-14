@@ -10,7 +10,8 @@ stop downloading the same libraries from Maven Central on every run.
 CI on main failed in 11 of its last 30 runs on 2026-12-13:
 
 1. Nine could not fetch a library from Maven Central. Six of those logs show
-   status 429, too many requests. Three report a library as not found.
+   status 429, too many requests. Three report a library as not found, though
+   Maven Central has it.
 2. One stalled while uploading a build artifact.
 3. One was a failing test.
 
@@ -42,7 +43,7 @@ Three main runs logged the same download counts each time:
       dependencies.
    2. `bb.edn` joins the hash, because it declares some too.
    3. On a miss, a job reads its own newest cache, then any job's.
-2. The nine cache steps in `ci.yml`, `pr-size.yml`, `bump-standards.yml` and
+2. The ten cache steps in `ci.yml`, `pr-size.yml`, `bump-standards.yml` and
    `release.yml` now use the action.
 3. The Babashka minimum job in `ci.yml` uses it too.
 4. Pull requests and release tags only restore. They read main's caches, so they
@@ -51,6 +52,8 @@ Three main runs logged the same download counts each time:
       limit is 10 GB, and it drops the least recently used caches past that.
    2. Larger caches saved by every pull request would push main's out.
 5. The action pins `actions/cache` by commit, as `release.yml` already did.
+6. The tag job that #2798 added can write to the repository. Its three actions
+   are now pinned by commit, so a tag moved upstream cannot change what runs.
 
 ## Limits
 
@@ -77,9 +80,12 @@ Three main runs logged the same download counts each time:
 2. Twelve mutations, all caught. They cover the key, the hash, each
    fallback, both conditions, the save on pull requests, both workflow
    checks, and a test that reads no workflow.
-3. This PR's own CI ran the restore half: only the restore step ran, and each
+3. `development/test/workflow_permissions_test.clj`: no job with write access
+   runs a third-party action that is not pinned. It fails on the tag job as
+   #2798 merged it.
+4. This PR's own CI ran the restore half: only the restore step ran, and each
    job fell back to main's newest cache.
-4. Not run before merge: the save half, which only main does. After the merge:
+5. Not run before merge: the save half, which only main does. After the merge:
    1. The first main run saves one cache per job.
    2. The next run's logs should show no downloads in Lint, Test or Build.
 
@@ -100,4 +106,5 @@ drops them once they go unused.
 - [x] Only main saves
 - [x] Every `ci.yml` job that installs Clojure or Babashka uses the action
 - [x] Tests for the action and its use
+- [x] The tag job's actions pinned by commit
 - [ ] First main runs checked after merge
