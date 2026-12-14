@@ -26,7 +26,8 @@
    [ai.miniforge.etl.qualification.admitted-plan-runs :as runs]
    [ai.miniforge.etl.qualification.files :as files]
    [ai.miniforge.qualification.interface :as qualification]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [clojure.walk :as walk]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,27 +49,45 @@
 (def ^{:stratum 0} ^:private observed
   (delay (gate/observe (files/workspace-root) runs/run-in-fresh-jvm)))
 
+(defn- ^{:stratum 0} in-every-run
+  "The evidence with `tamper` applied to all three runs, which then still
+   agree with each other."
+  [seen tamper]
+  (reduce #(update-in %1 %2 tamper) seen [[:local] [:backend :run] [:fresh :backend :run]]))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} report-on
+  "The harness's report on the evidence `seen`, and where it was written."
+  [seen]
+  (files/with-temp-dir
+    (fn [dir]
+      (let [opts {:out-dir  (str dir)
+                  :build-fn (constantly pinned-build)
+                  :command  ["bb" "qualify" "pipeline/admitted-plan"]}]
+        (qualification/run-gate! gate/gate #(gate/scenario seen) opts)))))
 
 (defn- ^{:stratum 1} stage-id [stage-name]
   (some (fn [[id stage]] (when (= stage-name (:name stage)) id)) (get-in @observed [:local :stages])))
 
-(deftest ^{:stratum 1} test-gate-passes-through-the-harness
-  (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
-    (files/with-temp-dir
-      (fn [dir]
-        (let [opts   {:out-dir  (str dir)
-                      :build-fn (constantly pinned-build)
-                      :command  ["bb" "qualify" "pipeline/admitted-plan"]}
-              result (qualification/run-gate! gate/gate #(gate/scenario @observed) opts)
-              rows   (get-in result [:report :report/criteria])]
-          (is (some? (:paths result)) (pr-str (dissoc result :report)))
-          (is (= :verdict/pass (get-in result [:report :report/verdict])))
-          (is (= (mapv :criterion/id (:gate/criteria gate/gate)) (mapv :criterion/id rows)))
-          (doseq [row rows]
-            (is (= :status/pass (:criterion/status row)) (pr-str (dissoc row :criterion/faults)))))))))
-
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-gate-passes-through-the-harness
+  (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
+    (let [result (report-on @observed)
+          rows   (get-in result [:report :report/criteria])]
+      (is (some? (:paths result)) (pr-str (dissoc result :report)))
+      (is (= :verdict/pass (get-in result [:report :report/verdict])))
+      (is (= (mapv :criterion/id (:gate/criteria gate/gate)) (mapv :criterion/id rows)))
+      (doseq [row rows]
+        (is (= :status/pass (:criterion/status row)) (pr-str (dissoc row :criterion/faults)))))))
+
+(deftest ^{:stratum 2} test-missing-evidence-fails-through-the-harness
+  (testing "given evidence without one part → the harness still gets every criterion judged, and the gate fails"
+    (doseq [part (keys @observed)]
+      (let [{:report/keys [verdict criteria]} (:report (report-on (dissoc @observed part)))]
+        (is (= :verdict/fail verdict) (str part))
+        (is (every? #{:status/pass :status/fail} (map :criterion/status criteria)) (str part))))))
 
 (deftest ^{:stratum 2} test-criteria-fail-on-wrong-evidence
   (testing "given evidence that something went wrong → that criterion fails with a reason"
@@ -112,16 +131,28 @@
              [criteria/refused-before-effect [:packs :local :published?] (constantly false) "control did not publish"]
              [criteria/temporal-free [:temporal "bases/etl/src" :naming-temporal] (constantly ["runner.clj"]) "SDK named"]
              [criteria/temporal-free [:temporal "bb.edn" :files] (constantly 0) "a path not read"]
+             [criteria/temporal-free [:temporal "bb.edn"] #(dissoc % :files) "no count of files read"]
+             [criteria/temporal-free [:temporal "bb.edn"] #(dissoc % :naming-temporal) "no word on the SDK"]
              [criteria/temporal-free [:temporal] #(dissoc % "tasks") "a path left out"]]]
       (let [r (criterion (update-in @observed path tamper))]
         (is (= :status/fail (:criterion/status r)) label)
         (is (string? (:criterion/reason r)) label))))
-  (testing "given both runs wrong in the same way → parity still fails"
-    (doseq [[tamper label] [[#(update % :published twice) "published twice"]
-                            [without-artifact "no file"]
-                            [#(assoc % :status :failed) "the run failed"]
-                            [#(assoc-in % [:stages (stage-id "Publish") :status] :failed) "a stage failed"]
-                            [#(assoc-in % [:stages (stage-id "Publish") :outcome] :permanent-failure)
-                             "a stage's outcome is a failure"]]]
-      (let [r (criteria/parity (-> @observed (update :local tamper) (update-in [:backend :run] tamper)))]
-        (is (= :status/fail (:criterion/status r)) label)))))
+  (testing "given all three runs wrong in the same way → parity still fails"
+    (let [[publish users issues check] (map stage-id ["Publish" "Users" "Issues" "Check"])
+          children (get-in @observed [:local :stages issues :children])]
+      (doseq [[tamper label] [[#(update % :published twice) "published twice"]
+                              [without-artifact "no file"]
+                              [#(assoc % :status :failed) "the run failed"]
+                              [#(assoc-in % [:stages publish :status] :failed) "a stage failed"]
+                              [#(assoc-in % [:stages publish :outcome] :permanent-failure)
+                               "a stage's outcome is a failure"]
+                              [#(-> % (update :stages dissoc publish) (update :graph dissoc publish))
+                               "a stage left out"]
+                              [(partial walk/postwalk-replace {users #uuid "00000000-0000-0000-0000-000000000000"})
+                               "a stage under another id"]
+                              [#(update % :graph merge (zipmap children (repeat #{})))
+                               "children that waited for nothing"]
+                              [#(update-in % [:graph check] (partial reduce disj) children)
+                               "a check that did not wait for the children"]]]
+        (let [r (criteria/parity (in-every-run @observed tamper))]
+          (is (= :status/fail (:criterion/status r)) label))))))

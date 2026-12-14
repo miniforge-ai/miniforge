@@ -47,9 +47,10 @@ Criteria and the acceptance rows they cover:
    count and the id of the stage that made it.
 4. `stable-children` (row 4): two attempts at the spawning stage and all three runs give the same child ids. They are
    the ids derived from the parent's id and the children's names.
-5. `parity` (row 5): the local API and the recording backend record the same run. That run and each of its stages
-   completed. It published exactly the records with a title and rejected the one without. Submitted twice, the plan
-   ran once.
+5. `parity` (row 5): the local API and the recording backend record the same run. It has the plan's stages under the
+   plan's ids, and the children derived from them. Each waited for the stages that the fixture names. The run and each
+   of its stages completed. It published exactly the records with a title and rejected the one without. Submitted
+   twice, the plan ran once.
 6. `refused-before-effect` (row 6): an unknown spawn fn and an unknown rule type are refused with no connector call.
    `run-pack` refuses a backend it does not have and runs the same pack on `:local`.
 7. `temporal-free` (row 7): the plan and stage bricks, the ETL base and the Babashka entry points do not name
@@ -60,8 +61,10 @@ Criteria and the acceptance rows they cover:
 1. `admitted-plan-gate-integration-test`, in `projects/data-foundry`, with a real fresh JVM:
    1. `run-gate!` with a pinned clean build writes a report with verdict pass and every criterion passing, in gate
       order. This took 41 s on a busy machine.
-   2. Forty-five tampered observations each fail their criterion with a reason. Forty change one value or drop one
-      piece of evidence. Five change both runs the same way, which comparing them alone would not catch.
+   2. Fifty-one tampered observations each fail their criterion with a reason. Forty-two change one value or drop one
+      piece of evidence. Nine change all three runs the same way, which comparing them alone would not catch.
+   3. Without any one of the ten parts of the evidence, the harness still gets every criterion judged, and the gate
+      fails.
 2. `admitted-plan-test`: the gate is a valid `Gate`, and `gates.edn` maps its id to this namespace, which has a
    `-main`.
 3. Eleven mutations of the product code, each judged by the whole gate. Unmodified code fails no criterion.
@@ -80,7 +83,7 @@ Criteria and the acceptance rows they cover:
    | Rejected records are not counted | stage-outcomes, parity |
    | A plan source file names `io.temporal` | temporal-free |
 
-4. `bb qualify pipeline/admitted-plan` on commit f22b76e7d: verdict pass, 7 of 7 criteria.
+4. `bb qualify pipeline/admitted-plan`: verdict pass, 7 of 7 criteria. The gate record on the PR names the commit.
 
 ## Deployment Plan
 

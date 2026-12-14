@@ -23,6 +23,7 @@
    [ai.miniforge.etl.qualification.admitted-plan-fixtures :as fx]
    [ai.miniforge.etl.qualification.admitted-plan-workspace :as workspace]
    [ai.miniforge.etl.qualification.messages :as msg]
+   [ai.miniforge.pipeline-plan.interface :as plan]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,6 +59,27 @@
   (and (= :completed status)
        (every? #(= [:completed :succeeded] ((juxt :status :outcome) %)) (vals stages))))
 
+(defn- ^{:stratum 0} planned
+  "The stages a run of plan `admitted` must have, {:names {id name} :graph
+   {id ids-it-waits-for}}: the plan's ids, the fixture's names and
+   dependencies, and a child of Issues for each issue, which Check waits
+   for as well."
+  [admitted]
+  (let [ids      (into {} (map (juxt :stage/name :stage/id)) (:plan/stages admitted))
+        issues   (get ids "Issues")
+        children (into {}
+                       (map (fn [{:keys [key]}]
+                              (let [child-name (str "Notes " key)]
+                                [(plan/child-stage-id issues child-name) child-name])))
+                       (get fx/records "issues"))
+        waits    (into {}
+                       (map (fn [{:stage/keys [name dependencies]}]
+                              [(get ids name) (into #{} (map ids) dependencies)]))
+                       (:pipeline/stages fx/pipeline))]
+    {:names (into children (map (fn [{:stage/keys [name]}] [(get ids name) name])) (:pipeline/stages fx/pipeline))
+     :graph (-> (into waits (map (fn [id] [id #{issues}])) (keys children))
+                (update (get ids "Check") into (keys children)))}))
+
 (defn- ^{:stratum 0} refused-first?
   "Admitted, then refused by the worker with no connector call, no stage
    run and nothing published."
@@ -85,7 +107,7 @@
                       refused?
                       (false? evaluated?))]
     (result :admitted-plan/stable-admission pass? :reason/stable-admission
-            [faults/conflicting-request faults/altered-json] admission)))
+            [faults/conflicting-request faults/altered-json] {:admission admission})))
 
 (defn ^{:stratum 1} fresh-jvm
   "A process that got only the JSON decoded the same plan, admitted the
@@ -96,7 +118,7 @@
   (let [admitted  (:admitted admission)
         fresh-run (get-in fresh [:backend :run])
         json      (:json backend)
-        process?  (and (int? (:pid fresh)) (not= pid (:pid fresh)))
+        process?  (and (int? pid) (int? (:pid fresh)) (not= pid (:pid fresh)))
         identity? (and (some? admitted)
                        (= admitted (:decoded fresh) (:readmitted fresh)))
         secret?   (or (nil? json) (str/includes? json fx/credential-value))
@@ -132,11 +154,14 @@
 (defn ^{:stratum 1} parity
   "The recording backend gave the local API's result: records, quality,
    delivery, graph and file. Submitted twice, the plan ran once. The run
-   itself completed, as did every stage, and it published exactly the
-   records that pass the quality rule."
-  [{:keys [local backend]}]
+   had the plan's stages and the children they name, each after the stages
+   it depends on. It completed, as did every stage, and it published
+   exactly the records that pass the quality rule."
+  [{:keys [admission local backend]}]
   (let [{:keys [published artifact]} local
         run-id     (:run-id local)
+        planned?   (= (planned (:admitted admission))
+                      {:names (update-vals (:stages local) :name) :graph (:graph local)})
         quality    (:quality (stage-named local "Check"))
         delivered? (and (= (:published expected-records) (set published))
                         (apply distinct? published)
@@ -145,7 +170,7 @@
         once?      (and (= [{:execution/id run-id}] (distinct (:submitted backend)))
                         (= run-id (:execution-id backend))
                         (= [:submit :submit :await-result] (:operations backend)))
-        pass?      (and (same-run? local (:run backend)) (completed? local) delivered? once?)]
+        pass?      (and (same-run? local (:run backend)) planned? (completed? local) delivered? once?)]
     (result :admitted-plan/parity (boolean pass?) :reason/parity []
             {:local local :backend (dissoc backend :json)})))
 
@@ -167,7 +192,7 @@
   "Every generic path was read, and none names the Temporal SDK."
   [{:keys [temporal]}]
   (let [read?  (= (set workspace/generic-paths) (set (keys temporal)))
-        clean? (every? #(and (pos? (:files %)) (empty? (:naming-temporal %))) (vals temporal))]
+        clean? (every? #(and (pos-int? (:files %)) (= [] (:naming-temporal %))) (vals temporal))]
     (result :admitted-plan/temporal-free (and read? clean?) :reason/temporal-free []
             {:paths temporal})))
 
