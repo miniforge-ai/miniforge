@@ -171,7 +171,17 @@
         current  (finished {:replace? true})]
     (is (= [produced produced] (map read! [other current])))
     (is (= 1 (count (result-files current))))
-    (is (= [:unavailable :result/not-as-recorded] (reason (read! replaced))))))
+    (is (= [:unavailable :result/not-as-recorded] (reason (read! replaced))))
+    (testing "what it cannot delete does not stop it, and the run after it deletes that"
+      (let [directory (.toPath (.getParentFile (first (result-files current))))
+            allow!    #(Files/setPosixFilePermissions directory (PosixFilePermissions/fromString %))
+            _         (allow! "r-x------")
+            next-run  (finished {:replace? true})]
+        (is (= [produced produced] (map read! [current next-run])))
+        (allow! "rwx------")
+        (let [last-run (finished {:replace? true})]
+          (is (= [produced produced] (map read! [other last-run])))
+          (is (= 1 (count (result-files last-run)))))))))
 
 (use-fixtures :each in-own-directory)
 
