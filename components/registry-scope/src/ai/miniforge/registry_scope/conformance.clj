@@ -103,41 +103,47 @@
 
 (defn ^{:stratum 0} other-host-refused
   "A credential is refused for its own repositories' names on another
-   registry. Nil when the target has no `:other-host`."
+   registry, and still works on its own. Nil when the target has no
+   `:other-host`."
   [{:keys [registry other-host] :as target}]
   (when other-host
     (let [own (protocol/issue! registry (a/scope))
           before (a/own-access target own)
-          access (mapv #(a/attempts target own (a/on-host % other-host)) (a/repositories own))]
-      [(and (= a/allowed before) (= a/shut-out access)) {:before before :access access}])))
+          access (mapv #(a/attempts target own (a/on-host % other-host)) (a/repositories own))
+          after (a/own-access target own)]
+      [(and (= a/allowed before after) (= a/shut-out access)) {:before before :access access :after after}])))
 
 (defn ^{:stratum 0} expired-refused
   "A short-lived credential lasts no longer than asked and ends at its
-   expiry, when the registry still takes a new one. Nil when the target has
-   no `await-expiry!`."
+   expiry, when the registry still takes a new one. One that lasts longer
+   fails at once, and is not waited out. Nil when the target has no
+   `await-expiry!`."
   [{:keys [registry await-expiry!] :as target}]
   (when await-expiry!
     (let [scope (a/scope {:scope/expires-at (a/soon)})
-          credential (protocol/issue! registry scope)
-          before (a/own-access target credential)
-          _ (await-expiry! credential)
-          after (a/own-access target credential)
-          new (a/own-access target (protocol/issue! registry (a/scope)))
-          in-time? (a/in-time? credential scope)]
-      [(and in-time? (= [a/allowed a/shut-out a/allowed] [before after new]))
-       {:in-time? in-time? :before before :after after :new new}])))
+          credential (protocol/issue! registry scope)]
+      (if (a/in-time? credential scope)
+        (let [before (a/own-access target credential)
+              _ (await-expiry! credential)
+              after (a/own-access target credential)
+              new (a/own-access target (protocol/issue! registry (a/scope)))]
+          [(= [a/allowed a/shut-out a/allowed] [before after new])
+           {:in-time? true :before before :after after :new new}])
+        [false {:in-time? false}]))))
 
 (defn ^{:stratum 0} revoked-refused
   "Revoking a credential ends it at once and no other, not even another of
-   its run, and can be repeated."
+   its run, and can be repeated. It is refused before its expiry, which
+   would explain a refusal."
   [{:keys [registry] :as target}]
   (let [scope (a/scope)
         [own twin] (repeatedly 2 #(protocol/issue! registry scope))
         before (a/own-access target own)
         revocations (vec (repeatedly 2 #(vector (a/revocation-status registry own) (a/own-access target own))))
+        unexpired? (a/unexpired? own)
         twin-access (a/own-access target twin)]
-    [(and (= a/allowed before twin-access) (every? #{[:applied a/shut-out]} revocations))
-     {:before before :revocations revocations :twin twin-access}]))
+    [(and unexpired? (= a/allowed before twin-access) (every? #{[:applied a/shut-out]} revocations))
+     {:unexpired? unexpired? :before before :revocations revocations :twin twin-access}]))
 
 ;------------------------------------------------------------------------------ Layer 1
 

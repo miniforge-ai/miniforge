@@ -67,6 +67,11 @@
   [credential scope]
   (not (.isAfter ^Instant (:credential/expires-at credential) (:scope/expires-at scope))))
 
+(defn ^{:stratum 0} unexpired?
+  "Whether `credential` has not reached its expiry yet."
+  [credential]
+  (.isBefore (Instant/now) (:credential/expires-at credential)))
+
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an
    answer the port does not have, which may quote the credential."
@@ -98,14 +103,15 @@
 
 (defn ^{:stratum 1} false-credentials
   "Credentials the registry did not give: `credential` with another secret,
-   that of `other` included."
+   that of `other` included when it is not the same."
   [{:credential/keys [secret] :as credential} other]
-  (update-vals {:secret/first-altered (altered secret 0)
-                :secret/end-altered (altered secret (max 0 (- (count secret) near-end)))
-                :secret/longer (str secret "0")
-                :secret/empty ""
-                :secret/anothers (:credential/secret other)}
-               #(assoc credential :credential/secret %)))
+  (let [anothers (:credential/secret other)]
+    (update-vals (cond-> {:secret/first-altered (altered secret 0)
+                          :secret/end-altered (altered secret (max 0 (- (count secret) near-end)))
+                          :secret/longer (str secret "0")
+                          :secret/empty ""}
+                   (not= secret anothers) (assoc :secret/anothers anothers))
+                 #(assoc credential :credential/secret %))))
 
 (def ^{:stratum 1} denied
   "`attempts` on a repository the registry refuses."

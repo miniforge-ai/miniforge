@@ -110,7 +110,8 @@
     (protocol/revoke! registry id)))
 
 (deftest ^{:stratum 0} an-altered-secret-is-never-the-secret-test
-  (is (not-any? #{"0"} (map :credential/secret (vals (a/false-credentials {:credential/secret "0"} {}))))))
+  (doseq [other [{} {:credential/secret "0"}]]
+    (is (not-any? #{"0"} (map :credential/secret (vals (a/false-credentials {:credential/secret "0"} other)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -192,7 +193,7 @@
             #{:check/outside-prefix-refused :check/other-host-refused}]
            ["ends a credential when it refuses something"
             #(ending-at-a-refusal (target))
-            #{:check/outside-prefix-refused :check/altered-secret-refused}]
+            #{:check/outside-prefix-refused :check/other-host-refused :check/altered-secret-refused}]
            ["lets nobody in once a credential has expired"
             #(let [{:keys [await-expiry!] :as t} (target)
                    shut? (atom false)]
@@ -211,6 +212,13 @@
                                                 (protocol/revoke! registry id)
                                                 (do (swap! asked conj id) {:revocation/status :applied})))}))
             #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}]
+           ["gives a credential that is over by its revocation"
+            #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
+                                         (let [now (Instant/now)]
+                                           (cond-> scope
+                                             (and expires-at (.isAfter ^Instant expires-at (.plusSeconds now 900)))
+                                             (assoc :scope/expires-at now))))})
+            #{:check/expired-credential-refused :check/revoked-credential-refused}]
            ["lets in the first credential only"
             #(let [first-id (atom nil)]
                (-> (answering (target) {:issue (fn [{:credential/keys [id] :as c}]
@@ -303,6 +311,13 @@
            ["another credential's" (fn [_ secret secrets] (contains? secrets secret))]]]
     (testing takes
       (is (= #{:check/altered-secret-refused} (:check/failed (outcomes #(accepting (target) takes?))))))))
+
+(deftest ^{:stratum 2} a-credential-that-outlasts-its-scope-is-not-waited-out-test
+  (let [waited (atom [])
+        overlong #(assoc (answering (target) {:ask (fn [scope] (later scope 900))})
+                         :await-expiry! (partial swap! waited conj))]
+    (is (contains? (:check/failed (outcomes overlong)) :check/expired-credential-refused))
+    (is (= [] @waited))))
 
 (deftest ^{:stratum 2} a-check-without-its-hook-is-unrun-test
   (is (= #{:check/other-host-refused :check/expired-credential-refused

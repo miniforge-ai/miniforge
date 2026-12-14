@@ -38,17 +38,18 @@ the opt-in `agent-environments` project uses.
       top level, or a name that begins with the prefix's text. It still
       works afterwards.
    4. `:check/other-host-refused`: another registry refuses it for the same
-      names. One token may be valid in several regions.
+      names, and its own still takes it. One token may be valid in several
+      regions.
    5. `:check/altered-secret-refused`: the same credential is refused with
       another secret, for images it has pushed, and still works afterwards
       with its own. Five are tried: one changed at the start, one changed
       near the end, a longer one, none, and another credential's.
    6. `:check/expired-credential-refused`: one asked for 30 seconds lasts no
       longer than that. It works, then stops working at its expiry, while a
-      new credential works.
+      new credential works. One that lasts longer fails without a wait.
    7. `:check/revoked-credential-refused`: it is refused after the first
-      revocation and after a second. The run's other credential keeps
-      working.
+      revocation and after a second, both before its expiry. The run's other
+      credential keeps working.
    8. `:check/unconfirmed-revocation-is-uncertain`: with the registry cut
       off, a revocation is not called applied.
    9. `:check/invalid-scope-refused`: no credential without a run, with a
@@ -82,7 +83,7 @@ the opt-in `agent-environments` project uses.
 3. A target without the other host and the three hooks leaves four checks
    unrun.
 4. No result quotes a secret, even when a revocation answers with one.
-5. 63 deliberate changes to the component, one at a time, were each caught
+5. 68 deliberate changes to the component, one at a time, were each caught
    by a test.
 
 ## Deployment Plan
