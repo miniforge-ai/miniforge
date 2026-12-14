@@ -112,7 +112,29 @@ once. The policy case here checks only Services that answer.
 
 ## Testing Plan
 
-To be filled with the run results.
+All runs used podman kind clusters: Kubernetes 1.37 (`kindest/node` v1.37.0) and 1.30 (`kindest/node`
+v1.30.13, pinned by digest), each with only images already on its node.
+
+1. The whole kind suite, `bb test:kind`, at 01585c012, before the review fixes below: 33 tests, 234
+   assertions, no failures, on each cluster (about 18 minutes each).
+2. `http_checks_test` alone, at 6c9b1d6a0, after the review fixes and the merge of #2840's head: 6
+   tests, 44 assertions, no failures, on each cluster (about 4 minutes each). The other kind
+   namespaces do not load `http_room`, and the review fixes touch nothing else.
+3. Kind mutants on 1.37, each reverted byte-identical, 3 of 3 killed:
+   1. the watchdog firing after 1 s whatever the timeout: `slow` times out, `frag` and `hang` end
+      before their 3 s timeout, and the cancel finds no running check (4 failures);
+   2. the query cut from the request line: `host` answers 421 in the status and policy cases (2);
+   3. the check pod without its readiness gate: its endpoint reads as ready (1).
+4. A fresh reviewer read the diff before the first push. Fixed from its findings: the endpoint case
+   matched any endpoint, not the running check pod; the negative control passed on one failed fetch;
+   the policy's removal was not awaited; LF-only, late and closed-fragment answers, and the request
+   line, were not exercised; bounds of 10 s were tight against a 20 s failure; the doc claimed a
+   "no pod made" and an image on every node that the cases do not show. Not changed: the `frag` and
+   `hang` lower bound, which the `slow` case now backs, and the vacuous pass without a cluster, which
+   all kind namespaces share (Known Limits).
+
+The suite runs on merged main on both clusters once #2829 and #2840 merge; the counts will be added
+here.
 
 ## Deployment Plan
 
@@ -126,5 +148,6 @@ onto the check pod, then image checks (3c).
 ## Checklist
 
 - [x] HTTP checks through the provider on kind, as the provider's account
-- [ ] The kind suite on Kubernetes 1.37 and 1.30
+- [x] The kind suite on Kubernetes 1.37 and 1.30
+- [ ] The kind suite on merged main, after #2829 and #2840
 - [ ] CI green, Copilot threads resolved, squash-merged
