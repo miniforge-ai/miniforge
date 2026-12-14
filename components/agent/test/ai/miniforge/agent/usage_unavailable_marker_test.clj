@@ -30,6 +30,7 @@
    [ai.miniforge.agent.implementer :as implementer]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.planner :as planner]
+   [ai.miniforge.agent.releaser :as releaser]
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
@@ -120,18 +121,19 @@
                    {:llm-backend client} {:description "Plan this"}))))
 
 (defn- ^{:stratum 0} invoke-tester
-  "Run the tester on one turn that submitted a test file, its LLM call
-   answering `llm-result`."
-  [llm-result]
+  "Run the tester on one turn that submitted a test file, or none when
+   `submitted?` is false, its LLM call answering `llm-result`."
+  [llm-result & {:keys [submitted?] :or {submitted? true}}]
   (let [client {:type :fake}]
     (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
                   artifact-session/with-session
                   (fn [_context _body-fn]
                     {:llm-result llm-result
-                     :artifact {:test/id (random-uuid)
-                                :test/files [{:path "test/a_test.clj"
-                                              :content "(ns a-test)"}]
-                                :test/type :unit}
+                     :artifact (when submitted?
+                                 {:test/id (random-uuid)
+                                  :test/files [{:path "test/a_test.clj"
+                                                :content "(ns a-test)"}]
+                                  :test/type :unit})
                      :worktree-artifacts {}
                      :context-misses nil
                      :pre-session-snapshot {}
@@ -160,6 +162,14 @@
                                     :artifact/content {:code/files [{:path "src/a.clj" :content "(ns a)" :action :create}]}})]
         (is (empty? @remaining) "every call was made")
         result))))
+
+(defn- ^{:stratum 0} invoke-releaser
+  "Run the releaser on one turn whose LLM call answers `llm-result`."
+  [llm-result]
+  (let [client {:type :fake}]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                  artifact-session/with-session (fn [& _] {:llm-result llm-result :worktree-artifacts {}})]
+      (core/invoke (releaser/create-releaser {:llm-backend client}) {:llm-backend client} {}))))
 
 (defn- ^{:stratum 0} spend
   "What `result` says its calls spent."
@@ -321,3 +331,31 @@
              (select-keys (@#'reviewer/recover-review-enumeration-across-sessions
                            {:type :fake} ["s1" "s2"] nil nil "prompt" "prior")
                           [:parsed-content :tokens :cost-usd]))))))
+
+(deftest ^{:stratum 1} planner-metrics-hold-both-turns-test
+  (let [no-plan [{:success true :content "The plan has one task." :tokens 10 :cost-usd 0.5 :cost-unavailable? true} nil]]
+    (testing "given a plan → the turn's cost"
+      (is (= {:tokens 40 :cost-usd 0.25}
+             (spend (invoke-planner [[{:success true :content "" :tokens 40 :cost-usd 0.25} submitted-plan]])))))
+    (testing "given a plan only on the second turn → both turns' spend and marks"
+      (is (= {:tokens 50 :cost-usd 0.75 :cost-unavailable? true}
+             (spend (invoke-planner [no-plan [{:success true :content "" :tokens 40 :cost-usd 0.25} submitted-plan]])))))
+    (testing "given a second turn that failed → both turns' spend and marks"
+      (let [result (invoke-planner [no-plan [{:success false :error {:message "cut off"} :tokens 40 :cost-usd 0.25} nil]])]
+        (is (= :error (:status result)))
+        (is (= {:tokens 50 :cost-usd 0.75 :cost-unavailable? true} (spend result)))))))
+
+(deftest ^{:stratum 1} tester-and-releaser-metrics-hold-the-call-test
+  (let [partly-priced {:success true :content "prose" :tokens 40 :cost-usd 0.5 :cost-unavailable? true}
+        spent {:tokens 40 :cost-usd 0.5 :cost-unavailable? true}
+        release "```clojure\n{:release/branch-name \"b\" :release/commit-message \"c\" :release/pr-title \"t\" :release/pr-description \"d\"}\n```"]
+    (testing "given a tester turn → its spend and mark, whether it gives tests or not"
+      (doseq [[submitted? status] [[true :success] [false :error]]
+              :let [result (invoke-tester partly-priced :submitted? submitted?)]]
+        (is (= status (:status result)))
+        (is (= spent (spend result)))))
+    (testing "given a releaser turn → its spend and mark, whether its answer parses or not"
+      (doseq [[content status] [[release :success] ["prose" :error]]
+              :let [result (invoke-releaser (assoc partly-priced :content content))]]
+        (is (= status (:status result)) (pr-str (:error result)))
+        (is (= spent (spend result)))))))

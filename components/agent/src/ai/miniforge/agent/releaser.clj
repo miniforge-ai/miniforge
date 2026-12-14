@@ -28,6 +28,7 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.schema.interface :as schema]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
@@ -250,7 +251,8 @@
                                :response llm-response
                                :worktree-artifacts worktree-artifacts
                                :artifact artifact
-                               :parse-response parse-release-response})]
+                               :parse-response parse-release-response})
+                  metrics (usage/with-spend {} (usage/total [normalized]))]
               (log/info logger :releaser :releaser/llm-called
                         {:data {:success (llm/success? llm-response)
                                 :tokens (:tokens normalized)
@@ -266,10 +268,10 @@
                     (let [release-with-meta (-> parsed
                                                 (update :release/id #(or % (random-uuid)))
                                                 (assoc :release/created-at (java.util.Date.)))]
-                      (response/success release-with-meta {:tokens (:tokens normalized)}))
+                      (response/success release-with-meta {:metrics metrics}))
                     ;; LLM returned content but no parseable release artifact — fail explicitly
                     (response/error "LLM response could not be parsed as release artifact"
-                                    {:tokens (:tokens normalized)})))
+                                    {:metrics metrics})))
                 (result-boundary/error-response normalized "LLM call failed"))
                (some? codex-answers) (assoc :codex-answers codex-answers)
                (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))
