@@ -15,7 +15,7 @@ from the message catalog in sentence case.
 Forty-nine catalog strings were in title case, such as "No Agents
 Registered" and "Agent Control Plane". They now use sentence case too.
 
-The CLI catalog had the same problem in 46 strings, including stored
+The CLI catalog had the same problem in 48 strings, including stored
 uppercase such as "[HIGH]". The dashboard's 404 answered "Not Found"
 from code, outside the catalog. Both are fixed here.
 
@@ -57,10 +57,12 @@ the catalog never held them at all.
 
 ### Commit 3: the CLI catalog
 
-- `bases/cli/.../en-US.edn`: 46 strings change case only.
+- `bases/cli/.../en-US.edn`: 48 strings change case only.
   - Command headings: "Fleet status", "Available workflows", "Agent
     control plane".
-  - Labels in the CLI's web UI: "Risk level", "Batch approve safe".
+  - Labels in the CLI's web UI: "Risk level", "Batch approve safe",
+    "{count} open PRs across fleet".
+  - The run header: "{display-name} workflow runner".
   - Stored uppercase: the risk badges ("Low"), the fleet risk tags
     ("[High]") and "Tailing all workflow logs".
 - A script checked that each new value equals the old one ignoring
@@ -71,7 +73,8 @@ the catalog never held them at all.
   - per-segment labels such as "Tokens: ... | Cost: ...";
   - literal identifiers such as PATH and HEAD.
 - CLI tests that asserted the old text follow, as does the sample output
-  in `specs/informative/CONFIG-SYSTEM.md`.
+  in `specs/informative/CONFIG-SYSTEM.md` and `docs/demo.md`. Archived
+  docs and specs keep the text of their time.
 
 ### Commit 4: the 404 text
 
@@ -100,8 +103,9 @@ unchanged.
 
 ## Testing Plan
 
-- Web-dashboard suite, 27 namespaces through the shared runner: 368
-  tests, 1341 assertions, 0 failures. Main at #2947: 366 and 1328.
+- Web-dashboard suite, 27 namespaces through the shared runner: 369
+  tests, 1347 assertions, 0 failures. Main at #2965: 367 and 1334.
+- The changed CLI namespaces: 68 tests, 226 assertions, 0 failures.
 - `kanban-columns-read-in-sentence-case` checks each column name against
   the catalog and that no button reads in capitals.
 - `decision-item-renders-priority-badge` checks each badge text, and the
@@ -118,8 +122,8 @@ unchanged.
   updates, the six changed namespaces pass: 35 tests, 161 assertions.
 - `bb pre-commit` passed. `views.clj` has 7 layers (SL003) on main and
   here, so commit 2 ran with `MINIFORGE_STRATUM_BUDGET_MODE=warn`.
-  Commit budgets: 47, 82, 38 and 19 lines. `bb pr-budget`: 188 of
-  600 lines.
+  Commit budgets: 47, 82, 38, 19 and 6 lines. `bb pr-budget`: 194
+  of 600 lines.
 
 ## Deployment Plan
 

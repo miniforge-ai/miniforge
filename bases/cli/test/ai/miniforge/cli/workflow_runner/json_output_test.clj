@@ -102,7 +102,7 @@
       (is (= 1 (count docs)))
       (is (= "completed" (get (first docs) "execution/status")))
       (is (= "2026-10-28T00:00:00Z" (get (first docs) "execution/started-at")))
-      (is (str/includes? err "Workflow Runner") "the header goes to stderr"))))
+      (is (str/includes? err "workflow runner") "the header goes to stderr"))))
 
 (deftest ^{:stratum 1} json-failed-run-is-the-only-stdout-test
   (testing "a run that ends failed: stdout is the failed result alone"
@@ -118,7 +118,7 @@
           docs (json-documents out)]
       (is (= 1 (count docs)))
       (is (= "completed" (get (first docs) "execution/status")))
-      (is (not (str/includes? err "Workflow Runner"))))))
+      (is (not (str/includes? err "workflow runner"))))))
 
 (deftest ^{:stratum 1} json-throw-prints-one-error-document-test
   (testing "a run that throws: stdout is one error object, and the throw propagates"
