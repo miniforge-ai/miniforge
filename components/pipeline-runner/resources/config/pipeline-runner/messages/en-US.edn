@@ -32,6 +32,7 @@
   :run/spawn-result-invalid  "Stage {name}: its spawn function returned something other than nil or a collection of requests"
   :run/spawn-unnamed         "Stage {name}: its spawn function returned a request without a non-blank :spawn/name"
   :run/spawn-duplicate       "Stage {name}: its spawn function returned two requests named {child}; a child's name is its key"
+  :run/spawn-publish-name-taken "Stage {name}: its spawn function returned a publish stage named {child}, as another publish stage is; a record's deliveries are listed by that name"
   :run/spawn-not-plain-data  "Stage {name}: its spawn function returned a request that is not plain data, such as one holding a function; spawned children are recorded as data"
 
   ;; Execution backends (backend.clj)
