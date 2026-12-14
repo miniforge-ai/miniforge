@@ -57,6 +57,11 @@
   [secret i]
   (str (subs secret 0 i) (if (= \0 (nth secret i)) \1 \0) (subs secret (inc i))))
 
+(defn ^{:stratum 0} in-time?
+  "Whether `credential` ends no later than `scope` asked."
+  [credential scope]
+  (<= (inst-ms (:credential/expires-at credential)) (inst-ms (:scope/expires-at scope))))
+
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an
    answer the port does not have, which may quote the credential."

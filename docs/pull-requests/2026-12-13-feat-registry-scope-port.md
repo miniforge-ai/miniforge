@@ -41,8 +41,9 @@ the opt-in `agent-environments` project uses.
       another secret, and still works afterwards with its own. Five are
       tried: one changed at the start, one changed near the end, a longer
       one, none, and another credential's.
-   5. `:check/expired-credential-refused`: it works, then stops working at
-      its expiry, while a new credential works.
+   5. `:check/expired-credential-refused`: one asked for 30 seconds lasts no
+      longer than that. It works, then stops working at its expiry, while a
+      new credential works.
    6. `:check/revoked-credential-refused`: it is refused after the first
       revocation and after a second. The run's other credential keeps
       working.
@@ -78,7 +79,7 @@ the opt-in `agent-environments` project uses.
    others. Two tables in `conformance_test.clj` list them.
 3. A target without the three optional hooks leaves three checks unrun.
 4. No result quotes a secret, even when a revocation answers with one.
-5. 55 deliberate changes to the component, one at a time, were each caught
+5. 57 deliberate changes to the component, one at a time, were each caught
    by a test.
 
 ## Deployment Plan

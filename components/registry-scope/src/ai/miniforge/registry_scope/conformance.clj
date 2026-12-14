@@ -66,7 +66,7 @@
       [false detail]
       (let [host (:registry/host (protocol/probe registry))
             run-prefix? (= (:credential/prefix credential) (schema/run-prefix host scope))
-            in-time? (<= (inst-ms (:credential/expires-at credential)) (inst-ms (:scope/expires-at scope)))
+            in-time? (a/in-time? credential scope)
             access (a/own-access target credential)]
         [(and run-prefix? in-time? (= a/allowed access))
          (assoc detail :run-prefix? run-prefix? :in-time? in-time? :access access)]))))
@@ -101,16 +101,20 @@
      {:altered altered :after after}]))
 
 (defn ^{:stratum 0} expired-refused
-  "A credential ends at its expiry, when the registry still takes a new
-   one. Nil when the target has no `await-expiry!`."
+  "A short-lived credential lasts no longer than asked and ends at its
+   expiry, when the registry still takes a new one. Nil when the target has
+   no `await-expiry!`."
   [{:keys [registry await-expiry!] :as target}]
   (when await-expiry!
-    (let [credential (protocol/issue! registry (a/scope {:scope/expires-at (a/soon)}))
+    (let [scope (a/scope {:scope/expires-at (a/soon)})
+          credential (protocol/issue! registry scope)
           before (a/own-access target credential)
           _ (await-expiry! credential)
           after (a/own-access target credential)
-          new (a/own-access target (protocol/issue! registry (a/scope)))]
-      [(= [a/allowed a/shut-out a/allowed] [before after new]) {:before before :after after :new new}])))
+          new (a/own-access target (protocol/issue! registry (a/scope)))
+          in-time? (a/in-time? credential scope)]
+      [(and in-time? (= [a/allowed a/shut-out a/allowed] [before after new]))
+       {:in-time? in-time? :before before :after after :new new}])))
 
 (defn ^{:stratum 0} revoked-refused
   "Revoking a credential ends it at once and no other, not even another of

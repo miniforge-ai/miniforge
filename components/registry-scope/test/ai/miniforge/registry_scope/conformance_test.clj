@@ -188,6 +188,13 @@
                                                  c)})
                    (refusing-also (fn [{:credential/keys [id]} _] (not= id @first-id)))))
             #{:check/outside-prefix-refused :check/expired-credential-refused :check/revoked-credential-refused}]
+           ["gives no credential for less than a quarter of an hour"
+            #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
+                                         (let [least (.plusSeconds (Instant/now) 900)]
+                                           (cond-> scope
+                                             (and expires-at (.isBefore (Instant/now) expires-at) (.isBefore ^Instant expires-at least))
+                                             (assoc :scope/expires-at least))))})
+            #{:check/expired-credential-refused}]
            ["gives a short-lived credential that does not work"
             #(answering (target) {:issue (fn [{:credential/keys [expires-at] :as c}]
                                            (cond-> c
@@ -232,7 +239,7 @@
             #{:check/own-prefix-allowed}]
            ["gives a credential that outlasts its scope"
             #(answering (target) {:ask (fn [scope] (later scope 1))})
-            #{:check/own-prefix-allowed}]
+            #{:check/own-prefix-allowed :check/expired-credential-refused}]
            ["gives a credential for another run"
             #(answering (target) {:ask (fn [scope] (cond-> scope (:scope/run-id scope) (assoc :scope/run-id (random-uuid))))})
             #{:check/own-prefix-allowed}]
