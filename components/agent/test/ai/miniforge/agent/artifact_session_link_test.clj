@@ -33,6 +33,7 @@
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.curator.evidence :as evidence]
    [ai.miniforge.agent.implementer.session :as impl-session]
+   [ai.miniforge.agent.messages :as msg]
    [ai.miniforge.agent.planner.session :as planner-session]
    [ai.miniforge.agent.releaser :as releaser]
    [ai.miniforge.agent.reviewer :as reviewer]
@@ -233,8 +234,20 @@
         (is (= :linked (refusal-reason refusal)))
         (is (= perms (get-in refusal [:anomaly :anomaly/data :path])) "names the linked file"))
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) opts)))
-      (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor opts)) "a capsule writes none")
       (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} cursor-is-refused-in-a-capsule-test
+  (testing "given a capsule session → Cursor is refused as unenforced, with no capsule call; another backend is not"
+    (let [calls (atom [])
+          s (session/create-capsule-session! ::executor "env-1" "/workspace"
+                                             (fn [& args] (swap! calls conj args) {:data {:stdout "" :exit-code 0}}))
+          _ (reset! calls [])
+          refusal (session/cursor-allowlist-refusal s (llm/create-client {:backend :cursor}) {:workdir "/workspace"})]
+      (is (= :capsule-unenforced (refusal-reason refusal)))
+      (is (= [:unsupported (msg/t :artifact-session/cursor-allowlist-capsule-unenforced)]
+             [(get-in refusal [:anomaly :anomaly/type]) (get-in refusal [:error :message])]))
+      (is (empty? @calls))
+      (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) {:workdir "/workspace"}))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-where-its-allowlist-is-not-test
   (let [wt (temp-dir "launch-wt-")

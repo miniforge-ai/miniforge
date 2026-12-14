@@ -328,9 +328,10 @@
   (or (:workdir opts) (System/getProperty "user.dir")))
 
 (def ^{:stratum 0} ^:private cursor-refusal-messages
-  {:missing   :artifact-session/cursor-allowlist-missing
-   :linked    :artifact-session/cursor-allowlist-linked
-   :elsewhere :artifact-session/cursor-allowlist-elsewhere})
+  {:capsule-unenforced :artifact-session/cursor-allowlist-capsule-unenforced
+   :missing            :artifact-session/cursor-allowlist-missing
+   :linked             :artifact-session/cursor-allowlist-linked
+   :elsewhere          :artifact-session/cursor-allowlist-elsewhere})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -670,14 +671,15 @@
    there: with no session or config root (a call outside an artifact
    session), when the file has a link on its path, or when `opts` start
    Cursor outside the session's config root, as with a session that has
-   no explicit worktree. A capsule session is not checked: Cursor configs
-   are host-only."
+   no explicit worktree. In a capsule session it is always refused
+   (`:capsule-unenforced`): no allowlist is written in the capsule."
   [session llm-client opts]
   (let [installed (write-cursor-permissions-for-session! session (:disallowed-tools opts))
         dir       (str (fs/canonicalize (launch-dir opts)))
         root      (some-> (:config-root session) fs/canonicalize str)
         reason    (cond
-                    (or (:capsule? session) (not= :cursor (llm/client-backend llm-client))) nil
+                    (not= :cursor (llm/client-backend llm-client)) nil
+                    (:capsule? session) :capsule-unenforced
                     (nil? root)      :missing
                     (nil? installed) :linked
                     (not= dir root)  :elsewhere)]
@@ -687,7 +689,8 @@
             message (msg/t (cursor-refusal-messages reason) {:path path :root root :cwd dir})]
         {:success false
          :error   {:type "cursor-allowlist-refused" :message message}
-         :anomaly (anomaly/anomaly :conflict message {:path path :reason reason})}))))
+         :anomaly (anomaly/anomaly (if (= :capsule-unenforced reason) :unsupported :conflict)
+                                   message {:path path :reason reason})}))))
 
 (defmacro ^{:stratum 2} with-artifact-session
   "Execute body with an artifact session, returning the artifact if found.
