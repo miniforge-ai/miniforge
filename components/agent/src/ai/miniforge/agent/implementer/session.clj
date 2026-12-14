@@ -34,7 +34,13 @@
   "Git ref for the currently acquired promoted workspace."
   "HEAD")
 
-(def ^{:stratum 0} ^:private session-checkpoint-filename ".miniforge/session-id")
+(def ^{:stratum 0} session-checkpoint-path
+  "Where, relative to its working directory, the implementer keeps its
+   Claude session id between sessions. Not task work: a repository that
+   does not ignore `.miniforge/` shows it to git as a changed file, so
+   file collection (`implementer.collect`) skips this path, and so must
+   any check of the worktree for changes."
+  ".miniforge/session-id")
 
 (def ^{:stratum 0} implementer-disallowed-tools
   "Native read/search tools the implementer MUST NOT call — forces it onto the
@@ -73,25 +79,28 @@
   "Read the Claude session UUID from the worktree's runtime directory.
 
    Returns nil on any failure (missing file, permission error, garbage
-   content). Iter 24 receipt: the previous path (`.miniforge-session-id`
+   content), and when a link is on its path below `working-dir`. Iter 24
+   receipt: the previous path (`.miniforge-session-id`
    at the worktree root) got committed into git and every fresh worktree
    inherited a stale UUID — passing `--resume <stale>` to Claude CLI
    caused the session to die in ~5s with no output. Path is now under
-   `.miniforge/`, which is gitignored, and readers tolerate anything."
+   `.miniforge/` (`session-checkpoint-path`), and readers tolerate anything."
   [working-dir]
   (when working-dir
     (try
-      (let [f (io/file working-dir session-checkpoint-filename)]
-        (when (.exists f)
+      (let [f (io/file working-dir session-checkpoint-path)]
+        (when (and (.exists f) (not (artifact-session/linked-config? working-dir f)))
           (let [s (str/trim (slurp f))]
             (when-not (str/blank? s) s))))
       (catch Exception _ nil))))
 
 (defn- ^{:stratum 1} write-session-checkpoint! [working-dir session-id]
   (when (and working-dir session-id)
-    (let [f (io/file working-dir session-checkpoint-filename)]
-      (io/make-parents f)
-      (spit f session-id))))
+    (let [f (io/file working-dir session-checkpoint-path)]
+      ;; Never through a link: a repository may commit `.miniforge/` as one.
+      (when-not (artifact-session/linked-config? working-dir f)
+        (io/make-parents f)
+        (spit f session-id)))))
 
 (defn ^{:stratum 1} base-ref-candidates
   "Return candidate refs for computing the promoted task diff."

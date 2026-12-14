@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.messages :as msg]
+   [ai.miniforge.pipeline-runner.publication :as publication]
    [ai.miniforge.pipeline-runner.stage-result :refer [exception-context anomaly-context]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,16 +52,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} accounted
-  "The outcome of a publish whose receipts account for every record:
-   :completed when the sink acknowledged them all, or some of them under the
-   :allow-partial policy; :failed otherwise."
-  [stage-name policy ids receipts]
-  (let [deliveries (mapv (comp receipt->delivery receipts) ids)
-        counts     (delivery-counts deliveries)
-        params     (assoc counts :name stage-name :records (count ids))
-        complete?  (= (count ids) (:delivered counts))
-        allowed?   (and (= :allow-partial policy) (pos? (:delivered counts)))]
-    (if (or complete? allowed?)
+  "The outcome of publish stage `stage-name` with one delivery for each of
+   its records: :completed when the sink has them all, or some of them under
+   the :allow-partial policy; :failed otherwise."
+  [stage-name policy deliveries]
+  (let [counts (delivery-counts deliveries)
+        params (assoc counts :name stage-name :records (count deliveries))]
+    (if (publication/enough? policy counts)
       {:status :completed :publish/deliveries deliveries}
       {:status             :failed
        :error-kind         :delivery
@@ -86,7 +84,7 @@
         (anomaly/anomaly? receipts)    (unaccounted ids {:error-message (:anomaly/message receipts)
                                                          :error-kind    :receipts
                                                          :anomaly       receipts})
-        :else                          (accounted stage-name policy ids receipts)))
+        :else                          (accounted stage-name policy (mapv (comp receipt->delivery receipts) ids))))
     (catch Exception e
       (unaccounted ids (exception-context e)))))
 

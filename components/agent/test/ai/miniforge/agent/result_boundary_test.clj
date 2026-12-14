@@ -88,10 +88,6 @@
                                     :backend-key :claude
                                     :elapsed-ms 30000}}})))
 
-    (is (= :stagnation
-           (sut/llm-timeout-type
-             {:llm-error {:timeout {:type :stagnation :elapsed-ms 180000}}})))
-
     (is (= :hard-limit
            (sut/llm-timeout-type
              {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
@@ -120,11 +116,9 @@
                               :timeout {:type :stream-idle
                                         :elapsed-ms 360087}}}))))
 
-  (testing "other timeout types do NOT match — symmetry with network-drop / stagnation / hard-limit"
+  (testing "other timeout types do NOT match — symmetry with network-drop / hard-limit"
     (is (false? (sut/stream-idle-error?
                   {:llm-error {:timeout {:type :network-drop :elapsed-ms 30000}}})))
-    (is (false? (sut/stream-idle-error?
-                  {:llm-error {:timeout {:type :stagnation :elapsed-ms 180000}}})))
     (is (false? (sut/stream-idle-error?
                   {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
 
@@ -149,17 +143,16 @@
     (is (false? (sut/network-drop-error?
                   {:llm-error {:timeout {:type :stream-idle :elapsed-ms 360000}}})))
     (is (false? (sut/network-drop-error?
-                  {:llm-error {:timeout {:type :stagnation :elapsed-ms 180000}}})))))
+                  {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}})))))
 
 (deftest ^{:stratum 0} backend-timeout-error?-covers-all-adaptive-no-verdict-timeouts
-  ;; A 2026-06-14 dogfood (rn-03) reviewer STAGNATION-timed-out; the
-  ;; stream-idle-only check missed it, so it fell through to a synthesized
-  ;; :rejected with the timeout text as a blocking issue. This predicate covers
-  ;; all three no-verdict adaptive timeouts so any of them routes to the
-  ;; backend-timeout (infra) path.
-  (testing "stream-idle / stagnation / hard-limit all match"
+  ;; A 2026-06-14 dogfood (rn-03) reviewer timed out with a non-stream-idle
+  ;; adaptive timeout; the stream-idle-only check missed it, so it fell through
+  ;; to a synthesized :rejected with the timeout text as a blocking issue. This
+  ;; predicate covers every no-verdict adaptive timeout so any of them routes
+  ;; to the backend-timeout (infra) path.
+  (testing "given stream-idle or hard-limit → both match"
     (is (true? (sut/backend-timeout-error? {:llm-error {:timeout {:type :stream-idle :elapsed-ms 360000}}})))
-    (is (true? (sut/backend-timeout-error? {:llm-error {:timeout {:type :stagnation :elapsed-ms 318398}}})))
     (is (true? (sut/backend-timeout-error? {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
   (testing "network-drop is excluded (dedicated retry/resume handling)"
     (is (false? (sut/backend-timeout-error? {:llm-error {:timeout {:type :network-drop :elapsed-ms 30000}}}))))

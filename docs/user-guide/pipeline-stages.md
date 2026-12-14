@@ -96,6 +96,10 @@ pass-through conflict or an unregistered transform. So does one with an empty or
 malformed quality pack, or a rule with no check fn. As with any failed stage, the run
 halts and the stages still pending are skipped.
 
+A stage that depends on the spawning stage also waits for its children. Each
+stage run lists the stages it waited for, children included, under
+`:stage/dependencies`.
+
 ## Publishing: one receipt per record
 
 A publish stage gives its sink the records and, under `:publish/record-ids`
@@ -185,7 +189,9 @@ Deliveries are listed by stage name, so with a declaration each publish stage
 needs a name of its own. A pipeline in which two share one is refused, and a
 stage that spawns a publish stage with a taken name fails.
 
-When a stage's spawn function fails, the records it read are `:failed`.
+When a stage's spawn function fails, the records it read are `:failed`. So are
+those that a stage produced beside a record without an id. The record without
+one cannot be listed; the stage's error says how many there were.
 
 `:delivery/errors` adds what a sink said of a record it did not take.
 
@@ -200,7 +206,7 @@ out:
 | Policy | A rule rejected a record | Some records were not delivered |
 |--------|--------------------------|---------------------------------|
 | `:require-complete`, the default | The publish stages after that rule fail before they open their sink | The run fails |
-| `:allow-partial` | The accepted records are published and the run ends `:partial` | The run ends `:partial`, or fails when nothing was delivered |
+| `:allow-partial` | The accepted records are published and the run ends `:partial`. With none left to publish, the stage fails and its sink is not opened | The run ends `:partial`, or fails when nothing was delivered |
 
 `:allow-partial` needs a `:pipeline/record-id`. The run's record outcomes then
 name each record that was left out, and why.
@@ -208,7 +214,7 @@ name each record that was left out, and why.
 An incremental pipeline keeps its previous cursor when a delivery failed or is
 unknown, so the next run reads those records again. It also publishes again
 the records that were delivered, so its sink should overwrite by id. A run
-that only rejected records moves its cursor on.
+that rejected some records and delivered the rest moves its cursor on.
 
 ## What a run leaves on disk
 

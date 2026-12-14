@@ -91,3 +91,16 @@
     (let [[finished _] (published-by allow-partial checked-stages [{:id "a"} {:id "c"}] {"a" :failed "c" :unknown})]
       (is (= :failed (:pipeline-run/status finished)))
       (is (= :delivery (:error-kind (publish-run finished)))))))
+
+(deftest ^{:stratum 1} test-a-run-that-publishes-nothing-is-not-partial
+  (testing "every record rejected → the run fails, the sink is never called, and the outcomes say why"
+    (let [[finished published] (published-by allow-partial checked-stages [{:id "b" :ok? false}] {})]
+      (is (= :failed (:pipeline-run/status finished)))
+      (is (= :publication (:error-kind (publish-run finished))))
+      (is (= [] published))
+      (is (= [["b" :rejected]]
+             (map (juxt :record/id :record/verdict) (:pipeline-run/record-outcomes finished))))))
+  (testing "the source had no record → the sink is called, and the run completes"
+    (let [[finished published] (published-by allow-partial checked-stages [] {})]
+      (is (= :completed (:pipeline-run/status finished)))
+      (is (= [[]] published)))))

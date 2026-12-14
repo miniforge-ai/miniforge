@@ -36,7 +36,8 @@
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
-                                              "redaction" "registry-scope" "response" "subprocess" "tenancy"]
+                                              "redaction" "registry-admission" "registry-scope"
+                                              "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
@@ -52,7 +53,7 @@
                              :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
-                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "qualification"]}
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
