@@ -16,17 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.capsule-exec
-  "Exec functions that run the agent CLI in a task capsule instead of on
-   the host (N11 §6.1, §6.2). `capsule-exec-fn` runs a buffered call
-   through the executor's `execute!`. `capsule-stream-exec-fn` runs a
-   streaming one: the host runs only the executor's exec argv (`podman
-   exec`, `kubectl exec`) and reads its output. Either way the CLI runs in
-   the capsule's checkout, and a prompt it reads on stdin goes into the
-   capsule as a file first: the in-capsule supervisor gives the command an
-   empty stdin, and the host process's stdin is the supervisor's deadline
-   channel.
-
-   The executor and its functions come in a `capsule` map, so this
+  "Exec functions that run the agent CLI in a task capsule, not on the host
+   (N11 §6.1, §6.2): a buffered call through the executor's `execute!`, a
+   streaming one by running only the executor's exec argv (`podman exec`,
+   `kubectl exec`) on the host. The CLI runs in the capsule's checkout. A
+   prompt on stdin goes in as a file: the in-capsule supervisor gives the
+   command an empty stdin. The executor comes in a `capsule` map, so this
    component does not depend on the executor's:
    {:executor e :env-id id :workdir path
     :execute!  (fn [executor env-id command opts]) -> result
@@ -71,11 +66,9 @@
     (str "/tmp/miniforge-prompt-" (random-uuid) ".txt")))
 
 (defn ^{:stratum 0} stream-deadline-ms
-  "The most total time the host stream gives a call: its progress
-   monitor's, else the default. The capsule's supervisor ends the CLI at
-   this deadline even if the host process is never stopped, so a monitor
-   that holds a nil :max-total-ms gets the default too: `or`, not a get
-   default."
+  "The stream's most total time: its progress monitor's, else the default,
+   also for a nil :max-total-ms (`or`, not a get default), since the
+   capsule's supervisor ends the CLI at it even if the host never does."
   [progress-monitor]
   (or (some-> progress-monitor deref :max-total-ms) (stream-exec/default-max-total-ms)))
 
@@ -106,9 +99,8 @@
 
 (defn ^{:stratum 1} env-refusal
   "The failed result for a call whose opts carry `env` entries, or nil. An
-   OpenCode call's inline config holds its permissions and can hold the
-   operator's provider keys; the executors have no secret-safe way to pass
-   it, and running without it would drop the call's permissions."
+   OpenCode call's inline config holds its permissions and can hold provider
+   keys; no executor passes it safely, and dropping it drops the permissions."
   [env]
   (when (seq env)
     (failure :capsule/env-refused {:names (vec (sort (keys env)))})))
@@ -116,12 +108,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} capsule-exec-fn
-  "An exec function that runs each buffered CLI call in the `capsule` (see
-   the namespace doc) through its `execute!`, in its `:workdir`, with the
-   call's `:stdin` delivered as a prompt file. Its metadata marks it as a
-   capsule exec function (`completion/capsule-exec?`): a file this process
-   writes need not exist in the capsule, so a caller must not hand the CLI
-   a path to one."
+  "An exec function that runs each buffered CLI call in the `capsule`
+   through its `execute!`, in its `:workdir`, the `:stdin` as a prompt file.
+   Marked (`completion/capsule-exec?`) so no caller hands the CLI a path to a
+   host file, which need not exist in the capsule."
   [{:keys [executor env-id workdir execute!] :as capsule}]
   (with-meta
    (fn capsule-exec
@@ -140,14 +130,12 @@
 
 (defn ^{:stratum 2} capsule-stream-exec-fn
   "A stream exec function that runs each streaming CLI call in the
-   `capsule` (see the namespace doc). The host runs the executor's exec
-   argv for the call through `stream-exec/stream-exec-fn`, which keeps its
-   progress monitor, timeouts and process-tree kill, with no host working
-   directory (the call's `:workdir` is a capsule path) and with its stdin
-   held open: the in-capsule supervisor stops the CLI when that stdin
-   closes, as it does when the host process is killed, and at the stream's
-   most total time (`stream-deadline-ms`). The call's `:stdin` goes in as a prompt file. Marked
-   as a capsule exec function, as `capsule-exec-fn` is."
+   `capsule`. The host runs the call's exec argv through
+   `stream-exec/stream-exec-fn` (progress monitor, timeouts, process-tree
+   kill), with no host working directory and its stdin held open: the
+   in-capsule supervisor stops the CLI when that stdin closes and at
+   `stream-deadline-ms`. The `:stdin` goes in as a prompt file. Marked as
+   `capsule-exec-fn` is."
   [{:keys [executor env-id workdir exec-argv] :as capsule}]
   (with-meta
    (fn capsule-stream

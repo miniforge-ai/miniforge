@@ -2,11 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.llm.capsule-exec-test
-  "The capsule exec functions run the agent CLI in the task capsule: the
-   buffered one through the executor's execute!, the streaming one by
-   running only the executor's exec argv on the host. The executor here is
-   a recording stand-in; the one host process the streaming case starts is
-   a `sh` that prints a line, reads one from its stdin and prints it."
+  "The capsule exec functions, with a recording stand-in executor. The one
+   host process the streaming case starts is a `sh` that prints a line,
+   reads one from its stdin and prints it."
   (:require
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.progress-monitor :as pm]
@@ -23,10 +21,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} capsule
-  "A capsule map whose executor functions record into `calls`. `execute!`
-   and `exec-argv` answer with `execute-result` and `argv-result`; copy-to!
-   records the host file's text, whether it exists after the call is read
-   below."
+  "A capsule map whose executor functions record into `calls` (copy-to!
+   records the host file's text) and answer with the given results."
   [calls & {:keys [execute-result argv-result copy-result]
             :or {execute-result {:ok? true :data {:stdout "out" :stderr "err" :exit-code 3}}
                  argv-result    {:ok? true :data {:argv ["sh" "-c" "printf 'a\\n'; read x; printf '%s\\n' \"$x\""]}}
