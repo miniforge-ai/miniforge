@@ -55,8 +55,13 @@ off Cursor's protected-path checks.
    direct entry of those that are directories (`tool-policy/with-children`), is resolved with the Claude hook's link
    following (`tool-policy/follow-links`). Where a link leads elsewhere, `Write(T)` and `Write(T/**)` are added for the
    resolved path and for its canonical form, or the resolved path alone when a link loop leaves no canonical form;
-   `write-cursor-permissions!` adds them after the managed denies. Cursor checks the path as written, with no link
-   followed, so without them a write to the target by its own name passed.
+   `write-cursor-permissions!` adds them after the managed denies. The config root is made absolute and normalized first
+   (Copilot review), so a `..` in a link target climbs from where the root is; a `..` written in the root itself is
+   removed by text, which differs from the kernel only after a link in the root. The bundle's `matchesPathEntry` and
+   `matchGlob` both trim a rule's path, so `Write(T)` for a target ending in whitespace would name T without it; such a
+   target gets `Write(T*)`, which keeps the whitespace and also matches longer names that start with it. `T/**` keeps
+   the whitespace inside the glob. Cursor checks the path as written, with no link followed, so without them a write to
+   the target by its own name passed.
 5. `cursor-managed-deny` is those rules followed by the secret-file denies (`cursor-permission-deny`). Every host
    session's file gets it (capsule sessions refuse Cursor, Known Limit 10), and a project's deny that repeats one of
    them is not written twice.
@@ -88,7 +93,11 @@ off Cursor's protected-path checks.
       to directories outside by absolute paths, and `.miniforge-session/claude-settings.json` links by a relative path
       to a file in the worktree not yet there. Writes to `settings.json` and `settings.local.json` in the `.claude`
       target, to a file in the `.git` target, and to the file by its followed and its canonical path are refused; other
-      files there are not.
+      files there are not. The root is passed relative to the JVM's working directory, ending in `/.`, and every rule
+      names an absolute path. `opencode.json` links to `../oc.json`, which climbs out of the worktree; a write there is
+      refused. `.mcp.json` links to `cfg/m.json` (a trailing space): writes to that file by both paths are refused, and
+      `cfg/m.json` stays writable. The test's `cursor-denies?` trims a rule's path of the characters JavaScript's `trim`
+      removes.
    3. `a-link-loop-still-writes-the-file-test`: `.claude` in a three-link loop has no canonical form; the file is still
       written, with every managed deny.
 3. Changed tests:
@@ -100,7 +109,8 @@ off Cursor's protected-path checks.
    4. `releaser-cursor-session-denies-shell-test` sets the releaser's role.
 4. Every agent test namespace and the `cli-args` tests: 724 tests, 3603 assertions, 0 failures. After the
    pre-push review's fixes: 724 tests, 3603 assertions, 0 failures. With main merged in through 682173b2a: 725
-   tests, 3605 assertions, 0 failures. With the case and link rules: 728 tests, 3627 assertions, 0 failures.
+   tests, 3605 assertions, 0 failures. With the case and link rules: 728 tests, 3627 assertions, 0 failures. After
+   Copilot's review of ea6c88ea8, with main merged in through 10cf56bce: 749 tests, 3775 assertions, 0 failures.
 5. Mutants, each run against the test named, all killed:
    1. F1: `Mcp` rules name `:mcp/server` again (`cursor-mcp-rules-name-the-mcp-json-key-test`).
    2. F2: no MCP role deny in the file (`write-cursor-permissions-role-deny-test`).
@@ -124,8 +134,12 @@ off Cursor's protected-path checks.
    18. LK5: no `T/**` rule below a link target (`where-a-link-leads-is-refused-test`).
    19. LK6: `.git` left out of the link targets (`where-a-link-leads-is-refused-test`).
    20. LK7: a link loop's failed canonical form not caught (`a-link-loop-still-writes-the-file-test`).
+   21. AB1: a relative root not made absolute (`where-a-link-leads-is-refused-test`).
+   22. TW1: no `*` after a target ending in whitespace (`where-a-link-leads-is-refused-test`).
+   23. NM1: the root made absolute but not normalized (`where-a-link-leads-is-refused-test`).
 
-   All 20 run with the case and link rules, all killed; F4's edit now names the new `leaf?` binding.
+   All 23 run after Copilot's review of ea6c88ea8, with main merged in through 10cf56bce, all killed; LK5's edit now
+   names the `rules` binding; F4's edit now names the new `leaf?` binding.
 
 ## Known Limits
 
@@ -152,9 +166,10 @@ off Cursor's protected-path checks.
    other than its followed or canonical path; and a link elsewhere in the worktree that leads to a protected path, such
    as `tools/hooks -> ../.git/hooks`, since Cursor checks the link's own path. The Claude hook refuses that last case
    (pr-lifecycle's `safe-worktree-path`, through `git-dir/symlink-on-path?`) and resolves links under
-   `:tool/managed-config-paths` at each call. A protected directory linked to the worktree or above it gives a rule that
-   denies every write there; for a managed config directory, such as `.miniforge-session`, the Claude hook refuses those
-   writes too (`managed-config-aliases`), but not for `.git`.
+   `:tool/managed-config-paths` at each call. A target whose name holds a line feed, carriage return, U+2028 or U+2029
+   gets no rule that parses: Cursor's rule pattern does not match across them. A protected directory linked to the
+   worktree or above it gives a rule that denies every write there; for a managed config directory, such as
+   `.miniforge-session`, the Claude hook refuses those writes too (`managed-config-aliases`), but not for `.git`.
 8. Only the tools of miniforge's own server get MCP denies. A tool of another server in the project's or the user's
    `.cursor/mcp.json` is denied to no role, while the Claude hook refuses every `mcp__<other>__` tool. Whether such
    a server loads depends on Cursor's approvals file, as in Known Limit 1.
