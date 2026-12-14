@@ -90,6 +90,13 @@
   [outcome]
   (boolean (some #(= :rollback-failed (get-in % [:anomaly/data :reason])) (:files-refused outcome))))
 
+(defn- ^{:stratum 0} dirty-refusal
+  "The `:conflict` anomaly for a repo whose tracked files hold uncommitted
+   changes: a fix to such a file would commit them with it."
+  [repo-path]
+  (anomaly/anomaly :conflict (msg/t :execute/dirty-tree-refused {:repo repo-path})
+                   {:file "." :reason :dirty-tree}))
+
 (defn- ^{:stratum 0} commit-and-open-pr!
   "Commit `patched`, one `{:file f :violations [...]}` per patched file,
    with the PR doc at `pr-doc-path` on `branch`, push the branch and open a
@@ -186,14 +193,21 @@
    repo. :prs holds the result of each rule that opened a PR; a rule with no
    file patched, because each was refused or none of its fixes applied, or
    whose PR doc was not written, opened none and is left out, though its
-   refusals are counted. A rule whose fix was not undone ends the run
-   (`halts?`)."
+   refusals are counted. When tracked files hold uncommitted changes
+   (`git/clean-tree?`), no rule is run and :files-refused holds only the
+   `dirty-refusal`. A rule whose fix was not undone ends the run (`halts?`)."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
         by-rule    (group-by :task/rule-id auto-tasks)]
-    (if (empty? by-rule)
+    (cond
+      (empty? by-rule)
       {:prs [] :violations-fixed 0 :files-changed 0 :files-refused []}
+
+      (not (git/clean-tree? repo-path))
+      {:prs [] :violations-fixed 0 :files-changed 0 :files-refused [(dirty-refusal repo-path)]}
+
+      :else
       (let [outcomes (reduce (fn [acc [rule-id tasks]]
                                (let [first-v (first (get (first tasks) :task/violations []))
                                      outcome (fix-and-pr-for-rule! repo-path rule-id

@@ -43,16 +43,29 @@ Domain: `compliance-scanner` only. Base branch: `main`.
    2. `pr-doc-filename` reduces `category` and `title` to `[a-z0-9-]` (`file-name-segment`). The file
       name is one segment directly under `docs/pull-requests/`, with no separator, no `..` and no
       leading dot.
-3. `execute.clj`: the PR doc is written before the commit (`write-rule-pr-doc!`). When it is not
-   written, its anomaly joins the rule's `:files-refused`, the patched files are checked out again
-   (`discard-patches!`), and no add, commit, push or `gh pr create` runs. The rule counts no fix and is
-   not listed in `:prs`. Without the checkout, its patches would ride, uncommitted, onto the next rule's
-   branch.
-4. `report.clj`: `write-report!` and `write-work-spec!` write through `create-in-repo!`. Each returns
+3. `execute.clj`, per rule:
+   1. The PR doc path is checked (`symlink/create-refusal`) before any file is patched. A refused path
+      joins the rule's `:files-refused`, and nothing is patched, so nothing needs undoing.
+   2. The doc is written before the commit (`write-rule-pr-doc!`). If that write still refuses, as when
+      a link appears after the check, each patched file is written back to the text read before its
+      patch (`restore-patched!`, through `symlink/write-in-repo!`). Git is not used, so no file name is
+      read as a pathspec.
+   3. A file not restored is refused, with a `:rollback-failed` anomaly, and `execute!` runs no later
+      rule, which could commit that fix.
+   4. A refused doc means no add, commit, push or `gh pr create`. The rule counts no fix and is not
+      listed in `:prs`.
+4. `execute.clj`, `execute!`: a repo whose tracked files hold uncommitted changes
+   (`execute-git/clean-tree?`, `git status --porcelain --untracked-files=no`) gets no fix, and
+   `:files-refused` holds one `:conflict` anomaly with reason `:dirty-tree`. Each rule detaches HEAD at
+   `origin/main` and stages its patched files, so an uncommitted change would ride onto a rule branch and
+   into its commit. Untracked files are left out: the workflow's plan phase writes its report and work
+   spec into the repo just before execute.
+5. `report.clj`: `write-report!` and `write-work-spec!` write through `create-in-repo!`. Each returns
    the path written, as before, or the anomaly. `compliance-run!` returns the first writer's anomaly in
    place of the plan.
-5. Messages: `:execute/symlink-refused` now reads "not read or written", since it also covers the PR
-   doc. `:execute/outside-repo-refused` is new.
+6. Messages: `:execute/symlink-refused` now reads "not read or written", since it also covers the PR
+   doc. `:execute/outside-repo-refused`, `:execute/dirty-tree-refused` and `:execute/rollback-failed`
+   are new.
 
 ## Behavior Changes
 
@@ -61,6 +74,9 @@ Domain: `compliance-scanner` only. Base branch: `main`.
 2. PR doc names drop characters outside `[a-z0-9-]` from the category and a leading `-` from the title
    part. A Dewey category such as `210` is unchanged.
 3. The report writers return a `:fault` anomaly for an I/O error where they threw before.
+4. `execute!` refuses a working tree with uncommitted changes to tracked files, and `mf scan --execute`
+   prints the refusal. Before, those changes were carried across the rule branches and could be
+   committed with a fix.
 
 ## Known Limits
 
@@ -72,12 +88,14 @@ Domain: `compliance-scanner` only. Base branch: `main`.
    followed. `read-in-repo` and `write-in-repo!` document the same limit.
 3. On a case-insensitive file system, a repo whose `docs/pull-requests` differs only in case (such as
    `Docs/`) has its PR doc refused, since the real path differs. Patched files are checked the same way.
-4. The workflow's `compliance-plan` phase ignores what the report writers return. A refused report is
-   not written, but the phase does not fail. Changing that belongs to `workflow-compliance-scanner`.
-5. `discard-patches!` checks the patched files out from the index. Like the rest of `execute!`, which
-   detaches HEAD at `origin/main` before each rule, it assumes the working tree held no other change to
-   those files.
-6. `git/branch-slug` still puts the raw category in the branch name. Git refuses a branch name with
+4. The workflow's `compliance-plan` phase ignores what the report writers return. PR_3_LINK fixes that
+   in `workflow-compliance-scanner`; it is split out to keep this PR under the line budget.
+5. The dirty-tree check skips untracked files. An untracked file that a rule patches is staged with the
+   fix. A rerun on the same day, in a repo that tracks that day's `docs/compliance/` work spec, is
+   refused as dirty once the plan phase rewrites it.
+6. A rule whose commit fails leaves its fix and PR doc in the tree, which the next rule's checkout
+   carries. That predates this PR; the dirty-tree check runs once, before the first rule.
+7. `git/branch-slug` still puts the raw category in the branch name. Git refuses a branch name with
    `..` or `:`, so this cannot write a file, but such a rule's git commands fail. Not changed here.
 
 ## Testing Plan
@@ -101,8 +119,18 @@ points into it. Git and `gh` are recorded, not run.
    dot give one segment under `docs/pull-requests/`.
 2. `a-linked-pr-doc-path-opens-no-pr-test`: the three links above. Each case: nothing changes under
    `outside/`, the doc is listed under `:files-refused` with reason `:symlink`, `:prs` is empty, nothing
-   is counted, and the only git call is the checkout of the patched file. No commit is made.
-3. `a-rule-whose-category-and-title-climb-writes-its-doc-in-the-repo-test`: a category that would climb
+   is counted, and no file write, git or `gh` call is made.
+3. `a-doc-refused-after-patching-restores-the-files-test`: with `symlinked?` stubbed to miss, the rule
+   patches `[ab].clj` and `:(literal)regular.clj`, then the doc write refuses. Both files get their text
+   back; `a.clj`, `b.clj` and `regular.clj`, which those names match as pathspecs, are untouched; no git
+   call is made.
+4. `a-fix-not-undone-ends-the-run-test`: the restore write refuses. The file, the doc and a
+   `:rollback-failed` anomaly are refused, and the second rule's file is never patched.
+5. `a-dirty-tree-gets-no-fix-test`: `clean-tree?` false gives one `:dirty-tree` refusal, no write and no
+   git call.
+6. `clean-tree-reads-tracked-changes-only-test`: `clean-tree?` on a clean status, a changed tracked
+   file, and a failed `git status`, and the arguments it passes.
+7. `a-rule-whose-category-and-title-climb-writes-its-doc-in-the-repo-test`: a category that would climb
    to `outside/` without the reduction. Nothing is written outside, the doc lands in
    `docs/pull-requests/`, and the PR opens. This case commits, since its doc path is safe once reduced.
 
@@ -112,26 +140,12 @@ refusal and writes nothing outside, and `compliance-run!` returns the refusal in
 ### Results
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`:
-191 tests, 824 assertions, 0 failures, 0 errors.
+TEST_COUNTS. `execute-repo-config-test` runs `execute!` against a real repo with a bare origin, so
+`clean-tree?` is checked there against real `git status` on a clean tree.
 
 ### Mutants
 
-Each mutant was applied in memory and the four new test namespaces plus `symlink-test`,
-`execute-test` and `pr-review-test` were run (baseline: 38 tests, 167 assertions, all passing). Each
-was killed:
-
-1. G1, the link check before any directory is made, removed: 2 failures.
-2. G2, the parent real-path recheck removed: 2 failures.
-3. G3, `NOFOLLOW_LINKS` dropped from the create open: 2 failures.
-4. G4, the check for a path that leaves the root removed: 2 failures, 1 error.
-5. G5a, the category not reduced to a segment: 5 failures.
-6. G5b, the title not reduced to a segment: 11 failures.
-7. G5c, the segment keeping `.` and `/`: 6 failures.
-8. G6, the PR opened although the doc was refused: 9 failures.
-9. G7, the doc refusal left out of `:files-refused`: 3 failures.
-10. G8, the patched files not checked out again: 3 failures.
-11. R1, the report writers spitting through links again: 6 failures.
-12. R2, `compliance-run!` returning the plan after a refused write: 2 failures.
+MUTANT_RESULTS
 
 ## Deployment Plan
 
@@ -140,6 +154,7 @@ None.
 ## Related Issues/PRs
 
 1. #2025: the guard for patched files this PR extends.
+2. PR_3_LINK: the workflow's plan phase fails when these writers refuse.
 
 ## Checklist
 
@@ -147,5 +162,8 @@ None.
 - [x] The open does not follow a final link, and the parent's real path is checked after it is made
 - [x] The file name is one safe segment
 - [x] A refused doc stops its rule's commit, push and PR, and is reported in `:files-refused`
+- [x] The doc path is checked before patching; a later refusal restores the files without git, and a
+      failed restore stops the run
+- [x] A dirty tree gets no fix
 - [x] The report writers use the same write
 - [x] One mutant per guard, each killed

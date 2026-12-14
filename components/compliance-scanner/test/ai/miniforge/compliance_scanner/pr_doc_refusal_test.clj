@@ -17,9 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.compliance-scanner.pr-doc-refusal-test
   "A rule's PR doc is written in the repo under a one-segment name, and a
-   rule whose PR doc is not written opens no PR and keeps no fix. Git and
-   gh are recorded rather than run; the links point into the fixture
-   (`repo-write-fixtures`)."
+   rule whose PR doc is not written opens no PR and keeps no fix. A dirty
+   tree gets no fix. Git and gh are recorded rather than run; the links
+   point into the fixture (`repo-write-fixtures`)."
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -66,14 +66,15 @@
           (is (not (str/starts-with? file "."))))))))
 
 (defn- ^{:stratum 0} run-execute
-  "Run `execute!` over `tasks` with the date fixed, each file write
-   recorded as `[:write <file>]`, and git and gh recorded rather than run.
-   `stubs`, vars to fns, replace more. Returns
+  "Run `execute!` over `tasks` with the date fixed, the tree clean, each
+   file write recorded as `[:write <file>]`, and git and gh recorded rather
+   than run. `stubs`, vars to fns, replace more. Returns
    `{:result <execute! result> :calls [[<arg> ...] ...]}`."
   ([repo tasks] (run-execute repo tasks {}))
   ([repo tasks stubs]
    (let [calls (atom []) write symlink/write-in-repo!]
      (with-redefs-fn (merge {#'pr-doc/today-str          (constantly "2026-01-01")
+                             #'git/clean-tree?           (constantly true)
                              #'git/reset-to-origin-main! (fn [& _] nil)
                              #'git/create-rule-branch!   (fn [& _] nil)
                              #'git/git!                  (fn [_ & args] (swap! calls conj (vec args)) "")
@@ -84,6 +85,15 @@
                                                            (write root file text))}
                             stubs)
        #(hash-map :result (scanner/execute! {:dag-tasks tasks} repo) :calls @calls)))))
+
+(deftest ^{:stratum 0} clean-tree-reads-tracked-changes-only-test
+  (doseq [[status clean?] [[{:exit 0 :out ""} true]
+                           [{:exit 0 :out " M regular.clj\n"} false]
+                           [{:exit 128 :out ""} false]]]
+    (let [seen (atom nil)]
+      (with-redefs [git/git! (fn [_ & args] (reset! seen args) status)]
+        (is (= clean? (git/clean-tree? "/r")) (pr-str status))
+        (is (= ["status" "--porcelain" "--untracked-files=no"] @seen))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -135,6 +145,15 @@
                 ["." :rollback-failed]]
                (refused-as result)))
         (is (= fx/source (slurp (io/file repo "later.clj"))) "the later rule is not run")))))
+
+(deftest ^{:stratum 1} a-dirty-tree-gets-no-fix-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (let [{:keys [result calls]} (run-execute repo [(task "210" "Nil-safe map access")]
+                                                {#'git/clean-tree? (constantly false)})]
+        (is (= [["." :dirty-tree]] (refused-as result)))
+        (is (= [] calls))
+        (is (= fx/source (slurp (io/file repo "regular.clj"))))))))
 
 (deftest ^{:stratum 1} a-rule-whose-category-and-title-climb-writes-its-doc-in-the-repo-test
   (fx/with-fixture
