@@ -78,27 +78,33 @@ in dogfood yet; this closes it before it does.
    a string command under `sh -c` and returns `:exit-code`
    (`oci_cli/container.clj`, `kubernetes_exec.clj`,
    `worktree/executor.clj`).
+7. Copilot's review of the third push found the host-mode counterpart:
+   `slurp` throws on a role-file path it cannot read (no permission, or a
+   directory), and the baseline read now runs before the session body, so
+   such a path aborted the turn before the agent ran. Main threw there
+   too (`parse-edn-file` reads outside its `try`), but only after the
+   session. The host reader now catches the `IOException`, logs it, and
+   returns `::unread`, as the capsule reader does.
 
 ## Changes in Detail
 
 1. `artifact_session/readers.clj`:
    - New, Layer 0: `read-worktree-role-content` (host) and
      `read-capsule-role-content` (capsule, one command) return a role
-     file's raw content, or nil when it is missing or empty. The capsule
-     reader returns `::unread` when the read failed, and logs
-     `:warn/capsule-role-file-unread`. `session-written-roles` returns the
-     roles whose raw content differs between two reads, leaving out a role
-     whose first read failed. `read-roles` maps roles to what a reader
-     returns, and replaces `collect-worktree-artifacts`.
+     file's raw content, or nil when it is missing or empty. Each returns
+     `::unread` when the read failed, and logs `:warn/role-file-unread`.
+     `session-written-roles` returns the roles whose raw content differs
+     between two reads, leaving out a role whose first read failed.
+     `read-roles` maps roles to what a reader returns, and replaces
+     `collect-worktree-artifacts`.
    - New, Layer 1: `role-content-reader-for-mode`, the raw counterpart of
      `role-reader-for-mode`.
    - `read-worktree-artifact` and `read-capsule-worktree-artifact` parse
      what the content readers return, so the comparison and the parse
      read the same bytes. `read-capsule-worktree-artifact` moves to
-     Layer 1 and parses nothing after a failed read. Parse warnings and
+     Layer 1. Both parse nothing after a failed read. Parse warnings and
      paths are unchanged.
-   - `artifact_session/parsing.clj`: the `:warn/capsule-role-file-unread`
-     message.
+   - `artifact_session/parsing.clj`: the `:warn/role-file-unread` message.
 2. `artifact_session.clj` `run-session`: reads the raw role files before
    calling `body-fn` and again after, and parses only the roles in
    `session-written-roles` of the two into `:worktree-artifacts`. The
@@ -110,7 +116,9 @@ in dogfood yet; this closes it before it does.
    `with-session-leaves-out-an-earlier-sessions-role-file-test`. An
    `implement.edn` already on disk is not reported when the session writes
    nothing, including when its `created-at` does not parse, and is
-   reported with its new content when the session rewrites it.
+   reported with its new content when the session rewrites it. A
+   directory at `.miniforge/implement.edn` does not stop the session: the
+   body runs, the role is left out, and the failed read is logged.
 5. `artifact_session_capsule_test.clj`: new
    `capsule-role-file-with-unread-baseline-is-not-written-test`. The
    pre-session read of an existing `implement.edn` fails with
@@ -141,10 +149,11 @@ in dogfood yet; this closes it before it does.
   the session wrote.
 - A malformed role file left by an earlier session is not parsed, so it
   no longer logs a parse warning.
-- In capsule mode, a role file that cannot be read before the session is
-  not reported even if the session writes it; the result falls through to
-  the MCP artifact and the file fallback. A failed role-file read logs a
-  WARN. Before this PR, a failed read returned nothing, silently.
+- A role file that cannot be read before the session is not reported
+  even if the session writes it; the result falls through to the MCP
+  artifact and the file fallback. A failed role-file read logs a WARN.
+  Before this PR, a failed capsule read returned nothing, silently, and a
+  failed host read threw after the session.
 
 ## What this does not change
 
@@ -163,7 +172,9 @@ in dogfood yet; this closes it before it does.
   parsed comparison (1 failure) and passes with the raw one.
 - The failed-baseline capsule test fails against the second push's reader
   (2 failures) and passes with this one.
-- Full `agent` component suite: 64 namespaces, 658 tests, 3215
+- The directory case errors against the third push's reader
+  (`FileNotFoundException`) and passes with this one.
+- Full `agent` component suite: 64 namespaces, 659 tests, 3224
   assertions, 0 failures.
 - clj-kondo: 0 errors, 0 warnings. stratum-lint: clean; each changed file
   is a `--fix` fixed point.
@@ -181,7 +192,7 @@ No configuration or migration. Takes effect on the next run.
 ## Checklist
 
 - [x] Regression test for an earlier session's role file
-- [x] Regression test for a failed pre-session capsule read
+- [x] Regression tests for failed pre-session reads (capsule and host)
 - [x] Nine tests updated to write role files inside the session
 - [x] Pre-existing SL003 in the capsule test cleared
 - [x] clj-kondo and stratum-lint clean

@@ -60,13 +60,20 @@
         after))
 
 (defn ^{:stratum 0} read-worktree-role-content
-  "The raw content of <workdir>/.miniforge/<role>.edn, or nil when the file
-   is missing or empty."
+  "The raw content of <workdir>/.miniforge/<role>.edn, nil when the file is
+   missing or empty, or `::unread` when something exists at that path and
+   cannot be read (no permission, or a directory). The failed read is
+   logged, not thrown: the reader runs before the session body too, and the
+   session must still run."
   [workdir role]
   (when (and workdir role)
     (let [f (parsing/worktree-artifact-file workdir role)]
       (when (.exists f)
-        (not-empty (slurp f))))))
+        (try
+          (not-empty (slurp f))
+          (catch java.io.IOException e
+            (parsing/emit-system-message! :warn/role-file-unread (.getPath f) (ex-message e))
+            ::unread))))))
 
 (defn ^{:stratum 0} read-capsule-role-content
   "The raw content of <workdir>/.miniforge/<role>.edn inside a capsule, nil
@@ -83,7 +90,7 @@
                   {:workdir (:workdir session)})]
       (if (and (true? (:ok? result)) (= 0 (get-in result [:data :exit-code])))
         (not-empty (get-in result [:data :stdout] ""))
-        (do (parsing/emit-system-message! :warn/capsule-role-file-unread path
+        (do (parsing/emit-system-message! :warn/role-file-unread path
                                           (or (get-in result [:error :message])
                                               (str "exit " (pr-str (get-in result [:data :exit-code])))))
             ::unread)))))
@@ -324,11 +331,12 @@
    Returns: parsed artifact map with UUID types, or nil (missing,
    unreadable, or parse failure — all logged to stderr, never thrown)."
   [workdir role]
-  (when-let [content (read-worktree-role-content workdir role)]
-    (parsing/parse-edn-content content
-                               (comp parsing/parse-uuid-strings edn/read-string)
-                               :warn/worktree-artifact-parse
-                               (.getPath (parsing/worktree-artifact-file workdir role)))))
+  (let [content (read-worktree-role-content workdir role)]
+    (when (string? content)
+      (parsing/parse-edn-content content
+                                 (comp parsing/parse-uuid-strings edn/read-string)
+                                 :warn/worktree-artifact-parse
+                                 (.getPath (parsing/worktree-artifact-file workdir role))))))
 
 (defn ^{:stratum 1} read-artifact
   "Read the artifact EDN file from a session directory.
@@ -406,7 +414,7 @@
 
 (defn ^{:stratum 1} role-content-reader-for-mode
   "Like `role-reader-for-mode`, but the fn returns the role file's raw
-   content, unparsed, or `::unread` when a capsule read failed."
+   content, unparsed, or `::unread` when the read failed."
   [mode session workdir]
   (case mode
     :capsule #(read-capsule-role-content session %)

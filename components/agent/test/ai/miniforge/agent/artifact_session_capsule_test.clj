@@ -260,7 +260,7 @@
           ;; Both sources absent → WARN must have been written
           (is (str/includes? (str err) "WARN: no artifact found")
               "WARN must fire when both MCP and worktree artifacts are absent")
-          (is (not (str/includes? (str err) "could not read capsule role file"))
+          (is (not (str/includes? (str err) "could not read role file"))
               "a missing role file is absent, not a failed read"))
         (finally
           (delete-dir! dir))))))
@@ -296,7 +296,7 @@
           (is (true? @failed) "the pre-session read of implement.edn failed")
           (is (not (contains? (:worktree-artifacts result) :implement))
               "without a baseline, the unchanged file is not the session's output")
-          (is (str/includes? (str err) "WARN: could not read capsule role file")
+          (is (str/includes? (str err) "WARN: could not read role file")
               "the failed read is logged"))
         (finally
           (delete-dir! dir))))))

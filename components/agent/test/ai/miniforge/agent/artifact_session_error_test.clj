@@ -489,6 +489,27 @@
         (finally
           (cleanup-dir! workdir)))))
 
+  (testing "a role-file path that cannot be read does not stop the session"
+    ;; The baseline read runs before the body. A directory where
+    ;; implement.edn belongs cannot be read; the session still runs, the
+    ;; role is left out, and the failed read is logged.
+    (let [workdir (make-temp-workdir)
+          f       (io/file workdir ".miniforge" "implement.edn")
+          ctx     {:execution/worktree-path workdir}
+          ran?    (atom false)
+          err     (java.io.StringWriter.)]
+      (try
+        (.mkdirs f)
+        (let [result (binding [*err* err]
+                       (session/with-session ctx (fn [_session] (reset! ran? true) :wrote-nothing)))]
+          (is (true? @ran?) "the session body ran")
+          (is (= :wrote-nothing (:llm-result result)))
+          (is (not (contains? (:worktree-artifacts result) :implement)))
+          (is (str/includes? (str err) "WARN: could not read role file")
+              "the failed read is logged"))
+        (finally
+          (cleanup-dir! workdir)))))
+
   (testing "a role file the session rewrites is reported with its new content"
     (let [workdir (make-temp-workdir)
           f       (io/file workdir ".miniforge" "implement.edn")
