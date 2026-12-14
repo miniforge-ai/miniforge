@@ -27,6 +27,8 @@ sees every file many times and refuses the directory for duplicate names.
 1. `knowledge`: new `files-under`. It follows links, and skips a directory whose real path
    it has read. It finds files in the same order as `file-seq`.
 2. `policy-pack`: `compile-standards-pack` and `find-rule-files` use it.
+3. `algorithms/interface.clj`: layer headings and metadata only, which the commit hook
+   adds. An earlier commit of this PR had the walk there.
 
 ### Decisions
 
