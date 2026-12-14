@@ -185,12 +185,12 @@
     (is (nil? (sut/format-sync-time nil)))))
 
 ;; ============================================================================
-;; fleet-action-onclick tests
+;; fleet-data-action tests
 ;; ============================================================================
-(deftest ^{:stratum 0} fleet-action-onclick-test
-  (testing "Returns correct onclick handlers"
-    (is (str/includes? (sut/fleet-action-onclick :add-repo) "addRepo"))
-    (is (str/includes? (sut/fleet-action-onclick :discover-repos) "discoverRepos"))
-    (is (str/includes? (sut/fleet-action-onclick :sync-prs) "syncPrs"))
-    (is (str/includes? (sut/fleet-action-onclick :discover-sync) "discoverAndSync"))
-    (is (= "" (sut/fleet-action-onclick :unknown)))))
+(deftest ^{:stratum 0} fleet-data-action-test
+  (testing "Returns the data-action name app.js binds"
+    (is (= "fleet-add-repo" (sut/fleet-data-action :add-repo)))
+    (is (= "fleet-discover-repos" (sut/fleet-data-action :discover-repos)))
+    (is (= "fleet-sync-prs" (sut/fleet-data-action :sync-prs)))
+    (is (= "fleet-discover-and-sync" (sut/fleet-data-action :discover-sync)))
+    (is (nil? (sut/fleet-data-action :unknown)))))

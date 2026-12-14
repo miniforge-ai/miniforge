@@ -575,7 +575,8 @@ A minimal compliant OPSV implementation MUST:
 
 ## Annex A — Implementation Conformance Status (informative)
 
-This annex is **informative**, recording implementation state as of 2026-11-17.
+This annex is **informative**. It distinguishes verified behavior from
+unverified end-to-end conformance.
 
 ### A.1 Implemented
 
@@ -594,6 +595,10 @@ shared N2 lifecycle with the simulated adapter. It discovers CPU and backlog
 drivers, synthesizes an HPA/KEDA-compatible proposal, and assembles evidence.
 It emits the required lifecycle and domain events and completes in `:recommend-only`
 mode with no external effects.
+
+The read-only evidence view correlates a sealed bundle with its linked
+planning event to scope proposals to a service. A multi-service verdict
+does not verify each service separately. The view does not observe deployment.
 
 The governed PR coordinator has a GitHub adapter for exact-payload creation and
 read-only reconciliation of uncertain outcomes. Tests exercise the runtime PR
@@ -616,7 +621,8 @@ end-to-end native staging conformance.
   policy apply. The final apply path with verified rollback and postcondition
   monitoring is not established.
 - **CLI/TUI and drift (§3, §8).** The six canonical commands, Fleet drill-down,
-  policy-state projection, and drift producer are not implemented.
+  and scheduled drift producer are not implemented. Current policy still
+  requires a live observation; the evidence view leaves it unknown.
 - **Agent-budget use case.** The second OPSV domain and its pinned experiment
   fixture are not implemented.
 

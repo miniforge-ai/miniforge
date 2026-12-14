@@ -62,7 +62,7 @@
                           (keep #(get-in % [:error :message]))
                           (filter not-empty))
         rate-limit-candidates (failure-source/rate-limit-candidates (:execution/phase-results result))
-        rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your limit|quota.?exceeded"
+        rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your (?:\w+ )?limit|quota.?exceeded"
                                                 (str %))
                                       (cons execution-error rate-limit-candidates)))]
     (or rate-limit-msg
