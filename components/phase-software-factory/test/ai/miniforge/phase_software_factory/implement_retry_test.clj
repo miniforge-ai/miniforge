@@ -111,7 +111,6 @@
   "Implementer errors for a network drop and each backend timeout type."
   {:network-drop (timeout-error :network-drop short-elapsed-ms)
    :stream-idle (timeout-error :stream-idle short-elapsed-ms)
-   :stagnation (timeout-error :stagnation short-elapsed-ms)
    :hard-limit (timeout-error :hard-limit short-elapsed-ms)})
 
 (def ^{:stratum 1} curators-by-disk

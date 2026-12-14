@@ -42,9 +42,6 @@
 (def ^{:stratum 0} ^:private htmx-script-path
   "/js/htmx.min.js")
 
-(def ^{:stratum 0} ^:private htmx-ws-script-path
-  "/js/htmx-ws.js")
-
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
 
@@ -187,8 +184,7 @@
    [:script {:type "module" :async true :blocking "render" :src theme-boot-script-path}]
    [:link {:rel "stylesheet" :href stylesheet-path}]
    (messages-data-block)
-   [:script {:src htmx-script-path}]
-   [:script {:src htmx-ws-script-path}]])
+   [:script {:src htmx-script-path}]])
 
 (defn- ^{:stratum 1} theme-picker
   []

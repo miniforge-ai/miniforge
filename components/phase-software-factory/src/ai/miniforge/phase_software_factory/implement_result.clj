@@ -90,8 +90,8 @@
 
 (defn ^{:stratum 0} backend-timeout-in-result?
   "True when the agent result carries an adaptive-timeout signal that
-   is NOT `:network-drop` — i.e. the LLM call hit a stream-idle,
-   stagnation, or hard-limit timeout. Mirrors
+   is NOT `:network-drop` — i.e. the LLM call hit a stream-idle or
+   hard-limit timeout. Mirrors
    `network-drop-in-result?`'s three-location path priority so the
    two timeout families stay symmetrically shaped (matching the
    2026-06-06 phase-timeout PR-A primitives in result-boundary).
@@ -112,13 +112,13 @@
    emitted 429/quota messages; this keys off the LLM client's own
    adaptive-timeout taxonomy."
   [result]
-  (let [timeout-types #{:stream-idle :stagnation :hard-limit}
+  (let [timeout-types #{:stream-idle :hard-limit}
         boundary-type (or (get-in result [:error :data :timeout :type])
                           (get-in result [:timeout :type]))]
     (or (contains? timeout-types boundary-type)
         (let [msg (get-in result [:error :message])]
           (and (string? msg)
-               (re-find #"(?i)type:\s*(stream-idle|stagnation|hard-limit)" msg))))))
+               (re-find #"(?i)type:\s*(stream-idle|hard-limit)" msg))))))
 
 (defn ^{:stratum 0} turn-cut-in-result?
   "True when the implementer's turn stopped before the agent finished: cut
@@ -257,7 +257,7 @@
 
 (defn ^{:stratum 1} infra-timeout-in-result?
   "True when an error agent result carries a network drop or a backend
-   timeout (stream-idle, stagnation, hard-limit)."
+   timeout (stream-idle, hard-limit)."
   [result]
   (and (response/error? result)
        (or (network-drop-in-result? result)

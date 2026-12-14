@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.telemetry
   "Telemetry helpers for phase implementations.
 
@@ -32,9 +31,9 @@
    [ai.miniforge.event-stream.interface :as event-stream]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Event-stream resolution
 
-(defn resolve-event-stream
+;; Event-stream resolution
+(defn ^{:stratum 0} resolve-event-stream
   "Locate the event-stream atom from an execution context.
 
    Checks multiple keys used by different callers:
@@ -46,7 +45,7 @@
   (or (:event-stream ctx)
       (:execution/event-stream ctx)))
 
-(defn- resolve-workflow-id
+(defn- ^{:stratum 0} resolve-workflow-id
   "Extract workflow-id from execution context, checking multiple keys.
 
    Different callers place the workflow id under different context keys.
@@ -56,20 +55,18 @@
       (:workflow/id ctx)
       (:workflow-id ctx)))
 
-;------------------------------------------------------------------------------ Layer 0
 ;; Internal helpers
-
-(defn- safe-publish!
+(defn- ^{:stratum 0} safe-publish!
   "Publish an event to the stream, swallowing errors to avoid breaking phases."
   [stream event]
   (try
     (event-stream/publish! stream event)
     (catch Exception _ nil)))
 
-;------------------------------------------------------------------------------ Layer 0
-;; Streaming callback construction
+;------------------------------------------------------------------------------ Layer 1
 
-(defn create-streaming-callback
+;; Streaming callback construction
+(defn ^{:stratum 1} create-streaming-callback
   "Create an event-stream backed streaming callback for a phase agent.
 
    Returns nil when the execution context has no event stream, or when callback
@@ -84,7 +81,116 @@
                                                :quiet? (boolean (:quiet ctx))})
       (catch Exception _ nil))))
 
-(defn create-streaming-callback-or-noop
+;; Agent lifecycle event emission
+(defn ^{:stratum 1} emit-agent-started!
+  "Publish an :agent/started event.
+   Called when a phase begins executing an agent invocation."
+  [ctx _phase-kw agent-id]
+  (when-let [stream (resolve-event-stream ctx)]
+    (let [workflow-id (resolve-workflow-id ctx)]
+      (try
+        (let [event (event-stream/agent-started stream workflow-id agent-id)]
+          (safe-publish! stream event))
+        (catch Exception _ nil)))))
+
+(defn ^{:stratum 1} emit-agent-completed!
+  "Publish an :agent/completed event.
+   Called when a phase's agent invocation finishes."
+  [ctx _phase-kw agent-id _result]
+  (when-let [stream (resolve-event-stream ctx)]
+    (let [workflow-id (resolve-workflow-id ctx)]
+      (try
+        (let [event (event-stream/agent-completed stream workflow-id agent-id)]
+          (safe-publish! stream event))
+        (catch Exception _ nil)))))
+
+;; Milestone transition event emission
+(defn ^{:stratum 1} emit-milestone-reached!
+  "Publish a :workflow/milestone-reached event when a phase successfully completes.
+
+   Called automatically from emit-phase-completed! when :outcome is :success.
+   Can also be called directly to mark an explicit milestone transition.
+
+   Safe no-op when no event stream is available or publishing fails.
+
+   Arguments:
+   - ctx      — execution context map
+   - phase-kw — phase keyword that completed (used as the milestone name)
+   - result   — result map from the phase (may include :artifacts, :tokens, :cost-usd)"
+  [ctx phase-kw _result]
+  (when-let [stream (resolve-event-stream ctx)]
+    (let [workflow-id (resolve-workflow-id ctx)]
+      (try
+        (let [event (event-stream/milestone-reached stream workflow-id phase-kw)]
+          (safe-publish! stream event))
+        (catch Exception _ nil)))))
+
+(defn ^{:stratum 1} emit-milestone-started!
+  "Publish a :phase/milestone-started event when a phase begins execution.
+
+   Called automatically from emit-phase-started! to signal that a named
+   milestone checkpoint has entered an in-progress state.
+
+   Safe no-op when no event stream is available.
+
+   Arguments:
+   - ctx      — execution context map
+   - phase-kw — phase keyword used as the milestone identifier"
+  [ctx phase-kw]
+  (when-let [stream (resolve-event-stream ctx)]
+    (let [workflow-id (resolve-workflow-id ctx)]
+      (try
+        (let [event (event-stream/milestone-started stream workflow-id phase-kw)]
+          (safe-publish! stream event))
+        (catch Exception _ nil)))))
+
+(defn ^{:stratum 1} emit-milestone-completed!
+  "Publish a :phase/milestone-completed event when a phase succeeds.
+
+   Called automatically from emit-phase-completed! when :outcome is :success.
+
+   Safe no-op when no event stream is available.
+
+   Arguments:
+   - ctx      — execution context map
+   - phase-kw — phase keyword used as the milestone identifier
+   - result   — result map from the phase (may include :artifacts, :tokens, :cost-usd)"
+  [ctx phase-kw _result]
+  (when-let [stream (resolve-event-stream ctx)]
+    (let [workflow-id (resolve-workflow-id ctx)]
+      (try
+        (let [event (event-stream/milestone-completed
+                     stream
+                     workflow-id
+                     phase-kw
+                     (str (name phase-kw) " milestone completed"))]
+          (safe-publish! stream event))
+        (catch Exception _ nil)))))
+
+(defn ^{:stratum 1} emit-milestone-failed!
+  "Publish a :phase/milestone-failed event when a phase fails.
+
+   Called automatically from emit-phase-completed! when :outcome is not :success.
+
+   Safe no-op when no event stream is available.
+
+   Arguments:
+   - ctx      — execution context map
+   - phase-kw — phase keyword used as the milestone identifier
+   - result   — result map from the phase (may include :error, :outcome)"
+  [ctx phase-kw result]
+  (when-let [stream (resolve-event-stream ctx)]
+    (let [workflow-id (resolve-workflow-id ctx)
+          reason      (or (get-in result [:error :message])
+                          (str (name phase-kw) " milestone failed"))]
+      (try
+        (let [event (event-stream/milestone-failed stream workflow-id phase-kw reason)]
+          (safe-publish! stream event))
+        (catch Exception _ nil)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-streaming-callback-or-noop
   "Create a streaming callback, or a no-op function if event stream is unavailable.
 
    Unlike create-streaming-callback, this never returns nil — always returns a
@@ -94,15 +200,8 @@
   (or (create-streaming-callback ctx agent-id)
       (fn [_chunk] nil)))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Phase lifecycle event emission
-
-(declare emit-milestone-reached!
-         emit-milestone-started!
-         emit-milestone-completed!
-         emit-milestone-failed!)
-
-(defn emit-phase-started!
+(defn ^{:stratum 2} emit-phase-started!
   "Publish a :workflow/phase-started event for the given phase.
    Also emits a :phase/milestone-started event marking the phase as an
    in-progress milestone checkpoint.
@@ -123,7 +222,7 @@
     ;; Milestone checkpoint: phase start = milestone start
     (emit-milestone-started! ctx phase-kw)))
 
-(defn emit-phase-completed!
+(defn ^{:stratum 2} emit-phase-completed!
   "Publish a :workflow/phase-completed event for the given phase.
 
    Milestone semantics:
@@ -151,117 +250,6 @@
           (emit-milestone-completed! ctx phase-kw result)
           (emit-milestone-reached! ctx phase-kw result))
         (emit-milestone-failed! ctx phase-kw result)))))
-
-;------------------------------------------------------------------------------ Layer 2
-;; Agent lifecycle event emission
-
-(defn emit-agent-started!
-  "Publish an :agent/started event.
-   Called when a phase begins executing an agent invocation."
-  [ctx _phase-kw agent-id]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/agent-started stream workflow-id agent-id)]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))))
-
-(defn emit-agent-completed!
-  "Publish an :agent/completed event.
-   Called when a phase's agent invocation finishes."
-  [ctx _phase-kw agent-id _result]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/agent-completed stream workflow-id agent-id)]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))))
-
-;------------------------------------------------------------------------------ Layer 3
-;; Milestone transition event emission
-
-(defn emit-milestone-reached!
-  "Publish a :workflow/milestone-reached event when a phase successfully completes.
-
-   Called automatically from emit-phase-completed! when :outcome is :success.
-   Can also be called directly to mark an explicit milestone transition.
-
-   Safe no-op when no event stream is available or publishing fails.
-
-   Arguments:
-   - ctx      — execution context map
-   - phase-kw — phase keyword that completed (used as the milestone name)
-   - result   — result map from the phase (may include :artifacts, :tokens, :cost-usd)"
-  [ctx phase-kw _result]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/milestone-reached stream workflow-id phase-kw)]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))))
-
-(defn emit-milestone-started!
-  "Publish a :phase/milestone-started event when a phase begins execution.
-
-   Called automatically from emit-phase-started! to signal that a named
-   milestone checkpoint has entered an in-progress state.
-
-   Safe no-op when no event stream is available.
-
-   Arguments:
-   - ctx      — execution context map
-   - phase-kw — phase keyword used as the milestone identifier"
-  [ctx phase-kw]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/milestone-started stream workflow-id phase-kw)]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))))
-
-(defn emit-milestone-completed!
-  "Publish a :phase/milestone-completed event when a phase succeeds.
-
-   Called automatically from emit-phase-completed! when :outcome is :success.
-
-   Safe no-op when no event stream is available.
-
-   Arguments:
-   - ctx      — execution context map
-   - phase-kw — phase keyword used as the milestone identifier
-   - result   — result map from the phase (may include :artifacts, :tokens, :cost-usd)"
-  [ctx phase-kw _result]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)]
-      (try
-        (let [event (event-stream/milestone-completed
-                     stream
-                     workflow-id
-                     phase-kw
-                     (str (name phase-kw) " milestone completed"))]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))))
-
-(defn emit-milestone-failed!
-  "Publish a :phase/milestone-failed event when a phase fails.
-
-   Called automatically from emit-phase-completed! when :outcome is not :success.
-
-   Safe no-op when no event stream is available.
-
-   Arguments:
-   - ctx      — execution context map
-   - phase-kw — phase keyword used as the milestone identifier
-   - result   — result map from the phase (may include :error, :outcome)"
-  [ctx phase-kw result]
-  (when-let [stream (resolve-event-stream ctx)]
-    (let [workflow-id (resolve-workflow-id ctx)
-          reason      (or (get-in result [:error :message])
-                          (str (name phase-kw) " milestone failed"))]
-      (try
-        (let [event (event-stream/milestone-failed stream workflow-id phase-kw reason)]
-          (safe-publish! stream event))
-        (catch Exception _ nil)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

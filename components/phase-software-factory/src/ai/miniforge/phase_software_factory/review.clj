@@ -29,6 +29,7 @@
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]
    [ai.miniforge.phase-software-factory.phase-terminal :as phase-terminal]
    [ai.miniforge.phase-software-factory.review-convergence :as conv]
+   [ai.miniforge.phase-software-factory.review-convergence-config :as conv-config]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
    [ai.miniforge.phase-software-factory.review-verdict :as review-verdict]
    [ai.miniforge.agent.interface :as agent]
@@ -100,7 +101,7 @@
    defmethod included) regardless of source position, which would
    silently re-open the partial-registration gap this exists to close
    on every future --fix pass."
-  (do (conv/validate-convergence-config! default-config)
+  (do (conv-config/validate-convergence-config! default-config)
       (phase/register-phase-defaults! :review default-config)
       true))
 

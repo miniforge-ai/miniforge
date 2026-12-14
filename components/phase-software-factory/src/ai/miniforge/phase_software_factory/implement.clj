@@ -110,8 +110,9 @@
         criteria (:task/acceptance-criteria input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
-               ;; and acceptance criteria (`dag-sub-workflow/task-sub-input`);
-               ;; review scopes to the same files. A non-empty collection
+               ;; (its spec's scope when the task lists none) and acceptance
+               ;; criteria (`dag-sub-workflow/task-sub-input`); review scopes
+               ;; to the same files. A non-empty collection
                ;; (or, for criteria, a lone string) is passed as given: the
                ;; implementer prompt cleans both before rendering them. A
                ;; hand-written plan's scalar, such as a keyword, is not
@@ -167,7 +168,7 @@
         network-dropped? (and (= :error agent-status)
                               (implement-result/network-drop-in-result? result))
         ;; PR-C of phase-timeout stack: companion to network-dropped?.
-        ;; Stream-idle / stagnation / hard-limit timeouts from the
+        ;; Stream-idle / hard-limit timeouts from the
         ;; implementer LLM call. Retriable from the persisted
         ;; checkpoint up to the iteration budget (same recovery shape
         ;; as network-dropped); after budget exhaustion the verdict
@@ -273,7 +274,7 @@
                   ;; Backend timeout (PR-C of phase-timeout stack):
                   ;; companion to network-dropped — same iteration-
                   ;; budget retry shape, fires when the implementer's
-                  ;; LLM call hit stream-idle / stagnation / hard-limit
+                  ;; LLM call hit stream-idle / hard-limit
                   ;; for max-iterations consecutive cycles. Terminal:
                   ;; retrying would just hit the same slow provider
                   ;; on the next pass. The FSM's `:verdict/terminal?`
