@@ -158,7 +158,9 @@ fields. The values, taken together, must differ from record to record:
 ```
 
 A record's id is the field's value as a string, or the fields' values joined
-with `/`. Three rules follow from the declaration:
+with `/`. A `/` inside a joined value is written `%2F`, and a `%` is written
+`%25`, so two records with different values never get one id. Three rules
+follow from the declaration:
 
 1. A stage that produces a record without a value in a declared field fails
    with `:error-kind :record-identity`.

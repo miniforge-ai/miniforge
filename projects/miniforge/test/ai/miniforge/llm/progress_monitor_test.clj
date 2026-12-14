@@ -15,27 +15,25 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.llm.progress-monitor-test
-  "Tests for adaptive timeout and progress monitoring."
+  "Tests for progress monitoring and the monitor's hard limit."
   (:require [clojure.test :refer [deftest testing is]]
             [ai.miniforge.llm.progress-monitor :as pm]))
 
-(deftest create-progress-monitor-test
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} create-progress-monitor-test
   (testing "creates monitor with default settings"
     (let [monitor (pm/create-progress-monitor {})]
       (is (some? @monitor))
-      (is (= 120000 (:stagnation-threshold-ms @monitor)))
       (is (= 600000 (:max-total-ms @monitor)))))
 
   (testing "creates monitor with custom settings"
     (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 60000
-                    :max-total-ms 300000})]
-      (is (= 60000 (:stagnation-threshold-ms @monitor)))
+                   {:max-total-ms 300000})]
       (is (= 300000 (:max-total-ms @monitor))))))
 
-(deftest record-chunk-test
+(deftest ^{:stratum 0} record-chunk-test
   (testing "records meaningful chunk as progress"
     (let [monitor (pm/create-progress-monitor {})]
       (is (true? (pm/record-chunk! monitor "Implementing the feature...")))
@@ -62,22 +60,22 @@
       (is (true? (pm/record-chunk! monitor "Step 2 starting")))
       (is (= 2 (count (:unique-chunks @monitor)))))))
 
-(deftest record-file-write-test
+(deftest ^{:stratum 0} record-file-write-test
   (testing "records file write as significant progress"
     (let [monitor (pm/create-progress-monitor {})]
       (pm/record-file-write! monitor "src/foo.clj")
       (is (= 1 (count (:file-writes @monitor))))
       (is (contains? (:file-writes @monitor) "src/foo.clj"))))
 
-  (testing "file write resets stagnation"
+  (testing "file write resets stagnant cycles"
     (let [monitor (pm/create-progress-monitor {})]
-      ;; Create stagnation
+      ;; Create stagnant cycles
       (swap! monitor assoc :stagnant-cycles 5)
       ;; File write should reset it
       (pm/record-file-write! monitor "src/bar.clj")
       (is (zero? (:stagnant-cycles @monitor))))))
 
-(deftest record-activity-test
+(deftest ^{:stratum 0} record-activity-test
   (testing "repeated semantic activity refreshes last-activity even with the same marker"
     (let [monitor (pm/create-progress-monitor {:min-activity-interval-ms 1000})
           before (:last-activity-at @monitor)]
@@ -90,22 +88,11 @@
         (is (< after-first (:last-activity-at @monitor))))
       (is (zero? (:stagnant-cycles @monitor))))))
 
-(deftest check-timeout-test
+(deftest ^{:stratum 0} check-timeout-test
   (testing "returns nil when making progress"
     (let [monitor (pm/create-progress-monitor {})]
       (pm/record-chunk! monitor "Working...")
       (is (nil? (pm/check-timeout monitor)))))
-
-  (testing "detects stagnation timeout"
-    (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 100})]  ; 100ms threshold
-      ;; Set last activity to past
-      (swap! monitor assoc :last-activity-at
-             (- (System/currentTimeMillis) 150))
-      (let [timeout (pm/check-timeout monitor)]
-        (is (some? timeout))
-        (is (= :stagnation (:type timeout)))
-        (is (>= (:elapsed-ms timeout) 150)))))
 
   (testing "detects hard limit timeout"
     (let [monitor (pm/create-progress-monitor
@@ -118,20 +105,27 @@
         (is (= :hard-limit (:type timeout)))
         (is (>= (:elapsed-ms timeout) 150)))))
 
-  (testing "stagnation takes precedence over hard limit check"
+  (testing "given activity recorded just now → hard limit still fires"
     (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 50
-                    :max-total-ms 200})]
-      ;; Both conditions met, but hard limit comes first in elapsed time
-      (swap! monitor assoc
-             :started-at (- (System/currentTimeMillis) 250)
-             :last-activity-at (- (System/currentTimeMillis) 100))
+                   {:max-total-ms 200})]
+      ;; Activity does not reset the run's total-time clock
+      (swap! monitor assoc :started-at (- (System/currentTimeMillis) 250))
+      (pm/record-activity! monitor :stream-heartbeat)
       (let [timeout (pm/check-timeout monitor)]
         (is (some? timeout))
-        ;; Should return hard-limit since total time exceeded
-        (is (= :hard-limit (:type timeout)))))))
+        (is (= :hard-limit (:type timeout))))))
 
-(deftest get-stats-test
+  (testing "given no activity for 5 minutes within the hard limit → no timeout"
+    ;; A reused monitor whose last activity predates the current session
+    ;; (#1159): the removed stagnation timer ended such a session at once.
+    (let [monitor (pm/create-progress-monitor {:max-total-ms 600000})
+          five-minutes-ago (- (System/currentTimeMillis) 300000)]
+      (swap! monitor assoc
+             :started-at five-minutes-ago
+             :last-activity-at five-minutes-ago)
+      (is (nil? (pm/check-timeout monitor))))))
+
+(deftest ^{:stratum 0} get-stats-test
   (testing "returns current statistics"
     (let [monitor (pm/create-progress-monitor
                    {:min-activity-interval-ms 5})]  ; Very short interval
@@ -155,11 +149,10 @@
       (let [stats (pm/get-stats monitor)]
         (is (false? (:is-active? stats)))))))
 
-(deftest adaptive-timeout-scenario-test
+(deftest ^{:stratum 0} adaptive-timeout-scenario-test
   (testing "realistic workflow scenario"
     (let [monitor (pm/create-progress-monitor
-                   {:stagnation-threshold-ms 60000   ; 1 minute
-                    :max-total-ms 300000              ; 5 minutes
+                   {:max-total-ms 300000              ; 5 minutes
                     :min-activity-interval-ms 10})]  ; Short interval for testing
 
       ;; Phase 1: Active generation
@@ -182,7 +175,7 @@
       (pm/record-chunk! monitor "Implementing feature...")
       (pm/record-file-write! monitor "impl.clj")
 
-      ;; Stagnation should be reset
+      ;; Stagnant cycles should be reset
       (is (zero? (:stagnant-cycles @monitor)))
 
       ;; Final stats

@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.ledger :as ledger]
+   [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [clojure.test :refer [deftest is testing]])
@@ -275,6 +276,23 @@
       (is (= 1 (count (fake/checks provider room))))
       (is (fake/key-revoked? provider room)))
     (is (= :outcome/applied (:call/outcome (env/release! c (:a w) lease))))))
+
+(deftest ^{:stratum 1} test-a-withdrawn-keys-receipt-says-the-ledger-did-not-record-the-calls-end
+  (testing "given a revocation between a judge's attempts, and a ledger down from then on → refused, with both steps"
+    (let [faults (atom {:reads? true})
+          fail-check (constantly {:exec/exit 1 :exec/stdout "" :exec/stderr ""})
+          provider (env/fake-provider {:fake/capabilities offering :fake/exec-fn fail-check})
+          w (fx/world provider :isolation/shared-kernel (faults/flaky (env/memory-ledger) faults))
+          grant (key-grant w)
+          revoke (fn [_]
+                   (swap! (:grants w) update (:grant/id grant) grant/revoke :revocation/operator)
+                   (swap! faults assoc :writes 0)
+                   true)
+          lease (:environment/lease (env/acquire! (:c w) (:a w) grant (keyed w)))]
+      (is (= :anomalies.agent-environment/grant-inactive
+             (reason (env/judge! (assoc (:c w) :controller/sleep! revoke) (:a w) lease (pending-check) nil))))
+      (is (= (update confirmed 1 conj {:step/name :step/call-end-recorded :step/outcome :outcome/uncertain})
+             (withdrawal w))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
