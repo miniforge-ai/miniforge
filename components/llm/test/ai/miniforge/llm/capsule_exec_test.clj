@@ -2,9 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.llm.capsule-exec-test
-  "The capsule exec functions, with a recording stand-in executor. The one
-   host process the streaming case starts is a `sh` that prints a line,
-   reads one from its stdin and prints it."
+  "The capsule exec functions, with a recording stand-in executor. The
+   streaming cases start `sh` on the host: one prints a line, reads one from
+   its stdin and prints it; the others run `true`."
   (:require
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.progress-monitor :as pm]
@@ -38,6 +38,10 @@
                (swap! calls conj [:copy-to! executor env-id local remote (slurp local)])
                copy-result)})
 
+(def ^{:stratum 0} agent-env
+  "A stand-in agent environment, unlike this process's."
+  {"MINIFORGE_TEST_AGENT_ENV" "1"})
+
 (defn- ^{:stratum 0} calls-of [calls kind]
   (filter #(= kind (first %)) @calls))
 
@@ -62,8 +66,8 @@
       (.delete dir))))
 
 (deftest ^{:stratum 0} test-the-capsule-deadline-is-never-unbounded
-  (testing "given no monitor, or a monitor made with a nil :max-total-ms → the default most total time"
-    (doseq [monitor [nil (pm/create-progress-monitor {:max-total-ms nil})]]
+  (testing "given no monitor, or a monitor made with a nil or zero :max-total-ms → the default most total time"
+    (doseq [monitor [nil (pm/create-progress-monitor {:max-total-ms nil}) (pm/create-progress-monitor {:max-total-ms 0})]]
       (is (= (stream-exec/default-max-total-ms) (sut/stream-deadline-ms monitor)))
       (is (pos-int? (sut/stream-deadline-ms monitor)))))
   (testing "given a monitor with a most total time → that time"
@@ -118,9 +122,11 @@
         (is (empty? @calls))))))
 
 (deftest ^{:stratum 1} test-the-streaming-call-runs-only-the-exec-argv-on-the-host
-  (testing "given a stream call with a workdir and a prompt → the host runs the exec argv, with no host working directory, nothing written to its stdin, and the stdin held open"
+  (testing (str "given a stream call with a workdir and a prompt → the host runs the exec argv with this process's"
+                " environment, no host working directory, nothing written to its stdin, and the stdin held open")
     (let [calls (atom [])
           starts (atom [])
+          env (atom nil)
           process (atom nil)
           stdin-writes (atom 0)
           lines (atom [])
@@ -135,9 +141,11 @@
                         (.write (.getBytes "b\n"))
                         (.flush))))]
       (with-redefs [agent-processes/start! (fn [^ProcessBuilder builder]
+                                             (reset! env (into {} (.environment builder)))
                                              (swap! starts conj {:directory (.directory builder)
                                                                  :command (vec (.command builder))})
                                              (reset! process (start! builder)))
+                    subprocess/agent-env (constantly agent-env)
                     subprocess/write-process-stdin! (fn [& _] (swap! stdin-writes inc) nil)]
         (let [result ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] on-line
                       {:workdir "/workspace" :stdin "the prompt" :progress-monitor monitor})
@@ -147,17 +155,36 @@
           (is (= ["a" "b"] @lines))
           (is (= [{:directory nil :command ["sh" "-c" "printf 'a\\n'; read x; printf '%s\\n' \"$x\""]}] @starts))
           (is (zero? @stdin-writes))
+          (is (= (into {} (System/getenv)) @env) "the runtime CLI gets the environment execute! has, KUBECONFIG included")
           (is (= "the prompt" text))
           (is (= ["sh" "-c" sut/run-in-workdir-reading "sh" "/workspace" remote "claude" "-p"] cmd))
           (is (= {:timeout-ms 1234567} opts) "the capsule deadline is the stream's own")))))
-  (testing "given no exec argv from the executor → a failed result, and nothing starts on the host"
-    (let [starts (atom 0)]
-      (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
-        (let [result ((sut/capsule-stream-exec-fn
-                       (capsule (atom []) :argv-result {:ok? false :error {:message "no pod"}}))
-                      ["claude" "-p"] identity {})]
-          (is (= [1 (msg/t :capsule/exec-argv-failed {:reason "no pod"})] [(:exit result) (:err result)]))
-          (is (zero? @starts)))))))
+  (doseq [[label opts err] [["no exec argv from the executor" [:argv-result {:ok? false :error {:message "no pod"}}]
+                             (msg/t :capsule/exec-argv-failed {:reason "no pod"})]
+                            ["a failed prompt copy" [:copy-result {:ok? false :error {:message "disk full"}}]
+                             (msg/t :capsule/prompt-copy-failed {:reason "disk full"})]]]
+    (testing (str "given " label " → a failed result, and nothing starts on the host")
+      (let [starts (atom 0)]
+        (with-redefs [agent-processes/start! (fn [_] (swap! starts inc) (throw (ex-info "host start" {})))]
+          (let [result ((sut/capsule-stream-exec-fn (apply capsule (atom []) opts)) ["codex" "exec" "-"] identity {:stdin "p"})]
+            (is (= [1 err] [(:exit result) (:err result)]))
+            (is (zero? @starts))))))))
+
+(deftest ^{:stratum 1} test-only-the-named-runtime-binary-keeps-this-process-environment
+  (testing "given :runtime-exec → only a command that runs that binary keeps this process's environment and its stdin"
+    (doseq [[runtime-exec env-of writes] [["/bin/sh" :host 0] ["podman" :agent 1] [nil :agent 1]]]
+      (let [env (atom nil)
+            stdin-writes (atom 0)
+            start! agent-processes/start!]
+        (with-redefs [agent-processes/start! (fn [^ProcessBuilder builder]
+                                               (reset! env (into {} (.environment builder)))
+                                               (start! builder))
+                      subprocess/agent-env (constantly agent-env)
+                      subprocess/write-process-stdin! (fn [& _] (swap! stdin-writes inc) nil)]
+          (is (zero? (:exit (stream-exec/stream-exec-fn ["/bin/sh" "-c" "true"] identity
+                                                        {:runtime-exec runtime-exec :stdin "p"}))))
+          (is (= [({:host (into {} (System/getenv)) :agent agent-env} env-of) writes] [@env @stdin-writes])
+              (pr-str runtime-exec)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -67,10 +67,11 @@
 
 (defn ^{:stratum 0} stream-deadline-ms
   "The stream's most total time: its progress monitor's, else the default,
-   also for a nil :max-total-ms (`or`, not a get default), since the
-   capsule's supervisor ends the CLI at it even if the host never does."
+   also for a nil or non-positive :max-total-ms, since the capsule's
+   supervisor ends the CLI at it even if the host never does."
   [progress-monitor]
-  (or (some-> progress-monitor deref :max-total-ms) (stream-exec/default-max-total-ms)))
+  (let [ms (some-> progress-monitor deref :max-total-ms)]
+    (if (pos-int? ms) ms (stream-exec/default-max-total-ms))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -132,8 +133,8 @@
   "A stream exec function that runs each streaming CLI call in the
    `capsule`. The host runs the call's exec argv through
    `stream-exec/stream-exec-fn` (progress monitor, timeouts, process-tree
-   kill), with no host working directory and its stdin held open: the
-   in-capsule supervisor stops the CLI when that stdin closes and at
+   kill) as the runtime's exec process, with no host working directory: the
+   in-capsule supervisor stops the CLI when its held stdin closes and at
    `stream-deadline-ms`. The `:stdin` goes in as a prompt file. Marked as
    `capsule-exec-fn` is."
   [{:keys [executor env-id workdir exec-argv] :as capsule}]
@@ -149,10 +150,11 @@
             (when-not (:ok? argv)
               (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
             (copy-prompt! capsule stdin path)
-            (stream-exec/stream-exec-fn (get-in argv [:data :argv]) on-line
-                                        (-> opts
-                                            (dissoc :workdir :stdin :env)
-                                            (assoc :hold-stdin? true)))))))
+            (let [argv (get-in argv [:data :argv])]
+              (stream-exec/stream-exec-fn argv on-line
+                                          (-> opts
+                                              (dissoc :workdir :stdin :env)
+                                              (assoc :runtime-exec (first argv)))))))))
    capsule-meta))
 
 ;------------------------------------------------------------------------------ Rich Comment
