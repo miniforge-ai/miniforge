@@ -149,9 +149,10 @@
 (defn- ^{:stratum 1} admit-and-bind
   "Admit the pipeline with the environment as written, under `context`'s
    :request/key or, when it has none, `pipeline-path`, and bind the plan to
-   connectors built from the same read of the environment. Returns `(schema/success :admission {:plan :bind :pipeline
-   :connectors})`, where :bind binds a plan as the backend's worker will;
-   otherwise the admission or bind failure."
+   connectors built from the same read of the environment. Returns
+   `(schema/success :admission {:plan :bind :pipeline :connectors})`, where
+   :bind binds a plan as the backend's worker will; otherwise the admission
+   or bind failure."
   [pipeline-path {:keys [pipeline written env-config]} context]
   (let [{:keys [connectors resolution-context]} (instantiate env-config)
         bind     (partial bind-with {:environment written} resolution-context)
@@ -227,10 +228,9 @@
    :local when it names none; a kind this runner does not have fails the
    run before any stage runs. Each call builds its own local backend, so
    running a pack again under the same key runs it again. `context` is
-   passed through to the
-   backend's `execute-pipeline` (intended for event-stream, log sinks,
-   etc.); its `:logger`, if any, also carries the cursor store's own
-   logging. A caller interrupted while it waits cancels the run, waits for
+   passed through to the backend's `execute-pipeline` (intended for
+   event-stream, log sinks, etc.); its `:logger`, if any, also carries the
+   cursor store's own logging. A caller interrupted while it waits cancels the run, waits for
    it to stop, and gets its result, with the thread's interrupt flag set
    again once the run's cursors are persisted.
 

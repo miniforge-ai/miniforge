@@ -13,7 +13,7 @@ interface that exposes its existing placeholder resolver.
 
 ## Depends on
 
-1. #2815 (execution backends, open): this branch is stacked on it.
+1. #2815 (execution backends): merged.
 
 ## Overview
 
@@ -37,9 +37,9 @@ called `execute-pipeline` directly.
    resolves its placeholders from that same read, so admission hashes the
    file the connectors are built from even if it changes during the run.
    Then it:
-   1. Admits the pipeline with the environment as written under `context`'s `:request/key`, or the
-      pipeline path when there is none. Stage ids derive from that key
-      and the stage names, so running the same pack under the same key
+   1. Admits the pipeline with the environment as written under
+      `context`'s `:request/key`, or the pipeline path when there is
+      none. Stage ids derive from that key and the stage names, so running the same pack under the same key
       gives the same ids.
    2. Binds the plan with `pc/bind-plan` against the instantiated
       connectors, the environment's stage overrides and the built-in
@@ -58,8 +58,8 @@ called `execute-pipeline` directly.
       persistence. The interrupt flag is held clear while the cursors are
       written and set again after: the store's pprint runs STM
       transactions, which consume a pending interrupt, and a FileChannel
-      force that met one would fail the write. A run cancelled during its last
-      stages completes, so a run that published records its watermark,
+      force that met one would fail the write. A run cancelled during its
+      last stages completes, so a run that published records its watermark,
       and the next incremental run does not replay that data.
 2. A refused admission or an unknown backend becomes a run failure whose
    `:anomaly` is the refusal and whose message is the refusal's.
@@ -74,8 +74,8 @@ called `execute-pipeline` directly.
    pass-through to the resolver `load-env-config` already applies after
    its read.
 6. `runner.clj`, `cursors.clj`, their tests and pipeline-config's
-   `interface_test.clj` gain the `(comment …)` block rule
-   210 asks of every namespace a PR edits.
+   `interface_test.clj` gain the `(comment …)` block rule 210 asks of
+   every namespace a PR edits.
 
 ## Testing Plan
 
@@ -108,12 +108,11 @@ called `execute-pipeline` directly.
    path instead of admission, reading the environment a second time for
    the resolved form, not cancelling or not draining an interrupted
    run, not setting the interrupt flag again, leaving it set during the
-   cursor write, and dropping
-   `:execution/id` from a failed watermark write.
-6. On the JVM, with #2815's latest head merged in, the ETL base,
-   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 134
-   tests, 739 assertions. The pipeline-config interface tests pass: 27
-   tests, 65 assertions. The strata audit reports 0 violations.
+   cursor write, and dropping `:execution/id` from a failed watermark write.
+6. On the JVM, merged with `main`, the ETL base, pipeline-runner and
+   pipeline-plan tests pass: 16 namespaces, 135 tests, 742
+   assertions. The pipeline-config interface tests pass: 27 tests,
+   65 assertions. The strata audit reports 0 violations.
 
 ## Deployment Plan
 
