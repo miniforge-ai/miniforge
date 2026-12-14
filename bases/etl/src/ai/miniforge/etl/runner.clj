@@ -136,10 +136,26 @@
   "Write the run's record outcomes, then its cursors. The cursors come
    second because a record the run left out is not read again once they
    move past it: until its outcome is on disk, they stay where they were."
-  [logger pipeline-path pipeline result]
+  [context pipeline-path pipeline result]
   (->> result
-       (outcomes/keep-outcomes! pipeline-path)
-       (cursors/persist-cursors! logger pipeline-path pipeline)))
+       (outcomes/keep-outcomes! pipeline-path (get context :request/key pipeline-path))
+       (cursors/persist-cursors! (:logger context) pipeline-path pipeline)))
+
+(defn- ^{:stratum 0} with-earlier-run
+  "`context` made ready to go on from the run it names under
+   :outcomes/recover, when it names one: that run, and the request key it
+   was admitted under unless the context has its own. The same key gives
+   the pipeline the same id, however its path is written this time."
+  [pipeline-path context]
+  (if-let [run-id (:outcomes/recover context)]
+    (let [found (outcomes/earlier-run pipeline-path run-id)]
+      (if (schema/failed? found)
+        (schema/failure :pipeline-run (:error found))
+        (let [earlier (:earlier found)]
+          (schema/success :context (merge (select-keys earlier [:request/key])
+                                          context
+                                          {:pipeline-run/recovers earlier})))))
+    (schema/success :context context)))
 
 (defn- ^{:stratum 0} with-built-in-transforms
   "The runner context with pipeline-runner's built-in transforms registered
@@ -252,20 +268,27 @@
 
    A pipeline that declares a record id also gets a file that says what
    became of each record, whose path is in the result under
-   :outcomes/path — see `etl.outcomes`.
+   :outcomes/path — see `etl.outcomes`. A `context` that names an earlier
+   run's id under :outcomes/recover goes on from that file: the run sends
+   no record the earlier one delivered.
 
    Returns the pipeline-runner result map: schema/success, or
    schema/failure carrying `:pipeline-run` when execution began. A
    failure raised before that — bad inputs, an unsupported connector
    type, a refused admission, an unknown backend, an unreadable cursor
-   file — has no run to report and leaves `:pipeline-run` nil."
+   file, an earlier run that cannot be recovered — has no run to report and
+   leaves `:pipeline-run` nil."
   ([pipeline-path env-path]
    (run-pack pipeline-path env-path {}))
   ([pipeline-path env-path context]
-   (let [loaded (load-inputs pipeline-path env-path)]
-     (if (schema/failed? loaded)
-       loaded
-       (let [inputs  (:inputs loaded)
+   (let [loaded (load-inputs pipeline-path env-path)
+         ready  (with-earlier-run pipeline-path context)]
+     (cond
+       (schema/failed? loaded) loaded
+       (schema/failed? ready)  ready
+       :else
+       (let [context (:context ready)
+             inputs  (:inputs loaded)
              unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
          (if (seq unknown)
            (unsupported-types-failure unknown)
@@ -273,13 +296,12 @@
              (if (schema/failed? admission)
                admission
                (let [{:keys [plan bind pipeline connectors]} (:admission admission)
-                     logger (:logger context)
-                     primed (cursors/prime-context logger pipeline-path pipeline context)]
+                     primed (cursors/prime-context (:logger context) pipeline-path pipeline context)]
                  (if (schema/failed? primed)
                    primed
                    (persist-uninterrupted
                     (partial keep-run!
-                             logger pipeline-path pipeline
+                             context pipeline-path pipeline
                              (run-on-backend plan
                                              {:bind       bind
                                               :connectors connectors

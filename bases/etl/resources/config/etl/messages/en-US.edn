@@ -35,6 +35,13 @@
   :run/outcomes           "  record outcomes: {path}"
   :run/outcomes-save-failed "etl run: what became of each record could not be written to {path} — {error}"
 
+  ;; Going on from an earlier run (--recover)
+  :run/recover-hint       "  to send only what is still undelivered, run again with --recover {run}"
+  :run/recover-id-invalid "etl run: --recover takes the id of a run, not {value}"
+  :run/recover-not-found  "etl run: run {run} left no record outcomes at {path}"
+  :run/recover-not-a-run  "etl run: {path} does not hold a run's record outcomes"
+  :run/recover-unreadable "etl run: {path} could not be read — {error}"
+
   ;; Result emission (--out)
   :run/wrote              "  wrote: {path}"
 
@@ -43,7 +50,7 @@
   :run/cursor-save-failed "etl run: pipeline completed but its cursors could not be saved, so the next run would re-ingest from scratch — {error}"
 
   ;; -------- Argument validation --------
-  :run/usage              "usage: etl run <pipeline.edn> --env <env.edn> [--out <result.edn|.json>] [--workbench-out <snapshot.json> --experiment-id <id> --label <label> --source-hash <sha256:...> [--baseline <snapshot.json>]]"
+  :run/usage              "usage: etl run <pipeline.edn> --env <env.edn> [--out <result.edn|.json>] [--recover <run-id>] [--workbench-out <snapshot.json> --experiment-id <id> --label <label> --source-hash <sha256:...> [--baseline <snapshot.json>]]"
   :run/missing-env        "etl run: missing --env <env.edn>"
 
   ;; Workbench adapter emission
@@ -75,7 +82,7 @@
 
   ;; -------- `help` subcommand --------
   :help/usage             "usage: etl {run|list|validate|registry} ..."
-  :help/run               "  run      <pipeline.edn> --env <env.edn> [--out <path>] [--workbench-out <snapshot.json> ...]"
+  :help/run               "  run      <pipeline.edn> --env <env.edn> [--out <path>] [--recover <run-id>] [--workbench-out <snapshot.json> ...]"
   :help/list              "  list     [<search-path>]"
   :help/validate          "  validate <pipeline.edn> --env <env.edn>"
   :help/registry          "  registry --out <registry.edn|.json>"
