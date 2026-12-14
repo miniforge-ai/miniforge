@@ -211,12 +211,14 @@
 (defn ^{:stratum 0} file-ledger
   "A durable ledger store keeping one record file per key under `dir`,
    created on first write. A write returns only once its record is on
-   stable storage, and controllers in any process sharing `dir` share its
-   leases. Instants in entries read back as Instants. Each write replaces
-   the key's record; `journal-ledger` keeps every revision. A key is a
-   vector of UUIDs, strings, keywords and integers other than BigInts that
-   reads back as written; any other is refused as invalid input, since its
-   file name could be another key's."
+   stable storage, and a read returns only acknowledged writes: reading a
+   stored key holds its lock, so it needs write access to `dir`.
+   Controllers in any process sharing `dir` share its leases. Instants in
+   entries read back as Instants. Each write replaces the key's record;
+   `journal-ledger` keeps every revision. A key is a vector of UUIDs,
+   strings, keywords and integers other than BigInts that reads back as
+   written; any other is refused as invalid input, since its file name
+   could be another key's."
   [dir]
   (or (v/check v/LocalPath dir) (ledger-store/file-ledger dir)))
 

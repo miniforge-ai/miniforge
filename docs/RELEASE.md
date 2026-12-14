@@ -97,7 +97,12 @@ GitHub Apps are superior to personal access tokens because:
 
 ### Automated Release (Recommended)
 
-From a clean `main` whose latest commit has passed CI, run:
+First check what CI does not (N1 §4.2.2):
+
+1. Core workflows run successfully in a real repository (dogfooding).
+2. No P0 or P1 bug is known in a component changed since the last release.
+
+Then, from a clean `main` whose latest commit has passed CI, run:
 
 ```bash
 bb release
