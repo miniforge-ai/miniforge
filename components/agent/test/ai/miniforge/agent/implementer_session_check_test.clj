@@ -132,6 +132,7 @@
           [result steps] (turn! check)]
       (is (= [] steps))
       (is (= 1 @calls))
+      (is (= :session-check (get-in result [:error :data :implementer/stopped-by])))
       (is (= {:changed ["a"]} (get-in result [:error :data :session-check])))))
   (testing "nil then a refusal: the recovery session stops the turn, and nothing is collected after it"
     (let [[check calls] (checks! nil {:changed ["b"]})
@@ -148,7 +149,7 @@
       (let [[check _] (checks! nil stop)
             code {:code/id (random-uuid)
                   :code/files [{:path "src/a.clj" :content "(ns a)" :action :create}]}
-            [result steps] (turn! check {:llm-result {:success true :content "Done." :tokens 2}
+            [result steps] (turn! check {:llm-result {:success true :content "Done." :tokens 2 :cost-usd 0.5}
                                          :artifact code
                                          :session-mode :host
                                          :pre-session-snapshot (:pre-session-snapshot session)})]
@@ -157,7 +158,26 @@
         (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
         (is (= stop (get-in result [:error :data :session-check])))
         (is (nil? (:output result)))
-        (is (= 3 (get-in result [:metrics :tokens])) "1 from the primary turn, 2 from the recovery")))))
+        (is (= 3 (get-in result [:metrics :tokens])) "1 from the primary turn, 2 from the recovery")
+        (is (= 0.5 (get-in result [:metrics :cost-usd])) "the recovery's cost, the primary's being 0.0")))))
+
+(deftest ^{:stratum 2} a-stop-outranks-a-max-turns-cut-test
+  (let [cut {:success true :content "I ran out of turns." :tokens 1 :cost-usd 0.0 :tools-called []
+             :stop-reason "max_turns" :num-turns 40}]
+    (testing "the primary session is cut at max turns, then stopped: the stop error, not a cut the phase retries"
+      (let [[check _] (checks! {:changed ["e"]})
+            [result steps] (turn! check nil cut)]
+        (is (= [] steps))
+        (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
+        (is (nil? (get-in result [:error :data :implementer/cut-by])))))
+    (testing "the recovery session is cut at max turns, then stopped: the stop error, nothing collected after it"
+      (let [[check _] (checks! nil {:changed ["f"]})
+            [result steps] (turn! check {:llm-result (assoc cut :tokens 2)
+                                         :session-mode :host
+                                         :pre-session-snapshot (:pre-session-snapshot session)})]
+        (is (= :recovery (last steps)))
+        (is (= (messages/t :error/session-stopped) (get-in result [:error :message])))
+        (is (= {:changed ["f"]} (get-in result [:error :data :session-check])))))))
 
 (deftest ^{:stratum 2} a-stop-after-a-failed-call-reports-the-stop-test
   (doseq [[label results steps] [["the primary session" [{:changed ["d"]}] []]

@@ -116,7 +116,7 @@
       recovery-cut?
       (let [partial-artifact (impl-collect/collect-session-artifact
                               context (:session-mode raw) working-dir
-                              (:pre-session-snapshot raw) nil
+                              (:pre-session-snapshot raw) recovery-stop
                               (llm/success? recovery-response))
             partial-files    (mapv :path (:code/files partial-artifact))]
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
@@ -310,10 +310,10 @@
                           {::recovery-threw (:throwable &throw-context)
                            :recovery-normalized {:usage-unavailable? true}})))
           ;; recover-implementer-submission returns a sentinel map when the
-          ;; recovery turn itself hits the max-turns budget, and an
-          ;; answers-only sentinel when it produced no promotable artifact
-          ;; but did record peg answers (SPEC $7.7.2 -- observations
-          ;; survive artifact failure).
+          ;; recovery turn itself hits the max-turns budget or the session
+          ;; check stops it, and an answers-only sentinel when it produced
+          ;; no promotable artifact but did record peg answers (SPEC $7.7.2
+          ;; -- observations survive artifact failure).
           recovery-codex-answers (::recovery-codex-answers recovered)
           recovery-answer-log (::recovery-codex-answer-log recovered)
           recovery-cut-by-max-turns? (::recovery-cut-by-max-turns? recovered)
@@ -333,7 +333,8 @@
           recovery-turn (if sentinel? (:recovery-normalized recovered) recovered)
           turns (keep identity [normalized recovery-turn])
           ;; The turn the result below is NOT built from: the recovery
-          ;; turn when it produced no artifact or threw, else the primary.
+          ;; turn when it produced no artifact, threw or was stopped, else
+          ;; the primary.
           other-turn (cond
                        (or (::no-recovered-artifact? recovered) recovery-threw recovery-stopped?) recovery-turn
                        recovered normalized)

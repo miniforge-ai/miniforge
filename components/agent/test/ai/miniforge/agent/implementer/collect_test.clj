@@ -86,7 +86,8 @@
           (spit (str (fs/create-dirs (fs/path wt "cfg")) "/keep.edn") "{}\n")
           (fs/create-dirs (fs/parent (fs/path wt link)))
           (fs/create-sym-link (fs/path wt link) (get {:out (str out) :out-file (str (fs/path out "file"))} to to))
-          (doseq [args [["init" "-q"] ["add" "-A"] ["commit" "-qm" "base"]]] (apply git! wt args))
+          (doseq [args [["init" "-q"] ["config" "core.excludesFile" "/dev/null"] ["add" "-A"] ["commit" "-qm" "base"]]]
+            (apply git! wt args))
           (#'impl-session/write-session-checkpoint! wt "a-session-id")
           (is (nil? (#'impl-session/read-session-checkpoint wt)))
           (is (= "" (:out (git! wt "-c" "core.excludesFile=/dev/null" "status" "--porcelain"))))
