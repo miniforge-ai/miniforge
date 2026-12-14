@@ -91,10 +91,11 @@ Domain: `compliance-scanner` only. Base branch: `main`.
 4. The workflow's `compliance-plan` phase ignores what the report writers return. PR #2956 fixes that
    in `workflow-compliance-scanner`; it is split out to keep this PR under the line budget.
 5. The dirty-tree check skips untracked files, because the plan phase writes its report and work spec
-   into the repo before execute. The scanners walk the filesystem, so an untracked file can get a fix.
-   That file is committed on the rule's branch, and the next checkout of `origin/main` deletes it from
-   the tree; the byte restore does not cover it. #2963 tracks the fix, left out to keep this PR under
-   the line budget. A rerun on the same day, in a repo that tracks that day's `docs/compliance/` work
+   into the repo before execute. An untracked file at a rule's PR doc path is overwritten and committed
+   on the rule's branch, and the next checkout of `origin/main` deletes it from the tree. A plan made
+   from another HEAD can name an untracked file, which meets the same end. The byte restore covers
+   neither. #2963 tracks the fix, left out to keep this PR under the line budget. A rerun on the same day, in a repo
+   that tracks that day's `docs/compliance/` work
    spec, is refused as dirty once the plan phase rewrites it.
 6. A rule whose commit fails leaves its fix and PR doc in the tree, which the next rule's checkout
    carries. That predates this PR; the dirty-tree check runs once, before the first rule.
