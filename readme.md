@@ -52,83 +52,65 @@ the pull request that added it, and lists the work in progress.
 6. The grant signing key is a file that any process running as your user can
    read.
 
-## How It Works
+## From Spec to Pull Request
 
-Miniforge runs four nested control loops.
-A team of agents does the work; a tight inner loop enforces quality at every step.
-A monitor resolves reviewer feedback after delivery, and meta-agents govern the whole operation.
-
-**Team loop** — specialized agents collaborate through phases, like a dev team
-handing off work:
+You write what you want as EDN or Markdown. Miniforge runs it through these
+phases:
 
 ```text
 Spec ──► Explore ──► Plan ──► Implement ──► Verify ──► Review ──► Release ──► Observe
-           │            │           │            │           │          │          │
-           │            │           │            │           │          │          └─ monitors PR:
-           │            │           │            │           │          │             polls comments,
-           │            │           │            │           │          │             fixes feedback,
-           │            │           │            │           │          │             merges when ready
-           │            │           │            │           │          │
-           │            │           │            │           │          └─ creates branch,
-           │            │           │            │           │             commits, opens PR
-           │            │           │            │           │
-           │            │           │            │           └─ self-reviews diff
-           │            │           │            │              against spec + constraints
-           │            │           │            │
-           │            │           │            └─ gates: syntax, lint,
-           │            │           │               no-secrets, tests-pass
-           │            │           │
-           │            │           └─ generates code via LLM agent
-           │            │
-           │            └─ decomposes spec into a task DAG
-           │               with dependencies and parallel execution
-           │
-           └─ scans codebase, loads relevant files,
-              queries knowledge base
+                                  ▲            │          │
+                                  └────────────┴──────────┘
+                                     a failed check goes back
 ```
 
-**Inner loop** — inside each phase, the agent generates an artifact, validates
-it against policy gates, and repairs failures automatically:
+| Phase | What it does | What must pass |
+|-------|--------------|----------------|
+| Explore | Reads the files the spec points to | Nothing is checked |
+| Plan | Splits the spec into tasks and their order | The plan has tasks, or shows the work is already done |
+| Implement | An agent writes the change | Syntax, lint, secrets, and no leftover uses of a name the change removed |
+| Verify | Runs the tests | Lint, tests, policy rules |
+| Review | A second agent reads the diff against the spec | Reviewer approval, policy rules |
+| Release | Commits, then pushes and opens the pull request | Verify and review both passed, before the push |
+| Observe | Saves the pull request to a watch list | Nothing is checked |
 
-```text
-generate ──► validate ──► [pass] ──► next phase
-                │
-                └─ [fail] ──► repair ──► re-validate
-                                 │
-                                 └─ [budget exhausted] ──► escalate
-```
+Independent tasks run in parallel, each in its own worktree, and each opens its
+own pull request.
 
-**Observe loop** — after Release creates a PR, the monitor loop runs
-autonomously for up to 72 hours:
+Some checks depend on your repository. The syntax and leftover-name checks read
+Clojure code only. The lint check runs the linters you declare in
+`.miniforge/config.edn`, and passes when you declare none.
 
-```text
-poll PR ──► classify comments ──► route
-               │                     │
-               ├─ change request ──► fix, push, reply
-               ├─ question ──────► answer, reply
-               ├─ approval ──────► attempt merge
-               └─ noise ─────────► skip
-```
+### When a Run Stops
 
-**Meta loop** — governance meta-agents supervise the entire operation at a
-semantic level. Any meta-agent can halt the factory floor:
+1. A failed implement, verify or review check sends the change back to
+   implement, with the errors.
+2. The run fails after at most three tries of a phase in a row, or five returns
+   to implement in total.
+3. Three reviews in a row with no progress also end it.
+4. A failed plan or release check ends the run without a retry.
+5. An agent that goes silent, or runs past its role's time limit, is stopped.
 
-```text
-┌─────────────────────────────────────────────────┐
-│              Meta-Agent Coordinator              │
-│                                                  │
-│  Progress Monitor ─── stagnation? ──► halt       │
-│  Test Quality ─────── coverage? ───► halt        │
-│  Conflict Detector ── diverged? ───► halt        │
-│  Resource Manager ─── over budget? ► halt        │
-│  Evidence Collector ── (observe only, no halt)   │
-│                                                  │
-│  Any agent can halt. Decisions are observable.   │
-└─────────────────────────────────────────────────┘
-```
+### After the Pull Request Opens
 
-Policy gates govern every transition. Budget limits (tokens, cost, time)
-enforce hard stops. All decisions produce evidence bundles for traceability.
+You review and merge it. `mf pr respond <pr-url>` checks out one pull request,
+fixes its review comments and pushes the result.
+
+Doing that without being asked is in progress. `mf pr monitor` polls open pull
+requests and sorts new comments, but it does not act on them yet
+([#2263](https://github.com/miniforge-ai/miniforge/pull/2263)), and it does not
+merge ([#2750](https://github.com/miniforge-ai/miniforge/issues/2750)).
+
+### Workflow Types
+
+| Workflow | Phases | Use for |
+|----------|--------|---------|
+| **Canonical SDLC** | explore, plan, implement, verify, review, release, observe | Features, refactors, bug fixes |
+| **Quick Fix** | implement, verify | Small changes; it opens no pull request |
+
+A spec runs Canonical SDLC unless it names another workflow:
+`:spec/workflow-type :quick-fix` in an EDN spec, or `type: quick-fix` in
+Markdown frontmatter.
 
 ## Quickstart
 
@@ -225,18 +207,6 @@ examples/demo/add-utility-function.edn`. See [Platform
 Support](docs/platform-support.md) for details.
 
 See [Demo Guide](docs/demo.md) for a guided walkthrough.
-
-## Workflow Types
-
-| Workflow | Phases | Use For |
-|----------|--------|---------|
-| **Canonical SDLC** | explore, plan, implement, verify, review, release, observe | Features, refactors, bug fixes |
-| **Quick Fix** | implement, verify, done | Small, well-understood changes |
-
-A spec runs Canonical SDLC unless it names another workflow:
-`:spec/workflow-type :quick-fix` in an EDN spec, or `type: quick-fix` in
-Markdown frontmatter. Canonical SDLC includes the full observe
-loop — the PR monitor will autonomously address reviewer feedback after release.
 
 ## Configuration
 
