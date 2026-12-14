@@ -3,6 +3,7 @@
             [ai.miniforge.pipeline-runner.core :as core]
             [ai.miniforge.pipeline-runner.interface.backend :as backend]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
+            [ai.miniforge.pipeline-runner.record-outcomes :as record-outcomes]
             [ai.miniforge.pipeline-runner.recording :as recording]
             [ai.miniforge.pipeline-runner.run :as run]
             [ai.miniforge.pipeline-runner.stage-exec :as stage-exec]
@@ -125,6 +126,14 @@
   (core/validate-pipeline-run pipeline-run))
 
 ;; -- Built-in Transforms --
+(defn ^{:stratum 0} record-counts
+  "How many records a run's :pipeline-run/record-outcomes account for, under
+   :records/total, and how many ended each way: {:records/by-processing
+   {state n}, :records/by-verdict {verdict n}, :records/by-delivery
+   {publish-stage {delivery n}}}. A way in which none ended has no entry."
+  [outcomes]
+  (record-outcomes/record-counts outcomes))
+
 (def ^{:stratum 0} built-in-transforms
   "Map of built-in transform type keywords to transform functions.
    Register these in the pipeline execution context under :transforms."

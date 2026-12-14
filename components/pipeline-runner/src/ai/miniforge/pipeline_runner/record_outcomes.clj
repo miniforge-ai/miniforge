@@ -38,7 +38,7 @@
      :given      (distinct (mapcat ids-by-stage dependencies))
      :carried    (set (get ids-by-stage id))
      :rules      (into {} (map (juxt :record/id :rule/ids)) (:quality/rejections run))
-     :deliveries (into {} (map (juxt :record/id :record/delivery)) (:publish/deliveries run))}))
+     :deliveries (into {} (map (juxt :record/id identity)) (:publish/deliveries run))}))
 
 (defn- ^{:stratum 0} processing
   "How the stage left a record it was given. What a publish stage did is the
@@ -65,12 +65,17 @@
       :else                                               outcome)))
 
 (defn- ^{:stratum 0} with-delivery
-  "`outcome` after a publish stage: the delivery it reports, or
-   :not-attempted when it gave its sink nothing."
+  "`outcome` after a publish stage: the delivery it reports with what the
+   sink said went wrong, or :not-attempted when it gave its sink nothing."
   [outcome {:keys [stage deliveries]} id]
-  (if (= :publish (:stage/family stage))
-    (assoc-in outcome [:record/deliveries (:stage/name stage)] (get deliveries id :not-attempted))
-    outcome))
+  (let [stage-name (:stage/name stage)
+        delivery   (get deliveries id)
+        error      (:delivery/error delivery)]
+    (if (= :publish (:stage/family stage))
+      (cond-> (assoc-in outcome [:record/deliveries stage-name]
+                        (get delivery :record/delivery :not-attempted))
+        error (assoc-in [:delivery/errors stage-name] error))
+      outcome)))
 
 (defn- ^{:stratum 0} settled
   "`outcome` after every stage. A record a side branch used up is still
@@ -79,6 +84,18 @@
   (if (and (= :consumed processing) (or (seq deliveries) (= :rejected verdict)))
     (assoc outcome :record/processing :processed)
     outcome))
+
+(defn ^{:stratum 0} record-counts
+  "How many of `outcomes` there are, under :records/total, and how many
+   ended each way: {:records/by-processing {state n}, :records/by-verdict
+   {verdict n}, :records/by-delivery {publish-stage {delivery n}}}. A way
+   in which none ended has no entry."
+  [outcomes]
+  (let [deliveries (group-by key (mapcat :record/deliveries outcomes))]
+    {:records/total         (count outcomes)
+     :records/by-processing (frequencies (map :record/processing outcomes))
+     :records/by-verdict    (frequencies (map :record/verdict outcomes))
+     :records/by-delivery   (update-vals deliveries (comp frequencies vals))}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,7 +114,8 @@
    appeared: {:record/id id, :record/processing :processed, :consumed,
    :pending or :failed, :record/verdict :accepted, :rejected or :unchecked,
    :rule/ids the rules that rejected it, :record/deliveries {publish-stage
-   :delivered, :failed, :unknown or :not-attempted}}.
+   :delivered, :failed, :unknown or :not-attempted}, :delivery/errors
+   {publish-stage what its sink said of the record, if anything}}.
 
    `stages` are all the run's stages, spawned ones included; `ids-by-stage`
    the ids of the records each stage produced; `stage-runs` the stages that
