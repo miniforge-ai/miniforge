@@ -178,7 +178,13 @@ The finished run lists one outcome per record under
 |-----|--------|
 | `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
 | `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids`; `:unchecked` when none ran on it |
-| `:record/deliveries` | For each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
+| `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
+
+Deliveries are listed by stage name, so with a declaration each publish stage
+needs a name of its own. A pipeline in which two share one is refused, and a
+stage that spawns a publish stage with a taken name fails.
+
+When a stage's spawn function fails, the records it read are `:failed`.
 
 Without a declaration each stage names its records by position. A position does
 not hold from one stage to the next, so the run lists no outcomes.

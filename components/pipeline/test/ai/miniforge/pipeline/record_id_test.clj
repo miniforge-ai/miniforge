@@ -24,36 +24,62 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} validated
-  "Validate a one-stage pipeline that declares `record-id`."
-  [record-id]
+(def ^{:stratum 0} ^:private ingest-id #uuid "1e2d3c4b-5a69-4788-9a8b-7c6d5e4f3a2b")
+
+(def ^{:stratum 0} ^:private dataset-id #uuid "2f3e4d5c-6b7a-4899-8a9b-0c1d2e3f4a5b")
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} validated
+  "Validate a pipeline that declares `record-id` and has an ingest stage
+   and, after it, a publish stage with each of `publish-names`."
+  [record-id & publish-names]
   (pipeline/validate-pipeline
    {:pipeline/id              #uuid "0d1c2b3a-4f5e-4a6b-8c7d-9e0f1a2b3c4d"
     :pipeline/name            "Named records"
     :pipeline/version         "1.0.0"
     :pipeline/mode            :full-refresh
     :pipeline/record-id       record-id
-    :pipeline/stages          [{:stage/id              #uuid "1e2d3c4b-5a69-4788-9a8b-7c6d5e4f3a2b"
-                                :stage/name            "Ingest"
-                                :stage/family          :ingest
-                                :stage/connector-ref   :source
-                                :stage/input-datasets  []
-                                :stage/output-datasets [#uuid "2f3e4d5c-6b7a-4899-8a9b-0c1d2e3f4a5b"]
-                                :stage/dependencies    []}]
+    :pipeline/stages          (into [{:stage/id              ingest-id
+                                      :stage/name            "Ingest"
+                                      :stage/family          :ingest
+                                      :stage/connector-ref   :source
+                                      :stage/input-datasets  []
+                                      :stage/output-datasets [dataset-id]
+                                      :stage/dependencies    []}]
+                                    (map (fn [publish-name]
+                                           {:stage/id              (random-uuid)
+                                            :stage/name            publish-name
+                                            :stage/family          :publish
+                                            :stage/connector-ref   :sink
+                                            :stage/input-datasets  [dataset-id]
+                                            :stage/output-datasets []
+                                            :stage/dependencies    [ingest-id]}))
+                                    publish-names)
     :pipeline/input-datasets  []
     :pipeline/output-datasets []}))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 1} test-record-ids-a-pipeline-may-declare
+(deftest ^{:stratum 2} test-record-ids-a-pipeline-may-declare
   (doseq [record-id [nil :id [:series :date]]]
     (testing (str "a record id of " (pr-str record-id) " → valid")
       (is (= {:success? true} (validated record-id))))))
 
-(deftest ^{:stratum 1} test-record-ids-that-are-refused
+(deftest ^{:stratum 2} test-record-ids-that-are-refused
   (doseq [record-id ["id" [] [:series "date"] #{:id}]]
     (testing (str "a record id of " (pr-str record-id) " → refused, naming the field")
       (let [{:keys [success? errors]} (validated record-id)]
         (is (false? success?))
         (is (= 1 (count errors)))
         (is (str/includes? (first errors) ":pipeline/record-id"))))))
+
+(deftest ^{:stratum 2} test-publish-stages-have-their-own-names-when-records-have-ids
+  (testing "two publish stages named Publish and a record id → refused, with the name, since deliveries are listed by it"
+    (let [{:keys [success? errors]} (validated :id "Publish" "Archive" "Publish")]
+      (is (false? success?))
+      (is (= 1 (count errors)))
+      (is (str/includes? (first errors) "[\"Publish\"]"))))
+  (testing "two names, or no record id → valid"
+    (is (= {:success? true} (validated :id "Publish" "Archive")))
+    (is (= {:success? true} (validated nil "Publish" "Publish")))))
