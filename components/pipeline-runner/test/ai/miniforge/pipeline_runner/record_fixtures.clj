@@ -79,11 +79,13 @@
   (throw (ex-info "transform failed" {})))
 
 (defn- ^{:stratum 0} one-publish
-  "A spawn fn's request for one publish stage, with the config's :child/name."
-  [_records config]
-  [{:spawn/name          (:child/name config)
-    :spawn/family        :publish
-    :spawn/connector-ref :sink}])
+  "A spawn fn's request for one publish stage, with the config's :child/name,
+   when there are records."
+  [records config]
+  (when (seq records)
+    [{:spawn/name          (:child/name config)
+      :spawn/family        :publish
+      :spawn/connector-ref :sink}]))
 
 (defn ^{:stratum 0} stage
   "The stage `stage-name`, whose id is its name's, after the stages named

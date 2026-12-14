@@ -75,12 +75,18 @@
       (is (= :partial (:pipeline-run/status finished)))
       (is (= {"a" {"Publish" :delivered} "d" {"Publish" :unknown}} (column :record/deliveries finished))))))
 
-(deftest ^{:stratum 1} test-a-recovery-that-reads-nothing-to-send-asks-no-sink
-  (testing "the one earlier record was rejected and is gone → the sink that cannot be reached is never asked"
-    (let [earlier  (run allow-partial checked-stages [{:id "b" :ok? false}] (sink (atom []) {}))
-          finished (:pipeline-run (result-after earlier allow-partial checked-stages [] (unreachable-sink)))]
-      (is (= :partial (:pipeline-run/status finished)))
-      (is (= {"b" :rejected} (column :record/verdict finished))))))
+(deftest ^{:stratum 1} test-a-recovery-with-nothing-published-fails
+  (testing "the one earlier record was rejected and is gone → the run fails, and no sink is asked"
+    (let [earlier          (run allow-partial checked-stages [{:id "b" :ok? false}] (sink (atom []) {}))
+          [finished given] (go-on earlier allow-partial checked-stages [] {})]
+      (is (= [:failed []] [(:pipeline-run/status finished) given]))
+      (is (= {"b" :rejected} (column :record/verdict finished)))))
+  (testing "the earlier run published a record beside it → :partial, though this one reads only the rejected one"
+    (let [records          [{:id "a"} {:id "b" :ok? false}]
+          earlier          (run allow-partial checked-stages records (sink (atom []) {}))
+          [finished given] (go-on earlier allow-partial checked-stages (rest records) {})]
+      (is (= [:partial []] [(:pipeline-run/status finished) given]))
+      (is (= {"a" {"Publish" :delivered} "b" {}} (column :record/deliveries finished))))))
 
 (deftest ^{:stratum 1} test-a-rejection-holds-until-its-record-is-read-again
   (let [declared {:pipeline/record-id :id}
