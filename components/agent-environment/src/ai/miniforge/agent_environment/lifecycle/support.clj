@@ -150,15 +150,17 @@
   (assoc-in entry [:entry/admissions id :admission/end-unseen?] true))
 
 (defn ^{:stratum 0} uncleared
-  "`result` once the ledger cleared its admission, `cleared` being the
-   change, or when the call failed, bare or as its value. Else the ledger's
-   anomaly in place of the value, with its steps: the entry still shows the
-   call in flight, its outcome unknown."
+  "`result` once the ledger recorded that its call ended, `cleared` being
+   the change. Else the entry may still show the call in flight: a failed
+   call, bare or as its value, is marked `end-unrecorded`; any other has the
+   ledger's anomaly in place of its value, with its steps, its outcome
+   unknown."
   [cleared result]
   (let [value (get result :call/value result)]
-    (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? value)))
-      (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
-      result)))
+    (cond
+      (not (anomaly/anomaly? cleared)) result
+      (anomaly/anomaly? value) (controller/end-unrecorded result)
+      :else (assoc result :call/value cleared :call/reason (anomaly/subtype cleared)))))
 
 (defn ^{:stratum 0} survives-cancel?
   "True for an admission whose operation a cancelled entry still admits."
@@ -294,11 +296,11 @@
 
 (defn ^{:stratum 1} kept-unseen!
   "Mark `admission` on `lease`'s entry as returned with its end unseen and
-   return `result`, the provider's failure: the call may still run, so it
-   stays in flight until a confirmed stop or a verified release ends it."
+   return `result`, the provider's failure, or `uncleared`'s when the
+   ledger did not mark it: the call may still run, so it stays in flight
+   until a confirmed stop or a verified release ends it."
   [c lease admission result]
-  (controller/settle! c lease (partial admission-end-unseen (:admission/id admission)))
-  result)
+  (uncleared (controller/settle! c lease (partial admission-end-unseen (:admission/id admission))) result))
 
 (defn ^{:stratum 1} cancel-stops
   "Ids of the calls admitted on `entry` that a cancel refuses: the work a

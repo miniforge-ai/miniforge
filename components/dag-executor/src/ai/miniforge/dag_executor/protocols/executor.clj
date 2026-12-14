@@ -89,6 +89,26 @@
       :stderr string            ; If capture-output?
       :duration-ms long}")
 
+  (exec-argv [this environment-id command opts]
+    "The host argv that runs `command` in the environment the way `execute!`
+     runs it, for a caller that starts the process and reads its output
+     itself (a streaming agent CLI call).
+
+     Arguments:
+     - environment-id: ID from acquire-environment!
+     - command: Command to run (string or vector)
+     - opts: {:timeout-ms long   ; the in-environment supervisor's deadline,
+                                 ; with execute!'s default when absent
+              :workdir string}   ; as execute! applies it
+       An :env entry is refused: per-call entries need files the executor
+       removes after its own call, which a caller-run process cannot do.
+
+     With a deadline the argv passes the host process's stdin to the
+     supervisor, which stops the command when that stdin closes, so the
+     caller holds the stdin open until the command ends or must stop.
+
+     Returns result with {:argv [string ...]}")
+
   (copy-to! [this environment-id local-path remote-path]
     "Copy files from host to environment.
      Returns result with {:copied-bytes long}")

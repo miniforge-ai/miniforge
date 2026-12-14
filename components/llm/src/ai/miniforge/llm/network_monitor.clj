@@ -28,10 +28,9 @@
      ONCE and exits (the scheduler is single-fire; PR-C handles
      post-drop recovery + retry).
 
-   Mirrors the lifecycle pattern of `progress-monitor/start-keepalive!`:
-   `(start-network-monitor! ...)` returns a zero-arity stop-fn the
-   caller invokes from `finally` to interrupt the worker and wait for
-   it to exit."
+   Lifecycle: `(start-network-monitor! ...)` returns a zero-arity
+   stop-fn the caller invokes from `finally` to interrupt the worker
+   and wait for it to exit."
   (:require [ai.miniforge.llm.network-health :as nh]
             [ai.miniforge.llm.network-pause :as pause]
             [ai.miniforge.logging.interface :as log]))
@@ -175,8 +174,7 @@
    worker exits. After `stop!` returns, any in-flight `on-drop` call
    that already won the CAS may still be executing (the bounded join
    does not wait for it to return); callers should make `on-drop`
-   idempotent or otherwise tolerate the trailing call. Matches the
-   semantics of `progress-monitor/start-keepalive!`."
+   idempotent or otherwise tolerate the trailing call."
   [{:keys [probe-url backend-key probe-interval-ms failure-threshold on-drop probe-fn
            logger]
     :or   {probe-interval-ms default-probe-interval-ms

@@ -38,15 +38,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Regression-floor constants
-(def ^{:stratum 0} ^:private min-stagnation-threshold-ms
-  "Floor for the reviewer main-turn :stagnation-threshold-ms. Below this,
-   Opus's pre-first-chunk think on heavy review prompts (8+ files,
-   50–100k tokens) trips stagnation before the first structured-EDN
-   chunk lands. This is the regression floor PR #783 establishes; a
-   future drop below it would reintroduce the false-stagnation
-   rejection observed on the 2026-05-04 dogfood."
-  180000)
-
 (def ^{:stratum 0} ^:private min-total-budget-ms
   "Floor for the reviewer's :max-total-ms, which bounds a whole review.
    Below this, long but legitimate reviews are killed mid-turn: one
@@ -71,6 +62,12 @@
 
 (def ^{:stratum 0} ^:private wrapped-timeout-elapsed-ms
   120228)
+
+(def ^{:stratum 0} ^:private hard-limit-max-total-ms
+  1200000)
+
+(def ^{:stratum 0} ^:private hard-limit-elapsed-ms
+  1200412)
 
 (def ^{:stratum 0} ^:private backend-timeout-stop-reason
   "timeout")
@@ -172,6 +169,17 @@
         (is (= usage? (:usage-unavailable? result)) why)
         (is (= cost? (:cost-unavailable? result)) why)))))
 
+(deftest ^{:stratum 0} split-review-success-keeps-every-split-usage-marker-test
+  (testing "every split parsed: the merged review holds the splits' tokens, cost and markers"
+    (let [split (fn [extra] (merge {:parsed-content {:review/decision :approved} :content "review" :tokens 5
+                                    :cost-usd 0.05M :usage-unavailable? false :cost-unavailable? false}
+                                   extra))
+          spend #(select-keys (r-combine/combine-normalized-review-results [(split {}) (split %)])
+                              [:tokens :cost-usd :usage-unavailable? :cost-unavailable?])]
+      (is (= {:tokens 10 :cost-usd 0.10M :usage-unavailable? false :cost-unavailable? false} (spend {})))
+      (is (= {:tokens 5 :cost-usd 0.05M :usage-unavailable? true :cost-unavailable? true}
+             (spend {:tokens 0 :cost-usd nil :usage-unavailable? true}))))))
+
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
   ;; the run's durable record is their in-session-order concatenation,
@@ -213,7 +221,7 @@
 
 (defn- ^{:stratum 0} adaptive-timeout-message
   [elapsed-ms]
-  (str "Adaptive timeout: Stagnation timeout: no progress for "
+  (str "Adaptive timeout: No stream output for "
        elapsed-ms
        "ms"))
 
@@ -374,7 +382,7 @@
 (defn- ^{:stratum 1} wrapped-timeout-message
   [elapsed-ms]
   (str (adaptive-timeout-message elapsed-ms)
-       " (type: stagnation, elapsed: "
+       " (type: stream-idle, elapsed: "
        elapsed-ms
        "ms)"))
 
@@ -410,20 +418,22 @@
                :elapsed-ms elapsed-ms
                :stats {:lines-read 0}}}))
 
-(defn- ^{:stratum 1} stagnation-llm-error
+(defn- ^{:stratum 1} hard-limit-llm-error
   "Build the LLM-error shape `streaming-error-response` produces when the
-   STAGNATION adaptive timeout fires (provider streamed, but made no forward
-   progress for the configured window). The 2026-06-14 dogfood (`rn-03`) hit
-   exactly this path on review cycle #3 — and the OLD stream-idle-only check
-   missed it, synthesizing a false :rejected."
-  [elapsed-ms]
-  (let [message (str "Adaptive timeout: Stagnation timeout: no progress for "
-                     elapsed-ms "ms (type: stagnation, elapsed: " elapsed-ms "ms)")]
+   progress monitor's HARD-LIMIT adaptive timeout fires (the call ran past
+   its total budget) — a no-verdict timeout that is not stream-idle, the
+   class the OLD stream-idle-only check missed on the 2026-06-14 dogfood
+   (`rn-03`), synthesizing a false :rejected."
+  [max-total-ms elapsed-ms]
+  (let [timeout-message (str "Hard timeout: exceeded " max-total-ms "ms limit")
+        message (str "Adaptive timeout: " timeout-message
+                     " (type: hard-limit, elapsed: " elapsed-ms "ms)")]
     {:type backend-timeout-type
      :message message
-     :timeout {:type :stagnation
-               :message (str "no progress for " elapsed-ms "ms")
-               :elapsed-ms elapsed-ms}}))
+     :timeout {:type :hard-limit
+               :message timeout-message
+               :elapsed-ms elapsed-ms
+               :max-ms max-total-ms}}))
 
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
   "Invoke a gate-less reviewer on `sample-artifact` whose LLM returns
@@ -616,8 +626,9 @@
           (is (= "Reviewer LLM output could not be parsed into a review artifact"
                  (get-in result [:error :message])))
           (is (= :reviewer/parse-failed (get-in completed [:payload :data :error-code])))
-          (is (= unparseable-output-token-count
-                 (get-in result [:metrics :tokens]))))))))
+          (is (= (* 2 unparseable-output-token-count)
+                 (get-in result [:metrics :tokens]))
+              "both calls' tokens"))))))
 
 (deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
   (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"
@@ -803,14 +814,12 @@
 ;; per Stage 2 spec. The agent.reviewer namespace no longer hosts the
 ;; fingerprint logic, so the tests live with the detector.
 (deftest ^{:stratum 1} reviewer-progress-monitor-thresholds-loaded-test
-  ;; Guards the 2026-05-04 reviewer stagnation-threshold fix at the
-  ;; reviewer boundary: a regression in prompt loading or
-  ;; create-reviewer-progress-monitor would otherwise let the threshold
-  ;; values silently drift back to the framework default 120s and
-  ;; reintroduce the false-stagnation rejection that PR #783 fixes.
-  ;; Mirrors planner-progress-monitor-thresholds-loaded-test in
-  ;; planner_test.clj (Copilot review on PR #783 called for parity).
-  (testing ":progress-monitor passed to LLM reflects reviewer.edn thresholds"
+  ;; Guards the reviewer's total budget at the reviewer boundary: a
+  ;; regression in prompt loading or create-reviewer-progress-monitor
+  ;; would otherwise let :max-total-ms silently drift back to a
+  ;; too-tight default. Mirrors planner-progress-monitor-thresholds-loaded-test
+  ;; in planner_test.clj.
+  (testing "given reviewer.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
           parseable-review (str "```clojure\n"
                                 "{:review/decision :approved\n"
@@ -838,12 +847,8 @@
           (let [monitor (:progress-monitor @captured)]
             (is (some? monitor)
                 ":progress-monitor opt must reach the LLM client")
-            (let [state @monitor]
-              (is (>= (:stagnation-threshold-ms state)
-                      min-stagnation-threshold-ms)
-                  "Stagnation threshold must be ≥ min-stagnation-threshold-ms — Opus needs room for the pre-first-chunk think on heavy review prompts (8+ files, 50–100k tokens)")
-              (is (>= (:max-total-ms state) min-total-budget-ms)
-                  "Total budget must be ≥ min-total-budget-ms — covers heavy reviews"))))))))
+            (is (>= (:max-total-ms @monitor) min-total-budget-ms)
+                "Total budget must be ≥ min-total-budget-ms — covers heavy reviews")))))))
 
 (deftest ^{:stratum 1} reviewer-system-prompt-includes-behavior-addendum-test
   ;; Pins the wiring added so the reviewer agent actually sees the
@@ -1184,19 +1189,18 @@
               "vector shape preserved end-to-end — pinned because PR #1058 review
                flagged the original implementation returning nil here."))))))
 
-(deftest ^{:stratum 2} test-reviewer-boundary-stagnation-is-agent-error
+(deftest ^{:stratum 2} test-reviewer-boundary-hard-limit-is-agent-error
   ;; The 2026-06-14 dogfood (`rn-03`) shape: on review cycle #3 the reviewer
-  ;; LLM streamed but stagnated (no forward progress for 318398ms) and returned
-  ;; NO parsed review. The OLD boundary check tested only `stream-idle-error?`,
-  ;; so this fell through to the parse-failed branch — the framework promoted
-  ;; the timeout text into `:review/blocking-issues` and synthesized a false
+  ;; LLM call hit a non-stream-idle adaptive timeout and returned NO parsed
+  ;; review. The OLD boundary check tested only `stream-idle-error?`, so this
+  ;; fell through to the parse-failed branch — the framework promoted the
+  ;; timeout text into `:review/blocking-issues` and synthesized a false
   ;; `:rejected` (decision routed back to IMPLEMENT, wasting a redirect cycle
   ;; "fixing" a non-rejection). The widened `backend-timeout-error?` covers
-  ;; `:stagnation` (and `:hard-limit`) too, so this must take the same
-  ;; `:reviewer/backend-timeout` exit as the stream-idle variant.
-  (testing "stagnation on the LLM-call boundary (no parsed review) → :reviewer/backend-timeout"
-    (let [stagnation-elapsed-ms 318398
-          err (stagnation-llm-error stagnation-elapsed-ms)]
+  ;; `:hard-limit` too, so this must take the same `:reviewer/backend-timeout`
+  ;; exit as the stream-idle variant.
+  (testing "given a hard-limit timeout on the LLM-call boundary (no parsed review) → :reviewer/backend-timeout"
+    (let [err (hard-limit-llm-error hard-limit-max-total-ms hard-limit-elapsed-ms)]
       (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                     llm/chat (fn [_client _prompt _opts]
                                (mock-llm-response ""
@@ -1210,7 +1214,7 @@
                                                   :gates []})
               result (core/invoke reviewer {} sample-artifact)]
           (is (= :error (:status result))
-              "Stagnation must surface as an agent-level error, not a synthetic :rejected review")
+              "Hard-limit must surface as an agent-level error, not a synthetic :rejected review")
           (is (= :reviewer/backend-timeout
                  (get-in result [:error :data :code]))
               "Error code must be :reviewer/backend-timeout — distinguishes infra timeout from real defect")

@@ -19,6 +19,7 @@
   "A publish stage completes only when its sink acknowledged every record,
    and says what became of each one otherwise."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.interface :as runner]
    [ai.miniforge.response.interface :as response]
@@ -30,6 +31,10 @@
 
 (def ^{:stratum 0} ^:private unavailable
   (response/make-anomaly :anomalies/unavailable "the sink is down" {}))
+
+(def ^{:stratum 0} ^:private refused
+  "An anomaly in the shape that has a type and no category."
+  (anomaly/anomaly :unavailable "the sink is down" {}))
 
 (def ^{:stratum 0} ^:private connected {:connection/handle :sink :connector/status :connected})
 
@@ -88,6 +93,29 @@
      {:conn/sink (sink connected records answer)}
      {})))
 
+(deftest ^{:stratum 1} test-a-sink-that-refuses-an-empty-batch-fails-the-stage
+  (doseq [answer [unavailable refused]]
+    (testing (str "no records, and the sink answers " (pr-str (keys answer)) " → the stage does not complete")
+      (let [result (runner/execute-stage (stage :publish [])
+                                         {:conn/sink (sink connected [] (constantly answer))}
+                                         {}
+                                         {:datasets {} :records []})]
+        (is (= :failed (:status result)))
+        (is (= "the sink is down" (:error-message result)))))))
+
+(deftest ^{:stratum 1} test-a-failed-spawn-keeps-the-deliveries
+  (testing "the sink acknowledged every record, then the stage's spawn fn threw an error a retry may clear → no retry is suggested"
+    (let [publish (assoc-in (stage :publish []) [:stage/config :stage/spawn-fn] :notes)
+          throws  (fn [_ _] (throw (ex-info "timed out" {:anomaly/category :anomalies/timeout})))
+          result  (runner/execute-stage publish
+                                        {:conn/sink (sink connected records conn/acknowledge-all)}
+                                        {:spawn-fns {:notes throws}}
+                                        {:datasets {"ingest" records} :records records})]
+      (is (= :failed (:status result)))
+      (is (= "timed out" (:error-message result)))
+      (is (= [:delivered :delivered :delivered] (map :record/delivery (:publish/deliveries result))))
+      (is (= :permanent-failure (get-in result [:stage/outcome :stage.outcome/kind]))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-each-receipt-becomes-a-delivery
@@ -110,6 +138,7 @@
           [["receipts with one missing" (comp conn/acknowledge-all rest) :error-kind :receipts]
            ["only counts" (constantly {:publish/records-written 3 :publish/records-failed 0}) :error-kind :receipts]
            ["an anomaly a retry may clear" (constantly unavailable) :anomaly/category :anomalies/unavailable]
+           ["an anomaly without a category" (constantly refused) :error-message "the sink is down"]
            ["an exception" (fn [_] (throw (ex-info "connection reset" {}))) :error-message "connection reset"]]]
     (testing (str "a sink that answers with " description " → the stage fails, every delivery is unknown, and no retry is suggested")
       (let [result (publish-with connected answer)]
@@ -123,7 +152,11 @@
     (let [result (publish-with unavailable conn/acknowledge-all)]
       (is (= :failed (:status result)))
       (is (nil? (:publish/deliveries result)))
-      (is (= :transient-failure (get-in result [:stage/outcome :stage.outcome/kind]))))))
+      (is (= :transient-failure (get-in result [:stage/outcome :stage.outcome/kind])))))
+  (testing "connect answers an anomaly without a category → the sink is given nothing either"
+    (let [result (publish-with refused conn/acknowledge-all)]
+      (is (= [:failed "the sink is down" nil]
+             ((juxt :status :error-message :publish/deliveries) result))))))
 
 (deftest ^{:stratum 2} test-a-run-fails-when-a-delivery-is-not-confirmed
   (testing "a sink that failed one record and lost track of another → the run fails and its stage run keeps the deliveries"

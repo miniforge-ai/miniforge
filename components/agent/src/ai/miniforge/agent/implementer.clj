@@ -32,6 +32,7 @@
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.repo-index.interface :as messages]
@@ -40,14 +41,6 @@
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} cost-known?
-  "True when `turn`'s cost is known: reported or priced, or the turn
-   measurably spent nothing."
-  [{:keys [tokens cost-usd usage-unavailable?]}]
-  (or (number? cost-usd)
-      (and (not usage-unavailable?)
-           (not (and (number? tokens) (pos? tokens))))))
 
 (defn- ^{:stratum 0} with-other-turn-spend
   "Add `turn`'s tokens and cost to `result`'s metrics. A result is built
@@ -412,7 +405,7 @@
         ;; so does an unpriced turn in a two-turn total.
         (or (some :cost-unavailable? turns)
             (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %)))) turns)
-            (and other-turn (not-every? cost-known? turns)))
+            (and other-turn (some usage/cost-unreported? turns)))
         (assoc-in [:metrics :cost-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)
         ;; §7.7.2 explicit answers: same some?-not-seq reasoning as reads.
