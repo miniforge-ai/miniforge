@@ -1,11 +1,8 @@
 /* Miniforge Web Dashboard - Filters Persistence */
 
-(function registerFilterPersistence(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
+import { t } from '../i18n.js';
 
+export function registerFilterPersistence(runtime) {
   const filterState = runtime.filterState;
 
   function persistState() {
@@ -105,21 +102,21 @@
       || window.location.hostname === '';
 
     if (isLocalhost) {
-      alert('✓ Filter state saved to URL\n\nBookmark this page to save your current view.\nThe URL has been updated with your filter settings.');
+      alert(t('share/saved-to-url'));
       return;
     }
 
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).then(() => {
-        alert('✓ Shareable link copied to clipboard!\n\nShare this URL with your team to show them your current filter view.');
+        alert(t('share/link-copied'));
       }).catch((error) => {
         console.error('Failed to copy link:', error);
-        prompt('Copy this shareable link:', url);
+        prompt(t('share/copy-link-prompt'), url);
       });
       return;
     }
 
-    prompt('Copy this shareable link:', url);
+    prompt(t('share/copy-link-prompt'), url);
   }
 
   Object.assign(runtime.api, {
@@ -130,4 +127,4 @@
     updateURL,
     shareCurrentView
   });
-})(window);
+}

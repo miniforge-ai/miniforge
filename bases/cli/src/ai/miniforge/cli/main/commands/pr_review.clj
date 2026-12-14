@@ -35,48 +35,38 @@
    spec.
 
    The programmatic entry point is `run-pr-review!`, called from
-   `commands.pr`'s `pr-review-cmd`."
+   `commands.pr`'s `pr-review-cmd`. The table layout and the posted
+   summary body live in `pr-review.render` (rule 210: this namespace
+   measured 5 layers)."
   (:require
    [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
    [clojure.pprint :as pprint]
    [clojure.string :as str]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.cli.main.commands.pr-review.render :as render]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.display :as display]
+   [ai.miniforge.cli.main.util :as util]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private default-standards-path ".standards")
+(def ^{:stratum 0} ^:private default-standards-path "standards/miniforge")
 
-;; ── Table layout for emit-table ──────────────────────────────────────
-;; Column widths (chars). Tuned for 100-col terminals: file paths get
-;; the bulk, line is 6 (covers up to a million-line file), severity is
-;; 12 (longest keyword name like ":warning" plus padding), rule trails
-;; with no fixed width.
-(def ^{:stratum 0} ^:private file-col-width      60)
-
-(def ^{:stratum 0} ^:private line-col-width      6)
-
-(def ^{:stratum 0} ^:private severity-col-width  12)
-
-(defn- ^{:stratum 0} resolve-pack
-  "Resolve a pack by name or path; returns the loaded pack map or nil."
-  [pack-ref]
-  (cond
-    (nil? pack-ref) nil
-
-    (fs/exists? pack-ref)
-    (edn/read-string (slurp (str pack-ref)))
-
-    :else
-    (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
-      (when-let [url (io/resource resource-path)]
-        (edn/read-string (slurp url))))))
+(defn- ^{:stratum 0} out-refusal
+  "The `:invalid-input` anomaly when `out` is not an output format the
+   review can emit; nil otherwise."
+  [out]
+  (when-not (contains? #{:edn :json :table} out)
+    (anomaly/anomaly :invalid-input
+                     (messages/t :pr/review-unknown-out {:fmt (name out)})
+                     {:out out})))
 
 (defn- ^{:stratum 0} pack-info
   "Best-effort pack-info extraction for the rendered comment payload.
@@ -98,15 +88,16 @@
     {:pack/id "miniforge-standards" :pack/version "0.0.0"}))
 
 (defn- ^{:stratum 0} print-summary
-  "Print a one-line summary of the review."
-  [{:pr-review/keys [summary]}]
+  "Print a one-line summary of the review, then each file not scanned."
+  [{:pr-review/keys [summary files-skipped]}]
   (display/print-info
    (messages/t :pr/review-summary
                {:total        (:total summary)
                 :auto-fixable (:auto-fixable summary)
                 :needs-review (:needs-review summary)
                 :files        (:files-affected summary)
-                :rules        (:rules-violated summary)})))
+                :rules        (:rules-violated summary)}))
+  (refusals/print-skipped! files-skipped))
 
 (defn- ^{:stratum 0} emit-edn
   "Print the comments vector as pretty EDN to stdout."
@@ -120,34 +111,7 @@
   [comments]
   (println (json/generate-string comments {:key-fn name})))
 
-(defn- ^{:stratum 0} review-summary-body
-  "Build the markdown body for the posted PR review from the
-   pr-review result's summary."
-  [{:pr-review/keys [summary]}]
-  (messages/t :pr/review-summary
-              {:total        (:total summary)
-               :auto-fixable (:auto-fixable summary)
-               :needs-review (:needs-review summary)
-               :files        (:files-affected summary)
-               :rules        (:rules-violated summary)}))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} ^:private table-header-fmt
-  (str "%-" file-col-width "s %-" line-col-width "s %-" severity-col-width "s %s%n"))
-
-(def ^{:stratum 1} ^:private table-row-fmt
-  (str "%-" file-col-width "s %-" line-col-width "d %-" severity-col-width "s %s%n"))
-
-(defn- ^{:stratum 1} separator-row
-  "Build the dashed underline row used between header and body."
-  []
-  (let [dashes (fn [n] (apply str (repeat n "-")))]
-    (str (dashes file-col-width) " "
-         (dashes line-col-width) " "
-         (dashes severity-col-width) " ----")))
-
-(defn- ^{:stratum 1} maybe-post-review!
+(defn- ^{:stratum 0} maybe-post-review!
   "When the operator opted in via `--post`, batch-post the rendered
    comments to the PR via `pr-lifecycle.interface/post-review!`.
 
@@ -159,53 +123,57 @@
    - missing commit-id → prints `:pr/review-post-commit-id-required` error
    - otherwise        → posts via `post-review!` and prints either
                         `:pr/review-posted` (with comment count + URL)
-                        or `:pr/review-post-failed` (typed code + msg)."
+                        or `:pr/review-post-failed` (typed code + msg).
+
+   Returns nil when the post ran or was skipped as empty. A missing PR
+   number or commit-id, or a failed post, is printed and returned as an
+   anomaly, so the command exits 1 on a review it could not post."
   [repo-path pr-number commit-id result]
-  (let [comments (:pr-review/comments result)]
+  (let [comments (:pr-review/comments result)
+        failure  (fn [category message data]
+                   (display/print-error message)
+                   (anomaly/anomaly category message data))]
     (cond
       (not (pos? (count comments)))
       (display/print-info (messages/t :pr/review-post-skipped-empty))
 
       (not (pos-int? pr-number))
-      (display/print-error
-       (messages/t :pr/review-post-pr-required))
+      (failure :invalid-input (messages/t :pr/review-post-pr-required) {:pr-number pr-number})
 
       (or (nil? commit-id) (and (string? commit-id) (str/blank? commit-id)))
-      (display/print-error
-       (messages/t :pr/review-post-commit-id-required))
+      (failure :invalid-input (messages/t :pr/review-post-commit-id-required) {:pr-number pr-number})
 
       :else
-      (let [body (review-summary-body result)
+      (let [body (render/review-summary-body result)
             r    (pr-lifecycle/post-review! repo-path pr-number commit-id body comments)]
         (if (dag/ok? r)
           (display/print-info
            (messages/t :pr/review-posted
                        {:count (:comment-count (:data r))
                         :url   (:url (:data r))}))
-          (display/print-error
-           (messages/t :pr/review-post-failed
-                       {:code    (str (get-in r [:error :code]))
-                        :message (get-in r [:error :message])})))))))
+          (failure :fault
+                   (messages/t :pr/review-post-failed
+                               {:code    (str (get-in r [:error :code]))
+                                :message (get-in r [:error :message])})
+                   {:pr-number pr-number :error (get r :error)}))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} emit-table
+(defn- ^{:stratum 0} emit-table
   "Print a human-readable table of comments."
   [comments]
   (when (seq comments)
     (println)
-    (printf table-header-fmt "FILE" "LINE" "SEVERITY" "RULE")
-    (println (separator-row))
+    (printf render/table-header-fmt "FILE" "LINE" "SEVERITY" "RULE")
+    (println (render/separator-row))
     (doseq [c comments]
-      (printf table-row-fmt
+      (printf render/table-row-fmt
               (:comment/path c)
               (:comment/line c)
               (name (or (get-in c [:comment/payload :violation/severity]) :info))
               (str (get-in c [:comment/payload :violation/rule-id]))))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 3} run-pr-review!
+(defn ^{:stratum 1} run-pr-review!
   "Run a PR-scoped standards review against an existing repo checkout.
 
    Arguments:
@@ -215,7 +183,8 @@
        :base-ref   - REQUIRED. Git ref of the PR's base branch
                      (e.g., \"origin/main\"). Passed to compliance-scanner
                      as :since.
-       :standards  - path to .standards dir (default \".standards\")
+       :standards  - path to the standards dir (default
+                     \"standards/miniforge\")
        :pack       - pack name or path (optional)
        :rules      - rule selector string or keyword (default :all)
        :out        - :table | :edn | :json (default :table)
@@ -233,41 +202,61 @@
    - When :post? is set: posts a single review batching all comments
      via `pr-lifecycle.interface/post-review!`.
 
-   Returns the pr-review result map (per scanner/pr-review)."
+   Returns the pr-review result map (per scanner/pr-review). When the scan
+   refused a rule, scanner/pr-review returns an anomaly instead: each
+   refused rule and the failure are printed, nothing is emitted or posted,
+   and the anomaly is returned. With `:post?`, a post that cannot run or
+   fails returns its anomaly (`maybe-post-review!`) in place of the result.
+
+   The pack and a named `:standards` path are checked here, against the
+   tree as it is now: the URL flow checks out the PR after its own check,
+   and the PR can change either. A pack that cannot be found or read, is
+   not a pack or does not parse, a named path that is not a directory, or
+   an `:out` format it cannot emit, is printed and returned as its anomaly,
+   and nothing is scanned or posted."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
            rules     :all
-           out       :table}}]
-  (let [pack-ref pack
-        pack-map (resolve-pack pack-ref)
-        rules-kw (cond
-                   (keyword? rules) rules
-                   (string? rules)  (keyword rules)
-                   :else            :all)
-        result   (scanner/pr-review
-                  repo-path standards
-                  (cond-> {:base-ref  base-ref
-                           :rules     rules-kw
-                           :pack-info (pack-info pack-map pack-ref)}
-                    pack-map (assoc :pack pack-map)))]
-    (print-summary result)
-    (case out
-      :edn   (emit-edn (:pr-review/comments result))
-      :json  (emit-json (:pr-review/comments result))
-      :table (emit-table (:pr-review/comments result))
-      (display/print-error
-       (messages/t :pr/review-unknown-out {:fmt (name out)})))
-    (when post?
-      (maybe-post-review! repo-path
-                          pr-number
-                          (or commit-id (pr-lifecycle/git-head-sha repo-path))
-                          result))
-    result))
+           out       :table}
+    :as   opts}]
+  (let [pack-map (when pack (options/resolve-pack pack))
+        refusal  (or (options/standards-refusal opts)
+                     (when (anomaly/anomaly? pack-map) pack-map)
+                     (out-refusal out))]
+    (if refusal
+      (do (display/print-error (options/refusal-message refusal))
+          refusal)
+      (let [rules-kw (cond
+                       (keyword? rules) rules
+                       (string? rules)  (keyword rules)
+                       :else            :all)
+            result   (scanner/pr-review
+                      repo-path standards
+                      (cond-> {:base-ref  base-ref
+                               :rules     rules-kw
+                               :pack-info (pack-info pack-map pack)}
+                        pack-map (assoc :pack pack-map)))]
+        (if (anomaly/anomaly? result)
+          (do (refusals/print-refusals! (get-in result [:anomaly/data :rules-refused]))
+              (display/print-error
+               (messages/t :pr/review-failed {:message (:anomaly/message result)}))
+              result)
+          (do (print-summary result)
+              (case out
+                :edn   (emit-edn (:pr-review/comments result))
+                :json  (emit-json (:pr-review/comments result))
+                :table (emit-table (:pr-review/comments result)))
+              (or (when post?
+                    (maybe-post-review! repo-path
+                                        pr-number
+                                        (or commit-id (pr-lifecycle/git-head-sha repo-path))
+                                        result))
+                  result)))))))
 
-;------------------------------------------------------------------------------ Layer 4
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 4} run-pr-review-by-path-cmd
+(defn ^{:stratum 2} run-pr-review-by-path-cmd
   "CLI entry point for `miniforge pr review --repo <path> --base <ref>`.
 
    For when the operator already has a checkout — useful in dogfood and
@@ -278,21 +267,29 @@
    `--rules <selector>`, `--out edn|json|table`. The CLI surface in
    `commands.pr` registers `[:url]` as the only positional via
    `:args->opts`, so the repo path comes from the `--repo` flag, not
-   from a positional argument."
+   from a positional argument.
+
+   Returns the review's result. A repo path that does not exist, a
+   missing `--base`, and a review that throws are printed and returned as
+   an anomaly, the last as a `:fault` carrying the exception's message, so
+   the command can exit 1 on any failed review."
   [opts]
   (let [repo-path (get opts :repo (str (fs/cwd)))
-        base-ref  (get opts :base)]
-    (cond
-      (not (fs/exists? repo-path))
-      (display/print-error
-       (messages/t :pr/review-repo-not-found {:path repo-path}))
+        base-ref  (get opts :base)
+        refusal   (cond
+                    (not (fs/exists? repo-path))
+                    (anomaly/anomaly :not-found
+                                     (messages/t :pr/review-repo-not-found {:path repo-path})
+                                     {:repo repo-path})
 
-      (or (nil? base-ref) (= "" base-ref))
-      (display/print-error
-       (messages/t :pr/review-base-required))
-
-      :else
-      (try
+                    (or (nil? base-ref) (= "" base-ref))
+                    (anomaly/anomaly :invalid-input
+                                     (messages/t :pr/review-base-required)
+                                     {:repo repo-path}))]
+    (if refusal
+      (do (display/print-error (:anomaly/message refusal))
+          refusal)
+      (try+
         (run-pr-review! repo-path
                         (cond-> {:base-ref base-ref}
                           (:standards opts) (assoc :standards (:standards opts))
@@ -306,6 +303,11 @@
                                                      :else (try (Long/parseLong (str (:pr-number opts)))
                                                                 (catch Exception _ nil))))
                           (:commit-id opts) (assoc :commit-id (:commit-id opts))))
-        (catch Exception e
-          (display/print-error
-           (messages/t :pr/review-failed {:message (ex-message e)})))))))
+        (catch InterruptedException interrupted
+          (.interrupt (Thread/currentThread))
+          (throw interrupted))
+        (catch Error fatal (throw fatal))
+        (catch Object caught
+          (let [message (util/caught-message caught (:throwable &throw-context))]
+            (display/print-error (messages/t :pr/review-failed {:message message}))
+            (anomaly/anomaly :fault message {:repo repo-path})))))))
