@@ -38,7 +38,7 @@
 (defn- ^{:stratum 0} workflows-page-html
   "The workflows page for `workflows`, rendered without the layout."
   [workflows]
-  (str (h/html (sut/workflows-view (fn [_title body] body) workflows))))
+  (str (h/html (sut/workflows-view (fn [_pane _title body] body) workflows))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
