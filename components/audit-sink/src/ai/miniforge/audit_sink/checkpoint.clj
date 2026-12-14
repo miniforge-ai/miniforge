@@ -126,15 +126,15 @@
 
 (defn ^{:stratum 2} claim-outcome
   "What an append returns once writing `claimed` as the checkpoint failed
-   at `failed`, not a lost race. A ledger can make a write visible and
-   then fail to force it, so the checkpoint is read again. Still `claimed`,
-   its claim id included: the claim is written again, and settled once
-   that write succeeds, so its entry is never stored ahead of a claim
-   that may not survive a crash. Its text
-   stored at its sequence: another append settled it, or stored a
-   byte-identical record there, so `append-unknown`. Neither: it was not
-   written, and `failed` is returned, to retry. A ledger or store that
-   cannot answer, or a claim not written again, gives `append-unknown`."
+   at `failed`, not a lost race. A ledger can make a write and then lose
+   the answer, as over a network, so the checkpoint is read again. Still
+   `claimed`, its claim id included: the claim is written again, and
+   settled once that write succeeds, so its entry is never stored ahead of
+   a claim that may not survive a crash. Its text stored at its sequence:
+   another append settled it, or stored a byte-identical record there, so
+   `append-unknown`. Neither: it was not written, and `failed` is
+   returned, to retry. A ledger or store that cannot answer, or a claim
+   not written again, gives `append-unknown`."
   [entries ledger k claimed failed]
   (let [text (:audit/pending claimed)
         unknown (anomalies/append-unknown (entry/text-receipt text) failed)

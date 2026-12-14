@@ -87,9 +87,11 @@ Infrastructure: an adapter over the local filesystem, behind the
       retries, and detection relies on its subtype.
    3. The category is `:unavailable`: the store or ledger could not
       finish. It is not `:conflict`, the case `append!` says to retry.
-6. A failed claim write is read back because the file ledger moves the
-   new checkpoint into place before forcing it. A forcing failure there
-   leaves the claim visible, and a retry would append the record twice.
+6. A failed claim write is read back, because a ledger can make the write
+   and then lose the answer, as over a network. A retry would then append
+   the record twice. The file and journal ledgers undo a failed write
+   (#2818), so there the read-back finds no claim: item 6.3. When the undo
+   fails too, they refuse the key: item 6.4.
    1. The checkpoint still holds the claim, its id included: the claim
       is written again, and settled once that write succeeds. Its entry
       is never stored ahead of a claim a crash could undo, which the next
@@ -114,18 +116,16 @@ Infrastructure: an adapter over the local filesystem, behind the
       Telling them apart needs the claim id inside the entry, which
       changes the entry format #2774 set: a separate change.
    2. An append that finds another's claim pending stores its entry
-      without writing the claim again. `LedgerStore` guarantee (2) says
-      a read returns only acknowledged writes, which a durable store
-      keeps across a restart. The file ledger breaks it: when forcing
-      fails after the move, reads return the unacknowledged write. If
-      that claim is lost in a crash, its stored entry makes the next
-      append report `:chain/unclaimed`.
+      without writing the claim again. It relies on `LedgerStore`
+      guarantee (2): a read returns only acknowledged writes, which a
+      durable store keeps across a restart. The file and journal ledgers
+      keep it since #2818. With a ledger that breaks it, a claim lost in a
+      crash leaves its stored entry, and the next append reports
+      `:chain/unclaimed`.
    3. Writing the claim again on that path was tried and reverted. Each
       write moves the revision, so two appenders settling one claim
       undo each other's receipt writes and never finish; the two-sinks
-      test hung. The fix belongs in `ledger-store`: the file ledger must
-      not let a read return a write it did not acknowledge. That is a
-      separate PR.
+      test hung. #2818 fixed the cause in `ledger-store` instead.
 8. Imports point one way, with no cycle: `interface` → `directory` →
    `directory.files` → `file-durability.interface`, `anomalies` and
    `anomaly.interface`.
@@ -177,8 +177,9 @@ Infrastructure: an adapter over the local filesystem, behind the
 4. A lost race with an unreadable ledger after it stays a conflict. A
    claim read back whose entry cannot be stored is `append-pending`.
 5. `directory_test.clj`: the file ledger places the claim, then forcing
-   fails. The append settles it, returns its receipt, and both records
-   read back once.
+   fails. The ledger undoes the claim, so the append returns the failure
+   and nothing is stored. Appended again, the record is entry 1, and it
+   and the next record read back once.
 6. Twelve mutations of `directory/files.clj` and `directory.clj`, all
    caught:
    1. Copying over the entry instead of linking.
@@ -222,6 +223,8 @@ points it.
 1. Part of #2734.
 2. Builds on #2774 (merged), the port and the in-memory fake, and on
    #2782 (merged), the conformance fixture.
+3. #2818 (merged): the ledgers undo a write they could not force. This
+   PR's review found the gap.
 
 ## Checklist
 
