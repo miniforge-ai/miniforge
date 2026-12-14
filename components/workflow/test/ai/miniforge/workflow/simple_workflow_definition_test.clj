@@ -21,7 +21,9 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]))
+   [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
+   [ai.miniforge.workflow.execution-transition :as transition]
+   [ai.miniforge.workflow.fsm :as fsm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,6 +45,17 @@
   [workflow]
   (some #(when (= :verify (:phase %)) %) (:workflow/pipeline workflow)))
 
+(defn- ^{:stratum 0} phase-after
+  "The phase the workflow's machine is in after the given phase results,
+   each turned into an event the way a run's step turns it."
+  [workflow results]
+  (let [machine (fsm/compile-execution-machine workflow)
+        start   (fsm/start-execution machine (fsm/initialize-execution machine))
+        step    (fn [state result]
+                  (fsm/transition-execution machine state
+                                            (transition/determine-phase-event {} result)))]
+    (fsm/current-phase-id machine (reduce step start results))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Tests
@@ -62,3 +75,12 @@
           task-def {:task/id "task-a" :task/description "Add a predicate"}]
       (is (= [:implement :verify :done]
              (phase-ids (dag-sub-workflow/task-sub-workflow task-def context)))))))
+
+(deftest ^{:stratum 1} test-simple-already-done-claim-is-verified
+  (doseq [resource-path simple-workflow-resources]
+    (let [workflow (read-workflow resource-path)]
+      (testing (str "given " resource-path " and a plan that reports the work done → implement runs next")
+        (is (= :implement (phase-after workflow [{:status :already-satisfied}]))))
+      (testing (str "given " resource-path " and an implement that reports the work done → verify runs next")
+        (is (= :verify (phase-after workflow [{:status :completed}
+                                              {:status :already-implemented}])))))))

@@ -45,18 +45,13 @@
       (guarded-failure target (some? index) state-id)
       target)))
 
-(defn- ^{:stratum 1} already-done-target [entries]
-  (target-state entries (identity/first-phase-index entries :done) :completed))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} phase-state [entries {:keys [state-id paused-state-id] :as entry}]
   (let [success (success-target entries entry)
-        failure (failure-transition entries entry)
-        done (already-done-target entries)]
+        failure (failure-transition entries entry)]
     [state-id {:on {:phase/retry state-id
                     :phase/succeed success
-                    :phase/already-done done
                     :phase/fail failure
                     :pause paused-state-id
                     :cancel :cancelled
