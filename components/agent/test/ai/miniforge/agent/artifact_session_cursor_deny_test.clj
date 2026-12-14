@@ -39,7 +39,9 @@
   (boolean
    (some (fn [rule]
            (when-let [[_ glob] (re-find #"^\s*Write\s*\((.*)\)\s*$" rule)]
-             (let [escaped (str/replace (str/trim glob) #"[.*+?^${}()|\[\]\\]" #(str "\\" %))]
+             (let [js-space "[\\t\\n\\x0B\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]"
+                   trimmed  (str/replace glob (re-pattern (str "^" js-space "+|" js-space "+$")) "")
+                   escaped  (str/replace trimmed #"[.*+?^${}()|\[\]\\]" #(str "\\" %))]
                (re-find (re-pattern (str "^" (str/replace escaped "\\*" ".*") "$")) path))))
          deny)))
 
@@ -85,7 +87,10 @@
       (fs/create-sym-link (fs/path wt ".claude") (fs/path tmp "alias" "out" "claude"))
       (fs/create-sym-link (fs/path wt ".git") (fs/path tmp "out" "gitdir"))
       (fs/create-sym-link (fs/path wt ".miniforge-session" "claude-settings.json") (fs/path ".." "cfg" "s.json"))
-      (let [deny (-> (session/write-cursor-permissions! (str wt) :implementer session/mcp-tools nil)
+      (fs/create-sym-link (fs/path wt ".mcp.json") (fs/path "cfg" "m.json "))
+      (fs/create-sym-link (fs/path wt "opencode.json") (fs/path ".." "oc.json"))
+      (let [relative-root (str (fs/relativize (fs/absolutize (System/getProperty "user.dir")) wt) "/.")
+            deny (-> (session/write-cursor-permissions! relative-root :implementer session/mcp-tools nil)
                      slurp
                      json/parse-string
                      (get-in ["permissions" "deny"]))]
@@ -97,8 +102,15 @@
         (testing "a relative link inside a managed directory, to a file not yet there: as followed and as canonical"
           (is (cursor-denies? deny (str (fs/path wt "cfg" "s.json"))))
           (is (cursor-denies? deny (str (fs/path tmp "wt" "cfg" "s.json")))))
+        (testing "the config root is given relative to the working directory: every rule names an absolute path"
+          (is (every? #(re-find #"^Write\((\*\*)?/" %) (filter #(str/starts-with? % "Write(") deny))))
+        (testing "a top-level link that climbs out of the root, given with a trailing /."
+          (is (cursor-denies? deny (str (fs/path tmp "oc.json")))))
+        (testing "a target whose name ends in a space, which Cursor would trim from Write(T)"
+          (is (cursor-denies? deny (str (fs/path wt "cfg" "m.json "))))
+          (is (cursor-denies? deny (str (fs/path tmp "wt" "cfg" "m.json ")))))
         (testing "the rest of each target's directory stays writable"
-          (doseq [p [(out "claude" "notes.md") (str (fs/path tmp "wt" "cfg" "t.json"))]]
+          (doseq [p [(out "claude" "notes.md") (str (fs/path tmp "wt" "cfg" "t.json")) (str (fs/path tmp "wt" "cfg" "m.json"))]]
             (is (not (cursor-denies? deny p)) p))))
       (finally
         (fs/delete-tree tmp)))))

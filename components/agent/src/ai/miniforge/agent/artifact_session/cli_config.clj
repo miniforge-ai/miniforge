@@ -206,19 +206,28 @@
    the target's own name passes the `**/P` rules. For each such path whose
    resolved form (`tool-policy/follow-links`) is not the path itself:
    `Write(T)` and `Write(T/**)` for that form and for its canonical form,
-   or that form alone when a link loop leaves no canonical form. Only
-   links on disk now count: a link made after this file is written, or a
-   hard link, gets no rule."
+   or that form alone when a link loop leaves no canonical form. `root`
+   is made absolute and normalized first, so a `..` in a link target
+   climbs from where the root is; a `..` written in the root itself is
+   removed by text, which differs from the kernel only after a link in
+   the root. Cursor trims a rule's path, so a target that ends in
+   whitespace gets `Write(T*)`, which keeps the whitespace and also
+   matches longer names that start with it. Only links on disk now
+   count: a link made after this file is written, or a hard link, gets
+   no rule."
   [root managed-config-paths]
-  (let [leaf?   (fn [p] (not-any? #(str/starts-with? % (str p "/")) managed-config-paths))
-        lexical (fn [p] (.normalize (.toPath (io/file (str root) p))))
+  (let [root    (-> root fs/absolutize fs/normalize str)
+        leaf?   (fn [p] (not-any? #(str/starts-with? % (str p "/")) managed-config-paths))
+        lexical (fn [p] (.normalize (.toPath (io/file root p))))
         targets (fn [p] (let [^java.nio.file.Path t (.normalize ^java.nio.file.Path (tool-policy/follow-links root p))]
                           (when (not= (lexical p) t)
                             (distinct [(str t) (try+ (str (.getCanonicalFile (.toFile t)))
-                                                     (catch java.io.IOException _ (str t)))]))))]
+                                                     (catch java.io.IOException _ (str t)))]))))
+        rules   (fn [t] [(str "Write(" t (when (re-find #"(?U)[\s\x{FEFF}]$" t) "*") ")")
+                         (str "Write(" t "/**)")])]
     (->> (tool-policy/with-children root (cons ".git" (filter leaf? managed-config-paths)))
          (mapcat targets)
-         (mapcat (fn [t] [(str "Write(" t ")") (str "Write(" t "/**)")]))
+         (mapcat rules)
          distinct
          vec)))
 
