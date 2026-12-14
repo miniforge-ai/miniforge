@@ -99,10 +99,8 @@
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
                                 snap))
-      ;; The role files already in an explicit worktree: their stamps, so
-      ;; `run-session` takes only the ones this session writes, and their
-      ;; bytes, so `cleanup-session!` puts them back as they were.
-      :pre-session-role-files (when workdir (readers/role-file-stamps workdir))
+      ;; The role files already in an explicit worktree, by their bytes,
+      ;; so `cleanup-session!` puts them back as they were.
       :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
@@ -204,13 +202,12 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase, except, on the host, role files that
-   were there when the session started and that it did not rewrite
-   (`readers/stale-roles`), such as one an interrupted run left behind;
-   a capsule session records none. `cleanup-session!` puts the host's
-   role files back as they were before the session. Artifacts other
-   roles wrote in this session appear in :worktree-artifacts but are
-   ignored by callers that key on a specific role.
+   regardless of the current phase, before and after the session, and
+   parses only the role files whose content the session wrote or changed.
+   `.miniforge/` is gitignored, so an earlier session's role file (an
+   earlier round's, or an earlier phase's) is still on disk; it is left
+   out. On the host, `cleanup-session!` then puts the role files back as
+   they were before the session, after they are read here.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -237,31 +234,30 @@
    returned with the refusal."
   [session body-fn read-outputs-fn cleanup-fn mode]
   (try
-    (let [result              (body-fn session)
+    (let [workdir             (:workdir session)
+          read-role-artifact  (readers/role-reader-for-mode mode session workdir)
+          read-role-content   (readers/role-content-reader-for-mode mode session workdir)
+          read-contents       #(if (:explicit-workdir? session)
+                                 (readers/read-roles read-role-content parsing/worktree-roles)
+                                 {})
+          ;; Read before the session too: a role file it leaves unchanged
+          ;; is an earlier session's, not this one's output. Only the role
+          ;; files it wrote are parsed.
+          pre-session         (read-contents)
+          result              (body-fn session)
           refused?            (readers/allowlist-refused? result)
           collect?            (and (:explicit-workdir? session) (not refused?))
-          workdir             (:workdir session)
-          read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          stale-roles         (readers/stale-roles workdir (:pre-session-role-files session)
-                                                   (:pre-session-role-bytes session))
-          worktree-artifacts  (if collect?
-                                (readers/collect-worktree-artifacts read-role-artifact workdir
-                                                                    stale-roles)
-                                {})
+          written-roles       (if collect?
+                                (readers/session-written-roles pre-session (read-contents))
+                                #{})
+          worktree-artifacts  (readers/read-roles read-role-artifact written-roles)
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (when-not refused? (read-outputs-fn session))
-          ;; Track whether any .miniforge/<role>.edn files existed on disk,
-          ;; independent of parse success. A file that exists but contains
-          ;; malformed EDN returns nil from read-role-artifact (and emits
-          ;; :warn/worktree-artifact-parse) — that nil is dropped by
-          ;; collect-worktree-artifacts, making worktree-artifacts appear
-          ;; empty even though the agent DID write a file. Without this flag,
-          ;; :warn/no-artifact-found fires on top of the parse WARN.
-          ;; Host-mode only: capsule mode defers existence probing to a future
-          ;; iteration to avoid extra executor round-trips per role.
-          any-file-existed?   (and collect?
-                                   (= mode :host)
-                                   (readers/any-worktree-files-exist? workdir stale-roles))]
+          ;; A role file this session wrote that did not parse is dropped
+          ;; from worktree-artifacts, and :warn/worktree-artifact-parse
+          ;; already reports it. A file an earlier session left does not
+          ;; count: this session delivered nothing.
+          wrote-role-file?    (boolean (seq written-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
       ;; worktree-promotion channel succeeded. Suppresses alarm for the normal
       ;; Write-based submission pattern while still being visible for diagnostics.
@@ -270,25 +266,12 @@
                  (seq worktree-artifacts))
         (parsing/emit-system-message! :info/mcp-artifact-skipped
                               (or workdir "<no-workdir>")))
-      ;; Hard-failure WARN: neither submission channel produced an artifact AND
-      ;; no worktree role files were present on disk.
-      ;;
-      ;; Host mode: `any-file-existed?` suppresses the warn when a file was
-      ;; present on disk but failed to parse — :warn/worktree-artifact-parse
-      ;; already covers that failure mode and firing both warnings would be
-      ;; misleading.
-      ;;
-      ;; Capsule mode: `any-file-existed?` is always false here (existence
-      ;; probing is skipped to avoid an extra executor round-trip per role —
-      ;; see the comment above), so a parse-failed worktree file CAN trigger
-      ;; both :warn/capsule-worktree-artifact-parse and :warn/no-artifact-found.
-      ;; Accepted trade-off for now; future work can either lift existence
-      ;; probing into capsule mode or thread parse-failure signals back out
-      ;; of `read-capsule-worktree-artifact`.
+      ;; Hard-failure WARN: neither submission channel produced an artifact
+      ;; and the session wrote no role file.
       (when (and collect?
                  (nil? artifact)
                  (empty? worktree-artifacts)
-                 (not any-file-existed?))
+                 (not wrote-role-file?))
         (readers/emit-no-artifact-warning! session workdir))
       {:llm-result           result
        :artifact             artifact

@@ -91,21 +91,24 @@ Where agent environments run: one namespace and one pod per environment.
 
 Where a run's built images are pushed and pulled.
 
-1. Port: `RegistryScope`. Planned.
+1. Port: `RegistryScope` (`registry-scope`, `interface/protocol.clj`),
+   with an in-memory fake. Exists.
 2. Operations:
    1. `issue!`: a push and pull credential for one run, scoped to
-      `<registry>/<tenant>/<run>/`, with an expiry.
+      `<registry>/<tenant>/<run>/`, with an expiry. The tenant and the run
+      are UUIDs, so one run's prefix never begins another's.
    2. `revoke!`: end a credential. Returns `:applied` when the registry
       confirmed it, or `:uncertain` when it could not be confirmed. An
       uncertain revocation is retried and reported, never assumed.
    3. `probe`: the registry is reachable and issues scoped credentials.
-3. Local adapter: a registry running in the local cluster, behind a token
-   service that miniforge runs.
+3. Local adapter, planned: a registry running in the local cluster, behind
+   a token service that miniforge runs.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Must refuse: any repository outside the prefix, any other run's or
-   tenant's prefix, an expired or revoked credential, and credential issue
-   to anything but trusted miniforge code.
+   tenant's prefix, an expired or revoked credential, a credential with
+   the wrong secret, and credential issue to anything but trusted miniforge
+   code.
 6. Today nothing issues registry credentials. The Kubernetes provider pulls
    digest-pinned images only (`PinnedImage` in its settings) and sets no
    pull secrets.
@@ -140,14 +143,26 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 
 Where the key that signs miniforge's runtime authority lives.
 
-1. Port: `KeyCustody`. Planned, after the `runtime-signing` component
-   (#2269) lands.
-2. Operations: `sign` (bytes to signature and key id), `verify`, and
-   `key-id`. Key material never leaves the custody.
-3. Local adapter: the owner-only key file from #2269.
+1. Port: `KeyCustody` (`runtime-signing`, `interface/protocol.clj`), with
+   an in-memory fake. Exists. Grants and effect envelopes do not sign
+   through it yet: they still load the key file themselves.
+2. Operations: `sign` (bytes to a signature and the id of the key that
+   made it), `verify`, and `key-id`. Key material never leaves the
+   custody. A key id is public, and one key keeps one id across restarts.
+   `verify` answers `true`, `false`, or an anomaly when it cannot tell.
+3. Local adapter: `file-custody`, over the owner-only key file from #2269.
+   It signs with HMAC-SHA256, so only a custody holding the key can verify.
+   It checks the file's owner and permissions on every operation.
 4. Must grant: signing by miniforge's runtime identity.
 5. Must refuse: export of key material, and signing by any other identity,
-   tenant workloads included.
+   tenant workloads included. The local adapter refuses other users of the
+   machine. Another process of the same user can read the key, so it
+   qualifies a local target only.
+6. Conformance: `run-conformance` (`runtime-signing` interface) checks any
+   adapter. What one custody signs must verify through another opened after
+   a restart, and altered or foreign signatures must not. The adapter's
+   owner supplies how to try an export, and a signature, as an identity the
+   target must refuse. Without those hooks, the checks are unrun.
 
 ### 5. Audit sink
 
@@ -212,7 +227,8 @@ Where miniforge sends the events it must keep outside its own process.
 4. `RegistryScope` local adapter: in-cluster registry and token service.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a
    publication port over `artifact/publish!`, with its fixture.
-6. `KeyCustody`, after #2269.
+6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture.
+   Then grants and effect envelopes sign through it.
 7. Cluster refusal checks: each forbidden workload and verb, submitted
    through the provider account, is refused.
 8. The suite command and its report.

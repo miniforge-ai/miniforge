@@ -58,25 +58,6 @@
         (is (= ["implement.edn"] (mapv (comp str fs/file-name) (fs/list-dir (fs/path worktree ".miniforge"))))))
       (finally (fs/delete-tree base)))))
 
-(deftest ^{:stratum 1} a-role-file-rewritten-in-place-is-not-stale-test
-  (testing "untouched: stale; same size and time, other bytes: this session's; same bytes, new time: this session's"
-    (let [{:keys [base worktree]} (layout!)
-          f (fs/file worktree ".miniforge" "implement.edn")]
-      (try
-        (fs/create-dirs (fs/parent f))
-        (spit f "{:status :old}\n")
-        (.setLastModified f 1000000)
-        (let [stamps (readers/role-file-stamps worktree)
-              originals (readers/role-file-bytes worktree)]
-          (is (= #{:implement} (readers/stale-roles worktree stamps originals)))
-          (spit f "{:status :new}\n")
-          (.setLastModified f 1000000)
-          (is (= #{} (readers/stale-roles worktree stamps originals)))
-          (spit f "{:status :old}\n")
-          (.setLastModified f 2000000)
-          (is (= #{} (readers/stale-roles worktree stamps originals))))
-        (finally (fs/delete-tree base))))))
-
 (deftest ^{:stratum 1} a-linked-role-file-is-left-alone-test
   (testing "implement.edn replaced by a link to an outside file: nothing is written through it"
     (let [{:keys [base worktree outside-file]} (layout!)
@@ -130,7 +111,6 @@
                                    " -c user.email=test@test -c user.name=test commit -qm base") :dir worktree)
           (let [s (session/create-session! {:workdir worktree})]
             (is (= {:link (str link) :target to} (:implement (:pre-session-role-bytes s))))
-            (is (= #{:implement} (readers/stale-roles worktree (:pre-session-role-files s) (:pre-session-role-bytes s))))
             (fs/delete link)
             (case by
               :link (fs/create-sym-link link "../session.edn")

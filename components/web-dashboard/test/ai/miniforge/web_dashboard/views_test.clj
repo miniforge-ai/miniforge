@@ -56,10 +56,11 @@
 (deftest ^{:stratum 0} title->pane-maps-known-titles
   (testing "known dashboard titles map to stable pane ids"
     (is (= :dashboard (sut/title->pane "Dashboard")))
-    (is (= :fleet (sut/title->pane "PR Fleet")))
-    (is (= :task-status (sut/title->pane "Task Status")))
+    (is (= :fleet (sut/title->pane "PR fleet")))
+    (is (= :task-status (sut/title->pane "Task status")))
     (is (= :evidence (sut/title->pane "Evidence")))
-    (is (= :workflows (sut/title->pane "Workflows")))))
+    (is (= :workflows (sut/title->pane "Workflows")))
+    (is (= :control-plane (sut/title->pane "Control plane")))))
 
 (deftest ^{:stratum 0} title->pane-defaults-unknown-to-task-status
   (is (= :task-status (sut/title->pane "Unknown"))))
@@ -104,7 +105,7 @@
       (is (str/includes? result "<title>Miniforge | Dashboard</title>"))
       (is (str/includes? result "data-current-pane=\"dashboard\"")))
     (testing "layout renders the shared shell"
-      (is (str/includes? result "Global Filters:"))
+      (is (str/includes? result "Global filters:"))
       ;; The shell shows no sample activity: the ticker of hardcoded
       ;; events is gone, and live events arrive as toasts and panels.
       (is (not (str/includes? result "event-banner")))
@@ -134,7 +135,7 @@
       (is (not (str/includes? result ">Connected</span>"))))))
 
 (deftest ^{:stratum 1} layout-marks-active-nav-item
-  (let [result (render-str (sut/layout "PR Fleet" [:div "Fleet body"]))]
+  (let [result (render-str (sut/layout "PR fleet" [:div "Fleet body"]))]
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))
     (is (not (str/includes? result "href=\"/\" class=\"active\"")))))
 
@@ -152,7 +153,7 @@
 
 (deftest ^{:stratum 1} evidence-empty-state-is-text-only
   (let [result (render-str (sut/layout "Evidence" (sut/evidence-list-fragment {})))]
-    (is (str/includes? result "No Evidence Bundles Yet"))
+    (is (str/includes? result "No evidence bundles yet"))
     (is (not (str/includes? result "empty-icon")))
     (is (not (str/includes? result ">§<")))))
 

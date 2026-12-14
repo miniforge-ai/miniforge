@@ -95,8 +95,9 @@
         client (cursor-client calls)]
     (try
       (link-cursor-config! wt outside)
-      ;; `files` are written once the session has started, so they are not
-      ;; stale (`readers/stale-roles`): only the refusal keeps them unread.
+      ;; `files` are written once the session has started, so they read as
+      ;; written (`readers/session-written-roles`): only the refusal keeps
+      ;; them unread.
       (check (let [refusal-for session/cursor-allowlist-refusal]
                (with-redefs [session/cursor-allowlist-refusal
                              (fn [& args]

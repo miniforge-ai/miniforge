@@ -14,7 +14,6 @@
 (ns ai.miniforge.web-dashboard.views.dag
   "DAG kanban board views for workflow task visualization."
   (:require
-   [clojure.string :as str]
    [ai.miniforge.web-dashboard.messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -79,7 +78,11 @@
                  :title (msg/t :filter/add-pane-title)}
                 (msg/t :action/filter)]]]]]
            [:div.kanban-board
-            (for [status [:blocked :ready :running :done]
+            ;; Column names come from the catalog in sentence case (UI-013).
+            (for [[status column-label-key] [[:blocked :dag/column-blocked]
+                                             [:ready   :dag/column-ready]
+                                             [:running :dag/column-running]
+                                             [:done    :dag/column-done]]
                   :let [filter-label (msg/t :dag/filter-by-status-title {:status (name status)})]]
               [:div.kanban-column {:class (name status)}
                [:div.column-header
@@ -91,7 +94,7 @@
                    :data-filter-value (name status)
                    :title filter-label
                    :aria-label filter-label}
-                  (str/upper-case (name status))]]
+                  (msg/t column-label-key)]]
                 [:span.column-count
                  (count (filter #(= status (:status %)) (:tasks state)))]]
                [:div.column-content

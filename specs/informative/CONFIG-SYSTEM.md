@@ -72,7 +72,7 @@ frictionless.
 ```bash
 $ miniforge config backends
 
-Available LLM Backends:
+Available LLM backends:
 
 ✅ claude (current) (Anthropic)
    Claude via Anthropic CLI
@@ -130,16 +130,16 @@ To change model:
 ```bash
 $ miniforge config list
 
-Current Configuration:
+Current configuration:
 
-LLM Settings:
+LLM settings:
   backend: codex (OpenAI)
   model: gpt-4-turbo
 
 Artifacts:
   dir: /Users/you/.miniforge/artifacts
 
-Config Files:
+Config files:
   User: /Users/you/.miniforge/config.edn ✓
   Defaults: <embedded>
 

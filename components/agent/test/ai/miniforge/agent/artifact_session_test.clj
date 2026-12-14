@@ -673,7 +673,7 @@
   [calls outputs-stdout]
   (fn [_executor _env-id cmd _opts]
     (swap! calls conj cmd)
-    {:data {:stdout (if (outputs-read? cmd) outputs-stdout "")}}))
+    {:ok? true :data {:exit-code 0 :stdout (if (outputs-read? cmd) outputs-stdout "")}}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
