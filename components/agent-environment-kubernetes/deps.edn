@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/agent-environment-readiness {:local/root "../agent-environment-readiness"}
         ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/content-hash {:local/root "../content-hash"}
         ai.miniforge/messages {:local/root "../messages"}

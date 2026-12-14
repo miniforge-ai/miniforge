@@ -65,6 +65,11 @@
    :requires ([lint])
    :task (lint/stratum-staged)}
 
+  lint:stratum-files
+  {:doc  "Stratum-lint --fix then check over explicit file paths (the :lint gate runs this)"
+   :requires ([stratum])
+   :task (stratum/lint-files! *command-line-args*)}
+
   lint:malli-types
   {:doc  "Regenerate the clj-kondo types (.clj-kondo/metosin/malli-types-clj/config.edn) from every brick function's Malli schema; commit the result"
    :task (let [exit (run-clojure-stream! "-X:dev" "ai.miniforge.malli-types/emit!")]
@@ -133,6 +138,11 @@
   {:doc "Verify native storage protection in both JVM products and Babashka on macOS"
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
+
+  test:stratum-lint-files
+  {:doc  "Integration test: stratum/lint-files! exit-code paths (uses git-dep, may fetch on first run)"
+   :requires ([stratum-lint-files-test])
+   :task (stratum-lint-files-test/run!)}
 
   test
   {:doc  "Run stable-derived changed-and-affected project tests"

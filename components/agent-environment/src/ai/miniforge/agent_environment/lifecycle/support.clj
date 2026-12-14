@@ -183,13 +183,11 @@
     {:call/value value :call/steps steps}))
 
 (defn ^{:stratum 0} live-grant
-  "The grant `entry`'s acquire was authorized by, read now through the
-   controller's `:current-grant`: nil when the entry records none or the
-   authority holds none, or a `grant-unavailable` anomaly when the
-   authority cannot be read."
-  [c entry]
-  (let [grant-id (:entry/grant-id entry)
-        current (when grant-id ((:controller/current-grant c) grant-id))]
+  "The grant whose id is `grant-id`, read now through the controller's
+   `:current-grant`: nil when there is no id or the authority holds none,
+   or a `grant-unavailable` anomaly when the authority cannot be read."
+  [c grant-id]
+  (let [current (when grant-id ((:controller/current-grant c) grant-id))]
     (if (anomaly/anomaly? current)
       (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
       current)))
@@ -239,7 +237,11 @@
 (defn ^{:stratum 1} preflight-failures
   [c request]
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
-    (if (seq declared) declared (protocol/probe (provider c) request))))
+    (cond
+      (seq declared) declared
+      (and (admission/key-asked? request) (not (satisfies? protocol/NamespaceKeyProvider (provider c))))
+      [:anomalies.agent-environment/namespace-key-unavailable]
+      :else (protocol/probe (provider c) request))))
 
 (defn ^{:stratum 1} call-refusal
   "Why `acting` may not run `operation` on `entry` under `lease`, or nil:
@@ -248,19 +250,48 @@
   (or (lease/lease-refusal entry operation lease (now c))
       (admission/principal-refusal acting (:entry/request entry))))
 
+(defn- ^{:stratum 1} withdrawn? [c entry]
+  (let [withdraw (partial protocol/revoke-key! (provider c))
+        target (controller/target entry)]
+    (= :outcome/applied (uninterruptible #(answered withdraw target)))))
+
+(defn- ^{:stratum 1} after-denial [c entry reason]
+  (cond
+    (or (nil? reason) (not (admission/key-asked? (:entry/request entry)))) reason
+    (withdrawn? c entry) (vary-meta (refusal/reason-anomaly reason {}) assoc ::controller/withdrawal :outcome/applied)
+    :else (let [failure (refusal/reason-anomaly :anomalies.agent-environment/key-revocation-uncertain {:grant/reason reason})]
+            (vary-meta failure assoc ::controller/withdrawal :outcome/uncertain))))
+
 (defn ^{:stratum 1} authority-refusal
   "Nil when `operation` runs under no live grant, or when the grant that
    authorized `entry` still authorizes `acting` for its request now; else
    the refusal reason, or the anomaly when the authority cannot be read.
    Checked at each call, so a revoked grant refuses even a call queued
-   before the revocation."
+   before the revocation. A definitive denial on a keyed entry also
+   withdraws its binding. A lookup failure alone cannot establish revocation."
   [c operation acting entry]
   (let [effect (get admission/operation-effects operation)
-        grant (when effect (live-grant c entry))]
+        grant (when effect (live-grant c (:entry/grant-id entry)))]
     (cond
       (nil? effect) nil
       (anomaly/anomaly? grant) grant
-      :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+      :else (after-denial c entry (admission/grant-refusal effect grant acting (:entry/request entry) (now c))))))
+
+(defn ^{:stratum 1} grant-record-refusal
+  "Nil when, at the time read after the lookup, `request` has not expired
+   and the grant authority's own record of the grant whose id `grant` names
+   authorizes `acting` to provision it; else the refusal reason,
+   `grant-absent` when the authority holds no record, or the anomaly when
+   it cannot be read. The lookup can block, so both are judged after it.
+   The copy a caller presents only names the grant, so a copy with a
+   broader scope gains nothing."
+  [c grant acting request]
+  (let [current (live-grant c (:grant/id grant))
+        at (now c)]
+    (if (anomaly/anomaly? current)
+      current
+      (or (admission/expiry-refusal request at)
+          (admission/grant-refusal admission/provision-effect current acting request at)))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist

@@ -1,0 +1,11 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; The most one submitted job may ask for of each resource limit: CPU in
+;; thousandths of a core, memory in MiB. A request above a ceiling is
+;; refused, never lowered. Four cores and 8 GiB fit one job on a common
+;; worker node; an operator sets these for the nodes the jobs run on.
+{:job-service/ceilings
+ {:cpu-millicores 4000
+  :memory-mib 8192}}
