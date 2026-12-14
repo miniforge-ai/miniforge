@@ -198,8 +198,9 @@ out:
 name each record that was left out, and why.
 
 An incremental pipeline keeps its previous cursor when a delivery failed or is
-unknown, so the next run reads those records again. It also publishes again
-the records that were delivered, so its sink should overwrite by id. A run
+unknown, so the next run reads those records again. A plain run also publishes
+again the records that were delivered; to send only the others, recover the
+run. A run
 that only rejected records moves its cursor on.
 
 ## What a run leaves on disk
@@ -233,3 +234,42 @@ run ended:
 | 1 | The run failed, or the command could not run it |
 | 2 | The command printed its help |
 | 3 | The run ended `:partial`: it published, and left records out |
+
+## Recovering a run
+
+When a run left deliveries open, its summary ends with the command's
+`--recover` option and the run's id:
+
+```bash
+mf etl run <pipeline.edn> --env <env.edn> --recover <run-id>
+```
+
+The pipeline runs again from its sources. Each publish stage then looks at
+what the earlier run's file says of each record it was given:
+
+| Earlier delivery | What the stage does |
+|------------------|---------------------|
+| `:delivered` | Keeps it, and sends nothing |
+| `:failed` or `:not-attempted` | Sends the record |
+| `:unknown` | Keeps it, unless the stage's config has `:publish/repeatable? true`; then sends the record |
+| None, because the record is new, or a rule rejected it then and accepts it now | Sends the record |
+
+Set `:publish/repeatable? true` only when the sink overwrites by record id, so
+that a record it already has does no harm. Otherwise look in the sink for the
+records whose delivery is unknown.
+
+1. A stage with nothing to send does not open its connector.
+2. A stage that writes its whole target each time ignores the earlier run and
+   sends all its records. That is a stage whose `:publish-mode` is
+   `:overwrite`, or one whose connector is `:pipeline-output`.
+3. The new run has its own id and its own file, with the kept deliveries in
+   it. Recover from that file next time, not from the first one.
+4. A record that the source no longer returns keeps its earlier outcome. If
+   its delivery was open, it stays open.
+5. A record that changed at the source since is sent as it is now.
+6. Earlier deliveries are found by the stage's name. Do not rename a publish
+   stage before you recover a run: it would send every record again.
+
+The command refuses to recover a run of another pipeline or of another
+`:pipeline/version`, and one without a file. It also refuses when the pipeline
+no longer declares a record id.
