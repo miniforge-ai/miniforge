@@ -1,0 +1,78 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(release): measure the release notes in a bb task, not inline shell
+
+## Layer
+
+1. `tasks/release_notes.clj`, a bb task, with its tests and catalog messages.
+2. `.github/workflows/release.yml`: the `release` job installs bb and calls the task.
+
+## Overview
+
+PR #3056 added a `Check the generated notes fit` step to the `release` job: inline bash that asks the generate-notes
+API how long the release notes would be, compares the length with a limit, and writes step outputs. Rule 740
+(`bb-over-shell`) allows a CI `run:` step to install bb or call a bb task, not to hold that logic. Copilot flagged it on
+that PR (thread 4915395266), which merged with the step inline. This moves the logic into `bb release:notes-fit`, with
+unit tests, and the step only calls it.
+
+## Motivation
+
+Rule 740: CI shell carries no orchestration or policy. The inline step had no tests; the task has unit tests, and its
+printed line and the Changes line come from the bb task message catalog (rule 050).
+
+## Changes in Detail
+
+1. New `release:notes-fit` task (`tasks/release_notes.clj`). It measures the generated notes for `TAG`, reads the
+   latest published release's tag, and appends `fits` and `changes` (the release body's Changes line) to
+   `GITHUB_OUTPUT`. The limit (120000 characters), the comparison link and the commit-list link are as in #3056.
+2. A failed measurement counts as "does not fit", and a failed lookup of the last release counts as none, as in #3056.
+3. The `release` job gains two steps, as the build jobs have: read `.github/tool-versions.json`, then install the pinned
+   bb. `Check the generated notes fit` runs `bb release:notes-fit` and has `continue-on-error`: when the task fails, the
+   outputs are empty, the notes are left out, and the Changes line links the tag's commits.
+4. Create Release's Changes line is now the task's `changes` output, with that commits link as the fallback.
+5. The messages are added to `tasks/config/bb-tasks/messages/system.edn`, and `release_notes.clj` joins the catalog
+   test's migrated tasks.
+
+## Behavior Changes
+
+1. None when the task runs: the same outputs and Changes text as #3056's step. When bb cannot be installed or the task
+   fails, the release goes out without the notes, linking the tag's commits.
+
+## Known Limits
+
+1. The release job now installs bb and resolves `bb.edn`'s dependencies on its first run. If that fails, the release
+   goes out without notes even when they would fit (point 1 above).
+2. Generate-notes is still called twice when the notes fit: once to measure and once by the release action.
+3. The job's other `run:` steps (asset preparation, the tag pin) are still inline shell. Moving them is a separate
+   change.
+
+## Testing Plan
+
+1. `release-notes-test` and `task-messages-test` under babashka: 8 tests, 42 assertions, 0 failures. Mutants, each
+   failing them: the limit compared with `<`, an unmeasured length counted as fitting, the comparison link replaced by
+   the commit list, the count left unparsed.
+2. `bb release:notes-fit` against the real API, `GITHUB_OUTPUT` pointed at a temporary file:
+   1. `TAG=v2026.12.20.1`: 4744 characters, `fits=true`, `changes=See the release notes below for details.`
+   2. `TAG=v2026.12.14.1`: 286619 characters, `fits=false`, a comparison link from v2026.04.26.1.
+   3. A repository that does not exist: both calls fail, the task exits 0 with `fits=false` and the commit-list link.
+3. The workflow parses as YAML. clj-kondo reports nothing on the changed Clojure files.
+
+Not tested: the step's `continue-on-error` and the action's use of the outputs, which only a release run exercises.
+Releases run on every green push to main (#3081), so the first one after this merges is that run.
+
+## Deployment Plan
+
+No configuration. The next release run uses the task.
+
+## Related Issues/PRs
+
+1. #3056, which added the inline step, and its thread 4915395266.
+
+## Checklist
+
+- [x] The notes check runs as a bb task with unit tests
+- [ ] Verified by the next release run

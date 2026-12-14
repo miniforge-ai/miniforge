@@ -12,4 +12,9 @@
   :stratum/check-only-failed "Stratified-design lint failed — stage the file fully to allow autofix, or fix headings by hand. Exit code: {exit}"
   :stratum/findings-remain "Stratified-design findings remain after autofix (often a namespace split needed for an over-budget file):"
   :stratum/post-fix-check-failed "Post-fix lint pass could not run — exit code: {exit}"
-  :stratum/autofix-failed "Stratified-design lint could not auto-fix — exit code: {exit}"}}
+  :stratum/autofix-failed "Stratified-design lint could not auto-fix — exit code: {exit}"
+  :release-notes/below "See the release notes below for details."
+  :release-notes/too-many "Too many changes to list here; see {url}"
+  :release-notes/measured "Generated notes: {length} characters; fit: {fits}; last release: {previous}."
+  :release-notes/unknown "unknown"
+  :release-notes/none "none"}}
