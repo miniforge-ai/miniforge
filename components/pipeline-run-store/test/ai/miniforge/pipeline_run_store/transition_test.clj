@@ -97,6 +97,18 @@
     (let [refused (run-store/end-run open {:status :completed :at later})]
       (is (= [:conflict :state/run-unfinished] (reason refused))))))
 
+(deftest ^{:stratum 1} test-a-run-completes-only-when-every-stage-did
+  (let [extract (stage-id "Extract")
+        stopped {:failed    (-> (new-run) (start extract) (finish extract :permanent-failure))
+                 :cancelled (-> (new-run) (start extract) (finish extract :cancelled))
+                 :unknown   (-> (new-run) (start extract false) (run-store/take-over {:pid 200 :at later}))}]
+    (doseq [[status state] stopped]
+      (testing (str "a run with a stage that is " status)
+        (is (= status (get (statuses state) "Extract")))
+        (is (= (repeat 2 [:conflict :state/run-unfinished])
+               (map #(reason (run-store/end-run state {:status % :at later})) [:completed :partial])))
+        (is (= :failed (:run/status (run-store/end-run state {:status :failed :at later}))))))))
+
 (deftest ^{:stratum 1} test-children-join-the-run
   (let [children [(child-of-extract "Notes #1") (child-of-extract "Notes #2")]
         ids      (mapv :stage/id children)
@@ -145,6 +157,15 @@
   (let [extract (stage-id "Extract")]
     (doseq [state [(new-run) (-> (new-run) (start extract) (finish extract :succeeded))]]
       (is (= [:conflict :state/attempt-stale] (reason (finish state extract :succeeded)))))))
+
+(deftest ^{:stratum 1} test-an-attempt-belongs-to-one-execution
+  (testing "two runs of one plan, each at its first attempt"
+    (let [extract   (stage-id "Extract")
+          [one two] (repeatedly 2 #(start (new-run) extract))
+          attempt   (run-store/running-attempt one extract)]
+      (is (= [:conflict :state/attempt-stale]
+             (reason (run-store/end-attempt two attempt {:outcome :succeeded :at later}))))
+      (is (= :completed (get (statuses (run-store/end-attempt one attempt {:outcome :succeeded :at later})) "Extract"))))))
 
 (comment
   (statuses (new-run)))
