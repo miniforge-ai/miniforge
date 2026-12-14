@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.http-checks-test
-  "HTTP readiness checks through the provider, on a kind target only. The
+  "TCP and HTTP readiness checks through the provider, on a kind target only. The
    fixture installs the access, provisions one environment as the
    provider's account by impersonation, and, as an administrator, puts the
    `http-room` servers and Services in its namespace. Each check runs in a
@@ -68,6 +68,12 @@
   [service path]
   (let [{:keys [provider target]} *room*]
     (protocol/run-check! provider target (room/http-check service path) 10000)))
+
+(defn- ^{:stratum 1} connected
+  "Whether a TCP check of port 80 on the Service `service`, with a 10 s timeout, connected."
+  [service]
+  (let [{:keys [provider target]} *room*]
+    (:result/connected? (protocol/run-check! provider target (room/tcp-check service) 10000))))
 
 (defn- ^{:stratum 1} room-read
   "kubectl's parsed JSON for `args` in the room's namespace, read as an administrator."
@@ -189,6 +195,29 @@
     (testing "given a headless or ExternalName Service → check-unsupported, and no check pod left"
       (is (= [:anomalies.agent-environment-kubernetes/check-unsupported :anomalies.agent-environment-kubernetes/check-unsupported]
              (mapv #(anomaly/subtype (answer % "/")) ["headless" "external"])))
+      (is (= [] (check-pods))))))
+
+(deftest ^{:stratum 2} test-a-tcp-check-connects-from-a-check-pod
+  (when kind-cluster
+    (testing "given httpd, or a server that accepts and never answers → connected"
+      (is (= [true true] (mapv connected ["web" "hang"]))))
+    (testing "given a port nothing listens on, a Service with no endpoints, or no Service → not connected"
+      (is (= [false false false] (mapv connected ["closed" "empty" "absent"]))))
+    (testing "given the drop server with no policy → connected, the control"
+      (is (true? (connected "drop"))))
+    (try
+      (is (admitted? (in-room! [room/drop-policy])))
+      (testing "given the network dropping every connection to it → a check pod made, then timed out, at the timeout"
+        (let [timed-out? #(true? (:result/timed-out? (first %)))
+              running (future (polled 10 timed-out? #(checked (room/tcp-check "drop") 6000)))]
+          (is (seq (polled 30 seq check-pods)))
+          (let [[dropped ms] @running]
+            (is (true? (:result/timed-out? dropped)) (pr-str dropped))
+            (is (<= 6000 ms 18000) (str ms " ms")))))
+      (finally
+        (let [{:keys [as-admin target]} *room*]
+          (as-admin ["delete" "networkpolicy" "drop-ingress" "-n" (:target/namespace target)] nil))))
+    (testing "given each check ended → no check pod left"
       (is (= [] (check-pods))))))
 
 (deftest ^{:stratum 2} test-a-full-quota-refuses-the-check-pod
