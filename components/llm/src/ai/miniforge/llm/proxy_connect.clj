@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.llm.proxy-connect
+  "Asks an HTTP proxy for a CONNECT tunnel and reads its answer. The
+   network probe cannot leave this to http-kit, which answers a
+   `:tunnel? true` request with an error since 2.9.0."
+  (:require
+   [clojure.string :as str])
+  (:import
+   (java.net InetSocketAddress Socket URI)
+   (javax.net.ssl SSLSocket SSLSocketFactory)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} default-ports
+  "Port implied by a URL scheme when the URL names none."
+  {"http" 80
+   "https" 443})
+
+(def ^{:stratum 0} ^:private connect-request
+  "The CONNECT request for a `host:port` target."
+  "CONNECT %1$s HTTP/1.1\r\nHost: %1$s\r\nUser-Agent: miniforge\r\n\r\n")
+
+(def ^{:stratum 0} ^:private status-prefix-length
+  "Bytes in `HTTP/1.1 200`: the answer up to its status code."
+  (count "HTTP/1.1 200"))
+
+(defn- ^{:stratum 0} status-code
+  "The status code in the first bytes of an HTTP/1 answer; nil when they
+   are something else, or the proxy closed before sending them."
+  [^bytes prefix]
+  (some-> (re-matches #"HTTP/1\.\d (\d{3})" (String. prefix "US-ASCII")) second parse-long))
+
+(defn- ^{:stratum 0} over-tls
+  "A TLS connection to the proxy named `host` over the connected `socket`.
+   Its certificate must be trusted and name `host`."
+  ^SSLSocket [^Socket socket ^String host port]
+  (let [factory ^SSLSocketFactory (SSLSocketFactory/getDefault)
+        tls ^SSLSocket (.createSocket factory socket host (int port) true)
+        parameters (.getSSLParameters tls)]
+    (.setEndpointIdentificationAlgorithm parameters "HTTPS")
+    (.setSSLParameters tls parameters)
+    tls))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} exchange
+  "Connect `socket` to the proxy, ask for the tunnel and read the answer."
+  [^Socket socket {:keys [url proxy-url timeout]}]
+  (let [proxy (URI. proxy-url)
+        scheme (str/lower-case (.getScheme proxy))
+        host (.getHost proxy)
+        port (if (neg? (.getPort proxy)) (get default-ports scheme) (.getPort proxy))
+        target (.getAuthority (URI. url))]
+    (.connect socket (InetSocketAddress. host (int port)) (int timeout))
+    (let [connection ^Socket (if (= "https" scheme) (over-tls socket host port) socket)]
+      (doto (.getOutputStream connection)
+        (.write (.getBytes ^String (format connect-request target) "US-ASCII"))
+        (.flush))
+      {:status (status-code (.readNBytes (.getInputStream connection) (int status-prefix-length)))})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} request
+  "Ask the proxy at `:proxy-url` for a tunnel to the host and port in
+   `:url`, on a connection of its own that is then closed. Returns a
+   deref-able, as http-kit's `request` does, of `{:status code}` with the
+   proxy's answer, or `{:error exception}`. There is no status when the
+   answer is not HTTP, or not there `:timeout` ms after the deref: that
+   covers looking the proxy up, connecting, TLS and the answer together.
+   Credentials in `:proxy-url` are not sent."
+  [{:keys [timeout] :as options}]
+  (delay
+    (with-open [socket (Socket.)]
+      (deref (future (try (exchange socket options)
+                          (catch Exception e {:error e})))
+             timeout
+             {}))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  @(request {:url "https://api.anthropic.com:443/" :proxy-url "http://localhost:3128" :timeout 3000})
+  :leave-this-here)
