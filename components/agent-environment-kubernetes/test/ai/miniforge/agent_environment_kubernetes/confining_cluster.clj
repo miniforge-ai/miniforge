@@ -79,6 +79,7 @@
                          (= (dissoc own-binding :metadata) (dissoc manifest :metadata)))
       "Pod" (and runtime
                  (= namespace (:namespace metadata))
+                 (empty? (:annotations metadata))
                  (= (spec-of (as-read (manifests/pod-manifest (fx/settings) runtime placed fx/request)))
                     (spec-of manifest)))
       "DeleteOptions" (= {:uid fx/uid} (:preconditions manifest)))))
@@ -100,7 +101,8 @@
         (cond
           (permission? call) (change call (if (own-verb? (drop 2 args)) permitted not-permitted))
           (and (dry-run? call) (= "RoleBinding" kind) (:bound? @made)) (fx/refusal "AlreadyExists")
-          (listing? call) (change call (granting (if (= namespace (get-in manifest [:spec :namespace])) own-grants [])))
+          (listing? call) (change call (granting (cond->> own-grants
+                                                   (not= namespace (get-in manifest [:spec :namespace])) (filter :resourceNames))))
           (dry-run? call) (change call (if (and manifest (providers-own? namespace manifest)) admitted refused))
           (exec? call) (change call (if (str/includes? (nth args 2) (str "/" namespace "/")) missing refused))
           (= "config" (first args)) (fx/result 0 fx/server)

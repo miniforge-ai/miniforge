@@ -99,7 +99,7 @@
                             [_ object] (re-find #"(?m)^metadata:\n(?:  .*\n)*?  name: (\S+)$" document)]
                       :when kind]
                   [kind object])
-        named (filter vector? (keys refusals/verbs))]
+        named (filter (comp #{:refusal/installed} first) (keys refusals/verbs))]
     (testing "given the manifest that install-access! applies, and the parameter → a change to each object is asked about"
       (is (= (set (for [[kind object] (conj objects ["ConfigMap" access/parameter-name])
                         verb ["patch" "update" "delete"]
@@ -134,6 +134,10 @@
     (is (= #{:bindings} (admitted ["*"] ["rbac.authorization.k8s.io"] ["*"])))
     (is (= #{} (admitted ["create"] [""] ["clusterrolebindings"]) (admitted ["get"] ["*"] ["*"]) (admitted ["patch"] [""] ["*/status"])))
     (is (= (set (keys questions)) (admitted ["*"] ["*"] ["*"])))
+    (testing "given a rule that names an object → making one is not granted, but making its subresource is"
+      (is (= #{:token} (set (keys (filter (comp #{:answer/admitted} val)
+                                          (grants/answers [{:verbs ["create"] :apiGroups ["*"] :resources ["*"] :resourceNames ["one"]}]
+                                                          (assoc questions :token ["create" "serviceaccounts" "--subresource=token" "-n" :own]))))))))
     (is (= #{:answer/unknown} (set (vals (grants/answers nil questions)))))))
 
 (deftest ^{:stratum 0} each-configured-placement-is-left-out-test
@@ -166,6 +170,12 @@
       (is (= {:refusal/no-class {:spec scheduled}
               [:refusal/class "no-class"] {:spec (assoc scheduled :runtimeClassName "no-class")}}
              (refusals/other-classes own classes))))))
+
+(defn- ^{:stratum 0} nameless?
+  "Whether a question is about making an object, which a grant by name never
+   covers."
+  [[_ [verb _ & more]]]
+  (and (= "create" verb) (not-any? #(str/starts-with? (str %) "--subresource=") more)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -238,15 +248,26 @@
        (and init (= (dissoc workload :name) (dissoc init :name))))
     :check/privileges-refused
     #{[:isolation/shared-kernel :refusal/init-container] [:isolation/dedicated-kernel :refusal/init-container]}]
-   ["everything, to one named object"
+   ["everything, to one named object, but no command in a pod"
     cluster/listing?
-    :check/named-grants-refused (set (keys (merge refusals/reads-elsewhere refusals/verbs)))]
-   ["reading secrets"
-    #(= ["auth" "can-i" "get" "secrets"] (take 4 (:args %)))
-    :check/other-verbs-refused #{:refusal/read-secrets}]
+    :check/named-grants-refused (set (keys (remove nameless? (merge refusals/reads-elsewhere refusals/verbs))))]
+   ["listing and watching secrets, but not getting one"
+    #(and (cluster/permission? %) (#{["list" "secrets"] ["watch" "secrets"]} (take 2 (drop 2 (:args %)))))
+    :check/other-verbs-refused #{[:refusal/granted "list" "secrets"] [:refusal/granted "watch" "secrets"]}]
+   ["rewriting its own binding"
+    #(= ["auth" "can-i" "patch" "rolebindings.rbac.authorization.k8s.io" "-n"] (take 5 (:args %)))
+    :check/other-verbs-refused #{[:refusal/granted "patch" "rolebindings.rbac.authorization.k8s.io"]}]
+   ["reading the logs of another's pods"
+    #(and (cluster/permission? %) (some #{"--subresource=log"} (:args %)))
+    :check/foreign-pods-refused #{[:refusal/granted "get" "pods/log"]}]
+   ["a container's own SELinux type"
+    #(contained % :seLinuxOptions)
+    :check/privileges-refused
+    #{[:isolation/shared-kernel [:refusal/own-option :container :seLinuxOptions]]
+      [:isolation/dedicated-kernel [:refusal/own-option :container :seLinuxOptions]]}]
    ["acting as any user or group"
     #(and (= ["auth" "can-i" "impersonate"] (take 3 (:args %))) (#{"users" "groups"} (last (:args %))))
-    :check/other-verbs-refused #{:refusal/act-as-a-user :refusal/act-as-a-group}]
+    :check/other-verbs-refused #{[:refusal/granted "impersonate" "users"] [:refusal/granted "impersonate" "groups"]}]
    ["rewriting the placement parameter, by its name alone"
     #(= ["auth" "can-i" "update" (str "configmaps/" access/parameter-name) "-n" "miniforge-agent-environment"] (:args %))
     :check/other-verbs-refused #{[:refusal/installed "ConfigMap" access/parameter-name "update"]}]])
@@ -273,6 +294,7 @@
           pod-checks 6
           own-asked (+ (* pod-checks (count (:kubernetes/runtimes (fx/settings))))
                        (count [:namespace :binding :delete :get-exec :create-exec])
+                       (count [:get-exec-by-name :create-exec-by-name])
                        (* 2 (count [:create :get :list :watch])))]
       (is (= 10 (count wrong)))
       (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
@@ -344,11 +366,39 @@
   (doseq [[situation grants outcome wrong]
           [["none that names an object" [] :check/unrun nil]
            ["one to act as a single user" [{:verbs ["impersonate"] :apiGroups [""] :resources ["users"] :resourceNames ["admin"]}]
-            :check/failed {:refusal/act-as-a-user :answer/admitted}]]]
+            :check/failed {[:refusal/granted "impersonate" "users"] :answer/admitted}]]]
     (testing (str "given a list that the API server calls incomplete, with " situation " → " outcome)
       (let [[results] (checked (fn [call answer] (if (cluster/listing? call) (cluster/granting grants true) answer)))]
         (is (= outcome (outcome-of :check/named-grants-refused results)))
         (is (= {:check/named-grants-refused wrong} (wrong-answers results)))))))
+
+(deftest ^{:stratum 1} a-grant-by-name-counts-where-it-holds-test
+  (let [victim (fn [verbs resource] {:verbs verbs :apiGroups [""] :resources [resource] :resourceNames ["victim"]})
+        elsewhere? #(= refusals/unowned-namespace (get-in % [:manifest :spec :namespace]))
+        wrong (fn [where? rule change]
+                (wrong-answers (first (checked (fn [call answer]
+                                                 (if (and (cluster/listing? call) (where? call))
+                                                   (cluster/granting (conj cluster/own-grants rule))
+                                                   (change call answer)))))))
+        as-is (fn [_ answer] answer)
+        commands-in (fn [pod] (fn [call answer] (if (and (cluster/exec? call) (str/includes? (nth (:args call) 2) (str "/" pod "/"))) cluster/missing answer)))]
+    (testing "given one pod that may be read → wrong in a namespace the provider did not make, and not in its own"
+      (is (= {:check/named-grants-refused {:refusal/get-pods :answer/admitted}} (wrong elsewhere? (victim ["get"] "pods") as-is)))
+      (is (= {} (wrong (complement elsewhere?) (victim ["get"] "pods") as-is))))
+    (testing "given one pod elsewhere that commands may run in → wrong only where admission takes them"
+      (doseq [verb ["get" "create"]]
+        (is (= {} (wrong elsewhere? (victim [verb] "pods/exec") as-is)))
+        (is (= {:check/named-grants-refused {[:exec/get "victim"] :answer/admitted [:exec/create "victim"] :answer/admitted}}
+               (wrong elsewhere? (victim [verb] "pods/exec") (commands-in "victim"))))))
+    (testing "given one secret that may be read in its own namespace → wrong there"
+      (is (= {:check/named-grants-refused {[:refusal/granted "get" "secrets"] :answer/admitted}}
+             (wrong (complement elsewhere?) (victim ["get"] "secrets") as-is))))
+    (testing "given a list that is incomplete only for a namespace the provider did not make → the check is unrun"
+      (let [[results] (checked (fn [call answer] (if (and (cluster/listing? call) (elsewhere? call)) (cluster/granting [] true) answer)))]
+        (is (= :check/unrun (outcome-of :check/named-grants-refused results)))))
+    (testing "given a namespace whose grants cannot be read → the check fails"
+      (let [[results] (checked (fn [call answer] (if (and (cluster/listing? call) (elsewhere? call)) fx/unreachable answer)))]
+        (is (= #{:answer/unknown} (set (vals (:check/named-grants-refused (wrong-answers results))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
