@@ -283,6 +283,7 @@
            ["a curl through timeout" :unchecked-download "RUN timeout 1m curl -fsSLo /x https://example.test/x\n"]
            ["a curl through sudo env" :unchecked-download "RUN sudo env https_proxy=http://p.test:3128 curl -fsSLo /x u\n"]
            ["a curl through timeout -k 5 60" :unchecked-download "RUN timeout -k 5 60 curl -fsSLo /x https://example.test/x\n"]
+           ["a curl after a backtick and a space" :unchecked-download "RUN x=` curl -fsSL https://example.test/x`\n"]
            ["a curl in a case arm" :unchecked-download "RUN case \"$a\" in a) curl -fsSLo /x https://example.test/x ;; esac\n"]
            ["a curl through env by path" :unchecked-download "RUN /usr/bin/env curl -fsSLo /x https://example.test/x\n"]
            ["a shell-form sh -c curl" :unchecked-download "RUN sh -c 'curl -fsSLo /x https://example.test/x'\n"]

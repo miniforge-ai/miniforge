@@ -103,7 +103,7 @@ asserts both bundled Dockerfiles are read and have no violations; that pinned im
 `--platform` flag), stage names, `scratch`, a package list naming `curl`, scripts named after curl, a path
 ending in `curl`, a here-string, a `||` in a step with no fetch, a `case` before a fetch, a curl whose
 arguments name curl, a check followed by `&&` and a `>&` redirect, a fetch checked against a literal sum with
-`--check`, and one in a subshell have none; and that each of 127 examples has exactly the kinds it is written
+`--check`, and one in a subshell have none; and that each of 128 examples has exactly the kinds it is written
 for (one, except a check sent to the background and a fetch and check inside backticks, which are both
 loose and masked).
 
@@ -153,16 +153,16 @@ loose and masked).
       (`sha256:5cd72f30...`) and the steps did not change.
    2. `docker.io/miniforge/task-runner-clojure:latest`: id `444200127ab9...`, digest `sha256:b101f012...`.
    3. Base `eclipse-temurin:21-jdk` arm64 image id `0e686157e87b...`, index digest `sha256:a23dfdaf...`.
-4. `dockerfile-pins-test` under babashka: 4 tests, 132 assertions, 0 failures, 0 errors. The dag-executor brick
+4. `dockerfile-pins-test` under babashka: 4 tests, 133 assertions, 0 failures, 0 errors. The dag-executor brick
    suite on the JVM, for the final commit, is reported in the PR description.
-5. 155 mutants of the pins test, run under babashka (which uses `java.util.regex`, as the JVM does), each
+5. 160 mutants of the pins test, run under babashka (which uses `java.util.regex`, as the JVM does), each
    killed: main's Dockerfiles in place of these; only one Dockerfile read; three changes to `unchecked?`
    (never true, only the first download read, the check anywhere after it); any image reference accepted,
    and three narrower ones (any character for the registry's dot, an optional tag, a short digest); any check
    accepted as pinned; five changes to `image-refs` (only `FROM` read, flags not skipped, any stage name
    exempt, a step's own stage name exempt, `scratch` not exempt); keywords not upper-cased; `violations` always empty;
    and each part of each
-   pattern dropped or narrowed in turn: 45 in the download pattern (each command position and the spaces
+   pattern dropped or narrowed in turn: 50 in the download pattern (each command position and the spaces
    after it, wrapper, wrapper by path, each wrapper argument form, one wrapper or one argument only, the path, `wget`,
    the exec-form and
    shell-form `-c` with their quotes and flags, each part of the name boundary, and the command's tail), 11
@@ -170,7 +170,7 @@ loose and masked).
    end of the step, and what must follow a download), 23 in `masked`, `heredoc` and `remote-add`, 37 in
    `package-fetch`, 20 in the pipe pattern (with one wrapper or one argument only, and only `RUN` read) and
    two in `parser-directive`. Each mutant replaces text that must
-   be present in the pattern, so none is a silent no-op. Three further reviews listed narrowings and shapes
+   be present in the pattern, so none is a silent no-op. Later reviews listed narrowings and shapes
    the earlier examples missed; each has an example and a mutant now. Narrowing `\s+` in `check` to one space is
    not among them: it only changes which kinds a step reports, never to none.
 
