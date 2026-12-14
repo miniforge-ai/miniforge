@@ -71,7 +71,7 @@
     <g transform="translate(134 123)" text-anchor="middle" fill="#115c43">
       <path d="M-26-13 0-26 26-13V14L0 27-26 14Z M-26-13 0 0 26-13 M0 0V27" fill="none" stroke="#11694c" stroke-width="3.5"/>
       <text y="65" font-weight="bold">Governed</text>
-      <text y="92" font-size="20">Isolated capsule</text>
+      <text y="92" font-size="20">One capsule per task</text>
     </g>
     <text x="134" y="269" class="note" text-anchor="middle">or, with a signed local claim</text>
     <rect y="294" width="268" height="100" rx="12" fill="#f3f4f6" stroke="#667a8c" class="target"/>
