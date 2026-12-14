@@ -1,11 +1,6 @@
 /* Miniforge Web Dashboard - Filters State + Operations */
 
-(function registerFilterState(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
-
+export function registerFilterState(runtime) {
   const filterState = runtime.filterState;
 
   function getFilterState() {
@@ -278,4 +273,4 @@
     deleteView,
     listViews
   });
-})(window);
+}
