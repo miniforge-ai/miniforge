@@ -152,7 +152,7 @@
           (str "normalized " (pr-str response))))))
 
 (deftest ^{:stratum 0} split-review-failure-keeps-every-split-usage-marker-test
-  (testing "a later split refused: the failed result keeps the markers of earlier, parsed splits"
+  (testing "a later split refused: the failed result keeps the markers of earlier, parsed splits; the refused split spent nothing and marks nothing"
     (let [refused {:parsed-content nil :content "" :tokens 0 :cost-usd nil
                    :usage-unavailable? false :cost-unavailable? false
                    :response {:success false :error {:type "cursor-allowlist-refused" :message "refused"}}}
@@ -163,7 +163,10 @@
       (doseq [[extra usage? cost? why]
               [[{:tokens 0 :usage-unavailable? true :cost-usd 0.02M} true false "usage unreported, its cost reported"]
                [{:cost-usd 0.01M :cost-unavailable? true} false true "only part of its cost reported"]
-               [{:tokens 0 :usage-unavailable? true :cost-usd nil} true true "neither usage nor cost reported"]]
+               [{:tokens 0 :usage-unavailable? true :cost-usd nil} true true "neither usage nor cost reported"]
+               [{:tokens 40 :cost-usd nil} false true "exact usage reported, no cost"]
+               [{} false false "every split that spent tokens reported its cost"]
+               [{:tokens nil :cost-usd nil} false false "no token count, as a response with :tokens nil gives, and no cost"]]
               :let [result (combined extra)]]
         (is (= "cursor-allowlist-refused" (get-in result [:response :error :type])) why)
         (is (= usage? (:usage-unavailable? result)) why)
