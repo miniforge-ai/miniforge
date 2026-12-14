@@ -66,14 +66,17 @@
 
 (defn- ^{:stratum 0} with-delivery
   "`outcome` after a publish stage: the delivery it reports with what the
-   sink said went wrong, or :not-attempted when it gave its sink nothing."
+   sink said went wrong, or :not-attempted when it gave its sink nothing.
+   When publish stages share a name, the delivery furthest from :delivered
+   is the record's."
   [outcome {:keys [stage deliveries]} id]
   (let [stage-name (:stage/name stage)
-        delivery   (get deliveries id)
-        error      (:delivery/error delivery)]
+        answer     (get deliveries id)
+        delivery   (get answer :record/delivery :not-attempted)
+        error      (:delivery/error answer)
+        distance   {:delivered 0 :not-attempted 1 :failed 2 :unknown 3}]
     (if (= :publish (:stage/family stage))
-      (cond-> (assoc-in outcome [:record/deliveries stage-name]
-                        (get delivery :record/delivery :not-attempted))
+      (cond-> (update-in outcome [:record/deliveries stage-name] #(max-key distance (or % delivery) delivery))
         error (assoc-in [:delivery/errors stage-name] error))
       outcome)))
 

@@ -28,7 +28,8 @@ Only a pipeline that declares `:pipeline/record-id` changes:
 
 1. A stage that produces a record without a value in a declared field fails.
 2. A validate or publish stage given two records with one id fails before its rules or its sink see any record.
-3. Its sink gets the declared ids under `:publish/record-ids`, not positions.
+3. Its sink gets the declared ids under `:publish/record-ids`, not positions. The values of several fields are joined
+   with `/`. A `/` or `%` inside one is escaped, so two records with different values never share an id.
 
 Every validate stage's run also gains `:quality/rejections`, by position when no id is declared.
 
@@ -47,8 +48,9 @@ Every validate stage's run also gains `:quality/rejections`, by position when no
 
 ## Testing Plan
 
-1. `record-identity-test`, through `execute-stage`: ids from one field, from two and by position. Missing, blank and
-   repeated ids fail the stage with nothing published. Rejected records are listed by id.
+1. `record-identity-test`, through `execute-stage`: ids from one field, from two and by position, and values that hold
+   the separator. Missing, blank and repeated ids fail the stage with nothing published. Rejected records are listed
+   by id.
 2. `rule-errors-test` covers `rejections`, and `record-id-test` in `pipeline` covers the new field.
 
 ## Deployment Plan
