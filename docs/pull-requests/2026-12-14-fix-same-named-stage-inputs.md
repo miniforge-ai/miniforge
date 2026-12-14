@@ -37,8 +37,9 @@ faults, and neither gave an error:
 
 `stage-inputs-test`, through `execute-pipeline`. Both tests fail without the fix:
 
-1. Two stages each spawn a child named `Page 1`. The stage after them gets the records of both.
-2. Twelve ingest stages feed one transform, which gets their records in order.
+1. Two stages each spawn a child named `Page 1`. The publish stage after them gives its sink the records of both, and
+   the sink's `Page 1` dataset holds both in order.
+2. Twelve ingest stages feed one publish stage, whose sink gets their records in order.
 
 ## Deployment Plan
 
