@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(web-dashboard): sentence case for the dashboard's labels and headings
+# fix(web-dashboard, cli): sentence case for labels and headings
 
 ## Overview
 
@@ -14,6 +14,10 @@ from the message catalog in sentence case.
 
 Forty-nine catalog strings were in title case, such as "No Agents
 Registered" and "Agent Control Plane". They now use sentence case too.
+
+The CLI catalog had the same problem in 46 strings, including stored
+uppercase such as "[HIGH]". The dashboard's 404 answered "Not Found"
+from code, outside the catalog. Both are fixed here.
 
 ## Motivation
 
@@ -51,6 +55,31 @@ the catalog never held them at all.
   title, which no case matched. It now uses its nav label.
 - Tests that asserted the old strings assert the new ones.
 
+### Commit 3: the CLI catalog
+
+- `bases/cli/.../en-US.edn`: 46 strings change case only.
+  - Command headings: "Fleet status", "Available workflows", "Agent
+    control plane".
+  - Labels in the CLI's web UI: "Risk level", "Batch approve safe".
+  - Stored uppercase: the risk badges ("Low"), the fleet risk tags
+    ("[High]") and "Tailing all workflow logs".
+- A script checked that each new value equals the old one ignoring
+  case.
+- Kept as they were:
+  - proper nouns and acronyms (GitHub, Babashka, LLM, AI, PR);
+  - "Warning: ..." and "Fallback: ..." message prefixes;
+  - per-segment labels such as "Tokens: ... | Cost: ...";
+  - literal identifiers such as PATH and HEAD.
+- CLI tests that asserted the old text follow, as does the sample output
+  in `specs/informative/CONFIG-SYSTEM.md`.
+
+### Commit 4: the 404 text
+
+`server/responses.clj`: `not-found-response` reads `:http/not-found`,
+"Not found". `serve-static-file` returns it instead of a second copy of
+the map. The body now declares UTF-8, since a catalog in another locale
+need not be ASCII.
+
 ### Behaviour changes
 
 - Kanban columns read "Blocked", "Ready", "Running" and "Done".
@@ -63,13 +92,16 @@ the catalog never held them at all.
   filter scripts ignore a pane outside their four filter panes, so the
   filters keep the operator's last pane.
 
+- CLI headings, labels and risk tags read in sentence case.
+- An unknown route or missing static file answers "Not found".
+
 The column filter's `data-filter-value` and accessible name are
 unchanged.
 
 ## Testing Plan
 
-- Web-dashboard suite, 27 namespaces through the shared runner: 359
-  tests, 1208 assertions, 0 failures.
+- Web-dashboard suite, 27 namespaces through the shared runner: 368
+  tests, 1341 assertions, 0 failures. Main at #2947: 366 and 1328.
 - `kanban-columns-read-in-sentence-case` checks each column name against
   the catalog and that no button reads in capitals.
 - `decision-item-renders-priority-badge` checks each badge text, and the
@@ -77,9 +109,17 @@ unchanged.
 - With `dag.clj` and `control_plane.clj` from main, the two tests fail
   10 assertions.
 - `title->pane-maps-known-titles` adds the control plane title.
+- `not-found-text-comes-from-the-catalog` checks both 404 paths. With
+  `responses.clj` from main it fails 4 assertions.
+- All 104 CLI test namespaces: 697 tests, 11 failures before the test
+  updates. Ten were assertions on the old text. The eleventh,
+  `unreadable-files-exit-1-test`, checks that the user cannot read a
+  mode-000 file, which fails when the tests run as root. After the
+  updates, the six changed namespaces pass: 35 tests, 161 assertions.
 - `bb pre-commit` passed. `views.clj` has 7 layers (SL003) on main and
   here, so commit 2 ran with `MINIFORGE_STRATUM_BUDGET_MODE=warn`.
-  Commit budgets: 47 and 82 lines. `bb pr-budget`: 131 of 600 lines.
+  Commit budgets: 47, 82, 38 and 19 lines. `bb pr-budget`: 188 of
+  600 lines.
 
 ## Deployment Plan
 
@@ -94,13 +134,19 @@ Rule: `foundations/ui-restraint.mdc` UI-013.
 - Train and workflow detail pages also fall back to the default pane,
   so Task status is marked active there. Passing the pane to `layout`
   explicitly would fix it.
-- The CLI catalog has title-case headings too, such as "Agent Control
-  Plane" and "Fleet Status".
+- `agent-runtime`'s `format-error-message` builds the same error
+  headings from literal English ("❌ Task Code Error"), outside any
+  catalog. Nothing outside the component calls it; the CLI prints the
+  catalog's copy. It is a candidate for removal.
+- `state/trains.clj` names its default DAG "External PR Fleet". It is a
+  stored name that `ensure-default-dag-id!` looks up, not display copy,
+  so it stays. Renaming it would orphan the existing DAG.
 
 ## Checklist
 
 - [x] No `str/upper-case` on a label in the web dashboard views
 - [x] Labels come from the catalog
-- [x] Catalog labels and headings in sentence case
+- [x] Catalog labels and headings in sentence case, dashboard and CLI
+- [x] The 404 text comes from the catalog
 - [x] Tests fail on main, pass here
 - [x] `bb pre-commit` passed
