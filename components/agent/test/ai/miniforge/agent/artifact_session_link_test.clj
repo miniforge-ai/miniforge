@@ -231,7 +231,7 @@
     (link! perms out)
     (testing "cli.json linked outside: Cursor is refused, another backend is not, and the outside file is not written"
       (let [refusal (session/cursor-allowlist-refusal s cursor opts)]
-        (is (= :linked (refusal-reason refusal)))
+        (is (= [:linked :conflict] [(refusal-reason refusal) (get-in refusal [:anomaly :anomaly/type])]))
         (is (= perms (get-in refusal [:anomaly :anomaly/data :path])) "names the linked file"))
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) opts)))
       (is (= "{}\n" (slurp out))))))
@@ -247,6 +247,8 @@
              [(get-in refusal [:anomaly :anomaly/type]) message]))
       ;; A key missing from the catalog translates to its own name.
       (is (not= (name :artifact-session/cursor-allowlist-capsule-unenforced) message) "the catalog holds the message")
+      (is (= :capsule-unenforced (refusal-reason (session/cursor-allowlist-refusal s (llm/create-client {:backend :cursor}) {})))
+          "with no host workdir, the capsule reason still comes first")
       (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) {:workdir "/workspace"}))))))
 
 (deftest ^{:stratum 1} cursor-is-refused-where-its-allowlist-is-not-test
@@ -258,7 +260,7 @@
     (link! via wt)
     (testing "Cursor starting outside the config root is refused; the same directory through a link is not"
       (let [refusal (session/cursor-allowlist-refusal s cursor {:workdir other})]
-        (is (= :elsewhere (refusal-reason refusal)))
+        (is (= [:elsewhere :conflict] [(refusal-reason refusal) (get-in refusal [:anomaly :anomaly/type])]))
         (is (= (str (cli-config/cursor-permissions-file (str (fs/canonicalize other))))
                (get-in refusal [:anomaly :anomaly/data :path]))
             "names the file Cursor would read")
@@ -267,7 +269,8 @@
         (is (str/includes? (get-in refusal [:error :message]) (str (fs/canonicalize wt)))
             "and where the allowlist is"))
       (let [refusal (session/cursor-allowlist-refusal s cursor {})]
-        (is (= :no-workdir (refusal-reason refusal)) "no :workdir is refused")
+        (is (= [:no-workdir :conflict] [(refusal-reason refusal) (get-in refusal [:anomaly :anomaly/type])])
+            "no :workdir is refused")
         (is (str/includes? (get-in refusal [:error :message]) (str "confirm that is " (fs/canonicalize wt) ","))
             "the message names the session's config root"))
       (is (nil? (session/cursor-allowlist-refusal s cursor {:workdir via})))

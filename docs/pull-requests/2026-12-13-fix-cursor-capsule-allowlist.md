@@ -37,7 +37,8 @@ but that is not a control.
    permissions in the capsule workspace before launch and both of the client's exec functions run in the capsule
    (`completion/capsule-exec?`). What those permissions must hold follows #2951: Cursor's `--force` may approve
    every tool its `cli.json` does not deny, in which case the role's permissions need explicit denies.
-2. #2932 adds a `:no-workdir` row to the same cond; whichever merges second takes the other's row in a merge.
+2. #2932 (merged) added a `:no-workdir` row to the same cond. The capsule row stays ahead of it and of the other
+   host checks, since a capsule session's opts may carry no host workdir.
 3. Two agent calls in a governed run do not reach this check, because they build no capsule session: merge
    resolution (`merge-resolution` calls `agent/invoke` with only a worktree path and the run's backend, so
    `with-session` takes the host branch and writes the role's permissions into the host worktree), and the gate's semantic
@@ -57,14 +58,18 @@ but that is not a control.
 1. `artifact-session-link-test/cursor-is-refused-in-a-capsule-test`: a capsule session made by
    `create-capsule-session!` refuses a Cursor client with reason `:capsule-unenforced`, anomaly `:unsupported` and
    the catalog message, which is not the key's own name (what a missing key translates to); a Claude client in
-   the same session is not refused. A host refusal (`:missing`) keeps anomaly `:conflict`.
+   the same session is not refused. With no `:workdir` in the opts the reason is still `:capsule-unenforced`. The
+   host refusals (`:missing`, `:linked`, `:elsewhere`, `:no-workdir`) keep anomaly `:conflict`; the catalog falls
+   back to the key's name for a missing key, which the message is checked against.
 2. The test that said "a capsule writes none" (Cursor not refused in a capsule) is removed; it asserted the gap.
-3. One run of `artifact-session-link-test`, `cursor-refusal-terminal-test` and `artifact-session-test`: 55 tests,
-   314 assertions, 0 failures, 0 errors.
-4. Seven mutants, each killed: six source mutants of `artifact_session.clj`, each loaded in place of the file for
+3. One run of `artifact-session-link-test`, `cursor-refusal-terminal-test` and `artifact-session-test`, after the
+   merge of #2932: 55 tests, 318 assertions, 0 failures, 0 errors.
+4. Twelve mutants, each killed: eleven source mutants of `artifact_session.clj`, each loaded in place of the file for
    a run of those tests (the capsule clause dropped; the capsule clause returning nil; the capsule clause placed
-   before the backend check, so Claude is refused too; the anomaly always `:conflict`; the anomaly always
-   `:unsupported`; the message key missing from `cursor-refusal-messages`), and the catalog without the message
+   before the backend check, so Claude is refused too; the capsule clause placed after `:no-workdir`; the
+   `:no-workdir` row dropped, which #2932's tests catch; the anomaly always `:conflict`; the anomaly always
+   `:unsupported`; the anomaly `:unsupported` for `:linked`, for `:elsewhere` and for `:no-workdir`; the message key
+   missing from `cursor-refusal-messages`), and the catalog without the message
    (its key translating to its own name).
 
 ## Deployment Plan
