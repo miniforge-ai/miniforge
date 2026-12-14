@@ -34,8 +34,9 @@ write was applied. Both need a name for it that does not depend on the process t
 
 1. The payload is not part of the key. If it were, a changed payload would look like a new write, and the service would
    get both.
-2. A payload with a value that EDN cannot hold is refused. Such a value prints as another text in each process, so a
-   later process could not compare its hash.
+2. A payload must read back from its EDN text as itself. An object prints as another text in each process, so a later
+   process could not compare its hash. The symbol `nil` prints as the text of another value, and the two would share one
+   hash. Instants are allowed: the hash covers their nanoseconds.
 3. An authority is a map of two functions. Another one can ask an organization's own system, and `deliver!` will not
    know the difference.
 4. The local authority allows every write that a run plans. What it adds is a record of each, and a way to revoke one
@@ -46,7 +47,8 @@ write was applied. Both need a name for it that does not depend on the process t
 `interface-test`:
 
 1. The key is the same for another payload, and differs for another tenant, run, stage, target or revision.
-2. A blank target, a blank revision and a payload without a stable hash are refused.
+2. A write is refused when its target or revision is blank, or when an id or the key is not a UUID. So is a payload that
+   does not read back as itself, such as a symbol that prints as `nil` or half of a surrogate pair.
 3. The local authority's grant covers the write it was asked for and not one to another target. The commit of an effect
    accepts it with its decision.
 4. A request without a target gets no grant.

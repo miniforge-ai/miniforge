@@ -26,26 +26,34 @@
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.publish-effect.messages :as msg]
    [clojure.edn :as edn]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [clojure.walk :as walk])
+  (:import
+   (java.nio.charset StandardCharsets)
+   (java.util Date)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} named? [value]
   (and (string? value) (not (str/blank? value))))
 
-(defn- ^{:stratum 0} payload-hash
-  "The SHA-256 of `payload`, or an anomaly when it holds a value that EDN
-   cannot. Such a value prints as another text in each process, and so has no
-   hash that a later one could compare. Plain try: this component has no
-   slingshot dependency (rule 211)."
-  [target payload]
-  (try
-    (edn/read-string (content-hash/canonical-edn payload))
-    (content-hash/content-hash payload)
-    (catch RuntimeException e
-      (anomaly/anomaly :invalid-input
-                       (msg/t :operation/payload-unhashable {:target target :error (ex-message e)})
-                       {:operation/target target}))))
+(defn- ^{:stratum 0} identified?
+  "Whether the ids of `identity` are UUIDs, as a grant needs them, and as the
+   same text in every process."
+  [{:keys [key tenant-id run-id stage-id]}]
+  (and (every? uuid? [tenant-id run-id stage-id])
+       (or (nil? key) (uuid? key))))
+
+(defn- ^{:stratum 0} reads-back?
+  "Whether `text`, the canonical EDN of `payload`, says all there is of it.
+   Two payloads could otherwise share one hash: the symbol `nil` prints as
+   nil, and a lone surrogate is encoded as a question mark. An instant reads
+   back as a date, and the text has the parts that a date lacks."
+  [payload text]
+  (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)
+        dated (walk/postwalk #(if (inst? %) (Date. (long (inst-ms %))) %) payload)]
+    (and (= text (String. bytes StandardCharsets/UTF_8))
+         (= dated (edn/read-string text)))))
 
 (defn- ^{:stratum 0} operation-key
   "The key of the write that tenant, run, stage, target and revision name;
@@ -55,15 +63,43 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} operation
+(defn- ^{:stratum 1} payload-hash
+  "The SHA-256 of `payload`, or an anomaly when it holds a value that EDN
+   cannot. Such a value prints as another text in each process, or as the
+   text of another value. Plain try: this component has no slingshot
+   dependency (rule 211)."
+  [target payload]
+  (let [unhashable (fn [error]
+                     (anomaly/anomaly :invalid-input
+                                      (msg/t :operation/payload-unhashable {:target target :error error})
+                                      {:operation/target target}))]
+    (try
+      (if (reads-back? payload (content-hash/canonical-edn payload))
+        (content-hash/content-hash payload)
+        (unhashable (msg/t :operation/payload-not-edn)))
+      (catch RuntimeException e
+        (unhashable (ex-message e))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} operation
   "The write of `payload` that `identity` names: {:tenant-id :run-id
    :stage-id :target :target-revision}. `:target-revision` is the revision
    the target must still have, or nil. A write that goes on with an earlier
    one, whose outcome is open, has the `:key` of that one; otherwise the
-   key is this identity's own. An `:invalid-input` anomaly when the target
-   or the revision is blank, or when the payload cannot be hashed."
+   key is this identity's own. An `:invalid-input` anomaly when an id or the
+   key is not a UUID, when the target or the revision is blank, or when the
+   payload cannot be hashed."
   [{:keys [key tenant-id run-id stage-id target target-revision] :as identity} payload]
-  (if (and (named? target) (or (nil? target-revision) (named? target-revision)))
+  (cond
+    (not (identified? identity))
+    (anomaly/anomaly :invalid-input (msg/t :operation/identity-invalid) {:operation/target target})
+
+    (not (and (named? target) (or (nil? target-revision) (named? target-revision))))
+    (anomaly/anomaly :invalid-input (msg/t :operation/target-invalid)
+                     {:operation/target target :operation/target-revision target-revision})
+
+    :else
     (anomaly/let-ok [hash (payload-hash target payload)]
       {:operation/key             (or key (operation-key identity))
        :operation/earlier?        (some? key)
@@ -72,9 +108,7 @@
        :operation/stage-id        stage-id
        :operation/target          target
        :operation/target-revision target-revision
-       :operation/payload-hash    hash})
-    (anomaly/anomaly :invalid-input (msg/t :operation/target-invalid)
-                     {:operation/target target :operation/target-revision target-revision})))
+       :operation/payload-hash    hash})))
 
 (comment
   (operation {:tenant-id (random-uuid) :run-id (random-uuid) :stage-id (random-uuid) :target "handbook/leave"}

@@ -23,7 +23,8 @@
    [ai.miniforge.publish-effect.interface :as publish-effect]
    [clojure.test :refer [deftest is testing use-fixtures]])
   (:import
-   (java.time LocalDate)))
+   (java.time LocalDate)
+   (java.util Date)))
 
 (use-fixtures :each in-own-directory)
 
@@ -51,12 +52,20 @@
       (is (= key (key-of {:run-id (random-uuid) :key key} payload))))))
 
 (deftest ^{:stratum 0} test-a-write-that-cannot-be-named-is-refused
-  (doseq [operation [(write {} {:target " "})
-                     (write {} {:target nil})
-                     (write {} {:target-revision ""})
-                     (write {:on (LocalDate/of 2026 12 14)})
-                     (write {:title (Object.)})]]
-    (is (= :invalid-input (:anomaly/type operation)))))
+  (doseq [identity [{:target " "} {:target nil} {:target-revision ""} {:tenant-id nil} {:run-id (Object.)}
+                    {:stage-id "Publish"} {:key "c1b7a6de-94c7-4a0b-8a6f-2f6a7c9d3e33"}]]
+    (testing (pr-str identity)
+      (is (= :invalid-input (:anomaly/type (write payload identity))))))
+  (testing "content that has no text of its own in EDN"
+    (doseq [content [(LocalDate/of 2026 12 14) (Object.) (symbol "nil") #{1 1.0} "\uD800" (keyword "a b")]]
+      (is (= :invalid-input (:anomaly/type (write {:title content}))) (pr-str content)))))
+
+(deftest ^{:stratum 0} test-content-is-hashed-in-full
+  (let [hash-of #(:operation/payload-hash (write {:at %}))
+        at      (.plusNanos now 1000)]
+    (is (= (hash-of now) (hash-of (Date/from now))))
+    (is (string? (hash-of at)))
+    (is (not= (hash-of now) (hash-of at)) "although both read back as the same date")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
