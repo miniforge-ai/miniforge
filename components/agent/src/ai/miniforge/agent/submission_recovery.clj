@@ -71,8 +71,7 @@
     (fn [session]
       (let [mcp-opts (mcp-opts-fn session)
             opts     (merge {:system effective-system} mcp-opts)
-            refusal  (artifact-session/cursor-allowlist-refusal
-                      session llm-client (:disallowed-tools mcp-opts))]
+            refusal  (artifact-session/cursor-allowlist-refusal session llm-client opts)]
         (cond
           refusal  refusal
           on-chunk (llm/chat-stream llm-client retry-prompt on-chunk opts)

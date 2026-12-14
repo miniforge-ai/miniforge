@@ -110,10 +110,10 @@ function postWorkflowCommand(workflowId, command) {
   });
 }
 
+// Every refreshing panel listens with `hx-trigger="refresh from:body"`, so
+// one event on body reaches them all. A second one queues a second request
+// per panel behind the first.
 function dispatchRefresh() {
-  if (window.htmx && typeof window.htmx.trigger === 'function') {
-    window.htmx.trigger(document.body, 'refresh');
-  }
   document.body.dispatchEvent(new CustomEvent('refresh'));
 }
 
@@ -435,6 +435,20 @@ function dispatchAction(actions, event) {
 
 document.addEventListener('click', (event) => dispatchAction(clickActions, event));
 document.addEventListener('change', (event) => dispatchAction(changeActions, event));
+
+// A panel marked data-hold-refresh skips its request while one of its
+// data-refresh-holder elements is open: swapping the panel would close the
+// card the operator is reading.
+function holdsRefresh(panel) {
+  return panel.matches('[data-hold-refresh]')
+    && panel.querySelector('[data-refresh-holder][open]') !== null;
+}
+
+document.addEventListener('htmx:beforeRequest', (event) => {
+  if (holdsRefresh(event.detail.elt)) {
+    event.preventDefault();
+  }
+});
 
 // WebSocket connection management
 let ws = null;
