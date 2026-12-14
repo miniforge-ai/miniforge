@@ -214,6 +214,17 @@
       (is (= [:environment/judge] (in-flight w)))
       (is (empty? @(:slept w))))))
 
+(deftest ^{:stratum 2} test-a-failed-judges-receipt-says-the-ledger-did-not-record-its-end
+  (testing "given a check that failed, and a ledger that refuses only the write after it → its failure, receipted with that step"
+    (let [failed (anomaly/anomaly :fault "check failed" {})
+          faults (atom {:reads? true})
+          w (leased-world (faked {:fake/exec-fn (constantly failed)}) {:ledger (faults/flaky (env/memory-ledger) faults)})]
+      (swap! faults assoc :writes 1)
+      (is (= failed (judge w one-check)))
+      (is (= [[:outcome/failed :fault [{:step/name :step/call-end-recorded :step/outcome :outcome/uncertain}]]]
+             (map (juxt :receipt/outcome :receipt/reason :receipt/steps) (faults/receipts-of w :environment/judge))))
+      (is (= [:environment/judge] (in-flight w))))))
+
 (deftest ^{:stratum 2} test-invalid-input-is-refused-without-a-receipt
   (let [w (leased-world (faked {}) {})
         before (count @(:receipts w))]

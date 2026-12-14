@@ -86,6 +86,8 @@
   "Cursor was not run: this call passes no working directory, so Cursor would start in the JVM's own working directory, and the check cannot confirm that is {root}, where the session installed the role's permission allowlist. Run this role with another backend."
   :artifact-session/cursor-allowlist-missing
   "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."
+  :artifact-session/cursor-allowlist-capsule-unenforced
+  "Cursor was not run: this governed call would run it in the task capsule, where the role's Cursor permissions are not installed, and Cursor runs with --force. Run this role with another backend."
 
   ;; Artifact session cleanup — the config root was moved or swapped for
   ;; a link after the session started (artifact_session.clj
