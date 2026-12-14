@@ -253,9 +253,18 @@
             "the message names where Cursor would start")
         (is (str/includes? (get-in refusal [:error :message]) (str (fs/canonicalize wt)))
             "and where the allowlist is"))
-      (is (= :elsewhere (refusal-reason (session/cursor-allowlist-refusal s cursor {}))) "no :workdir starts in the cwd")
+      (let [refusal (session/cursor-allowlist-refusal s cursor {})]
+        (is (= :no-workdir (refusal-reason refusal)) "no :workdir is refused")
+        (is (str/includes? (get-in refusal [:error :message]) (str "confirm that is " (fs/canonicalize wt) ","))
+            "the message names the session's config root"))
       (is (nil? (session/cursor-allowlist-refusal s cursor {:workdir via})))
       (is (nil? (session/cursor-allowlist-refusal (assoc s :config-root via) cursor {:workdir wt}))))
+    (testing "no :workdir is refused even when the config root is the JVM's working directory, which the CLI inherits"
+      (with-redefs [session/write-cursor-permissions-for-session! (constantly "installed")]
+        (let [cwd (System/getProperty "user.dir")
+              at-cwd {:config-root cwd :mcp-allowed-tools []}]
+          (is (= :no-workdir (refusal-reason (session/cursor-allowlist-refusal at-cwd cursor {}))))
+          (is (nil? (session/cursor-allowlist-refusal at-cwd cursor {:workdir cwd})) "the same directory, passed"))))
     (testing "no session or no config root: Cursor is refused, nothing is written, and Claude is not refused"
       (is (= :missing (refusal-reason (session/cursor-allowlist-refusal nil cursor {:workdir wt}))))
       (is (nil? (session/write-cursor-permissions-for-session! {:mcp-allowed-tools []} [:Write])))
@@ -306,7 +315,7 @@
       (with-redefs [llm/chat call! llm/chat-stream call!]
         (is (= :missing (refusal-reason (#'reviewer/invoke-enumeration-retry-session cursor "p" nil "s" nil))))
         (is (zero? @calls) "split retry")
-        (is (nil? (llm-response/recover-review-enumeration cursor {} nil "p" "prior")))
+        (is (nil? (:parsed-content (llm-response/recover-review-enumeration cursor {} nil "p" "prior"))))
         (is (zero? @calls) "single retry")
         (is (nil? (#'evidence/try-llm-chat cursor "s" "p")))
         (is (zero? @calls) "curator")))))

@@ -29,6 +29,7 @@
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.pr-monitor :as pr-monitor]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
@@ -158,20 +159,39 @@
 
    Pass --repo <path> + --base <ref> to operate on an existing checkout
    without using `gh` to fetch metadata; `--url <pr-url>` is the default
-   user-facing flow."
+   user-facing flow.
+
+   A `--standards` path that is not a directory, or a `--pack` that cannot
+   be found or is not a pack, exits 1 before anything is checked out: none
+   of the rules asked for could run. The review checks both again, after
+   checkout, since the PR can change either. Any failed review exits 1,
+   with nothing posted: a refusal there, a pack file that does not parse,
+   a scan that refused a rule, an `--out` format it cannot emit, or, by
+   path, a repo that does not exist, a missing `--base`, or a review that
+   threw. So do a URL that does not parse, a checkout or base-ref lookup
+   that fails, a call with neither a URL nor both `--repo` and `--base`,
+   which prints the usage, and, with `--post`, a review that could not be
+   posted."
   [opts]
-  (let [{:keys [url repo base]} opts]
+  (let [{:keys [url repo base]} opts
+        refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
     (cond
+      refusal
+      (do (display/print-error (:anomaly/message refusal))
+          (shared/exit! 1))
+
       ;; --repo + --base path: operate on existing checkout
       (and repo base)
-      (pr-review/run-pr-review-by-path-cmd opts)
+      (when (anomaly/anomaly? (pr-review/run-pr-review-by-path-cmd opts))
+        (shared/exit! 1))
 
       ;; URL path: parse, checkout, derive base, delegate
       url
       (let [{:keys [number]} (pr-lifecycle/parse-pr-url url)]
         (cond
           (not number)
-          (display/print-error (messages/t :pr/respond-bad-url))
+          (do (display/print-error (messages/t :pr/respond-bad-url))
+              (shared/exit! 1))
 
           :else
           (do
@@ -180,29 +200,33 @@
                   branch   (checkout-pr! number)]
               (cond
                 (not branch)
-                (display/print-error (messages/t :pr/respond-checkout-failed))
+                (do (display/print-error (messages/t :pr/respond-checkout-failed))
+                    (shared/exit! 1))
 
                 (not base-ref)
-                (display/print-error
-                 (messages/t :pr/review-base-ref-failed))
+                (do (display/print-error (messages/t :pr/review-base-ref-failed))
+                    (shared/exit! 1))
 
                 :else
                 (let [cwd (System/getProperty "user.dir")]
                   (display/print-info
                    (messages/t :pr/respond-on-branch {:branch branch}))
-                  (pr-review/run-pr-review!
-                   cwd
-                   (cond-> {:base-ref base-ref}
-                     (:standards opts) (assoc :standards (:standards opts))
-                     (:pack opts)      (assoc :pack (:pack opts))
-                     (:rules opts)     (assoc :rules (:rules opts))
-                     (:out opts)       (assoc :out (keyword (:out opts)))
-                     (:post opts)      (assoc :post? true :pr-number number)))))))))
+                  (when (anomaly/anomaly?
+                         (pr-review/run-pr-review!
+                          cwd
+                          (cond-> {:base-ref base-ref}
+                            (:standards opts) (assoc :standards (:standards opts))
+                            (:pack opts)      (assoc :pack (:pack opts))
+                            (:rules opts)     (assoc :rules (:rules opts))
+                            (:out opts)       (assoc :out (keyword (:out opts)))
+                            (:post opts)      (assoc :post? true :pr-number number))))
+                    (shared/exit! 1))))))))
 
       :else
-      (display/print-error
-       (messages/t :pr/review-usage
-                   {:command (app-config/command-string "pr review <pr-url>")})))))
+      (do (display/print-error
+           (messages/t :pr/review-usage
+                       {:command (app-config/command-string "pr review <pr-url>")}))
+          (shared/exit! 1)))))
 
 (defn ^{:stratum 2} pr-respond-cmd
   "Check out the PR at `url`, fix its review comments in this checkout, and

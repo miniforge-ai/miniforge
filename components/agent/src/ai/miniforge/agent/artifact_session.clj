@@ -99,10 +99,8 @@
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
                                 snap))
-      ;; The role files already in an explicit worktree: their stamps, so
-      ;; `run-session` takes only the ones this session writes, and their
-      ;; bytes, so `cleanup-session!` puts them back as they were.
-      :pre-session-role-files (when workdir (readers/role-file-stamps workdir))
+      ;; The role files already in an explicit worktree, by their bytes,
+      ;; so `cleanup-session!` puts them back as they were.
       :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
@@ -204,13 +202,12 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase, except role files that were there
-   when the session started and that it did not rewrite
-   (`readers/stale-roles`), such as one an interrupted run left behind.
-   On the host, `cleanup-session!` puts the role files back as they were
-   before the session, so its own role files never outlive it. Artifacts
-   other roles wrote in this session appear in :worktree-artifacts but
-   are ignored by callers that key on a specific role.
+   regardless of the current phase, before and after the session, and
+   parses only the role files whose content the session wrote or changed.
+   A role file can be on disk before the session (one the repository
+   holds, or an earlier capsule session's); it is left out. On the host,
+   `cleanup-session!` then puts the role files back as they were before
+   the session, after they are read here.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -237,31 +234,30 @@
    returned with the refusal."
   [session body-fn read-outputs-fn cleanup-fn mode]
   (try
-    (let [result              (body-fn session)
+    (let [workdir             (:workdir session)
+          read-role-artifact  (readers/role-reader-for-mode mode session workdir)
+          read-role-content   (readers/role-content-reader-for-mode mode session workdir)
+          read-contents       #(if (:explicit-workdir? session)
+                                 (readers/read-roles read-role-content parsing/worktree-roles)
+                                 {})
+          ;; Read before the session too: a role file it leaves unchanged
+          ;; is an earlier session's, not this one's output. Only the role
+          ;; files it wrote are parsed.
+          pre-session         (read-contents)
+          result              (body-fn session)
           refused?            (readers/allowlist-refused? result)
           collect?            (and (:explicit-workdir? session) (not refused?))
-          workdir             (:workdir session)
-          read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          stale-roles         (readers/stale-roles workdir (:pre-session-role-files session)
-                                                   (:pre-session-role-bytes session))
-          worktree-artifacts  (if collect?
-                                (readers/collect-worktree-artifacts read-role-artifact workdir
-                                                                    stale-roles)
-                                {})
+          written-roles       (if collect?
+                                (readers/session-written-roles pre-session (read-contents))
+                                #{})
+          worktree-artifacts  (readers/read-roles read-role-artifact written-roles)
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (when-not refused? (read-outputs-fn session))
-          ;; Track whether any .miniforge/<role>.edn files existed on disk,
-          ;; independent of parse success. A file that exists but contains
-          ;; malformed EDN returns nil from read-role-artifact (and emits
-          ;; :warn/worktree-artifact-parse) — that nil is dropped by
-          ;; collect-worktree-artifacts, making worktree-artifacts appear
-          ;; empty even though the agent DID write a file. Without this flag,
-          ;; :warn/no-artifact-found fires on top of the parse WARN.
-          ;; Host-mode only: capsule mode defers existence probing to a future
-          ;; iteration to avoid extra executor round-trips per role.
-          any-file-existed?   (and collect?
-                                   (= mode :host)
-                                   (readers/any-worktree-files-exist? workdir stale-roles))]
+          ;; A role file this session wrote that did not parse is dropped
+          ;; from worktree-artifacts, and :warn/worktree-artifact-parse
+          ;; already reports it. A file an earlier session left does not
+          ;; count: this session delivered nothing.
+          wrote-role-file?    (boolean (seq written-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
       ;; worktree-promotion channel succeeded. Suppresses alarm for the normal
       ;; Write-based submission pattern while still being visible for diagnostics.
@@ -270,25 +266,12 @@
                  (seq worktree-artifacts))
         (parsing/emit-system-message! :info/mcp-artifact-skipped
                               (or workdir "<no-workdir>")))
-      ;; Hard-failure WARN: neither submission channel produced an artifact AND
-      ;; no worktree role files were present on disk.
-      ;;
-      ;; Host mode: `any-file-existed?` suppresses the warn when a file was
-      ;; present on disk but failed to parse — :warn/worktree-artifact-parse
-      ;; already covers that failure mode and firing both warnings would be
-      ;; misleading.
-      ;;
-      ;; Capsule mode: `any-file-existed?` is always false here (existence
-      ;; probing is skipped to avoid an extra executor round-trip per role —
-      ;; see the comment above), so a parse-failed worktree file CAN trigger
-      ;; both :warn/capsule-worktree-artifact-parse and :warn/no-artifact-found.
-      ;; Accepted trade-off for now; future work can either lift existence
-      ;; probing into capsule mode or thread parse-failure signals back out
-      ;; of `read-capsule-worktree-artifact`.
+      ;; Hard-failure WARN: neither submission channel produced an artifact
+      ;; and the session wrote no role file.
       (when (and collect?
                  (nil? artifact)
                  (empty? worktree-artifacts)
-                 (not any-file-existed?))
+                 (not wrote-role-file?))
         (readers/emit-no-artifact-warning! session workdir))
       {:llm-result           result
        :artifact             artifact
@@ -342,7 +325,8 @@
 (def ^{:stratum 0} ^:private cursor-refusal-messages
   {:missing   :artifact-session/cursor-allowlist-missing
    :linked    :artifact-session/cursor-allowlist-linked
-   :elsewhere :artifact-session/cursor-allowlist-elsewhere})
+   :elsewhere :artifact-session/cursor-allowlist-elsewhere
+   :no-workdir :artifact-session/cursor-allowlist-no-workdir})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -507,8 +491,8 @@
    - <session-dir>/claude-settings.json — Claude CLI hooks (passed via --settings)
    - .codex/config.toml — Codex MCP server config (cleaned up after session)
    - .cursor/mcp.json — Cursor MCP server config (cleaned up after session)
-   - .cursor/cli.json — Cursor default-deny permission allowlist
-     (cleaned up after session)
+   - .cursor/cli.json — Cursor permission rules: the role's allows and its
+     deny rules (cleaned up after session)
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,
@@ -568,21 +552,21 @@
    only the [mcp_servers.artifact] block or the artifact entry
    (preserving the agent's change). Restores .cursor/cli.json to its
    exact pre-session bytes from :mcp-config-restore, whatever the session
-   left there (or deletes it if miniforge created it). Puts the
-   `.miniforge/<role>.edn` files of an explicit worktree back as they
-   were before the session
-   (`readers/restore-role-files!`); `run-session` has read them by then.
+   left there (or deletes it if miniforge created it).
+   Unless the config root moved (below), puts an explicit worktree's
+   `.miniforge/<role>.edn` files back as they were before the session
+   (`readers/restore-role-files!`), after `run-session` has read them.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
    it, would follow the link out of the worktree. The session directory,
    which holds them when there is no workdir, is deleted without
    following links (`fs/delete-tree`).
    When the config root itself was moved or swapped for a link since the
-   session was created (`config-root-moved?`), no config or role file is
-   touched, and a session directory that is that root is removed only
-   when it is a link or empty, whether or not the session wrote any
-   file: the message is printed on stderr and returned as a `:conflict`
-   anomaly. Returns nil otherwise.
+   session was created (`config-root-moved?`), no config file is touched,
+   and a session directory that is that root is removed only when it is
+   a link or empty, whether or not the session wrote any file: the
+   message is printed on stderr and returned as a `:conflict` anomaly.
+   Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"
@@ -686,10 +670,13 @@
    Cursor runs with `--force` and reads `.cursor/cli.json` where it starts
    (`launch-dir`), so it is refused unless the session installed that file
    there: with no session or config root (a call outside an artifact
-   session), when the file has a link on its path, or when `opts` start
-   Cursor outside the session's config root, as with a session that has
-   no explicit worktree. A capsule session is not checked: Cursor configs
-   are host-only."
+   session), when the file has a link on its path, when `opts` carry no
+   `:workdir`, or when they start Cursor outside the session's config
+   root, as with a session that has no explicit worktree. With no
+   `:workdir` the CLI inherits the JVM's working directory, which the
+   check cannot resolve by path: `user.dir` names where the JVM started,
+   and that directory may have been moved and replaced since. A capsule
+   session is not checked: Cursor configs are host-only."
   [session llm-client opts]
   (let [installed (write-cursor-permissions-for-session! session (:disallowed-tools opts))
         dir       (str (fs/canonicalize (launch-dir opts)))
@@ -698,6 +685,7 @@
                     (or (:capsule? session) (not= :cursor (llm/client-backend llm-client))) nil
                     (nil? root)      :missing
                     (nil? installed) :linked
+                    (nil? (:workdir opts)) :no-workdir
                     (not= dir root)  :elsewhere)]
     (when reason
       (let [path    (str (cli-config/cursor-permissions-file

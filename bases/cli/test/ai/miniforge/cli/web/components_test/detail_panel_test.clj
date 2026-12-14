@@ -36,7 +36,7 @@
 (deftest ^{:stratum 0} pr-detail-renders-localized-controls-test
   (testing "PR detail renders localized section and action labels"
     (let [html (str (sut/pr-detail fixtures/sample-selected-pr))]
-      (is (str/includes? html "AI Analysis"))
-      (is (str/includes? html "Risk Level"))
+      (is (str/includes? html "AI analysis"))
+      (is (str/includes? html "Risk level"))
       (is (str/includes? html "Open in GitHub"))
       (is (str/includes? html "What could break?")))))

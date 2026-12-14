@@ -322,6 +322,7 @@
                  "Backend at capacity"
                  "Request was throttled"
                  "You\u2019ve hit your usage limit"       ; curly apostrophe
+                 "You've hit your weekly limit · resets Dec 13, 3pm (UTC)"
                  "Please try again in 30 seconds"]]
       (is (rate-limit? {:error {:message msg}})
           (str "should classify as rate-limit: " msg)))))
@@ -835,9 +836,9 @@
             "no degraded-handoff means no :raw-agent-status sidecar")))))
 
 (deftest ^{:stratum 2} implement-retries-a-cut-turn-without-curating-it-test
-  ;; A turn cut at --max-turns or the :max-total ceiling leaves its partial
-  ;; work on disk. The curator would promote those files as a degraded
-  ;; handoff, or, with none on disk, end the phase on its terminal
+  ;; A turn cut at --max-turns or at the :max-total ceiling leaves its
+  ;; partial work on disk. The curator would promote those files as a
+  ;; degraded handoff, or, with none on disk, end the phase on its terminal
   ;; no-files verdict. The phase skips it and retries the turn instead.
   (doseq [cut-by [:max-turns :max-total]
           [on-disk curate] {"partial files"
@@ -889,6 +890,39 @@
           (is (= "Session stopped" (get-in enter-result [:phase :result :error :message])))
           (is (not (get-in enter-result [:phase :result :degraded-handoff?])))
           (is (nil? (get-in enter-result [:phase :result :output :code/files]))))))))
+
+(deftest ^{:stratum 2} implement-retries-a-thrown-turn-without-curating-it-test
+  ;; An implementer that throws (a stream read failure, an interrupt) is
+  ;; turned into an error by the agent boundary. Its session may have
+  ;; written nothing, while the task's tree holds earlier rounds' files: the
+  ;; curator would promote those to verify unchanged. The phase skips it and
+  ;; retries the turn, as for a cut turn.
+  (doseq [[on-disk curate] {"earlier rounds' files"
+                            (fn [_]
+                              (response/success {:code/files [{:path "src/earlier_round.clj"
+                                                               :content "(ns earlier-round)"
+                                                               :action :create}]}
+                                                {:metrics {:tokens 25 :duration-ms 50}}))
+                            "no files" mock-curator-no-files}]
+    (testing (str "a thrown turn with " on-disk " on disk")
+      (let [curated (atom false)]
+        (with-redefs [agent/create-implementer
+                      (fn [_] (agent/create-base-agent
+                               {:role :implementer
+                                :system-prompt "test"
+                                :invoke-fn (fn [_ _] (throw (ex-info "stream read failed" {})))
+                                :validate-fn (fn [_] {:valid? true})
+                                :repair-fn (fn [output _ _] output)}))
+                      agent/curate-implement-output (fn [m] (reset! curated true) (curate m))]
+          (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+                enter-result ((:enter interceptor)
+                              (assoc (create-base-context) :phase-config {:phase :implement}))
+                final-result ((:leave interceptor) enter-result)]
+            (is (false? @curated) "the thrown turn's tree is not curated")
+            (is (= "stream read failed" (get-in enter-result [:phase :result :error :message])))
+            (is (not (get-in enter-result [:phase :result :degraded-handoff?])))
+            (is (= :retrying (get-in final-result [:phase :status]))
+                "the phase retries the turn within its iteration budget")))))))
 
 (deftest ^{:stratum 2} implement-handles-agent-exception-test
   (testing "implement phase handles agent exceptions gracefully"

@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 1c of 17 that replace PR #2263. Based on PR 1b (`fix/pr-fix-cursor-launch-dir`).
+PR 1c of 18 that replace PR #2263. PR 1b merged as #2837 (fd916e382), so this PR is now based on main.
 
 The tester's agent CLI started in the JVM's working directory, not in the task worktree. The tester asks it to write
 test files by relative path, so those files landed in the JVM's working directory. When miniforge works on its own
@@ -18,6 +18,16 @@ relative writes land there.
 
 This also lifts PR 1b's refusal of the tester under Cursor: Cursor now starts where the session installed its
 allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Known Limits).
+
+It also refuses a Cursor call that passes no `:workdir` (PR #2837 review thread 4907460528). Such a call inherits
+the JVM's working directory, which PR 1b's check resolved by path through `user.dir`. If the JVM's start directory
+was moved and replaced, the check judged the replacement while Cursor started in the moved directory and read its
+`.cursor/cli.json`. The fix is here because PR 1b is at its 600-line limit.
+
+It also fixes PR 1b's split reviews (PR #2837 review thread 4907758628). When a split ran without reporting its
+usage and a later split was refused, the combined failure took its usage markers from the refusal alone, so the
+review's token count and cost read as measured. A split that used tokens and reported no cost now leaves the
+cost incomplete too (Copilot's overview of this PR): a backend can report exact usage with no cost.
 
 ## Motivation
 
@@ -37,6 +47,21 @@ allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Kn
 2. Every session has a `:workdir`: `create-session!` falls back to the JVM's working directory, and a capsule session
    has its own. So a tester run without a worktree starts where it did before, and the options always carry the key.
    The streamed and the plain LLM call take the same options.
+3. `cursor-allowlist-refusal` refuses a Cursor call whose options carry no `:workdir`, with the new reason
+   `:no-workdir` and its own message, after the `:missing` and `:linked` checks. A call with a `:workdir` starts
+   where that path resolves, as the check does, so the tester (item 1) and the planner, implementer and reviewer,
+   which pass theirs, are judged on the directory Cursor starts in. Every call that goes through the check without
+   one, the releaser's included, is refused under Cursor. Claude, Codex and OpenCode are not checked and do not
+   change.
+4. `reviewer.combine/combine-normalized-review-results` marks a failed combined result `:usage-unavailable?` when
+   any split is, and `:cost-unavailable?` when any split's cost is unreported (`cost-unreported?`): marked so, or run
+   (it used tokens, or its usage is unknown) with no cost reported, the rule `implementer/cost-known?` applies to its
+   turns. A backend can report exact usage with no cost: the HTTP backend leaves the cost absent when its cost table
+   cannot price the call (`cost-estimate/known-estimate`), and `normalize-llm-result` keeps it absent. A refused
+   split that spent nothing is not counted. It took both from the split it names,
+   which PR 1b made the refused one when a split is refused, so an earlier split that ran without reporting usage
+   was lost, and the summed cost of the other splits read as the whole. The reviewer's error result reports both
+   markers in its `:metrics`.
 
 ## Testing Plan
 
@@ -47,18 +72,42 @@ allowlist. The releaser is not changed and stays refused under Cursor (PR 1b, Kn
    asserts that the CLI ran once, that the file is in the worktree, and that the JVM's working directory has no such
    file. The file name is new on each run, and the test deletes it from both places.
 2. Mutant T1, the tester passing no `:workdir`: killed. Under Claude the file lands in the JVM's working directory;
-   under Cursor the tester is refused (`:elsewhere`) and the CLI never runs.
-3. Every agent test namespace: 667 tests, 3298 assertions, 0 failures, with main merged in.
+   under Cursor the tester is refused (`:no-workdir`) and the CLI never runs.
+3. `artifact-session-link-test/cursor-is-refused-where-its-allowlist-is-not-test`: a call with no `:workdir` is
+   refused as `:no-workdir`, including when the session's config root is the JVM's working directory, where PR 1b's
+   check let it run. The same session with that directory passed as `:workdir` is not refused. The refusal's
+   message names the session's config root. The allowlist write is stubbed in that case, so the test writes nothing
+   into the JVM's working directory.
+4. Mutants T2, the `:no-workdir` clause removed, and T3, its message key swapped for `:elsewhere`'s: both killed.
+5. `reviewer-test/test-split-review-refusal-skips-the-retry`: split 1 now runs without reporting its usage or a
+   cost, as a cut stream does, before split 2 is refused, and the failed review's `:metrics` keep
+   `:usage-unavailable?` and `:cost-unavailable?`. `split-review-failure-keeps-every-split-usage-marker-test`
+   combines a measured split, a parsed split and a refused split that spent nothing, in six cases for the parsed
+   split: usage unreported with its cost reported, only part of the cost reported, neither reported, exact usage
+   with no cost reported, both reported, and no token count (`:tokens nil`) with no cost. In the last two no
+   marker is set. No reviewer-level test sends a split with tokens and no cost through to `:metrics`; the failed
+   result's markers reach `:metrics` the same way for every cause, which item 5's first test covers.
+6. Mutants, all killed: the usage marker (UM1) or the cost marker (UM2) taken from the split the failure names; a
+   split with no usage and no cost not counted as an unknown cost (UM3); the usage marker taken from the first split
+   (UM4) or from unparsed splits only (UM5); the cost marker read from `:usage-unavailable?` (UM6) or the usage
+   marker from `cost-unreported?` (UM7); a split's own `:cost-unavailable?` ignored (UM8); a split that used tokens
+   and reported no cost not counted (UM9); a split that spent nothing counted when it reported no cost (UM10); a
+   token count compared without checking that it is a number (UM11).
+7. Every agent test namespace: 669 tests, 3326 assertions, 0 failures, with main merged in.
 
 ## Deployment Plan
 
 No migration. The tester's agent CLI now starts in the task worktree:
 
 1. Claude and OpenCode resolve relative reads and writes in the worktree.
-2. Codex now reads the session's MCP block in the worktree's `.codex/config.toml`. The block sets `required = true`,
-   so Codex fails loudly when the context server cannot start, rather than running without it. This is intended.
-   Codex's writable sandbox moves from the JVM's working directory to the worktree.
+2. Codex's writable sandbox moves from the JVM's working directory to the worktree, and Codex starts where the
+   session wrote its `.codex/config.toml`. Whether Codex loads that file depends on its project-trust rules
+   (`docs/configuration.md`), which this PR does not change.
 3. Cursor runs the tester again when its session has an explicit worktree.
+4. Under Cursor, every call that goes through the check without a `:workdir` is refused (`:no-workdir`). The
+   releaser was already refused unless its worktree was the JVM's working directory.
+5. A failed split review reports `:usage-unavailable?` or `:cost-unavailable?` in its `:metrics` when any split ran
+   without reporting them; a split that used tokens and reported no cost marks the cost.
 
 ## Security Considerations
 
@@ -77,6 +126,15 @@ Write against the worktree, as before.
    enumeration retries and the curator's report) still start their CLI in the JVM's working directory. This PR
    changes the tester only.
 4. The test drives the plain LLM call. The streamed call takes the same `mcp-opts`, so it is not tested separately.
+5. With a `:workdir`, the check and the CLI's start each resolve the same path, at different times. A directory
+   swapped at that path between the two is a race this PR does not close; the no-`:workdir` case was a standing
+   mismatch, which it does.
+6. Calls that reach the LLM client without an agent session never go through the check, so this refusal does not
+   cover them. One such path is the policy-pack semantic judge, which can run the run's Cursor client with no
+   `:workdir` (issue #2937).
+7. A review that succeeds still reports no usage markers, for one session or several, and the reviewer's
+   enumeration retry and the planner's submission retry drop some of their spend or markers from the agent's
+   metrics (issue #2945). This PR changes the failed split review only.
 
 ## Related Issues/PRs
 

@@ -42,6 +42,13 @@
   "The role file's bytes from before the session."
   (.getBytes "{:status :saved}\n"))
 
+(deftest ^{:stratum 0} a-session-without-a-worktree-records-no-role-files-test
+  (testing "no worktree: no role files recorded, so cleanup touches none in the process's working directory"
+    (let [s (session/create-session!)]
+      (try
+        (is (nil? (:pre-session-role-bytes s)))
+        (finally (session/cleanup-session! s))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} role-files-are-put-back-test
@@ -58,23 +65,17 @@
         (is (= ["implement.edn"] (mapv (comp str fs/file-name) (fs/list-dir (fs/path worktree ".miniforge"))))))
       (finally (fs/delete-tree base)))))
 
-(deftest ^{:stratum 1} a-role-file-rewritten-in-place-is-not-stale-test
-  (testing "untouched: stale; same size and time, other bytes: this session's; same bytes, new time: this session's"
+(deftest ^{:stratum 1} a-session-role-file-is-read-before-it-is-put-back-test
+  (testing "a session that rewrites an earlier role file: run-session returns the new file, then cleanup puts the old bytes back"
     (let [{:keys [base worktree]} (layout!)
           f (fs/file worktree ".miniforge" "implement.edn")]
       (try
         (fs/create-dirs (fs/parent f))
         (spit f "{:status :old}\n")
-        (.setLastModified f 1000000)
-        (let [stamps (readers/role-file-stamps worktree)
-              originals (readers/role-file-bytes worktree)]
-          (is (= #{:implement} (readers/stale-roles worktree stamps originals)))
-          (spit f "{:status :new}\n")
-          (.setLastModified f 1000000)
-          (is (= #{} (readers/stale-roles worktree stamps originals)))
-          (spit f "{:status :old}\n")
-          (.setLastModified f 2000000)
-          (is (= #{} (readers/stale-roles worktree stamps originals))))
+        (let [result (session/with-session {:execution/worktree-path (str worktree)}
+                       (fn [_] (spit f "{:status :new}\n") :done))]
+          (is (= :new (get-in result [:worktree-artifacts :implement :status])))
+          (is (= "{:status :old}\n" (slurp f))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-linked-role-file-is-left-alone-test
@@ -126,11 +127,12 @@
           (spit (str worktree "/implement.edn") "in repo\n")
           (fs/create-dirs (fs/parent link))
           (fs/create-sym-link link to)
-          (shell/sh "sh" "-c" (str "git init -q && git add -A && git -c core.hooksPath=/dev/null -c commit.gpgsign=false"
-                                   " -c user.email=test@test -c user.name=test commit -qm base") :dir worktree)
+          (is (zero? (:exit (shell/sh "sh" "-c" (str "git init -q && git -c core.excludesFile=/dev/null add -A"
+                                                     " && git -c core.hooksPath=/dev/null -c commit.gpgsign=false"
+                                                     " -c user.email=test@test -c user.name=test commit -qm base")
+                                      :dir worktree))))
           (let [s (session/create-session! {:workdir worktree})]
             (is (= {:link (str link) :target to} (:implement (:pre-session-role-bytes s))))
-            (is (= #{:implement} (readers/stale-roles worktree (:pre-session-role-files s) (:pre-session-role-bytes s))))
             (fs/delete link)
             (case by
               :link (fs/create-sym-link link "../session.edn")
@@ -139,7 +141,82 @@
             (session/cleanup-session! s))
           (is (= to (str (fs/read-link link))))
           (is (= ["outside\n" "in repo\n"] (map #(slurp (str %)) [outside-file (fs/path worktree "implement.edn")])))
-          (is (= [0 ""] ((juxt :exit :out) (shell/sh "git" "status" "--porcelain" :dir worktree))))
+          (is (= [0 ""] ((juxt :exit :out) (shell/sh "git" "-c" "core.excludesFile=/dev/null" "status" "--porcelain"
+                                                     :dir worktree))))
+          (finally (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} an-unreadable-role-file-is-left-alone-test
+  (testing "a role file nobody can read: the session is created, and cleanup leaves the file with its bytes and mode"
+    (let [{:keys [base worktree]} (layout!)
+          f (fs/path worktree ".miniforge" "implement.edn")]
+      (try
+        (fs/create-dirs (fs/parent f))
+        (spit (str f) "{:status :old}\n")
+        (fs/set-posix-file-permissions f "---------")
+        ;; A process that reads every file (root) cannot see the case.
+        (when-not (fs/readable? f)
+          (let [s (session/create-session! {:workdir worktree})]
+            (is (= ::readers/unread (:implement (:pre-session-role-bytes s))))
+            (session/cleanup-session! s))
+          (is (= "---------" (fs/posix->str (fs/posix-file-permissions f))))
+          (fs/set-posix-file-permissions f "rw-------")
+          (is (= "{:status :old}\n" (slurp (str f)))))
+        (finally
+          (fs/set-posix-file-permissions f "rw-------")
+          (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-role-file-the-snapshot-cannot-reach-is-left-alone-test
+  (testing ".miniforge/ with no search permission at the snapshot, restored by the session: the file survives cleanup"
+    (let [{:keys [base worktree]} (layout!)
+          dir (fs/path worktree ".miniforge")
+          f (fs/path dir "implement.edn")]
+      (try
+        (spit (str (fs/create-dirs dir) "/implement.edn") "{:status :old}\n")
+        (fs/set-posix-file-permissions dir "---------")
+        (when-not (fs/exists? f)
+          (let [s (session/create-session! {:workdir worktree})]
+            (is (= ::readers/unread (:implement (:pre-session-role-bytes s))))
+            (fs/set-posix-file-permissions dir "rwx------")
+            (session/cleanup-session! s))
+          (is (= "{:status :old}\n" (slurp (str f)))))
+        (finally
+          (fs/set-posix-file-permissions dir "rwx------")
+          (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-role-file-made-unreadable-is-still-put-back-test
+  (doseq [before [nil "{:status :saved}\n"]]
+    (testing (str "role file before: " (pr-str before) "; the session writes it, mode 000: cleanup puts it back")
+      (let [{:keys [base worktree]} (layout!)
+            f (fs/path worktree ".miniforge" "implement.edn")]
+        (try
+          (fs/create-dirs (fs/parent f))
+          (some->> before (spit (str f)))
+          (let [s (session/create-session! {:workdir worktree})]
+            (spit (str f) "session\n")
+            (fs/set-posix-file-permissions f "---------")
+            (let [unreadable? (not (fs/readable? f))]
+              (session/cleanup-session! s)
+              (when unreadable?
+                (is (= before (when (fs/exists? f) (slurp (str f))))))))
+          (finally
+            (when (fs/exists? f) (fs/set-posix-file-permissions f "rw-------"))
+            (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} a-directory-at-a-role-file-path-test
+  (doseq [[before after] [[:file "saved\n"] [:none nil] [:directory :directory]]]
+    (testing (str "before the session: " (name before) "; then a directory at the path: cleanup leaves " (pr-str after))
+      (let [{:keys [base worktree outside outside-file]} (layout!)
+            f (fs/path worktree ".miniforge" "implement.edn")
+            dir! #(do (spit (str (fs/create-dirs f) "/x") "x\n") (fs/create-sym-link (fs/path f "out") outside))]
+        (try
+          (fs/create-dirs (fs/parent f))
+          (case before :file (spit (str f) "saved\n") :directory (dir!) nil)
+          (let [s (session/create-session! {:workdir worktree})]
+            (when (= :file before) (fs/delete f))
+            (when-not (= :directory before) (dir!))
+            (session/cleanup-session! s))
+          (is (= after (cond (fs/directory? f) :directory (fs/exists? f) (slurp (str f)))))
+          (is (= "outside\n" (slurp (str outside-file))) "the link in the directory is deleted, not followed")
           (finally (fs/delete-tree base)))))))
 
 (deftest ^{:stratum 1} a-moved-worktree-gets-no-role-restore-test
