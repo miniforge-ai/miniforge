@@ -41,12 +41,9 @@
    :violations (mapv #(select-keys % [:record-index :rule-id]) violations)})
 
 (defn- ^{:stratum 0} graph
-  "Each stage's dependencies by stage id: the stages the run was given, and
-   the children it spawned."
-  [stages stage-runs]
-  (into {}
-        (map (juxt :stage/id (comp set :stage/dependencies)))
-        (concat stages (mapcat :stage/spawns stage-runs))))
+  "The stages each stage waited for, by stage id, as the run recorded them."
+  [stage-runs]
+  (into {} (map (juxt :stage/id (comp set :stage/dependencies))) stage-runs))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -72,14 +69,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} summary
-  "What a run given `stages` did: ids, graph, each stage's end, every
-   extract and published record, the artifact, and how each connection saw
-   its credential."
-  [stages result calls dir]
+  "What a run did: ids, graph, each stage's end, every extract and published
+   record, the artifact, and how each connection saw its credential."
+  [result calls dir]
   (let [{:pipeline-run/keys [pipeline-id status stage-runs]} (:pipeline-run result)]
     {:run-id      pipeline-id
      :status      status
-     :graph       (graph stages stage-runs)
+     :graph       (graph stage-runs)
      :stages      (into {} (map (juxt :stage/id stage-summary)) stage-runs)
      :extracted   (vec (sort (keep #(when (= :extract (:call %)) (:resource %)) calls)))
      :published   (into [] (mapcat #(when (= :publish (:call %)) (:records %))) calls)
@@ -87,4 +83,4 @@
      :credentials (into (sorted-map) (keep #(when (= :connect (:call %)) ((juxt :resource :credential) %))) calls)}))
 
 (comment
-  (summary [] {} [] "target"))
+  (summary {} [] "target"))
