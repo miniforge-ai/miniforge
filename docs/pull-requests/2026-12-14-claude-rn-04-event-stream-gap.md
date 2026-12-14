@@ -14,9 +14,9 @@ N1 §5.5.2 SLIs, checks the §5.5.3 SLO targets, keeps rolling error budgets and
 emits the N3 §3.17 reliability events. The meta loop runs it every cycle.
 
 What the engine lacks is input. This PR rewrites rn-04 to cover only that gap:
-feeding the meta loop's metrics store from each run's event stream, for the
-four SLIs whose observations the events already carry (SLI-1, SLI-2, SLI-4 and
-SLI-6).
+feeding the meta loop's metrics store from each spec-driven run's event
+stream, for the four SLIs whose observations the events already carry
+(SLI-1, SLI-2, SLI-4 and SLI-6).
 
 ## Motivation
 
@@ -25,10 +25,11 @@ finding `components/reliability`. That was mostly true. One acceptance
 criterion was not met: the SLIs are not computed from the event stream.
 
 On main, the meta loop's `:metrics-store` is filled only by
-`record-workflow-outcome!`. The CLI `workflow_runner` calls it once per
-finished run that was not cancelled, with the run's status and a `nil` failure
-class. No phase, gate, tool, context or failure entry is ever added, so the
-engine sees observations for SLI-1 only.
+`record-workflow-outcome!`. Only a spec-driven CLI run calls it:
+`workflow_runner` `run-workflow-from-spec!`, once per finished run that was
+not cancelled, with the run's status and a `nil` failure class. No phase,
+gate, tool, context or failure entry is ever added, so the engine sees
+observations for SLI-1 only.
 
 The old spec also described work that is now wrong for this repository: a new
 `reliability-metrics` component, an `observer` extension, and its own SLO
@@ -54,9 +55,10 @@ The description states what exists, what is missing, and the four feeds:
 
 `:workflow/cancelled` adds nothing, as N3 §3.21 requires.
 
-SLI-6 also needs a producer change. The CLI's terminal `:workflow/failed`
-event carries no `:failure/class` today, so the spec has the CLI classify the
-run's failure with the failure-classifier interface and pass the class.
+SLI-6 also needs a producer change. A spec-driven run's terminal
+`:workflow/failed` event carries no `:failure/class` today, so the spec has
+the CLI classify the run's failure with the failure-classifier interface and
+pass the class.
 `:failure/class` is an existing optional field of the event.
 
 The scope lists the agent interface (`agent/interface.clj` and
@@ -66,12 +68,17 @@ the meta loop only through that interface.
 SLI-3, SLI-5 and SLI-7 are out of scope because no event carries their
 observations yet. Each needs an N3 event change first.
 
+CLI runs that record no meta-loop outcome today are also out of scope: a
+named workflow run (`run-workflow!`), `mf chain`, plan execution and the
+resume command's DAG resume. The spec names them, so an agent does not read
+"each run" as covering them.
+
 The constraints keep the change small:
 
 - The event-to-entry translation is a pure function.
 - Entries use the shapes `sli.clj` reads, with `java.util.Date` timestamps.
 - The subscription replaces the runner's direct `record-workflow-outcome!`
-  call, so each run is counted once.
+  call, so each spec-driven run is counted once.
 - The store is trimmed to the longest SLI window.
 - `components/reliability` and the event schemas do not change.
 
@@ -100,11 +107,14 @@ Each statement in the spec was traced to code or to a normative spec:
 - `record-workflow-outcome!` is the only writer of `:metrics-store`
   (`agent/meta/loop.clj`). Its one caller is `workflow_runner`'s
   `trigger-meta-loop-after-workflow!`, called with the run's status and `nil`,
-  and skipped for `:cancelled`.
-- `workflow_runner` creates an event stream per run. DAG task sub-workflows
-  inherit the parent's `:event-stream` (`dag_sub_workflow.clj`), and publish
-  their phase and gate events on it under their own workflow ids.
-- A run has one terminal event. The CLI lifecycle publishes it:
+  and skipped for `:cancelled`. Only `run-workflow-from-spec!` calls it;
+  `resume-workflow-from-spec!` goes through that function. `run-workflow!`
+  (named workflows), `chain.clj`, `plan_executor.clj` and `resume.clj` record
+  no outcome.
+- `run-workflow-from-spec!` creates an event stream per run. DAG task
+  sub-workflows inherit the parent's `:event-stream` (`dag_sub_workflow.clj`),
+  and publish their phase and gate events on it under their own workflow ids.
+- A spec-driven run has one terminal event. The CLI lifecycle publishes it:
   `publish-completion-event` for a returned result, and
   `publish-failure-event!` with `:interrupted` when the pipeline throws
   (`execute-with-events`). The pipeline and DAG task sub-workflows run
@@ -116,8 +126,10 @@ Each statement in the spec was traced to code or to a normative spec:
   `publish-failure-event!`, passes one; the spec has both pass it, and its
   SLI-6 criterion checks a returned and a thrown failure. The runner's own
   failed event (`runner_events.clj`) classifies through
-  `runner_failure_event.clj`, but `workflow_runner` runs the pipeline with
-  `:skip-lifecycle-events true`, so it is never published.
+  `runner_failure_event.clj`, but `run-workflow-from-spec!` runs the pipeline
+  with `:skip-lifecycle-events true`, so a spec-driven run never publishes it.
+  A named run (`run-workflow!`) runs the pipeline without that option and
+  does publish it.
 - `:workflow/phase-completed` carries `:phase/duration-ms` when the phase
   result has a duration. Gate events carry `:gate/id`.
 - The CLI calls the meta loop as `agent/record-workflow-outcome!`, defined in

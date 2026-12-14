@@ -14,35 +14,36 @@
   change that engine.
 
   What is missing is the input. Only record-workflow-outcome! fills the
-  metrics store, and the CLI workflow_runner calls it once per finished run
-  that was not cancelled, with the run's status and no failure class. No
-  phase, gate, tool, context or failure entry is ever added, so the engine
-  sees observations for SLI-1 only. compute-all-slis leaves out an SLI that
-  has no observations.
+  metrics store, and only a spec-driven CLI run calls it: workflow_runner
+  run-workflow-from-spec! (which resume-workflow-from-spec! also goes
+  through), once per finished run that was not cancelled, with the run's
+  status and no failure class. No phase, gate, tool, context or failure
+  entry is ever added, so the engine sees observations for SLI-1 only.
+  compute-all-slis leaves out an SLI that has no observations.
 
-  Each CLI run publishes its events on its own event stream: workflow_runner
-  creates one per run. A DAG run's tasks publish their phase and gate events
-  on that same stream, each under its own workflow id. The run's one
-  terminal event comes from the CLI lifecycle: the pipeline and DAG task
-  sub-workflows run with :skip-lifecycle-events. The process-wide meta-loop
-  context (control meta-loop-context!) holds a separate operator stream.
-  Nothing carries a run's events into the metrics store. The CLI reaches the
-  meta loop only through the agent interface (agent/interface.clj, which
-  delegates to agent/interface/meta.clj).
+  Each spec-driven run publishes its events on its own event stream:
+  run-workflow-from-spec! creates one per run. A DAG run's tasks publish
+  their phase and gate events on that same stream, each under its own
+  workflow id. The run's one terminal event comes from the CLI lifecycle:
+  the pipeline and DAG task sub-workflows run with :skip-lifecycle-events.
+  The process-wide meta-loop context (control meta-loop-context!) holds a
+  separate operator stream. Nothing carries a run's events into the metrics
+  store. The CLI reaches the meta loop only through the agent interface
+  (agent/interface.clj, which delegates to agent/interface/meta.clj).
 
-  The CLI's terminal :workflow/failed event carries no :failure/class. Two
-  workflow_runner lifecycle.clj functions publish it, and each calls
-  workflow-failed without the optional class: publish-completion-event, for
-  a run that returns a failed result, and publish-failure-event!, which
-  execute-with-events (execution.clj) calls with :interrupted when the
-  pipeline throws. The workflow runner's own
+  A spec-driven run's terminal :workflow/failed event carries no
+  :failure/class. Two workflow_runner lifecycle.clj functions publish it,
+  and each calls workflow-failed without the optional class:
+  publish-completion-event, for a run that returns a failed result, and
+  publish-failure-event!, which execute-with-events (execution.clj) calls
+  with :interrupted when the pipeline throws. The workflow runner's own
   :workflow/failed event (runner_events.clj) carries a class from the
   failure-classifier interface (runner_failure_event.clj), but
-  workflow_runner runs the pipeline with :skip-lifecycle-events, so that
-  event is never published.
+  run-workflow-from-spec! runs the pipeline with :skip-lifecycle-events, so
+  a spec-driven run never publishes that event.
 
-  This spec feeds the metrics store from each run's event stream, for the
-  SLIs whose observations those events already carry:
+  This spec feeds the metrics store from each spec-driven run's event
+  stream, for the SLIs whose observations those events already carry:
 
   - SLI-1: :workflow/completed and :workflow/failed each add a
     :workflow-metrics entry {:status :completed or :failed, :timestamp}.
@@ -71,6 +72,13 @@
     be withdrawn first.
   - SLI-7 (context staleness): no event marks a context pack issued or found
     stale.
+
+  Also not in scope: CLI runs that record no outcome in the meta loop today.
+  A named workflow run (workflow_runner run-workflow!) publishes the
+  workflow runner's own lifecycle events and never calls
+  record-workflow-outcome!; mf chain runs (workflow_runner chain.clj), plan
+  execution (plan_executor.clj) and the resume command's DAG resume
+  (resume.clj) record none either. Feeding them is a separate change.
 
   The reliability engine, SLO targets, error budgets and degradation modes
   are also out of scope."
@@ -110,7 +118,7 @@
  ["Translate an event to a metrics entry with a pure function (event in, entry or nil out), testable without a stream."
   "Entries use the shapes components/reliability sli.clj reads. :timestamp is the event's :event/timestamp as a java.util.Date, because sli.clj filters windows with Date comparisons."
   "Subscribe with the event-stream interface's subscribe!, and unsubscribe when the run ends, so a finished run's stream is not held."
-  "Count each run once: the subscription replaces workflow_runner's direct record-workflow-outcome! call. The runner still runs a meta-loop cycle after each run."
+  "Count each spec-driven run once: the subscription replaces run-workflow-from-spec!'s direct record-workflow-outcome! call. The runner still runs a meta-loop cycle after each such run."
   "The store keeps only entries inside the longest configured SLI window. Gate and phase events arrive many times per run, and a long-lived process must not grow without bound."
   "Follow Polylith interface-only deps: the CLI reaches the new meta-loop operation through the agent interface, and classifies failures through the failure-classifier interface."
   "Do not change components/reliability, and do not add events or event fields: the SLIs no event feeds stay out of scope. :failure/class is an existing optional field of :workflow/failed."]
@@ -118,13 +126,13 @@
  :spec/acceptance-criteria
  [{:criterion "A run's :workflow/completed or :workflow/failed event adds one :workflow-metrics entry to the meta-loop store"
    :verification "Publish the event on an attached run stream; the store holds one entry with the run's status, and compute-cycle! reports SLI-1"}
-  {:criterion "A failed CLI run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
+  {:criterion "A failed spec-driven run's :workflow/failed event carries :failure/class and adds one :failure-events entry"
    :verification "A runner invocation whose pipeline returns a failed result, and one whose pipeline throws, each publish :workflow/failed with :failure/class, and compute-cycle! reports SLI-6 from them"}
   {:criterion "A :workflow/phase-completed event with :phase/duration-ms adds one :phase-metrics entry"
    :verification "compute-cycle! reports SLI-2 from it"}
   {:criterion "The first :gate/passed or :gate/failed for a workflow id and gate id adds one :gate-metrics entry, and later evaluations of that pair add none"
    :verification "A run whose only gate fails and then passes gives SLI-4 of 0.0; two workflow ids that each pass the same gate first add two entries"}
-  {:criterion "Each CLI run is counted once: workflow_runner no longer calls record-workflow-outcome! directly"
+  {:criterion "Each spec-driven run is counted once: workflow_runner no longer calls record-workflow-outcome! directly"
    :verification "A runner test finishes one run and finds one workflow entry in the store"}
   {:criterion "A run's stream is unsubscribed when the run ends"
    :verification "Events published on the stream after the run ends add nothing to the store"}
