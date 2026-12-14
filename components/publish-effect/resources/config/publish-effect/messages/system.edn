@@ -3,11 +3,17 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
 {:publish-effect/messages
- {:operation/target-invalid
+ {:operation/identity-invalid
+  "A write needs the ids of its tenant, its run and its stage. They are UUIDs, and so is the key of an earlier write."
+
+  :operation/target-invalid
   "A write needs a target that is not blank, and a revision that is not blank or none."
 
   :operation/payload-unhashable
   "What would be written to {target} cannot be hashed, so the write cannot be named: {error}"
+
+  :operation/payload-not-edn
+  "EDN cannot hold it, so other content could have the same hash"
 
   :operation/conflict
   "Operation {key} was used for another write before, so the one to {target} was not sent."

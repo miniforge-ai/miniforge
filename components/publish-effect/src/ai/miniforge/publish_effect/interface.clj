@@ -33,8 +33,9 @@
    :target :target-revision}, names, with its :operation/key. The key
    depends on the identity alone, so it is the same in every attempt. A
    write that goes on with an earlier one, whose outcome is open, gives that
-   one's `:key` in `identity`. An `:invalid-input` anomaly when the target or
-   the revision is blank, or when the payload cannot be hashed."
+   one's `:key` in `identity`. The ids and the key are UUIDs. An
+   `:invalid-input` anomaly when one is not, when the target or the revision
+   is blank, or when the payload holds something that EDN cannot."
   [identity payload]
   (operation/operation identity payload))
 
