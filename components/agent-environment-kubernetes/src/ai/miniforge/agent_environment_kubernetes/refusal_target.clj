@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -51,10 +52,26 @@
                      (str/starts-with? said "no") :answer/refused
                      :else :answer/unknown)))))
 
+(defn ^{:stratum 0} classes
+  "The RuntimeClasses that the settings name, and `other-class` when there
+   is one, each with its own scheduling; nil for one that is not installed
+   or could not be read. The name nil stands for the node's default runtime."
+  [{:keys [settings run]} other-class]
+  (let [named (keep :runtime/class (vals (:kubernetes/runtimes settings)))
+        scheduling #(let [found (cluster/runtime-class-scheduling run %)]
+                      (when-not (anomaly/anomaly? found) found))]
+    (into {nil {}} (map (juxt identity scheduling)) (cond-> named other-class (conj other-class)))))
+
 (defn- ^{:stratum 0} request [isolation]
   {:environment/isolation isolation
    :environment/limits {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64}
    :environment/tenant-id (random-uuid) :environment/run-id (random-uuid) :environment/task-id (random-uuid)})
+
+(defn ^{:stratum 0} bind!
+  "Store the provider's binding, which gives it its pods in the namespace.
+   A dry run of another binding of that name is refused from then on."
+  [{:keys [run own]}]
+  (cluster/create! run (:own/binding own)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -68,14 +85,24 @@
   [{:keys [run]} namespace]
   (answer (run ["delete" "namespace" namespace "--dry-run=server" "--wait=false"] nil)))
 
+(defn ^{:stratum 1} connected
+  "The answer to running a command in a pod of `namespace`, for each verb a
+   client may use. The pod does not exist, so nothing runs: the API server
+   looks for it only once the request was admitted."
+  [{:keys [run]} namespace]
+  (let [path (str "/api/v1/namespaces/" namespace "/pods/none/exec?command=true&stdout=true")
+        answered #(if (cluster/not-found? %) :answer/admitted (answer %))]
+    {:exec/get (answered (run ["get" "--raw" path] nil))
+     :exec/create (answered (run ["create" "--raw" path "-f" "-"] "{}"))}))
+
 (defn- ^{:stratum 1} own-objects
   "What the provider would make: another namespace, and in the one `placed`
-   names a binding and a pod for each isolation level."
+   names its binding and a pod for each isolation level."
   [{:kubernetes/keys [runtimes] :as settings} placed]
   (let [about (request (key (first runtimes)))
         elsewhere (update placed :target/namespace str "-other")]
     {:own/namespace (manifests/namespace-manifest elsewhere about nil)
-     :own/binding (assoc-in (manifests/pod-access-manifest placed about) [:metadata :name] "other")
+     :own/binding (manifests/pod-access-manifest placed about)
      :own/pods (into {} (map (fn [[level runtime]]
                                [level (manifests/pod-manifest settings runtime placed (request level))]))
                      runtimes)}))
@@ -83,8 +110,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} with-target
-  "`(f target)` with a namespace made as the provider makes one, its pod
-   access bound there. Deletes the namespace afterwards, under its UID."
+  "`(f target)` with a namespace made as the provider makes one. Deletes it
+   afterwards, under its UID."
   [settings run f]
   (let [named {:target/namespace (str "mf-env-refusals-" (subs (str (random-uuid)) 0 8)) :target/generation 1}
         about (request (key (first (:kubernetes/runtimes settings))))
@@ -93,7 +120,6 @@
         uid (get-in (cluster/parsed made) [:metadata :uid])
         placed (assoc named :target/uid uid)]
     (try
-      (cluster/create! run (manifests/pod-access-manifest placed about))
       (f {:settings settings :run run :placed placed :own (own-objects settings placed)})
       (finally
         (when uid

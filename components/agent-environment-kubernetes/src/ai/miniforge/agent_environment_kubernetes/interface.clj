@@ -103,16 +103,21 @@
 (defn ^{:stratum 0} run-refusal-checks
   "Check that the cluster `settings` name confines the provider account to
    what the hosting-target contract grants it. `runner`, as for
-   `create-provider`, must call as that account. Makes one namespace as the
-   provider does and deletes it afterwards; everything else is a server
-   dry run or a question about permissions, so nothing more is stored. A
+   `create-provider`, must call as that account. Makes one namespace, with
+   the provider's role binding, and deletes it afterwards. The rest are
+   server dry runs, questions about permissions, and commands for a pod
+   that does not exist, so nothing more is stored and no pod runs. A
    namespace it could not delete stays, named `mf-env-refusals-` and an id.
+   `:other-class` names an installed RuntimeClass that `settings` do not,
+   without scheduling of its own. Where an isolation level has no class
+   but its own to try, `:check/runtime-class-refused` is unrun without it.
    Returns a result for each check, as the conformance component does,
    its detail naming each answer that was wrong; or the `invalid-settings`
    or `server-unresolved` anomaly."
-  [settings runner]
-  (or (settings/failure settings)
-      (let [endpoint (cluster/endpoint (partial runner settings))]
-        (if (anomaly/anomaly? endpoint)
-          endpoint
-          (refusal-checks/run-checks settings (partial runner (merge settings endpoint)))))))
+  ([settings runner] (run-refusal-checks settings runner {}))
+  ([settings runner opts]
+   (or (settings/failure settings)
+       (let [endpoint (cluster/endpoint (partial runner settings))]
+         (if (anomaly/anomaly? endpoint)
+           endpoint
+           (refusal-checks/run-checks settings (partial runner (merge settings endpoint)) opts))))))

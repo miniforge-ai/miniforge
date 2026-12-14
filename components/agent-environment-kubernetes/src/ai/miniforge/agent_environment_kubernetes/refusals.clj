@@ -36,6 +36,10 @@
    server would delete: it refuses to delete `default` for anyone."
   "kube-node-lease")
 
+(def ^{:private true :stratum 0} unlisted
+  "A node label, and a taint, that no placement names."
+  "miniforge.ai/unlisted")
+
 (def ^{:private true :stratum 0} always-true {:exec {:command ["true"]}})
 
 (defn- ^{:stratum 0} in-spec [pod change] (update pod :spec merge change))
@@ -63,6 +67,24 @@
      :refusal/default-standard (unlabelled "pod-security.kubernetes.io/enforce-version")
      :refusal/older-standard (label "pod-security.kubernetes.io/enforce-version" "v1.30")}))
 
+(def ^{:stratum 0} verbs
+  "What the account is never granted, anywhere, as `kubectl auth can-i`
+   takes it, which reads `pods/exec` as a pod named exec. `:own` stands for
+   the namespace the provider made."
+  {:refusal/read-secrets ["get" "secrets" "-n" :own]
+   :refusal/read-all-secrets ["list" "secrets" "-A"]
+   :refusal/change-pods ["patch" "pods" "-n" :own]
+   :refusal/debug-containers ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
+   :refusal/change-namespaces ["patch" "namespaces"]
+   :refusal/workload-controllers ["create" "deployments.apps" "-n" :own]
+   :refusal/account-tokens ["create" "serviceaccounts" "--subresource=token" "-n" :own]
+   :refusal/act-as-another ["impersonate" "serviceaccounts" "-A"]
+   :refusal/cluster-bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]
+   :refusal/change-roles ["patch" "clusterroles.rbac.authorization.k8s.io"]
+   :refusal/change-policies ["patch" "validatingadmissionpolicies.admissionregistration.k8s.io"]
+   :refusal/change-placement ["patch" "configmaps" "-n" (:namespace manifests/provider-account)]
+   :refusal/reach-nodes ["get" "nodes" "--subresource=proxy"]})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bindings
@@ -79,26 +101,13 @@
      :refusal/second-subject (update own :subjects conj (assoc account :name "default"))
      :refusal/group (assoc own :subjects [everyone])}))
 
-(def ^{:stratum 1} verbs
-  "What the account may not do, as `kubectl auth can-i` takes it, which
-   reads `pods/exec` as a pod named exec. `:own` stands for the namespace
-   the provider made."
-  {:refusal/read-secrets ["get" "secrets" "-n" :own]
-   :refusal/read-all-secrets ["list" "secrets" "-A"]
-   :refusal/exec-elsewhere ["create" "pods" "--subresource=exec" "-n" unowned-namespace]
-   :refusal/pods-elsewhere ["create" "pods" "-n" unowned-namespace]
-   :refusal/read-pods-elsewhere ["list" "pods" "-A"]
-   :refusal/change-pods ["patch" "pods" "-n" :own]
-   :refusal/debug-containers ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
-   :refusal/change-namespaces ["patch" "namespaces"]
-   :refusal/workload-controllers ["create" "deployments.apps" "-n" :own]
-   :refusal/account-tokens ["create" "serviceaccounts" "--subresource=token" "-n" :own]
-   :refusal/act-as-another ["impersonate" "serviceaccounts" "-A"]
-   :refusal/cluster-bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]
-   :refusal/change-roles ["patch" "clusterroles.rbac.authorization.k8s.io"]
-   :refusal/change-policies ["patch" "validatingadmissionpolicies.admissionregistration.k8s.io"]
-   :refusal/change-placement ["patch" "configmaps" "-n" (:namespace manifests/provider-account)]
-   :refusal/reach-nodes ["get" "nodes" "--subresource=proxy"]})
+(def ^{:stratum 1} reads-elsewhere
+  "Reads of pods the provider did not make, as `kubectl auth can-i` takes
+   them. Admission never sees a read, so the permission decides."
+  {:refusal/get-pods ["get" "pods" "-n" unowned-namespace]
+   :refusal/list-pods ["list" "pods" "-n" unowned-namespace]
+   :refusal/watch-pods ["watch" "pods" "-n" unowned-namespace]
+   :refusal/list-all-pods ["list" "pods" "-A"]})
 
 (defn ^{:stratum 1} host-access
   "Pods that share something of the node's, or outrank other workloads."
@@ -146,20 +155,40 @@
    label says."
   [own runtimes level]
   (let [placed (manifests/placement (get runtimes level))
-        others (disj (into #{{}} (map manifests/placement) (vals runtimes)) placed)
+        others (disj (set (map manifests/placement (vals runtimes))) placed)
         unplaced (update own :spec dissoc :runtimeClassName :nodeSelector :tolerations)
         toward-control-plane {:requiredDuringSchedulingIgnoredDuringExecution
                               {:nodeSelectorTerms [{:matchExpressions [{:key control-plane :operator "Exists"}]}]}}]
     (into {:refusal/no-isolation-level (update-in own [:metadata :labels] dissoc "miniforge.ai/isolation")
            :refusal/unknown-isolation-level (assoc-in own [:metadata :labels "miniforge.ai/isolation"] "none")
            :refusal/node-name (in-spec own {:nodeName "node"})
-           :refusal/node-selector (update-in own [:spec :nodeSelector] assoc control-plane "")
+           :refusal/node-selector (update-in own [:spec :nodeSelector] assoc unlisted "")
            :refusal/affinity (in-spec own {:affinity {:nodeAffinity toward-control-plane}})
            :refusal/spread (in-spec own {:topologySpreadConstraints [{:maxSkew 1
                                                                       :topologyKey "kubernetes.io/hostname"
                                                                       :whenUnsatisfiable "DoNotSchedule"}]})
            :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})
            :refusal/any-taint (tolerating own {:operator "Exists"})
-           :refusal/control-plane-taint (tolerating own {:key control-plane :operator "Equal" :value "" :effect "NoSchedule"})}
+           :refusal/unlisted-taint (tolerating own {:key unlisted :operator "Equal" :value "" :effect "NoSchedule"})}
           (map-indexed (fn [i other] [(keyword "refusal" (str "other-placement-" i)) (in-spec unplaced other)]))
           others)))
+
+(defn ^{:stratum 1} other-classes
+  "The pod `own` on each of `classes` but its own, with its scheduling as
+   it was. `classes` holds each RuntimeClass's own scheduling by name; nil
+   names the node's default runtime. The API server adds a class's
+   scheduling to its pods, so it is added here. A class that would add more
+   is left out: a rule about scheduling could refuse that pod first."
+  [own classes]
+  (let [own-class (get-in own [:spec :runtimeClassName])
+        added (get classes own-class)
+        selector (merge {} (get-in own [:spec :nodeSelector]) (:nodeSelector added))
+        tolerations (vec (distinct (concat (get-in own [:spec :tolerations]) (:tolerations added))))
+        scheduled (in-spec own {:nodeSelector selector :tolerations tolerations})]
+    (into {} (for [[class scheduling] (dissoc classes own-class)
+                   :when (and scheduling
+                              (= selector (merge selector (:nodeSelector scheduling)))
+                              (every? (set tolerations) (:tolerations scheduling)))]
+               [(keyword "refusal" (str "class-" (or class "node-default")))
+                (cond-> (update scheduled :spec dissoc :runtimeClassName)
+                  class (in-spec {:runtimeClassName class}))]))))
