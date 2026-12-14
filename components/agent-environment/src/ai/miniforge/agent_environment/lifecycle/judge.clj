@@ -96,17 +96,15 @@
   [verdict]
   (if (anomaly/anomaly? verdict) verdict {:call/value verdict :call/steps [] :call/reason (:readiness/reason verdict)}))
 
-;; Plain try: this component has no slingshot dependency (rule 211). No provider call runs during
-;; the lookup, so what it throws is kept for `leased` to throw on once the call is settled.
 (defn- ^{:stratum 0} refusal-now
   "Nil while `acting` may still judge `lease`'s environment, read afresh;
    else the refusal, as an anomaly marked as the controller's own. A grant
-   lookup that throws is `grant-check/lookup-thrown`'s refusal."
+   lookup that throws is `grant-check/caught-lookup`'s refusal; a throw
+   elsewhere in the check goes on, as any throw from the call does."
   [c acting lease]
   (let [checked #(support/entry-check c :environment/judge acting lease)
         {:keys [entry refusal]} (checked)
-        authority #(try (grant-check/authority-refusal c :environment/judge acting entry)
-                        (catch Throwable t (grant-check/lookup-thrown t (:entry/grant-id entry))))
+        authority #(grant-check/authority-refusal c :environment/judge acting entry grant-check/caught-lookup)
         reason (or refusal (authority) (:refusal (checked)))]
     (some-> (if (keyword? reason) (refusal/reason-anomaly reason {}) reason) refusal/as-refusal)))
 

@@ -28,17 +28,24 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} lookup-thrown
+(defn- ^{:stratum 0} lookup-thrown
   "The `grant-unavailable` anomaly for a grant lookup that threw `t` during
    a call, carrying `t` so that the call is settled before `t` goes on."
   [t grant-id]
   (vary-meta (refusal/thrown-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id} t)
              assoc ::thrown t))
 
-(defn ^{:stratum 0} rethrow!
-  "Throw what a grant lookup threw during the call that returned `result`; nil when none did."
-  [result]
-  (when-let [t (::thrown (meta result))] (throw t)))
+;; Plain try: this component has no slingshot dependency (rule 211). What
+;; settling throws must not hide the lookup's throwable, often an interrupt.
+(defn ^{:stratum 0} rethrown-after!
+  "`(settle)`'s value; when a grant lookup threw during the call that
+   returned `result`, that throwable instead, thrown once `settle` has run,
+   with anything `settle` threw attached to it as suppressed."
+  [result settle]
+  (if-let [t (::thrown (meta result))]
+    (do (try (settle) (catch Throwable settling (.addSuppressed ^Throwable t settling)))
+        (throw t))
+    (settle)))
 
 (defn- ^{:stratum 0} withdrawn?
   "True when the provider confirms it withdrew `entry`'s namespace key."
@@ -48,6 +55,16 @@
     (= :outcome/applied (support/uninterruptible #(support/answered withdraw target)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211). No
+;; provider call runs during the lookup, so what it throws is kept for
+;; `leased` to throw on once the call is settled.
+(defn ^{:stratum 1} caught-lookup
+  "`support/live-grant` for a lookup during a call, with what it throws, an
+   interrupt or an Error, returned as `lookup-thrown`'s refusal."
+  [c grant-id]
+  (try (support/live-grant c grant-id)
+       (catch Throwable t (lookup-thrown t grant-id))))
 
 (defn- ^{:stratum 1} after-denial
   "`reason`, the grant's refusal, once a keyed `entry`'s key is withdrawn,
@@ -68,11 +85,14 @@
    the refusal reason, or the anomaly when the authority cannot be read.
    Checked at each call, so a revoked grant refuses even a call queued
    before the revocation. A definitive denial on a keyed entry also
-   withdraws its binding. A lookup failure alone cannot establish revocation."
-  [c operation acting entry]
-  (let [effect (get admission/operation-effects operation)
-        grant (when effect (support/live-grant c (:entry/grant-id entry)))]
-    (cond
-      (nil? effect) nil
-      (anomaly/anomaly? grant) grant
-      :else (after-denial c entry (admission/grant-refusal effect grant acting (:entry/request entry) (support/now c))))))
+   withdraws its binding. A lookup failure alone cannot establish
+   revocation. The grant is read by `lookup`, `support/live-grant` unless
+   given."
+  ([c operation acting entry] (authority-refusal c operation acting entry support/live-grant))
+  ([c operation acting entry lookup]
+   (let [effect (get admission/operation-effects operation)
+         grant (when effect (lookup c (:entry/grant-id entry)))]
+     (cond
+       (nil? effect) nil
+       (anomaly/anomaly? grant) grant
+       :else (after-denial c entry (admission/grant-refusal effect grant acting (:entry/request entry) (support/now c)))))))

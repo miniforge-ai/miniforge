@@ -327,6 +327,45 @@
         (is (= [[:outcome/refused] [] (instance? InterruptedException thrown)]
                [(fx/outcomes w :environment/judge) (in-flight w) interrupted?]))))))
 
+(deftest ^{:stratum 2} test-a-retrys-lookup-throwable-outlives-a-failed-receipt
+  (doseq [[label thrown] [["an interrupt" (InterruptedException. "stopped")]
+                          ["an Error" (AssertionError. "broken")]
+                          ["an unreadable authority" (RuntimeException. "authority down")]]]
+    (testing (str "given " label " at the retry's grant lookup and a receipt sink that throws → "
+                  "a lookup throwable thrown with the sink's failure suppressed, else the sink's failure")
+      (let [paused (atom false)
+            sink-failure (java.io.IOException. "sink down")
+            w (leased-world (unready-for 3600) {})
+            lookup (get-in w [:c :controller/current-grant])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock (get-in w [:c :controller/clock]) :sleep! (fn [_] (reset! paused true))
+                                       :emit! #(if (= :environment/judge (:receipt/operation %))
+                                                 (throw sink-failure)
+                                                 (swap! (:receipts w) conj %))
+                                       :current-grant #(if (compare-and-set! paused true false) (throw thrown) (lookup %))})
+            answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))
+            interrupted? (Thread/interrupted)]
+        (if (instance? RuntimeException thrown)
+          (is (identical? sink-failure answer))
+          (is (= [thrown [sink-failure]] [answer (vec (.getSuppressed ^Throwable answer))])))
+        (is (= [[] (instance? InterruptedException thrown)] [(in-flight w) interrupted?]))))))
+
+(deftest ^{:stratum 2} test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage
+  (testing "given a clock read that throws once the retry's grant lookup answered → a provider throw, kept in flight"
+    (let [paused (atom false)
+          looked (atom false)
+          w (leased-world (unready-for 3600) {})
+          lookup (get-in w [:c :controller/current-grant])
+          clock (get-in w [:c :controller/clock])
+          c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                    {:clock #(if (compare-and-set! looked true false) (throw (RuntimeException. "clock down")) (clock))
+                                     :sleep! (fn [_] (reset! paused true))
+                                     :current-grant #(do (when (compare-and-set! paused true false) (reset! looked true))
+                                                         (lookup %))})
+          answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))]
+      (is (= :anomalies.agent-environment/provider-threw (anomaly/subtype answer)))
+      (is (= [[:outcome/failed] [:environment/judge]] [(fx/outcomes w :environment/judge) (in-flight w)])))))
+
 (deftest ^{:stratum 2} test-seconds-too-large-for-milliseconds-still-end-in-a-verdict
   (doseq [[label make-provider options decl expected]
           [["a check timeout" (faked {}) {}

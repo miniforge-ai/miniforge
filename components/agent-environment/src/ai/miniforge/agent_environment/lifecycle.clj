@@ -160,7 +160,8 @@
    refused call never runs. A denied grant on a keyed entry triggers only
    key withdrawal. A call that throws is `answered`'s anomaly,
    settled and receipted as any failure. A grant lookup that threw during
-   the call, between provider calls, is thrown on after the receipt. The
+   the call, between provider calls, is thrown on after the receipt, with
+   anything settling threw attached as suppressed. The
    call settles and is receipted `uninterruptible`: a durable ledger's
    file channel closes on an interrupt, even one this thread already
    consumed, and the call's end would then go unrecorded. An interrupt the call returned with, from a
@@ -176,12 +177,10 @@
       (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
       :else (let [result (support/answered call (controller/target entry))
-                  finished (support/uninterruptible
-                            #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
-                               (when settled (settled))
-                               finished))]
-              (grant-check/rethrow! result)
-              finished))))
+                  settle #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
+                            (when settled (settled))
+                            finished)]
+              (grant-check/rethrown-after! result #(support/uninterruptible settle))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

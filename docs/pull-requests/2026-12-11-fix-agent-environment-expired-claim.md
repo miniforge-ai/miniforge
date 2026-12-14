@@ -44,14 +44,20 @@ Environment admission and lifecycle.
    `refusal/result-outcome` honors the mark. Before, `grant-unavailable` and `ledger-unavailable`
    (type `:unavailable`) were receipted refused on the first check and failed on a retry.
 7. A grant lookup that throws between judge snapshots (an interrupt or an Error) no longer reads
-   as a provider throw. The judge returns `grant-check/lookup-thrown`'s `grant-unavailable`
-   refusal, which carries the throw. `leased` clears the admission, receipts the call refused,
-   then throws it on with `grant-check/rethrow!`. Before, `support/answered` marked it as a call
-   that may still be running, so the admission stayed open though no provider call was running.
+   as a provider throw. The judge reads the grant through `grant-check/caught-lookup`, which
+   returns what `live-grant` throws as a `grant-unavailable` refusal carrying the throw.
+   `leased` clears the admission, receipts the call refused, then throws it on with
+   `grant-check/rethrown-after!`. If settling or the receipt sink throws, that failure is
+   attached to the lookup's throwable as suppressed; with no lookup throwable, it propagates as
+   before. Before, `support/answered` marked the lookup's throw as a call that may still be
+   running, so the admission stayed open though no provider call was running.
+8. Only the lookup is captured. A throw elsewhere in the re-check, such as the clock read after
+   the lookup answered, goes on as any throw from the call does: `support/answered` receipts it
+   as a provider throw, not as an unreadable authority.
 
 ## Testing
 
-1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 232 tests, 1006 assertions, 0
+1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 234 tests, 1014 assertions, 0
   failures, 0 errors.
 2. `namespace_key_test`: a request that expires during provider preflight is refused before the
    ledger, for a new claim and for a replay of a provisioned one. An authority that throws gives
@@ -81,10 +87,22 @@ Environment admission and lifecycle.
    11. The retry lookup catching only `ExceptionInfo`: killed by `judge_test`.
    12. `leased` not throwing the lookup's throw on: killed by `judge_test`.
    13. `lookup-thrown` not carrying the throw: killed by `judge_test`.
+   14. `rethrown-after!` letting a settling failure replace the lookup's throwable: killed by `judge_test`.
+   15. The settling failure dropped instead of suppressed: killed by `judge_test`.
+   16. A settling failure swallowed when no lookup threw: killed by `judge_test`.
+   17. The capture widened back to the whole authority check: killed by `judge_test`.
+   18. `caught-lookup` without its catch: killed by `judge_test`.
 6. `judge_test/test-a-retrys-grant-lookup-that-fails-settles-the-judge-as-refused`: the retry's
    lookup throws a RuntimeException (receipted refused as `grant-unavailable`), an
    InterruptedException or an AssertionError (receipted refused, then the same throwable reaches
    the caller, with the interrupt flag set for the interrupt). Nothing is left in flight.
+7. `judge_test/test-a-retrys-lookup-throwable-outlives-a-failed-receipt`: the same lookups with a
+   receipt sink that throws. An interrupt or Error reaches the caller with the sink's failure as
+   its only suppressed exception; a RuntimeException, which `live-grant` turns into a refusal,
+   leaves the sink's failure to reach the caller.
+8. `judge_test/test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage`: the
+   clock read just after the retry's lookup answered throws. The call ends as `provider-threw`,
+   receipted failed and kept in flight, as any throw from a call is.
 
 ## Known Limits
 
@@ -93,3 +111,9 @@ Environment admission and lifecycle.
    artifacts, cancel and release is refused, and release deletes it.
 2. Since #2858, exec, copy, export and judge withdraw a namespace key when the grant is definitely
    denied. Nothing rechecks an idle keyed environment between calls; #2912 tracks that.
+3. When a call fails and the ledger then refuses the write that clears its admission, the
+   receipt records the call's failure but not the failed clear, for every operation
+   (`support/uncleared`). The admission stays open, so a later cancel reports its drain
+   uncertain. That is the cautious direction: uncertain never claims a stop. A judge whose
+   retry's lookup throws now takes this path too; before, its admission stayed open as a call
+   that may still run.
