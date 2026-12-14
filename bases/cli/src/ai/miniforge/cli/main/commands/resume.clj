@@ -92,6 +92,11 @@
         index  (.indexOf ^java.util.List phases phase)]
     (if (neg? index) [] (subvec phases 0 index))))
 
+(defn- ^{:stratum 0} phase-label
+  "`phase` as a resume's messages print it; the unknown placeholder for nil."
+  [phase]
+  (or (some-> phase name) (messages/t :cp/unknown-fallback)))
+
 (defn- ^{:stratum 0} resumed-from-state
   "The FSM state a resume continues from: the machine snapshot's state
    keyword, else :checkpointed (no snapshot, as after a rewind: the run
@@ -544,9 +549,11 @@
                 (if (seq remaining-pipeline)
                   (display/print-info
                     (messages/t :resume/resuming-from-phase
-                                {:phase (or (some-> resumed-at name)
-                                            (messages/t :cp/unknown-fallback))
-                                 :count (count remaining-pipeline)}))
+                                {:phase (phase-label resumed-at)
+                                 ;; A restored snapshot keeps the full pipeline:
+                                 ;; the phases before its own are not remaining.
+                                 :count (- (count remaining-pipeline)
+                                           (count (skipped-phases remaining-pipeline resumed-at)))}))
                   (display/print-info (messages/t :resume/all-phases-completed))))
 
             ;; Runtime wiring (CLI concern — stays here)
@@ -634,8 +641,10 @@
                 :anomalies.workflow/resume-non-terminal
                 (messages/t :resume/non-terminal-status
                             {:status final-status
+                             :phase (phase-label resumed-at)
                              :workflow-id workflow-id})
                 {:workflow-id workflow-id
+                 :phase resumed-at
                  :status final-status}))
             result)
           (finally

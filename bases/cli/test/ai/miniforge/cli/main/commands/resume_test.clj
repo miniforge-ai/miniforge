@@ -181,8 +181,10 @@
   ;; Regression for the silent fast-fail blocker from the 2026-05-16
   ;; event-log-tool-visibility dogfood. Resume used to print
   ;; "Resumed workflow completed with status: :running" and exit 0,
-  ;; losing the prior session's plan/explore/verify token spend.
+  ;; losing the prior session's plan/explore/verify token spend. It also
+  ;; printed the pipeline's first phase as the one it resumed from.
   (let [workflow-id (random-uuid)
+        printed (atom [])
         reconstructed {:completed-phases [:plan]
                        :event-count 0
                        :machine-snapshot {:execution/id workflow-id
@@ -197,18 +199,24 @@
                   correlator/attach! (fn [_] nil)
                   control/register-workflow-control! (fn [_ _ _] nil)
                   control/release-workflow-control! (fn [_] nil)
-                  main-display/print-info (fn [& _] nil)
+                  main-display/print-info (fn [line] (swap! printed conj line))
                   main-display/print-error (fn [& _] nil)
                   sut/load-workflow (fn [& _]
                                       {:workflow {:workflow/id :canonical-sdlc
                                                   :workflow/version "1.0.0"
-                                                  :workflow/pipeline [{:phase :verify}]}})
+                                                  :workflow/pipeline [{:phase :plan} {:phase :implement}
+                                                                      {:phase :verify} {:phase :release}]}})
                   sut/run-pipeline (fn [& _] {:execution/status :running})]
-      (is (thrown-with-msg?
-           clojure.lang.ExceptionInfo
-           #"non-terminal status :running"
-           (sut/resume-workflow workflow-id {:quiet true}))
-          "Resume must throw, not silently return, when run-pipeline returns :running"))))
+      (testing "given run-pipeline returns :running → a quiet resume throws, naming the snapshot's phase"
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"Resume from phase verify returned non-terminal status :running"
+             (sut/resume-workflow workflow-id {:quiet true})))
+        (is (not-any? #(str/starts-with? % "Resuming from phase") @printed)))
+      (testing "given a snapshot past the pipeline's first phase → the printed phase and count are the snapshot's"
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (sut/resume-workflow workflow-id {:quiet false})))
+        (is (some #{"Resuming from phase: verify (2 phases remaining)"} @printed))))))
 
 (deftest ^{:stratum 0} resume-phase-prefers-fsm-snapshot-test
   (testing "machine snapshot's :execution/current-phase wins over pipeline head"
