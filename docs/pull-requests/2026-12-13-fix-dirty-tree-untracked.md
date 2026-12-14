@@ -21,7 +21,12 @@ untracked file and then lose it:
 
 The byte restore in #2943 covers only patched files, and only when a PR doc is refused after
 patching, so it covers neither case. This PR counts untracked files as dirty, leaving out the plan
-phase's own outputs.
+phase's own outputs. Changes to tracked files are checked everywhere, as before, and the rule's commit
+takes only its own paths, so a staged change cannot ride along in its PR. A commit git refuses is
+undone like a refused PR doc: before, the run pushed the rule's branch with no commit on it and
+reported the failed `gh pr create` as a PR, and the patched files stayed modified for the next rule.
+After a commit and push, a `gh pr create` that prints no URL, as for a PR that already exists, gave
+`:pr-url ""`, which `execute!` counted as a PR, since "" is truthy. That is now a refusal too.
 
 A plan from the scan itself does not name untracked files. Content-scan rules read the files
 `repo-index/build-index` lists from `git ls-tree -r HEAD`, and the exceptions-as-data walk is never
@@ -39,49 +44,91 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
 
 ## Changes in Detail
 
-1. `execute_git.clj`: `clean-tree?` runs
-   `git status --porcelain --untracked-files=normal -- ':(exclude).miniforge' ':(exclude)docs/compliance'`.
-   `--untracked-files=normal` is explicit, so a `status.showUntrackedFiles=no` config cannot turn the
-   check off. `.miniforge/` and `docs/compliance/` hold the plan phase's report and work spec.
-2. `execute.clj`: the `dirty-refusal` and `execute!` docstrings name untracked files.
-3. Messages: `:execute/dirty-tree-refused` names untracked files.
+1. `execute_git.clj`: `clean-tree?` runs two checks, and the tree is clean when both print nothing:
+   1. `git status --porcelain --untracked-files=no`, #2943's check of tracked files, staged or not,
+      unfiltered.
+   2. `git status --porcelain --untracked-files=normal -- ':(exclude).miniforge' ':(exclude)docs/compliance'`.
+      Its tracked lines repeat the first check's, so only its untracked lines add to it.
+      `--untracked-files=normal` is explicit, so a `status.showUntrackedFiles=no` config cannot turn the
+      check off. `.miniforge/` and `docs/compliance/` hold the plan phase's report and work spec.
+2. `execute.clj`: `commit-and-open-pr!` is split in two:
+   1. `commit-rule!` stages and commits with `-- <patched files> <PR doc>`, so only those paths are
+      committed, whatever else is staged. It returns false when `git add` or `git commit` exits
+      non-zero, after resetting the index to HEAD and putting the PR doc back as HEAD has it, or
+      deleting it.
+   2. `push-and-open-pr!` pushes and opens the PR, and runs only after a commit. When `gh pr create`
+      prints no URL, it returns a `:pr-failed` anomaly naming the branch it pushed, which stays on the
+      remote, in place of the PR. `fix-and-pr-for-rule!` adds it to `:files-refused` and counts nothing,
+      and the outcome has no `:pr-url`, so `execute!`'s `filterv :pr-url` leaves it out of `:prs`.
+   `fix-and-pr-for-rule!` handles a false `commit-rule!` as it handles a PR doc refused after
+   patching: `commit-refusal` joins `:files-refused`, each patched file is restored
+   (`restore-patched!`), and a file not restored adds the `rollback-refusal` on which `execute!` stops
+   (`halts?`). The `dirty-refusal` and `execute!` docstrings name untracked files.
+3. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed` and
+   `:execute/pr-failed` are new;
+   `:execute/rollback-failed` names a failed commit too.
 
 ## Behavior Changes
 
 1. `execute!` refuses a repo holding an untracked file outside `.miniforge/` and `docs/compliance/`,
    and runs no rule. Commit, stash (`git stash -u`) or ignore the file first.
+2. A rule whose fix git does not commit opens no PR, pushes nothing, and leaves its files as they were,
+   with a `:commit-failed` refusal.
+3. A rule whose PR `gh pr create` does not open is a `:pr-failed` refusal, not a PR, and its fixes are
+   not counted. Its branch stays pushed; delete it or open the PR by hand.
 
 ## Known Limits
 
-1. Ignored files do not appear in `git status`. A plan naming an ignored file would patch it, but
-   `git add` refuses ignored paths, so the fix would stay in the tree uncommitted.
-2. Nothing under `.miniforge/` or `docs/compliance/` is checked, tracked or untracked. Before this PR
-   a change to a tracked file there made the tree dirty. Neither directory holds a file the scan fixes,
-   and the run writes no PR doc there.
+1. Ignored files do not appear in `git status`. A plan naming an ignored file patches it, but `git add`
+   refuses ignored paths, so the rule's commit fails and is undone: nothing from that rule is committed,
+   where before its other files were. A plan from the scan names only tracked files.
+2. Untracked files under `.miniforge/` and `docs/compliance/` are not checked. Neither directory holds a
+   file the scan fixes, and the run writes no PR doc there.
 
 ## Testing Plan
 
-1. `pr_doc_refusal_test.clj`, `clean-tree-reads-changed-and-untracked-files-test`: an untracked entry
-   (`?? new.clj`) is dirty, and the status call carries the new flags and exclusions.
-2. `execute_repo_config_test.clj`, `test-execute-refuses-an-untracked-file`, on a real repository with
-   a bare origin:
+1. `pr_doc_refusal_test.clj`, `clean-tree-reads-changed-and-untracked-files-test`: a tracked change
+   (`M regular.clj`) in the first check and an untracked entry (`?? new.clj`) in the second are each
+   dirty, a failed `git status` is dirty, and the two calls carry their flags and exclusions.
+2. `execute_repo_config_test.clj`, `test-execute-refuses-a-dirty-tree`, on a real repository with a
+   bare origin:
    1. The file the plan fixes is untracked: the run is refused as `:dirty-tree`, opens no PR, and the
       file keeps its text.
    2. An untracked file sits at the rule's PR doc path: the same.
-   3. Only the plan phase's report and work spec are untracked: the fix runs and opens its PR.
+   3. A new file staged under `.miniforge/`, or an unstaged edit to a tracked file under
+      `docs/compliance/`: the same.
+   4. A staged `notes.txt`, with `clean-tree?` stubbed to pass it: the PR opens, and no commit holds
+      `notes.txt`.
+   5. Only the plan phase's report and work spec are untracked: the fix runs and opens its PR.
+3. `execute_repo_config_test.clj`, `test-execute-refuses-a-fix-git-does-not-commit`: a plan naming a
+   file `.gitignore` lists ends with one `:commit-failed` refusal, no PR, no new commit, no branch on
+   the origin, a clean `git status --untracked-files=all`, and the file's text back.
+4. `pr_doc_refusal_test.clj`, `a-fix-git-does-not-commit-is-undone-test`, with git stubbed so `git add`
+   fails: both rules' files are put back, their PR docs deleted, nothing pushed, and each rule refused.
+   With the restore refused too, the run ends after the first rule with a `:rollback-failed` refusal.
+   The git stubs here and in `symlink_test.clj` now return a result map, as `git!` does.
+5. `pr_doc_refusal_test.clj`, `a-pr-gh-does-not-open-is-refused-test`, with `gh` stubbed to print no
+   URL: one `:pr-failed` refusal naming the pushed branch, no PR, nothing counted, and the push made.
 
 ### Results
 
-All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 196 tests, 847
+All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 199 tests, 871
 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 9 tests,
-60 assertions, all passing). Each was killed:
+Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-config-test` were run (baseline: 12 tests,
+84 assertions, all passing). Each was killed:
 
-1. U1, untracked files not counted: 10 failures.
-2. U2, plan outputs not left out: 5 failures.
+1. D1, tracked changes filtered with the plan outputs: 9 failures.
+2. D2, untracked files not counted: 10 failures.
+3. D3, plan outputs not left out: 4 failures.
+4. D4, the rule's commit takes the whole index: 1 failure.
+5. C1, a failed commit taken as done: 10 failures.
+6. C2, the files not put back after a failed commit: 4 failures.
+7. C3, the PR doc left after a failed commit: 2 failures.
+8. C4, the index not reset after a failed commit: 1 failure.
+9. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
 
 ## Deployment Plan
 
@@ -96,4 +143,7 @@ None.
 
 - [x] An untracked file the run would write refuses the run
 - [x] The plan phase's own outputs do not
+- [x] Tracked changes are checked unfiltered, and the rule's commit takes only its own paths
+- [x] A failed commit is undone and refused, with nothing pushed
+- [x] A PR `gh` did not open is refused, not counted
 - [x] One mutant per change, each killed
