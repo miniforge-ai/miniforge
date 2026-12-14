@@ -85,6 +85,19 @@ in dogfood yet; this closes it before it does.
    too (`parse-edn-file` reads outside its `try`), but only after the
    session. The host reader now catches the `IOException`, logs it, and
    returns `::unread`, as the capsule reader does.
+8. Merging main brought in
+   [miniforge-ai/miniforge#2837](https://github.com/miniforge-ai/miniforge/pull/2837),
+   which stops a session from collecting anything after a Cursor allowlist
+   refusal. The merge commit keeps both changes: the before-and-after read
+   runs only when the session collects (`collect?`).
+9. Self-review after the merge found that the no-artifact WARN still used
+   `any-file-existed?`, which is true for any role file on disk. An earlier
+   session's file therefore still hid the WARN for a session that wrote
+   nothing, the same gap this PR closes for `:worktree-artifacts`. The
+   WARN now checks whether the session wrote a role file, and
+   `any-worktree-files-exist?`, whose only caller this was, is removed.
+   Two more tests wrote the role file before the session and expected no
+   WARN; they now write it in the session body.
 
 ## Changes in Detail
 
@@ -108,15 +121,20 @@ in dogfood yet; this closes it before it does.
 2. `artifact_session.clj` `run-session`: reads the raw role files before
    calling `body-fn` and again after, and parses only the roles in
    `session-written-roles` of the two into `:worktree-artifacts`. The
-   docstring says so.
+   docstring says so. `:warn/no-artifact-found` fires when the session
+   collects, has no MCP artifact and no parsed role artifact, and wrote no
+   role file (`wrote-role-file?`), replacing `any-file-existed?`.
+   `readers/any-worktree-files-exist?` is removed.
 3. `artifact_session_test.clj`, `artifact_session_error_test.clj`,
-   `artifact_session_capsule_test.clj`: the nine tests that pre-wrote a
+   `artifact_session_capsule_test.clj`: the eleven tests that pre-wrote a
    role file now write it in the session body.
 4. `artifact_session_error_test.clj`: new
    `with-session-leaves-out-an-earlier-sessions-role-file-test`. An
    `implement.edn` already on disk is not reported when the session writes
    nothing, including when its `created-at` does not parse, and is
-   reported with its new content when the session rewrites it. A
+   reported with its new content when the session rewrites it. A session
+   that writes nothing logs the no-artifact WARN although that file is on
+   disk. A
    directory at `.miniforge/implement.edn` does not stop the session: the
    body runs, the role is left out, and the failed read is logged.
 5. `artifact_session_capsule_test.clj`: new
@@ -154,15 +172,22 @@ in dogfood yet; this closes it before it does.
   artifact and the file fallback. A failed role-file read logs a WARN.
   Before this PR, a failed capsule read returned nothing, silently, and a
   failed host read threw after the session.
+- A session that writes no role file and submits no MCP artifact logs
+  `:warn/no-artifact-found` even when an earlier session's role file is on
+  disk. Before, any role file on disk hid it. The INFO "MCP artifact not
+  submitted" no longer fires for such a file either.
+- In capsule mode, a role file the session wrote that fails to parse now
+  logs only the parse WARN. Before, capsule mode did not check for files on
+  disk, so it also logged `:warn/no-artifact-found`.
 
 ## What this does not change
 
 - Role files are not deleted. The runtime only stops reporting an
   unchanged one as new output.
-- The no-artifact WARN: a role file on disk still counts as "a file
-  existed" (`any-file-existed?`), so an earlier session's file still
-  suppresses `:warn/no-artifact-found`, as before. The INFO "MCP artifact
-  not submitted" no longer fires for such a file.
+- An implementer session that delivers its work by editing files, with no
+  MCP artifact and no role file, still logs `:warn/no-artifact-found`: the
+  session layer does not see the file fallback, which the implementer
+  collects afterwards. That is unchanged from main.
 
 ## Testing Plan
 
@@ -174,8 +199,10 @@ in dogfood yet; this closes it before it does.
   (2 failures) and passes with this one.
 - The directory case errors against the third push's reader
   (`FileNotFoundException`) and passes with this one.
-- Full `agent` component suite: 64 namespaces, 659 tests, 3224
-  assertions, 0 failures.
+- The no-artifact WARN assertion fails against the merge commit, which
+  still used `any-file-existed?` (1 failure), and passes with the fix.
+- Full `agent` component suite, after merging main: 65 namespaces, 669
+  tests, 3315 assertions, 0 failures.
 - clj-kondo: 0 errors, 0 warnings. stratum-lint: clean; each changed file
   is a `--fix` fixed point.
 
@@ -193,7 +220,7 @@ No configuration or migration. Takes effect on the next run.
 
 - [x] Regression test for an earlier session's role file
 - [x] Regression tests for failed pre-session reads (capsule and host)
-- [x] Nine tests updated to write role files inside the session
+- [x] Eleven tests updated to write role files inside the session
 - [x] Pre-existing SL003 in the capsule test cleared
 - [x] clj-kondo and stratum-lint clean
 - [x] PR doc

@@ -155,24 +155,6 @@
             parsing/parse-uuid-strings)
         (catch Exception _ nil)))))
 
-(defn ^{:stratum 0} any-worktree-files-exist?
-  "Check if any .miniforge/<role>.edn file exists under workdir without parsing.
-
-   Used in host-mode sessions to distinguish 'truly no files' from 'files existed
-   but all failed to parse'. A parse failure emits :warn/worktree-artifact-parse and
-   returns nil from read-role-artifact, which causes collect-worktree-artifacts to
-   yield an empty map indistinguishable from the no-files case. This function
-   inspects the filesystem directly so run-session can suppress the redundant
-   :warn/no-artifact-found message when files were present but malformed.
-
-   Not used in capsule mode — the executor would require an additional exec call
-   per role to check existence, which is deferred to a future iteration."
-  [workdir]
-  (boolean
-   (when workdir
-     (some #(.exists (parsing/worktree-artifact-file workdir %))
-           parsing/worktree-roles))))
-
 (defn ^{:stratum 0} emit-no-artifact-warning!
   "Emit `:warn/no-artifact-found` after an explicit worktree scan confirms
    both the MCP path and the worktree role files came up empty. Separate fn
@@ -193,7 +175,7 @@
    terminal-level error by users even though it is diagnostic WARN output.
    If the cause is not actionable by the user (e.g. the agent simply used the
    Write-based worktree submission path instead of the MCP submit_artifact
-   tool), callers SHOULD suppress this warning — see the `any-file-existed?`
+   tool), callers SHOULD suppress this warning — see the `wrote-role-file?`
    and `(seq worktree-artifacts)` guards in `run-session` for the suppression
    logic already in place."
   [session workdir]

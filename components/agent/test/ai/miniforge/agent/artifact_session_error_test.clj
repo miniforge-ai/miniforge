@@ -217,12 +217,12 @@
 (deftest ^{:stratum 1} with-session-no-warn-when-worktree-artifact-present-test
   (testing "with-session does NOT emit 'no artifact found' WARN when worktree artifact exists"
     (let [workdir       (make-temp-workdir)
-          _             (write-plan-edn! workdir)
           context       {:execution/worktree-path workdir}
           stderr-output (java.io.StringWriter.)]
       (try
         (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] :noop)))
+          (session/with-session context
+            (fn [_session] (write-plan-edn! workdir) :noop)))
         (let [output (str stderr-output)]
           (is (not (re-find #"WARN.*no artifact found" output))
               "Should NOT emit 'no artifact found' WARN when worktree artifact exists"))
@@ -430,15 +430,17 @@
     (let [workdir (make-temp-workdir)
           mf-dir  (io/file workdir ".miniforge")
           _       (.mkdirs mf-dir)
-          _       (spit (io/file mf-dir "plan.edn")
-                        (pr-str {:status  :already-implemented
-                                 :plan/id "550e8400-e29b-41d4-a716-446655440000"
-                                 :summary "Plan already satisfied"}))
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :already-plan)))
+          (session/with-session ctx
+            (fn [_session]
+              (spit (io/file mf-dir "plan.edn")
+                    (pr-str {:status  :already-implemented
+                             :plan/id "550e8400-e29b-41d4-a716-446655440000"
+                             :summary "Plan already satisfied"}))
+              :already-plan)))
         (is (not (re-find #"no artifact found" (str err)))
             "no-artifact WARN must not fire when plan.edn contains already-implemented status")
         (is (not (re-find #"ERROR" (str err)))
@@ -459,11 +461,14 @@
       (try
         (.mkdirs (.getParentFile f))
         (spit f (pr-str {:status :already-implemented :summary "earlier round"}))
-        (let [result (binding [*err* (java.io.StringWriter.)]
+        (let [err    (java.io.StringWriter.)
+              result (binding [*err* err]
                        (session/with-session ctx (constantly :wrote-nothing)))]
           (is (= :wrote-nothing (:llm-result result)))
           (is (not (contains? (:worktree-artifacts result) :implement))
-              "the earlier round's implement.edn must not be reported as this session's"))
+              "the earlier round's implement.edn must not be reported as this session's")
+          (is (re-find #"no artifact found after session" (str err))
+              "a session that wrote nothing is warned about, whatever an earlier session left"))
         (finally
           (cleanup-dir! workdir)))))
 

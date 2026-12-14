@@ -249,18 +249,11 @@
           worktree-artifacts  (readers/read-roles read-role-artifact written-roles)
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (when-not refused? (read-outputs-fn session))
-          ;; Track whether any .miniforge/<role>.edn files existed on disk,
-          ;; independent of parse success. A file that exists but contains
-          ;; malformed EDN returns nil from read-role-artifact (and emits
-          ;; :warn/worktree-artifact-parse) — that nil is dropped by
-          ;; readers/read-roles, making worktree-artifacts appear
-          ;; empty even though the agent DID write a file. Without this flag,
-          ;; :warn/no-artifact-found fires on top of the parse WARN.
-          ;; Host-mode only: capsule mode defers existence probing to a future
-          ;; iteration to avoid extra executor round-trips per role.
-          any-file-existed?   (and collect?
-                                   (= mode :host)
-                                   (readers/any-worktree-files-exist? workdir))]
+          ;; A role file this session wrote that did not parse is dropped
+          ;; from worktree-artifacts, and :warn/worktree-artifact-parse
+          ;; already reports it. A file an earlier session left does not
+          ;; count: this session delivered nothing.
+          wrote-role-file?    (boolean (seq written-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
       ;; worktree-promotion channel succeeded. Suppresses alarm for the normal
       ;; Write-based submission pattern while still being visible for diagnostics.
@@ -269,25 +262,12 @@
                  (seq worktree-artifacts))
         (parsing/emit-system-message! :info/mcp-artifact-skipped
                               (or workdir "<no-workdir>")))
-      ;; Hard-failure WARN: neither submission channel produced an artifact AND
-      ;; no worktree role files were present on disk.
-      ;;
-      ;; Host mode: `any-file-existed?` suppresses the warn when a file was
-      ;; present on disk but failed to parse — :warn/worktree-artifact-parse
-      ;; already covers that failure mode and firing both warnings would be
-      ;; misleading.
-      ;;
-      ;; Capsule mode: `any-file-existed?` is always false here (existence
-      ;; probing is skipped to avoid an extra executor round-trip per role —
-      ;; see the comment above), so a parse-failed worktree file CAN trigger
-      ;; both :warn/capsule-worktree-artifact-parse and :warn/no-artifact-found.
-      ;; Accepted trade-off for now; future work can either lift existence
-      ;; probing into capsule mode or thread parse-failure signals back out
-      ;; of `read-capsule-worktree-artifact`.
+      ;; Hard-failure WARN: neither submission channel produced an artifact
+      ;; and the session wrote no role file.
       (when (and collect?
                  (nil? artifact)
                  (empty? worktree-artifacts)
-                 (not any-file-existed?))
+                 (not wrote-role-file?))
         (readers/emit-no-artifact-warning! session workdir))
       {:llm-result           result
        :artifact             artifact
