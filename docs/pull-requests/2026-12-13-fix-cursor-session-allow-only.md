@@ -35,17 +35,26 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
 2. `cursor-permission-role-deny` maps a role's `disallowed-tools` through that mapping. `write-cursor-permissions!`
    writes `deny` as the project's denies, then the role's, then `cursor-permission-deny`. Roles that call
    `cursor-allowlist-refusal` get: reviewer `Read(**)`, `Shell(*)` and `Write(**)`; planner `Read(**)` and
-   `Shell(*)`; implementer and tester `Read(**)`. A rewrite keeps the denies already in the file, so they only grow
-   within a session.
+   `Shell(*)`; implementer and tester `Read(**)`; releaser `Shell(*)`. Calls with no session, such as the
+   reviewer's retries and the curator's, install no file, and the refusal turns Cursor away. A rewrite keeps the
+   denies already in the file, so they only grow within a session.
 3. `permissions.allow` is `cursor-permission-allow` of the role's tools and disallowed tools, and nothing else.
 4. The session file holds `permissions`, with only `allow` and `deny`, and no other key. The Cursor CLI accepts no
-   other key from a project file and exits when it finds one (Known Limit 5), so a project key such as
-   `approvalMode` would have stopped every Cursor call in the session. A project file whose top level is not a JSON
+   other top-level key from a project file and exits when it finds one (Known Limit 5), so a project key such as
+   `approvalMode` would have stopped every Cursor call in the session. An unknown key inside `permissions` the CLI
+   drops. A project file whose top level is not a JSON
    object used to make the writer throw; the session now writes a valid file over it, and cleanup restores it.
 5. Docstrings that called the allowlist default-deny now say what `--force` does: `cli-args/cursor-args`,
-   `cursor-permission-allow`, `write-cursor-permissions!` and `write-mcp-config!`. The tester's and planner's
-   comments say the disallow list becomes deny rules.
-6. The backup and restore are unchanged.
+   `cursor-permission-allow`, `write-cursor-permissions!` and `write-mcp-config!`. The tester's, planner's and
+   reviewer's comments and `submission-recovery`'s docstring say the disallow list becomes deny rules.
+6. The releaser gets `releaser-disallowed-tools`, `["Bash"]`, in its `mcp-opts`: its hook tool policy gives it no
+   shell, and under Cursor it kept one. Edit and MultiEdit stay off the list, since Cursor folds them into the
+   `Write(**)` rule the releaser needs for its PR drafts; the hook refuses them under Claude. The pre-commit stratum
+   fix then moved `release-summary` above `invoke-releaser-session`, now stratum 1, and gave the releaser tests
+   stratum metadata in place of their Layer headings. Both files read back as the same top-level forms.
+7. Main is merged in, bringing PR #2837's launch-directory refusal and its releaser call. The two conflicts were
+   the tester's and planner's comments; the merge keeps main's code with this PR's comment text.
+8. The backup and restore are unchanged.
 
 ## Other backends
 
@@ -79,25 +88,32 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
    After disallowed tools that block writes (`Write`, `Edit`, `MultiEdit`) are applied, the allow list equals the
    role's rules, the deny list is `Shell(rm)`, `Write(**)` and the managed denies, `permissions` is the only key and
    holds only `allow` and `deny`. After `cleanup-session!` the file holds the project's exact bytes.
-3. Every agent test namespace: 658 tests, 3214 assertions, 0 failures.
-4. Mutation check: 6 mutants, all killed. The role's deny rules dropped (R1) or derived from the allowed set (R2);
-   the project's allow rules carried into the session file again (U1) or kept only on a write with no disallowed
-   tools (U2); the project's other keys kept in the session file (U3) or inside `permissions` (U4).
+3. `releaser-test/releaser-cursor-session-denies-shell-test` runs the releaser's session body on a real host
+   session with the LLM call stubbed: the LLM call gets `:disallowed-tools ["Bash"]`, the session file's deny list
+   is the managed denies and `Shell(*)`, and `Write(**)` stays in `allow`.
+4. Every agent test namespace, with main merged in, and the `cli-args` tests: 704 tests, 3435 assertions, 0 failures.
+5. Mutation check: 8 mutants, all killed. The role's deny rules dropped (R1), derived from the allowed set (R2) or
+   from the allowed set's native tools (R2b); the project's allow rules carried into the session file again (U1)
+   or kept only on a write with no disallowed tools (U2); the project's other keys kept in the session file (U3) or
+   inside `permissions` (U4). R2 fails the test by throwing, since the deny mapping takes tool names and
+   `mcp-tools` holds MCP maps; R2b fails its assertions. RL1 empties `releaser-disallowed-tools`. R2b and RL1
+   ran after main was merged, each against its own test.
 
 ## Deployment Plan
 
-No migration. Cursor roles now lose the tools their role drops, as Claude roles already do with
-`--disallowedTools`: the reviewer can no longer run shell commands or write files natively (Known Limits 2 and 4
-cover what remains), and every role that drops `Read`
-reads through the MCP context tools (`context_read`, `context_grep`, `context_glob`). A Cursor run that relied on
-native reads or shell under one of those roles will behave differently. A project that relied on its own
+No migration. Cursor roles now lose the native tools their role drops that Cursor has a rule for, as Claude roles
+already do with `--disallowedTools`: the reviewer can no longer run shell commands or write files natively (Known
+Limits 2 and 4 cover what remains), and no role that drops `Read` can use Cursor's read tool. Cursor's grep still
+returns file lines, and the implementer and tester keep shell. A Cursor run that relied on the read tool or on
+shell under one of those roles will behave differently. Whether Cursor's edit tool needs its read tool, which
+`Read(**)` would then break for the implementer and tester, was not checked. A project that relied on its own
 `.cursor/cli.json` allow rules inside a miniforge session no longer gets them there; it keeps them outside sessions.
 
 ## Security Considerations
 
 Under `--force` the deny list is the only restriction the session file places on Cursor. A role run under Cursor
 can no longer use a native tool its role drops when Cursor has a rule for it, whatever the repository's
-`.cursor/cli.json` says. Known Limit 4 lists what the deny rules do not cover.
+`.cursor/cli.json` says. Known Limits 4 and 7 list what the deny rules do not cover.
 
 ## Known Limits
 
@@ -114,9 +130,10 @@ can no longer use a native tool its role drops when Cursor has a rule for it, wh
    live: running a forbidden tool call against Cursor would use a Cursor account, and that was not done. The paths
    read:
    1. The option's help text, in `index.js`: "Force allow commands unless explicitly denied".
-   2. The print-mode run in `src/headless.ts` (`7434.index.js`): with `--force`, the decision provider is
-      `always-approve-decision-provider`, whose `requestApproval` always approves. If team settings forbid running
-      everything, the CLI exits with an error instead. `src/shared/resources.ts` (`6013.index.js`) passes that
+   2. The run in `src/run-agent.tsx` (`7434.index.js`): with `--force`, or with `approvalMode` set to
+      `unrestricted` in the user's config, the decision provider is `always-approve-decision-provider`, whose
+      `requestApproval` always approves. If team settings forbid running everything, the CLI exits with an error
+      instead. `src/shared/resources.ts` (`6013.index.js`) passes that
       provider to the permission service, the class exported as `kh` from `../local-exec/dist/index.js`.
    3. The executors call that service: `LocalReadExecutor` calls `shouldBlockRead`, `LocalWriteExecutor` and
       `LocalDeleteExecutor` call `shouldBlockWrite`, the shell executors call `shouldBlockShellCommand` and
@@ -126,22 +143,44 @@ can no longer use a native tool its role drops when Cursor has a rule for it, wh
       approved. `shouldBlockRead` ignores `allow` altogether, and an ordinary write inside the workspace needs no
       approval with or without it.
    4. Rule forms: `Shell(...)` or `Bash(...)`, where `*` matches any command; `Read(...)` and `Write(...)` with a
-      path glob in which `*` matches any characters, so `**` matches every path; `Mcp(server:tool)`, either part
-      `*`. No other rule form exists in this version, and no other executor calls the permission service, so
-      Cursor's grep, glob, ls, semantic search, web search and web fetch tools cannot be denied, and `Read(**)`
-      covers only the read tool.
+      path glob in which `*` matches any characters but a line break, so `**` matches every path without one;
+      `Mcp(server:tool)`, either part `*`. A path holding a line break (`\n`, `\r`, U+2028 or U+2029) matches
+      neither `Read(**)` nor `Write(**)`. No other rule form exists in this version, and no other executor calls
+      the permission service, so Cursor's grep, glob, ls, semantic search, web search and web fetch tools cannot be
+      denied, and `Read(**)` covers only the read tool.
    5. In `shouldBlockShellCommand`, a command the parser cannot parse, or in which it finds no command, asks for
       approval before `hasHardDeny` runs; under `--force` it is approved, so `Shell(*)` does not stop it.
+   6. `LocalReadMcpResourceExecutor`, given a download path, joins it to the project directory with only its leading
+      slashes removed and writes an MCP server's resource there, without calling the permission service. So
+      `Write(**)` does not cover it, and a path with `..` can land outside the project directory. miniforge's
+      context server serves tools only; a project's other servers (Known Limit 1) could serve resources. Issue
+      #2962.
+   7. Cursor's server sends each shell call to the CLI as `ExecServerMessage.shell_args` or `shell_stream_args`,
+      both `agent.v1.ShellArgs`. When its `skip_approval` field is set, `LocalShellExecutor` and
+      `LocalShellStreamExecutor` skip `shouldBlockShellCommand`, deny rules included. The CLI sets that field only
+      for the `printenv` its headless run uses to capture the environment. The server builds `skip_approval` and
+      also `parsing_result`, the parsed commands the deny rules are matched against, so `Shell(*)` holds only as far
+      as Cursor's server builds both honestly. Whether a model argument reaches either field cannot be told from the
+      bundle.
 5. The session file carries only `permissions`, so no other key of a project's `.cursor/cli.json` reaches the
    session. The CLI merges each project `.cursor/cli.json` against a strict schema whose only key is `permissions`
    (`allow` and `deny`). A file that fails it is not merged: at launch the CLI loads its config with an error
    handler that prints the error and exits with status 1. Keys that change what Cursor does without asking, such as
    `approvalMode` (`unrestricted`), `sandbox` (`mode`, `networkAccess`, `networkAllowlist`) and
    `webFetchDomainAllowlist`, are in the schema of the user's `cli-config.json` only (in `$CURSOR_CONFIG_DIR`, else
-   `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`), which a session does not write.
+   `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`), which a session does not write. Only the top level is strict: an
+   unknown key inside `permissions` is dropped, not refused.
 6. The merge replaces arrays, so during a session the session file's `deny` replaces any `permissions.deny` in the
    user's own `cli-config.json`. The managed and project denies stay; the user's own do not. This is unchanged from
    main.
+7. Role deny rules come only from the `disallowed-tools` vectors, not from the tool policy the Claude hook enforces
+   (`config/agent/tool-policy.edn`), so a tool the policy refuses that is not in a role's vector stays open under
+   Cursor. A capsule session writes no `.cursor/cli.json` (`write-cursor-permissions-for-session!` and
+   `write-capsule-mcp-config!` skip it); the governed-mode capsule work refuses Cursor in the capsule's exec
+   functions, not yet open.
+8. `:disallowed-tools` reaches only `cli-args/claude-args` (`--disallowedTools`). `codex-args` does not read it, so
+   under Codex a role's disallowed tools, the releaser's `Bash` included, are not passed to the CLI. OpenCode's
+   permissions come from the tool policy.
 
 ## Related Issues/PRs
 
@@ -150,3 +189,4 @@ can no longer use a native tool its role drops when Cursor has a rule for it, wh
 3. PRs #2837 and #2932: Cursor runs only where the session installed its file. Issue #2937: calls outside an agent
    session.
 4. PR #2824 (merged): the in-memory restore of the project's config files.
+5. Issue #2962: MCP resource downloads write files without a permission check.
