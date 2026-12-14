@@ -110,10 +110,10 @@ function postWorkflowCommand(workflowId, command) {
   });
 }
 
+// Every refreshing panel listens with `hx-trigger="refresh from:body"`, so
+// one event on body reaches them all. A second one queues a second request
+// per panel behind the first.
 function dispatchRefresh() {
-  if (window.htmx && typeof window.htmx.trigger === 'function') {
-    window.htmx.trigger(document.body, 'refresh');
-  }
   document.body.dispatchEvent(new CustomEvent('refresh'));
 }
 
