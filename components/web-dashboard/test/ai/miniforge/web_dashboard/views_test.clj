@@ -192,5 +192,5 @@
   (let [result (render-str (sut/layout :dashboard "Dashboard" [:div "Body"]))]
     (testing "the module scripts are app.js, which imports i18n.js and the filter modules, and theme-boot.js"
       (is (= #{"/js/theme-boot.js" "/js/app.js"} (set (module-script-srcs result)))))
-    (testing "only the vendored htmx scripts load as classic scripts"
-      (is (= #{"/js/htmx.min.js" "/js/htmx-ws.js"} (set (classic-script-srcs result)))))))
+    (testing "only the vendored htmx script loads as a classic script"
+      (is (= #{"/js/htmx.min.js"} (set (classic-script-srcs result)))))))

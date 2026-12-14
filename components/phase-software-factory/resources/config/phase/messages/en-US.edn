@@ -25,7 +25,7 @@
   "Review-repair loop is not converging: {iterations} consecutive review→implement cycles each surfaced different legitimate blockers without reaching approval. The task is likely too coarse for one implement turn to satisfy in full — emitting :needs-decomposition so a meta-agent can split it instead of burning the remaining redirect budget."
 
   :review/backend-timeout
-  "Reviewer LLM hit its adaptive timeout (stream-idle, stagnation, hard-limit, or generic) with no verdict produced — the call errored before any review artifact could be parsed. Routed to the :review/backend-timeout terminal verdict instead of synthesizing a false :rejected from the timeout text. Operator should retry from the last persisted checkpoint once provider is responsive."
+  "Reviewer LLM hit its adaptive timeout (stream-idle, hard-limit, or generic) with no verdict produced — the call errored before any review artifact could be parsed. Routed to the :review/backend-timeout terminal verdict instead of synthesizing a false :rejected from the timeout text. Operator should retry from the last persisted checkpoint once provider is responsive."
 
   :review/reviewer-failed
   "Reviewer agent returned an error and no review decision, so the change was never reviewed. Routed to the :review/reviewer-failed verdict instead of redirecting to implement, which cannot fix a reviewer that did not run."

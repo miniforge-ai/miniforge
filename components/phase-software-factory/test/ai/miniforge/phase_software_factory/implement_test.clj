@@ -30,7 +30,6 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.phase-software-factory.phase-terminal :as phase-terminal]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.response.interface :as response]))
 
@@ -269,8 +268,8 @@
 
 ;------------------------------------------------------------------------------ Backend-timeout classifier (PR-C of phase-timeout stack)
 ;; Companion to the network-drop classifier — same three-location path
-;; priority but matches the implementer's `:stream-idle` / `:stagnation`
-;; / `:hard-limit` adaptive-timeout types. The two arms are mutually
+;; priority but matches the implementer's `:stream-idle` / `:hard-limit`
+;; adaptive-timeout types. The two arms are mutually
 ;; exclusive on `:timeout :type` so they never both fire on the same
 ;; result.
 (defn- ^{:stratum 0} backend-timeout? [result]
@@ -395,13 +394,12 @@
     (is (not (network-drop? {:status :success :output "ok"})))
     (is (not (network-drop? {:status :error :error {:message "Rate limit exceeded"}})))
     (is (not (network-drop? {:status :error :error {:message "Syntax error at line 5"}})))
-    (is (not (network-drop? {:timeout {:type :stagnation :elapsed-ms 180000}}))
-        "stagnation timeout is a distinct envelope — different recovery strategy")
-    (is (not (network-drop? {:timeout {:type :hard-limit :elapsed-ms 600000}})))
+    (is (not (network-drop? {:timeout {:type :hard-limit :elapsed-ms 600000}}))
+        "hard-limit timeout is a distinct envelope — different recovery strategy")
     (is (not (network-drop? {:timeout {:type :stream-idle :elapsed-ms 120000}})))
     (is (not (network-drop?
-               {:error {:data {:timeout {:type :stagnation :elapsed-ms 180000}}}}))
-        "nested stagnation envelope is also distinct"))
+               {:error {:data {:timeout {:type :hard-limit :elapsed-ms 600000}}}}))
+        "nested hard-limit envelope is also distinct"))
 
   (testing "prose mentions of 'network drop' without the type marker do NOT match"
     ;; Regression for tightened regex — only the explicit
@@ -450,13 +448,6 @@
                           :timeout {:type :stream-idle
                                     :elapsed-ms 360087}}}}))))
 
-(deftest ^{:stratum 1} backend-timeout-classifier-matches-stagnation-canonical-shape-test
-  (testing "[:error :data :timeout :type] = :stagnation → true"
-    (is (backend-timeout?
-          {:status :error
-           :error {:data {:timeout {:type :stagnation
-                                    :elapsed-ms 180000}}}}))))
-
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-hard-limit-canonical-shape-test
   (testing "[:error :data :timeout :type] = :hard-limit → true"
     (is (backend-timeout?
@@ -467,15 +458,12 @@
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-raw-timeout-shape-test
   (testing "raw top-level [:timeout :type] for back-compat / test harnesses"
     (is (backend-timeout? {:timeout {:type :stream-idle :elapsed-ms 360000}}))
-    (is (backend-timeout? {:timeout {:type :stagnation  :elapsed-ms 180000}}))
     (is (backend-timeout? {:timeout {:type :hard-limit  :elapsed-ms 600000}}))))
 
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-formatted-error-message-test
   (testing "[:error :message] carrying the explicit `type:` marker"
     (is (backend-timeout?
           {:error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"}}))
-    (is (backend-timeout?
-          {:error {:message "Adaptive timeout: stagnation timeout (type: stagnation, elapsed: 180000ms)"}}))
     (is (backend-timeout?
           {:error {:message "Adaptive timeout: hard-limit hit (type: hard-limit, elapsed: 600000ms)"}})))
 
@@ -504,7 +492,7 @@
 
   (testing "prose mentions without the type marker do NOT match"
     (is (not (backend-timeout? {:error {:message "Stream idle on UI subscription"}})))
-    (is (not (backend-timeout? {:error {:message "Provider stagnation across regions"}})))))
+    (is (not (backend-timeout? {:error {:message "Provider hard-limit across regions"}})))))
 
 (deftest ^{:stratum 1} backend-timeout-classifier-distinct-from-network-drop-and-rate-limit-test
   ;; Three classifiers feed three distinct verdicts:
@@ -1147,11 +1135,9 @@
       ;; Not the terminal :failed — the phase should retry.
       (is (not= :failed (get-in final-ctx [:phase :status]))
           "a stalled run must not terminate as :failed")
-      ;; derive-termination-reason resolves the stall to :agent-stalled.
-      (let [reason (phase-terminal/derive-termination-reason
-                     result {:stalled? true :stall/gap-duration-ms 120000})]
-        (is (= :agent-stalled (:phase/termination-reason reason)))
-        (is (= 120000 (:stall/gap-duration-ms reason)))))))
+      ;; The runner's :workflow/phase-completed reads the reason from here.
+      (is (= :agent-stalled (get-in final-ctx [:phase :phase/termination-reason])))
+      (is (= 120000 (get-in final-ctx [:phase :stall/gap-duration-ms]))))))
 
 (deftest ^{:stratum 2} rate-limit-classification-survives-consultation-normalization-test
   (testing "a specialized-agent failure whose scalar :output carries a
