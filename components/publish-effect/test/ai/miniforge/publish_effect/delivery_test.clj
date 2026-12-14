@@ -17,8 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.publish-effect.delivery-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as fx]
-   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory target write writer]]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory now payload target write writer]]
    [ai.miniforge.publish-effect.interface :as publish-effect]
    [ai.miniforge.publish-effect.service-fixtures
     :refer [documents effects losing-answers records refusing service silent unreachable]]
@@ -122,6 +124,80 @@
       (status known (losing-answers (service docs)) (write))
       (swap! docs update :applied update-vals (constantly "another hash"))
       (is (= :conflict (status known (service docs) (write)))))))
+
+(deftest ^{:stratum 1} test-what-the-service-refuses-may-be-sent-again
+  (let [docs  (documents)
+        known (effects)
+        full  (refusing (service docs) "quota")]
+    (is (= {:operation/status :refused :operation/error "quota"}
+           (dissoc (publish-effect/deliver! known full (write)) :operation/key)))
+    (is (= :applied (status known (service docs) (write))))
+    (is (= [:failed :succeeded] (records known)))))
+
+(deftest ^{:stratum 1} test-nothing-is-sent-once-a-check-fails
+  (doseq [[why change] {"the target moved"           [:service {:revision (constantly "8")}]
+                        "the target is gone"         [:service {:revision (constantly nil)}]
+                        "the revision is not known"  [:service {:revision unreachable}]
+                        "another process owns the run" [:effects {:owner? (constantly false)}]
+                        "the grant was revoked"
+                        [:effects {:current-grant #(assoc (grant/revoke (grant/issue {:principal "someone"
+                                                                                      :effect-class :effect/publish
+                                                                                      :expires-at (.plusSeconds now 60)}
+                                                                                     now)
+                                                                        :revocation/operator now)
+                                                          :grant/id %)}]
+                        "the grant is gone"          [:effects {:current-grant (constantly nil)}]
+                        "the write is not allowed"
+                        [:effects {:authorize! (constantly (anomaly/anomaly :unauthorized "not by you" {}))}]
+                        "the record cannot be kept"  [:effects {:directory "/dev/null/effects"}]}]
+    (testing why
+      (let [docs    (documents)
+            [on with] change
+            known   (cond-> (effects) (= :effects on) (merge with))
+            reached (cond-> (service docs) (= :service on) (merge with))
+            ended   (publish-effect/deliver! known reached (write))]
+        (is (= :refused (:operation/status ended)))
+        (is (string? (:operation/error ended)))
+        (is (= [0 7] (requests docs)))))))
+
+(deftest ^{:stratum 1} test-a-revoked-grant-stops-the-write-it-was-for
+  (let [docs      (documents)
+        grants    (new-directory)
+        authority (publish-effect/local-authority grants)
+        revoking  (fn [effect-id proposal at]
+                    (let [allowed ((:authorize! authority) effect-id proposal at)]
+                      (grant/revoke-stored! grants (:grant-id allowed) :revocation/operator at)
+                      allowed))
+        known     (merge (effects) authority)]
+    (is (= :refused (status (assoc known :authorize! revoking) (service docs) (write))))
+    (is (= [0 7] (requests docs)))
+    (testing "a new grant allows the next attempt"
+      (is (= :applied (status known (service docs) (write))))
+      (is (= [:failed :succeeded] (records known))))))
+
+(deftest ^{:stratum 1} test-a-key-is-for-one-target
+  (let [docs  (documents)
+        known (effects)
+        key   (:operation/key (publish-effect/deliver! known (losing-answers (service docs)) (write)))]
+    (testing "a later run goes on with the write that was left open"
+      (is (= :applied (status known (service docs) (write payload {:run-id (random-uuid) :key key})))))
+    (testing "the same content for another target is another write"
+      (is (= :conflict (status known (service docs) (write payload {:target "handbook/travel" :key key})))))
+    (is (= [1 8] (requests docs)))))
+
+(deftest ^{:stratum 1} test-an-interrupt-is-left-for-the-caller
+  (let [docs  (documents)
+        known (effects)]
+    (status known (losing-answers (service docs)) (write))
+    (let [ended (status known (assoc (service docs) :find-operation (fn [_] (throw (InterruptedException.)))) (write))
+          flag  (Thread/interrupted)]
+      (is (= :unknown ended))
+      (is (true? flag)))))
+
+(deftest ^{:stratum 1} test-an-earlier-write-without-a-record-is-not-sent
+  (let [docs (documents)]
+    (is (= :unknown (status (effects) (service docs) (write payload {:key (random-uuid)}))))
+    (is (= [0 7] (requests docs)))))
 
 (comment
   (status (effects) (service (documents)) (write)))
