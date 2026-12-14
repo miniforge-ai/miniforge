@@ -36,7 +36,7 @@
 
 (defn- ^{:stratum 0} leave [phase-kw ctx]
   (let [emitted (atom nil)]
-    (with-redefs [phase/emit-phase-completed! (fn [_ctx _phase data] (reset! emitted data))]
+    (with-redefs [phase/emit-phase-milestone! (fn [_ctx _phase data] (reset! emitted data))]
       [((:leave (phase/get-phase-interceptor {:phase phase-kw})) ctx) @emitted])))
 
 ;------------------------------------------------------------------------------ Layer 1

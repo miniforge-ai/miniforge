@@ -33,5 +33,8 @@
   :write/revision-unread
   "The revision of {target} could not be read, so nothing was sent: {error}"
 
+  :write/earlier-unknown
+  "{stopped} Nobody knows whether an earlier attempt was applied since: {error}"
+
   :write/no-outcome
   "The service did not say whether it applied the write to {target}."}}

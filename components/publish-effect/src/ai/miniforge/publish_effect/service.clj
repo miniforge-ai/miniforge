@@ -65,10 +65,9 @@
 
 (defn ^{:stratum 1} write-report
   "Make the write `operation`, and report it as an effect: succeeded or
-   failed only when the service says so, and otherwise unknown. An exception
-   goes to the caller, for which it is unknown too."
+   failed only when the service says so, and otherwise unknown."
   [{:keys [write!]} {:operation/keys [target] :as operation}]
-  (let [{:operation/keys [status error] :as answer} (write! operation)]
+  (let [{:operation/keys [status error] :as answer} (asked write! operation)]
     (case status
       :applied {:effect/outcome :succeeded :effect/observed (select-keys answer evidence)}
       :refused {:effect/outcome :failed :effect/failure (str error)}
@@ -87,6 +86,25 @@
       {:effect/observed (select-keys answer evidence)
        :effect/matched? (and (= :applied status) (= intended payload-hash))}
       (no-outcome target answer))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} late-report
+  "Report an attempt at `operation` that was not sent because of `stopped`,
+   as an effect. The one before it may have reached the service since that
+   was last asked, and then the operation is applied."
+  [service {:operation/keys [payload-hash] :as operation} stopped]
+  (let [{:effect/keys [matched?] :as seen} (observation service operation payload-hash)]
+    (cond
+      (anomaly/anomaly? seen)
+      {:effect/outcome :unknown-outcome
+       :effect/failure (msg/t :write/earlier-unknown {:stopped stopped :error (:anomaly/message seen)})}
+
+      matched?
+      {:effect/outcome :succeeded :effect/observed (:effect/observed seen)}
+
+      :else
+      {:effect/outcome :failed :effect/failure stopped})))
 
 (comment
   (observation {:find-operation (constantly {:operation/status :absent})}

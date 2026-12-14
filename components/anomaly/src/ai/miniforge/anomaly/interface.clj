@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.anomaly.interface
   "Public API for the anomaly component.
 
@@ -41,29 +40,46 @@
    [ai.miniforge.anomaly.contract :as contract]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Schema/vocabulary re-exports + helpers with no in-namespace deps.
 
-(def Anomaly
+;; Schema/vocabulary re-exports + helpers with no in-namespace deps.
+(def ^{:stratum 0} Anomaly
   "Malli schema for the canonical anomaly map. See
    `ai.miniforge.anomaly.contract/Anomaly`."
   contract/Anomaly)
 
-(def anomaly-types
+(def ^{:stratum 0} anomaly-types
   "Set of standard anomaly type keywords. See
    `ai.miniforge.anomaly.contract/anomaly-types`."
   contract/anomaly-types)
 
-(defn- now
+(defn- ^{:stratum 0} now
   "Return the current instant. Wrapped so tests can redef."
   []
   (java.time.Instant/now))
 
+(defn ^{:stratum 0} subtype
+  "The domain `:anomaly/subtype` of `a`, or nil when it carries only a
+   generic `:anomaly/type`. Routing/classification should prefer this
+   over `:anomaly/type` when present."
+  [a]
+  (:anomaly/subtype a))
+
+;; Predicate
+(defn ^{:stratum 0} anomaly?
+  "True when `x` is a map matching the canonical anomaly shape.
+
+   Returns false for nil, non-maps, and maps missing required keys
+   or holding values that do not match the schema."
+  [x]
+  (and (map? x)
+       (contract/valid? x)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
 ;; Construction — composes Layer 0 (`now`). Cross-namespace use of the
 ;; `contract` namespace doesn't participate in the intra-namespace
 ;; layering model.
-
-(defn anomaly
+(defn ^{:stratum 1} anomaly
   "Construct a canonical anomaly map.
 
    - `type`    — keyword from `anomaly-types`; an unknown type throws
@@ -84,72 +100,7 @@
    :anomaly/data    (or data {})
    :anomaly/at      (now)})
 
-(defn sub-anomaly
-  "Construct an anomaly carrying a domain `:anomaly/subtype` — a finer
-   classification (e.g. `:anomalies.gate/validation-failed`,
-   `:anomalies.agent/tool-loop`) that routing and classification dispatch
-   on. `type` stays one of the generic vocabulary; `subtype` is the
-   established domain category keyword (the `:anomalies.*` vocabulary).
-   Use when a consumer needs more than the generic type to route.
-
-   `subtype` must be a keyword — a nil or non-keyword would produce a
-   map that fails the `Anomaly` schema, so it throws
-   IllegalArgumentException, mirroring `anomaly`'s guard on `type`."
-  [type subtype message data]
-  (when-not (keyword? subtype)
-    (throw (IllegalArgumentException.
-            (str "Anomaly subtype must be a keyword, got: " (pr-str subtype)))))
-  (assoc (anomaly type message data) :anomaly/subtype subtype))
-
-(defn subtype
-  "The domain `:anomaly/subtype` of `a`, or nil when it carries only a
-   generic `:anomaly/type`. Routing/classification should prefer this
-   over `:anomaly/type` when present."
-  [a]
-  (:anomaly/subtype a))
-
-(defn validation-anomaly
-  "Construct an `:invalid-input` anomaly describing a schema-validation
-   failure. The schema name, offending value, and explain data are
-   carried under `:anomaly/data` so callers can inspect why validation
-   failed without re-running it."
-  [message schema-name value explain-data]
-  (anomaly :invalid-input
-           message
-           {:anomaly/schema  schema-name
-            :anomaly/value   value
-            :anomaly/explain explain-data}))
-
-(defn exception-anomaly
-  "Wrap an exception as an anomaly of `type`, preserving the original
-   provenance — exception message and class (plus `ex-data` when
-   present) — under `:anomaly/data`. Any caller `data` is merged in.
-   Use at boundaries that must translate a thrown exception into the
-   data-first anomaly contract."
-  ([type message ex]
-   (exception-anomaly type message {} ex))
-  ([type message data ex]
-   (let [ed (ex-data ex)]
-     (anomaly type
-              message
-              (cond-> (assoc data
-                             :anomaly/ex-message (ex-message ex)
-                             :anomaly/ex-class   (.getName (class ex)))
-                ed (assoc :anomaly/ex-data ed))))))
-
-;------------------------------------------------------------------------------ Layer 2
-;; Predicate
-
-(defn anomaly?
-  "True when `x` is a map matching the canonical anomaly shape.
-
-   Returns false for nil, non-maps, and maps missing required keys
-   or holding values that do not match the schema."
-  [x]
-  (and (map? x)
-       (contract/valid? x)))
-
-(defn any-anomaly?
+(defn ^{:stratum 1} any-anomaly?
   "Transitional dual-shape predicate. True for both the canonical
    `ai.miniforge.anomaly` map (`:anomaly/type` key) and the legacy
    `ai.miniforge.response` anomaly map (`:anomaly/category` key) that
@@ -168,16 +119,14 @@
   (or (anomaly? x)
       (and (map? x) (contains? x :anomaly/category))))
 
-;------------------------------------------------------------------------------ Macros
-;; Compile-time control flow; expansion composes the Layer 2 predicate.
-
-(defmacro let-ok
+;; Compile-time control flow: the expansion calls `anomaly?`.
+(defmacro ^{:stratum 1} let-ok
   "Sequential `let`-style bindings that short-circuit on the first
    anomaly. Each right-hand expression is evaluated and bound
    left-to-right; if one evaluates to an anomaly (per `anomaly?`), that
    anomaly is returned immediately and the remaining bindings and
    `body` are skipped. When no binding yields an anomaly, evaluates
-   `body` like `let`.
+   `body` like `let`. A binding may destructure its value, as in `let`.
 
    Use for railway-style pipelines over anomaly-returning steps in
    place of nested `(if (anomaly? x) x (let [...] ...))` pyramids:
@@ -193,16 +142,66 @@
   (when-not (even? (count bindings))
     (throw (IllegalArgumentException. "let-ok requires an even number of binding forms")))
   (reduce
-   (fn [acc [sym expr]]
-     `(let [~sym ~expr]
-        (if (anomaly? ~sym)
-          ~sym
-          ~acc)))
+   (fn [acc [binding expr]]
+     ;; Checked under a name of its own: a destructuring form read back as an
+     ;; expression is a new map or vector, which is never an anomaly.
+     `(let [value# ~expr]
+        (if (anomaly? value#)
+          value#
+          (let [~binding value#]
+            ~acc))))
    `(do ~@body)
    (reverse (partition 2 bindings))))
 
-;------------------------------------------------------------------------------ Rich Comment
+;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} sub-anomaly
+  "Construct an anomaly carrying a domain `:anomaly/subtype` — a finer
+   classification (e.g. `:anomalies.gate/validation-failed`,
+   `:anomalies.agent/tool-loop`) that routing and classification dispatch
+   on. `type` stays one of the generic vocabulary; `subtype` is the
+   established domain category keyword (the `:anomalies.*` vocabulary).
+   Use when a consumer needs more than the generic type to route.
+
+   `subtype` must be a keyword — a nil or non-keyword would produce a
+   map that fails the `Anomaly` schema, so it throws
+   IllegalArgumentException, mirroring `anomaly`'s guard on `type`."
+  [type subtype message data]
+  (when-not (keyword? subtype)
+    (throw (IllegalArgumentException.
+            (str "Anomaly subtype must be a keyword, got: " (pr-str subtype)))))
+  (assoc (anomaly type message data) :anomaly/subtype subtype))
+
+(defn ^{:stratum 2} validation-anomaly
+  "Construct an `:invalid-input` anomaly describing a schema-validation
+   failure. The schema name, offending value, and explain data are
+   carried under `:anomaly/data` so callers can inspect why validation
+   failed without re-running it."
+  [message schema-name value explain-data]
+  (anomaly :invalid-input
+           message
+           {:anomaly/schema  schema-name
+            :anomaly/value   value
+            :anomaly/explain explain-data}))
+
+(defn ^{:stratum 2} exception-anomaly
+  "Wrap an exception as an anomaly of `type`, preserving the original
+   provenance — exception message and class (plus `ex-data` when
+   present) — under `:anomaly/data`. Any caller `data` is merged in.
+   Use at boundaries that must translate a thrown exception into the
+   data-first anomaly contract."
+  ([type message ex]
+   (exception-anomaly type message {} ex))
+  ([type message data ex]
+   (let [ed (ex-data ex)]
+     (anomaly type
+              message
+              (cond-> (assoc data
+                             :anomaly/ex-message (ex-message ex)
+                             :anomaly/ex-class   (.getName (class ex)))
+                ed (assoc :anomaly/ex-data ed))))))
+
+;------------------------------------------------------------------------------ Rich Comment
 (comment
   (def boom (anomaly :not-found "missing user" {:id 7}))
 

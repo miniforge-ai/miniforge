@@ -39,6 +39,7 @@
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
+   [ai.miniforge.cli.worktree :as worktree]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.fsm.interface :as fsm]
    [ai.miniforge.response.interface :as response]
@@ -284,6 +285,15 @@
                                        :reason (messages/t :resume/spec-unverified-no-hash)})))
     (when (:workflow/spec-hash readable)
       (select-keys readable [:workflow/spec-path :workflow/spec-hash]))))
+
+(defn- ^{:stratum 0} run-repository
+  "The repository the resumed run's worktree is cut from: the one its
+   snapshot recorded, else (no snapshot restored) the one holding the spec
+   the run started from, else the working directory's."
+  [recorded recorded-spec]
+  (or (get-in recorded [:machine-snapshot :execution/environment-metadata :repo-path])
+      (some-> (:workflow/spec-path recorded-spec) worktree/worktree-root)
+      "."))
 
 (defn ^{:stratum 0} unowned-resume-anomaly
   "With [:tenancy :require-operator?] set, an anomaly when the recorded run
@@ -585,6 +595,8 @@
                                      (get reconstructed :input {})
                                      {:llm-backend llm-client
                                       :acting (:acting reconstructed)
+                                      ;; From the run as recorded: a rewind drops the snapshot.
+                                      :repo-path (run-repository recorded recorded-spec)
                                       ;; `--pin` also pins the checkpoints this
                                       ;; attempt writes, under a new run id too.
                                       :checkpoint/pin? (boolean (:pin opts))
