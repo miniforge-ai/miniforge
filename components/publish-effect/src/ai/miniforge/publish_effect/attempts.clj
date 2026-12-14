@@ -30,35 +30,43 @@
 (defn- ^{:stratum 0} basis [{:operation/keys [key]}]
   [:effect/publish key])
 
-(defn ^{:stratum 0} settle!
-  "`attempt` when its outcome is known. Otherwise the same attempt after the
-   service said, by the operation's key, what became of it, or an anomaly
-   when it did not say; the attempt then stays open."
-  [{:keys [directory clock]} service operation {:effect/keys [state proposal] :as attempt}]
-  (if (contains? fx/reconcilable-states state)
-    (anomaly/let-ok [seen (service/observation service operation (:publish/payload-hash proposal))]
-      (fx/reconcile! directory attempt (constantly seen) (clock)))
-    attempt))
+(defn- ^{:stratum 0} open? [{:effect/keys [state]}]
+  (contains? fx/reconcilable-states state))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} latest
-  "The record of the last attempt at `operation`, nil when there is none, or
-   an anomaly when one cannot be read. Only the last can be open: another is
+(defn ^{:stratum 1} settle!
+  "`attempt` when its outcome is known. Otherwise the same attempt after the
+   service said, by the operation's key, what became of it, or after another
+   process settled it in the meantime. An anomaly when the service did not
+   say; the attempt then stays open."
+  [{:keys [directory clock]} service operation {:effect/keys [id proposal] :as attempt}]
+  (if (open? attempt)
+    (anomaly/let-ok [seen (service/observation service operation (:publish/payload-hash proposal))]
+      (let [answer   (fx/reconcile! directory attempt (constantly seen) (clock))
+            recorded (if (anomaly/anomaly? answer) (fx/read-record directory id) answer)]
+        (if (or (nil? recorded) (open? recorded)) answer recorded)))
+    attempt))
+
+(defn ^{:stratum 1} history
+  "The records of the attempts at `operation`, the first one first, or an
+   anomaly when one cannot be read. Only the last can be open: another is
    made only when the service did not apply the one before."
   [{:keys [directory]} operation]
-  (loop [n 0, found nil]
-    (let [attempt (fx/read-record directory (fx/attempt-id (basis operation) n))]
+  (loop [found []]
+    (let [attempt (fx/read-record directory (fx/attempt-id (basis operation) (count found)))]
       (cond
         (anomaly/anomaly? attempt) attempt
         (nil? attempt)             found
-        :else                      (recur (inc n) attempt)))))
+        :else                      (recur (conj found attempt))))))
 
 (defn ^{:stratum 1} next-id
-  "The id of the next attempt at `operation`, or an anomaly when it has had
-   as many as it may."
-  [{:keys [directory]} operation]
-  (fx/free-attempt-id directory (basis operation)))
+  "The id of the attempt at `operation` that follows `made` others, or an
+   anomaly when it has had as many as it may. Another process may have made
+   that attempt by now; its record then shows it."
+  [{:keys [directory]} operation made]
+  (anomaly/let-ok [_ (fx/free-attempt-id directory (basis operation))]
+    (fx/attempt-id (basis operation) made)))
 
 (comment
-  (latest {:directory "/tmp/effects"} {:operation/key (random-uuid)}))
+  (history {:directory "/tmp/effects"} {:operation/key (random-uuid)}))

@@ -51,8 +51,9 @@
    :operation/status :operation/error}. The status is:
 
      :applied   the service has applied it, now or in an earlier attempt
-     :refused   the service has not, and no attempt is open
-     :conflict  the key was used for another write; this one was not sent
+     :refused   the service has not: it refused it, or a check stopped it
+     :conflict  the key was used for another tenant, target, revision or
+                payload; this write was not sent
      :unknown   nobody can say; it is not sent again until the service does
 
    `effects` says how writes are recorded and allowed:
@@ -74,9 +75,14 @@
                       leaves the outcome unknown
      :find-operation  (fn [key]) what became of the write with that key:
                       {:operation/status :applied :operation/payload-hash h}
-                      or {:operation/status :absent}, or an anomaly
+                      or {:operation/status :absent}, or an anomaly. A
+                      service that may still be working on the write says
+                      so with an anomaly, since an absent one is sent again
      :revision        (fn [target]) the target's revision, nil when there is
-                      no such target, or an anomaly
+                      no such target, or an anomaly. It is read before the
+                      grant is checked for the last time, so a service that
+                      can should check :operation/target-revision itself as
+                      it writes
 
    The service must apply a key at most once. Its answers may have the
    target's new :operation/target-revision, which the record keeps."

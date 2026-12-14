@@ -30,25 +30,37 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} settled
-  "The last attempt at `operation` with its outcome known, nil when there is
-   none, or an anomaly when nobody can say."
-  [effects service {:operation/keys [key earlier?] :as operation}]
-  (anomaly/let-ok [latest (attempts/latest effects operation)]
-    (cond
-      (some? latest) (attempts/settle! effects service operation latest)
-      earlier?       (anomaly/anomaly :not-found (msg/t :operation/record-missing) {:operation/key key}))))
+  "`latest`, the last attempt at `operation`, with its outcome known, nil when
+   there is none, or an anomaly when nobody can say."
+  [effects service {:operation/keys [key earlier?] :as operation} latest]
+  (cond
+    (some? latest) (attempts/settle! effects service operation latest)
+    earlier?       (anomaly/anomaly :not-found (msg/t :operation/record-missing) {:operation/key key})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} deliver!
+(defn- ^{:stratum 1} deliver-once!
+  "Deliver `operation`, given the records of the attempts `made` so far. Nil
+   when another process made an attempt in the meantime."
+  [effects service operation made]
+  (or (outcome/other-write operation (peek made))
+      (let [attempt (settled effects service operation (peek made))]
+        (if (anomaly/anomaly? attempt)
+          (outcome/unresolved operation (:anomaly/message attempt))
+          (or (outcome/known operation attempt)
+              (sending/send! effects service operation (count made)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} deliver!
   "Have `service` apply `operation` once; see the interface."
   [effects service operation]
-  (let [attempt (settled effects service operation)]
-    (cond
-      (anomaly/anomaly? attempt) (outcome/unresolved operation (:anomaly/message attempt))
-      (nil? attempt)             (sending/send! effects service operation)
-      :else                      (or (outcome/known operation attempt)
-                                     (sending/send! effects service operation)))))
+  (loop []
+    (let [made (attempts/history effects operation)]
+      (or (if (anomaly/anomaly? made)
+            (outcome/unresolved operation (:anomaly/message made))
+            (deliver-once! effects service operation made))
+          (recur)))))
 
 (comment
   (deliver! {} {} {:operation/key (random-uuid)}))

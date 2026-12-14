@@ -20,7 +20,8 @@
    apply it, :conflict when its key was used for another write, or
    :unknown."
   (:require
-   [ai.miniforge.publish-effect.messages :as msg]))
+   [ai.miniforge.publish-effect.messages :as msg]
+   [ai.miniforge.publish-effect.operation :as operation]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,6 +39,11 @@
   (or (= :succeeded state)
       (and (= :reconciled state) (= :applied (:operation/status observed)))))
 
+(def ^{:stratum 0} ^:private write-of
+  "What a proposal writes. The run and the stage may differ between the
+   attempts at one write."
+  (juxt :publish/tenant-id :publish/target :publish/target-revision :publish/payload-hash))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} unresolved
@@ -46,21 +52,26 @@
   [{:operation/keys [key target] :as operation} error]
   (outcome operation :unknown (msg/t :operation/unresolved {:key key :target target :error error})))
 
-(defn ^{:stratum 1} known
-  "What settled `attempt` says of `operation`, or nil when the service has
-   not applied it, so that it can be sent. An attempt with another target or
-   payload is a conflict, whatever became of it."
-  [{:operation/keys [key target payload-hash] :as operation} {:effect/keys [proposal matched?] :as attempt}]
-  (let [applied (applied? attempt)]
-    (cond
-      (or (not= [target payload-hash] ((juxt :publish/target :publish/payload-hash) proposal))
-          (and applied (false? matched?)))
-      (outcome operation :conflict (msg/t :operation/conflict {:key key :target target}))
+(defn- ^{:stratum 1} conflict [{:operation/keys [key target] :as operation}]
+  (outcome operation :conflict (msg/t :operation/conflict {:key key :target target})))
 
-      applied
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} other-write
+  "The conflict when `attempt` at `operation` was to write something else,
+   whatever became of it, or nil."
+  [operation {:effect/keys [proposal] :as attempt}]
+  (when (and attempt (not= (write-of (operation/proposal operation)) (write-of proposal)))
+    (conflict operation)))
+
+(defn ^{:stratum 2} known
+  "What settled `attempt` says of `operation`, or nil when the service has
+   not applied it, so that it can be sent."
+  [operation {:effect/keys [matched?] :as attempt}]
+  (when (applied? attempt)
+    (if (false? matched?)
+      (conflict operation)
       (outcome operation :applied))))
 
 (comment
-  (known {:operation/key (random-uuid) :operation/target "handbook/leave" :operation/payload-hash "a"}
-         {:effect/state    :succeeded
-          :effect/proposal {:publish/target "handbook/leave" :publish/payload-hash "a"}}))
+  (known {:operation/key (random-uuid)} {:effect/state :succeeded}))

@@ -30,15 +30,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} write-claimed!
-  "Make the write of `operation`, whose attempt is recorded as under way.
-   Just before it goes out, check that its target has not moved and that
-   this process still owns the pipeline's attempt. One that fails a check
-   was not sent."
-  [{:keys [owner?]} service {:operation/keys [target] :as operation} _attempt]
-  (if-let [refused (or (service/moved service operation)
-                       (when-not (true? (owner?)) (msg/t :write/not-owner {:target target})))]
-    {:effect/outcome :failed :effect/failure refused}
-    (service/write-report service operation)))
+  "Make the write of `operation`, whose attempt is recorded as under way,
+   unless `moved` says why its target is not as it expects, or this process
+   no longer owns the pipeline's attempt. `earlier?` says that there was an
+   attempt before."
+  [{:keys [owner?]} service {:operation/keys [target] :as operation} earlier? moved _attempt]
+  (let [stopped (or moved (when-not (true? (owner?)) (msg/t :write/not-owner {:target target})))]
+    (cond
+      (nil? stopped) (service/write-report service operation)
+      earlier?       (service/late-report service operation stopped)
+      :else          {:effect/outcome :failed :effect/failure stopped})))
 
 (defn- ^{:stratum 0} ended
   "The outcome of `operation` after its commit returned `committed`. When
@@ -53,12 +54,11 @@
       (outcome/outcome operation :unknown error))))
 
 (defn- ^{:stratum 0} propose!
-  "Grant the next attempt at `operation` and put its intent on disk. Returns
-   its record, or the anomaly that stopped it."
-  [{:keys [directory authorize! clock] :as effects} operation]
+  "Grant attempt `effect-id` at `operation` and put its intent on disk.
+   Returns its record, or the anomaly that stopped it."
+  [{:keys [directory authorize! clock]} operation effect-id]
   (let [proposal (operation/proposal operation)]
-    (anomaly/let-ok [effect-id (attempts/next-id effects operation)
-                     allowed   (authorize! effect-id proposal (clock))]
+    (anomaly/let-ok [allowed (authorize! effect-id proposal (clock))]
       (let [{:keys [grant-id envelope]} allowed]
         (fx/propose! directory
                      {:effect-id    effect-id
@@ -71,16 +71,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} send!
-  "Make the next attempt at `operation`. The grant is read and checked again
-   as the attempt begins."
-  [{:keys [directory current-grant clock] :as effects} service operation]
-  (let [{:effect/keys [id grant-id] :as attempt} (propose! effects operation)]
-    (if (anomaly/anomaly? attempt)
-      (outcome/outcome operation :refused (:anomaly/message attempt))
-      (ended effects operation id
-             (fx/commit-current! directory id grant-id current-grant clock
-                                 (partial write-claimed! effects service operation))))))
+(defn- ^{:stratum 1} commit!
+  "Make `attempt` at `operation`. The target's revision is read first, since
+   that may take long. The grant is then read and checked again, as the
+   attempt begins."
+  [{:keys [directory current-grant clock] :as effects} service operation earlier? {:effect/keys [id grant-id]}]
+  (let [moved (service/moved service operation)]
+    (ended effects operation id
+           (fx/commit-current! directory id grant-id current-grant clock
+                               (partial write-claimed! effects service operation earlier? moved)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} send!
+  "Make the attempt at `operation` that follows `made` others, and return the
+   outcome, or nil when another process made that attempt first."
+  [{:keys [directory] :as effects} service operation made]
+  (let [effect-id (attempts/next-id effects operation made)
+        attempt   (anomaly/let-ok [id effect-id] (propose! effects operation id))]
+    (cond
+      (not (anomaly/anomaly? attempt))
+      (commit! effects service operation (pos? made) attempt)
+
+      (or (anomaly/anomaly? effect-id) (nil? (fx/read-record directory effect-id)))
+      (outcome/outcome operation :refused (:anomaly/message attempt)))))
 
 (comment
-  (send! {} {} {:operation/key (random-uuid)}))
+  (send! {} {} {:operation/key (random-uuid)} 0))
