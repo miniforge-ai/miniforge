@@ -6,6 +6,8 @@ description: >-
 # The key names the job: a saved cache is never replaced, so a shared one holds
 # only what the first job to finish resolved.
 # Only main saves: copies for each pull request would fill the cache limit.
+# No key starts like those of the cache every job once shared: a pull request
+# that saved one would restore it before main's newer caches.
 # Both steps name the same paths and keys: cache-clojure-deps-test checks it.
 runs:
   using: composite
@@ -17,10 +19,10 @@ runs:
         path: |
           ~/.m2/repository
           ~/.gitlibs
-        key: clojure-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
+        key: clojure-jobs-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
         restore-keys: |
-          clojure-${{ runner.os }}-${{ github.job }}-
-          clojure-${{ runner.os }}-
+          clojure-jobs-${{ runner.os }}-${{ github.job }}-
+          clojure-jobs-${{ runner.os }}-
 
     - name: Restore dependencies
       if: github.ref != 'refs/heads/main'
@@ -29,7 +31,7 @@ runs:
         path: |
           ~/.m2/repository
           ~/.gitlibs
-        key: clojure-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
+        key: clojure-jobs-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
         restore-keys: |
-          clojure-${{ runner.os }}-${{ github.job }}-
-          clojure-${{ runner.os }}-
+          clojure-jobs-${{ runner.os }}-${{ github.job }}-
+          clojure-jobs-${{ runner.os }}-

@@ -43,6 +43,9 @@ Three main runs logged the same download counts each time:
       dependencies.
    2. `bb.edn` joins the hash, because it declares some too.
    3. On a miss, a job reads its own newest cache, then any job's.
+   4. The keys start unlike the old ones. GitHub looks through a pull
+      request's own caches before main's, so a pull request that saved an
+      old cache would keep restoring it. It could never save a better one.
 2. Nine of the ten cache steps in `ci.yml`, `pr-size.yml`, `bump-standards.yml` and
    `release.yml` now use the action. The tenth is gone (item 6.2).
 3. The Babashka minimum job in `ci.yml` uses it too.
@@ -57,6 +60,8 @@ Three main runs logged the same download counts each time:
       cannot change what runs.
    2. It no longer restores a cache. Any job on main can fill one, and this
       job would run the libraries in it. It downloads its own instead.
+   3. Its Clojure setup no longer restores the tools from a cache, for the
+      same reason. That action does so unless told not to.
 
 ## Limits
 
@@ -99,8 +104,9 @@ Three main runs logged the same download counts each time:
 
 ## Deployment Plan
 
-Merging is enough. The old caches are still read as a last fallback, and GitHub
-drops them once they go unused.
+Merging is enough. The new keys match no old cache, so the first main run
+downloads everything once. Until it has saved, so does each pull request.
+GitHub drops the old caches once they go unused.
 
 ## Related Issues/PRs
 

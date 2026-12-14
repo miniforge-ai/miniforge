@@ -557,6 +557,9 @@ jobs:
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
+          # Download the tools: by default this action restores them from a
+          # cache too.
+          invalidate-cache: true
 
       - name: Tag this commit stable
         run: bb stable:ci-tag

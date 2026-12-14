@@ -84,8 +84,8 @@
 (deftest ^{:stratum 2} each-job-has-its-own-cache-test
   (testing "given the action → the key names the job, then the files that declare dependencies; a miss falls back to the job's newest cache, then any job's"
     (let [{:keys [key restore-keys]} (:with (first (action-steps)))]
-      (is (= "clojure-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}" key))
-      (is (= ["clojure-${{ runner.os }}-${{ github.job }}-" "clojure-${{ runner.os }}-"]
+      (is (= "clojure-jobs-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}" key))
+      (is (= ["clojure-jobs-${{ runner.os }}-${{ github.job }}-" "clojure-jobs-${{ runner.os }}-"]
              (str/split-lines restore-keys))))))
 
 (deftest ^{:stratum 2} workflows-cache-through-the-action-test

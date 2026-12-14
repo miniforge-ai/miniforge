@@ -36,34 +36,38 @@
   [action]
   (not (re-find #"^(\./|actions/)" action)))
 
-(defn ^{:stratum 0} cache?
-  "True when `action` can restore a cache another job saved."
-  [action]
-  (re-find #"^(actions/cache|\./\.github/actions/cache-)" action))
+(defn ^{:stratum 0} restores-cache?
+  "True when a step can restore what another job left in a cache: a cache
+   action, the Clojure setup unless told not to, and the language setups
+   when told to."
+  [{:keys [uses with]}]
+  (or (re-find #"^(actions/cache|\./\.github/actions/cache-)" uses)
+      (and (re-find #"^DeLaGuardo/setup-clojure@" uses) (not (true? (:invalidate-cache with))))
+      (and (re-find #"^actions/setup-" uses) (some? (:cache with)))))
 
 (defn ^{:stratum 0} pinned? [action]
   (re-find #"@[0-9a-f]{40}$" action))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} actions-that-can-write
-  "The action each step of a job with write access runs."
+(defn ^{:stratum 1} steps-that-can-write
+  "Each step of a job with write access that runs an action."
   []
   (for [file (fs/glob ".github/workflows" "*.yml")
         :let [workflow (yaml/parse-string (slurp (str file)))]
         [_ job] (:jobs workflow)
         :when (can-write? (get job :permissions (:permissions workflow)))
-        action (keep :uses (:steps job))]
-    action))
+        step (filter :uses (:steps job))]
+    step))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-job-that-can-write-runs-only-pinned-third-party-actions-test
   (testing "given every job with write access → each third-party action it runs is pinned to a commit"
-    (let [actions (filter third-party? (actions-that-can-write))]
+    (let [actions (filter third-party? (map :uses (steps-that-can-write)))]
       (is (seq actions) "the workflows were read")
       (is (empty? (remove pinned? actions))))))
 
 (deftest ^{:stratum 2} a-job-that-can-write-restores-no-cache-test
   (testing "given every job with write access → it runs nothing that another job left in a cache"
-    (is (empty? (filter cache? (actions-that-can-write))))))
+    (is (empty? (filter restores-cache? (steps-that-can-write))))))
