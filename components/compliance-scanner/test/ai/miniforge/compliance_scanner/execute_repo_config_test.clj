@@ -109,11 +109,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} sample-violation
-  "One auto-fixable map-access violation at `target-line` of `target-file`."
-  []
-  (scanner/->violation :std/clojure "210" "Sample rule" target-file target-line
-                       "(or (:timeout m) 5000)" "(get m :timeout 5000)"
-                       true "Literal default"))
+  "One auto-fixable map-access violation at `target-line` of `file`,
+   `target-file` by default."
+  ([] (sample-violation target-file))
+  ([file]
+   (scanner/->violation :std/clojure "210" "Sample rule" file target-line
+                        "(or (:timeout m) 5000)" "(get m :timeout 5000)"
+                        true "Literal default")))
 
 (defn- ^{:stratum 1} sandboxed-sh
   "`shell/sh` as the scanner sees it in this test: every git command runs
@@ -265,3 +267,40 @@
        (testing "given that refusal → a clean tree, the file holding its text"
          (is (= "" (:out (git! env repo "status" "--porcelain" "--untracked-files=all"))))
          (is (= original-content (slurp (File. repo "ignored.clj")))))))))
+
+;; Names git would read as an option (`-f`), a pattern (`*`) or pathspec
+;; magic (`:(literal)n.clj`, which names `n.clj`), beside a file git
+;; ignores and a plan output the tree check lets through.
+(deftest ^{:stratum 2} test-execute-reads-each-rule-file-name-as-a-path
+  (let [seed! (fn [env repo]
+                (doseq [rel ["-f" "*" ":(literal)n.clj" "n.clj" "notes.txt"]] (spit (File. repo rel) original-content))
+                (spit (File. repo ".gitignore") "ignored.clj\n")
+                (git! env repo "--literal-pathspecs" "add" "--" "-f" "*" ":(literal)n.clj" "n.clj" "notes.txt" ".gitignore")
+                (git! env repo "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "names")
+                (git! env repo "push" "--quiet" "origin" "main")
+                (spit (File. repo "ignored.clj") original-content)
+                (.mkdirs (File. repo ".miniforge"))
+                (spit (File. repo ".miniforge/compliance-report.edn") "{}"))
+        run   (fn [env repo files]
+                (with-redefs [shell/sh (sandboxed-sh shell/sh env)]
+                  (scanner/execute! (scanner/plan (mapv sample-violation files) repo) repo)))]
+    (testing "given a rule patching -f, * and :(literal)n.clj, and a staged notes.txt the tree
+              check misses → the PR's commit holds those three and its doc, and nothing else is staged"
+      (call-with-sandbox
+       (fn [{:keys [env origin repo]}]
+         (seed! env repo)
+         (spit (File. repo "notes.txt") "x")
+         (git! env repo "add" "notes.txt")
+         (let [result (with-redefs [git/clean-tree? (constantly true)] (run env repo ["-f" "*" ":(literal)n.clj"]))]
+           (is (= stub-pr-url (get-in result [:prs 0 :pr-url])))
+           (is (= (str "*\n-f\n:(literal)n.clj\n" (pr-doc/pr-doc-filename "210" "Sample rule") "\n")
+                  (:out (git! env origin "diff" "--name-only" "main" (git/branch-slug "210" "Sample rule"))))))
+         (is (= "notes.txt\n" (:out (git! env repo "diff" "--cached" "--name-only")))))))
+    (testing "given a rule patching -f and a file git ignores → git is not told to force it in"
+      (call-with-sandbox
+       (fn [{:keys [env origin repo]}]
+         (seed! env repo)
+         (let [result (run env repo ["-f" "ignored.clj"])]
+           (is (= [:commit-failed] (mapv #(get-in % [:anomaly/data :reason]) (:files-refused result))))
+           (is (= "refs/heads/main\n" (:out (git! env origin "for-each-ref" "--format=%(refname)"))))
+           (is (= "" (:out (git! env repo "ls-files" "--" "ignored.clj"))))))))))

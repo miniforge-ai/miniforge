@@ -108,19 +108,22 @@
 (defn- ^{:stratum 0} commit-rule!
   "Stage and commit `patched`, one `{:file f :violations [...]}` per
    patched file, and the PR doc at `pr-doc-path`, naming only those paths:
-   anything else staged stays out of the PR. True when git did both. When
-   it did not, the index is reset to HEAD and the PR doc put back as HEAD
-   has it, or deleted, so only the patched files are left for
-   `restore-patched!`."
+   anything else staged stays out of the PR. Each is a literal path, after
+   `--` and under `--literal-pathspecs`: the scanned repo names its files,
+   and a name such as `-f` or `*` would otherwise act as an option or a
+   pattern. True when git did both. When it did not, the index is reset
+   to HEAD and the PR doc put back as HEAD has it, or deleted, so only the
+   patched files are left for `restore-patched!`."
   [repo-path category title patched pr-doc-path]
   (let [files (conj (mapv :file patched) pr-doc-path)
         n     (count patched)]
-    (or (and (zero? (:exit (apply git/git! repo-path "add" files)))
+    (or (and (zero? (:exit (apply git/git! repo-path "--literal-pathspecs" "add" "--" files)))
              ;; Skip the pre-commit hook; changes are mechanically verified by the scanner.
              ;; Signing off for this commit only (1Password agent blocks in subprocess
              ;; contexts). `-c`, not `git config`: a config write lands in the shared
              ;; config of the user's checkout and turns signing off for every commit there.
-             (zero? (:exit (apply git/git! repo-path "-c" "commit.gpgsign=false" "commit" "--no-verify" "-m"
+             (zero? (:exit (apply git/git! repo-path "--literal-pathspecs" "-c" "commit.gpgsign=false"
+                                  "commit" "--no-verify" "-m"
                                   (str "fix: [" category "] " title " compliance pass ("
                                        n " file" (when (> n 1) "s") ")")
                                   "--" files))))

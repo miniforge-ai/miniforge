@@ -162,7 +162,7 @@
             ;; `add` fails, as for an ignored file, and HEAD has no PR doc to check out
             no-add {#'git/git! (fn [_ & args]
                                  (swap! gits conj (first args))
-                                 {:exit (if (#{"add" "checkout"} (first args)) 1 0) :out ""})}
+                                 {:exit (if (some #{"add" "checkout"} (take 2 args)) 1 0) :out ""})}
             tasks  [(task "210" "First rule" "regular.clj" :std/a) (task "210" "Later rule" "later.clj" :std/b)]
             docs   (mapv #(str "docs/pull-requests/2026-01-01-fix-210-" % ".md") ["first-rule" "later-rule"])]
         (testing "each rule's files are put back, its PR doc deleted, its refusal kept, and nothing pushed"
