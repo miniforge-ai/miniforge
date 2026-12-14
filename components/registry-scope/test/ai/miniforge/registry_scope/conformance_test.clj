@@ -134,7 +134,7 @@
 (deftest ^{:stratum 2} the-fake-passes-every-check-test
   (is (= {:check/passed every-check} (outcomes target))))
 
-(deftest ^{:stratum 2} each-broken-registry-fails-its-checks-test
+(deftest ^{:stratum 2} a-registry-that-decides-access-wrongly-fails-its-checks-test
   (doseq [[broken make-target failed]
           [["allows anything"
             #(assoc (target) :push! (constantly sut/access-granted) :pull (constantly sut/access-granted))
@@ -198,8 +198,13 @@
                    shut? (atom false)]
                (-> (assoc t :await-expiry! (fn [c] (await-expiry! c) (reset! shut? true)))
                    (refusing-also (fn [_ _] @shut?))))
-            #{:check/expired-credential-refused}]
-           ["applies a revocation the second time it is asked"
+            #{:check/expired-credential-refused}]]]
+    (testing broken
+      (is (= failed (:check/failed (outcomes make-target)))))))
+
+(deftest ^{:stratum 2} a-registry-that-issues-or-revokes-wrongly-fails-its-checks-test
+  (doseq [[broken make-target failed]
+          [["applies a revocation the second time it is asked"
             #(let [asked (atom #{})]
                (answering (target) {:revoke (fn [registry id]
                                               (if (@asked id)
