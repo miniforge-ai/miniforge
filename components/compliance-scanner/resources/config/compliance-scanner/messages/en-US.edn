@@ -40,8 +40,12 @@
   ;; A scan that refused rules did not run them, so its findings are partial
   :scan/rules-refused       "Scan incomplete: {count} refusal(s), so not every rule ran"
 
-  ;; Execute phase — a file reached through a link is not patched
-  :execute/symlink-refused  "{file}: not patched, because it or a directory above it is a symbolic link"
+  ;; Execute phase — a file reached through a link, a patched file or a
+  ;; rule's PR doc, is not read or written
+  :execute/symlink-refused  "{file}: not read or written, because it or a directory above it is a symbolic link"
+
+  ;; Execute phase — a rule's PR doc whose path leaves the repo is not written
+  :execute/outside-repo-refused "{file}: not written, because its path leads outside the repo"
 
   ;; A repo file read or write that failed for a reason other than a link;
   ;; {error} is the I/O error's message
