@@ -505,7 +505,8 @@
 
 (defn ^{:stratum 0} stop-supervised-runs!
   "Close shared mutation admission first, then request aborts and revoke tracked grants.
-   Reports incomplete cleanup; admitted mutations may still settle or remain unknown."
+   Reports local work still in flight, not external settlement. Independently authorized
+   recovery is not blocked by this ordinary stop and can still start after the snapshot."
   [supervisor now] (run-control/stop! supervisor now))
 
 (defn ^{:stratum 0} retire-run-control!

@@ -24,6 +24,7 @@
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
    [ai.miniforge.agent.core :as core]
+   [ai.miniforge.agent.curator :as curator]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer :as implementer]
    [ai.miniforge.agent.model :as model]
@@ -199,7 +200,14 @@
       (let [result (invoke-with-turns primary {:success false :content ""
                                                :error {:message "no files"} :tokens 40})]
         (is (= 940 (get-in result [:metrics :tokens])))
-        (is (true? (get-in result [:metrics :cost-unavailable?])))))))
+        (is (true? (get-in result [:metrics :cost-unavailable?])))))
+    (testing "a refused recovery stays the refusal, with the first turn's spend; the curator returns it uncollected"
+      (let [result (invoke-with-turns primary {:success false :error {:type "cursor-allowlist-refused"}})]
+        (is (artifact-session/allowlist-refused? result) (pr-str (:error result)))
+        (is (= 900 (get-in result [:metrics :tokens])))
+        (is (close? 0.5 (get-in result [:metrics :cost-usd])))
+        (is (not (contains? (:metrics result) :cost-unavailable?)) "the refused turn spent nothing")
+        (is (= result (curator/curate-implement-output {:implementer-result result :worktree-path "/nonexistent"})))))))
 
 (deftest ^{:stratum 1} a-recovery-turn-that-throws-keeps-the-primary-spend-test
   (testing "an interrupted recovery fails the turn but keeps the primary's measured spend"

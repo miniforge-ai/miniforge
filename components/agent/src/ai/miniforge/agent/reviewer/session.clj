@@ -42,15 +42,14 @@
    (`artifact-session/cursor-allowlist-refusal`). Run via `with-readonly-session`
    so reads go through the context cache and nothing is written."
   [session llm-client user-prompt on-chunk base-opts budget-usd max-turns]
-  (let [refusal (artifact-session/cursor-allowlist-refusal
-                 session llm-client reviewer-disallowed-tools)
-        opts (cond-> (merge base-opts
+  (let [opts (cond-> (merge base-opts
                             (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
                                    :disallowed-tools reviewer-disallowed-tools))
                ;; Thread the worktree cwd like the other roles — CWD-dependent
                ;; backends (e.g. Cursor's project-scoped .cursor/*) need it to
                ;; read the session's permission allowlist and the right repo root.
-               (:workdir session) (assoc :workdir (:workdir session)))]
+               (:workdir session) (assoc :workdir (:workdir session)))
+        refusal (artifact-session/cursor-allowlist-refusal session llm-client opts)]
     (cond
       refusal  refusal
       on-chunk (llm/chat-stream llm-client user-prompt on-chunk opts)

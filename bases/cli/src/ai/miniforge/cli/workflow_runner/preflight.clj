@@ -107,10 +107,14 @@
     (support/with-backend-version stamp version)))
 
 (defn- ^{:stratum 1} cli-required-backend-stamp
+  "The stamp of a client whose backend CLI the preflight checks on this
+   host, or nil. A governed client's CLI runs in the task capsule, not on
+   this host (N11 §6.1), so its host CLI is neither checked nor started."
   [llm-client]
-  (when-let [stamp (backend-stamp llm-client)]
-    (when (:requires-cli? (:backend-config stamp))
-      stamp)))
+  (when-not (llm/client-governed? llm-client)
+    (when-let [stamp (backend-stamp llm-client)]
+      (when (:requires-cli? (:backend-config stamp))
+        stamp))))
 
 (defn- ^{:stratum 1} verify-backend-probe!
   [logger llm-client stamp workdir]
@@ -124,7 +128,9 @@
 (defn ^{:stratum 2} run-backend-preflight!
   "Resolve and print the backend stamp, then verify the health probe.
    `context` supplies `:worktree-path` and may supply `:logger`; without
-   one, retry diagnostics go to a warn-level stderr logger."
+   one, retry diagnostics go to a warn-level stderr logger. Does nothing
+   for a governed client (`llm/client-governed?`): its CLI does not run
+   on this host."
   [quiet llm-client context]
   (when-let [stamp (cli-required-backend-stamp llm-client)]
     (let [stamp (-> stamp
