@@ -106,6 +106,16 @@
   [branch]
   (str "refs/heads/" branch ":refs/heads/" branch))
 
+(defn- ^{:stratum 0} ls-remote-sha
+  "The commit `git ls-remote` printed for exactly refs/heads/`branch`, or
+   nil. ls-remote matches its pattern against the tail of each ref, so it
+   also prints a ref such as refs/heads/x/refs/heads/`branch`, which sorts
+   first."
+  [out branch]
+  (some (fn [line] (let [[sha ref] (str/split line #"\t")]
+                     (when (= ref (str "refs/heads/" branch)) (not-empty sha))))
+        (str/split-lines out)))
+
 (defn- ^{:stratum 0} timeout-data
   "The :timed-out? flag and :timeout anomaly of a shell/run-bounded result,
    to carry into a shell-failure; {} when the call did not time out."
@@ -585,7 +595,8 @@
 (defn ^{:stratum 1} remote-branch-sha!
   "The commit origin's `branch` points at, via `git ls-remote` on the host:
    {:success? true :sha sha-or-nil} (nil: no such branch), or a failure
-   when the remote did not answer."
+   when the remote did not answer. Only the exact ref is read
+   (`ls-remote-sha`)."
   [worktree-path branch github-token]
   (or
    (validate-safe-branch-name branch)
@@ -600,7 +611,7 @@
          (let [r (shell/run-bounded ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
                                     (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
-             (result/shell-success {:sha (-> (str/trim (get r :out "")) (str/split #"\s+") first not-empty)})
+             (result/shell-success {:sha (ls-remote-sha (get r :out "") branch)})
              (result/shell-failure (get r :err "") (timeout-data r))))
          (catch Exception e
            (result/shell-failure (.getMessage e))))))))

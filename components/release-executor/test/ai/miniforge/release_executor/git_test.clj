@@ -614,6 +614,28 @@
             "nothing was pushed to review/release/x")
         (finally (fs/delete-tree dir))))))
 
+;;------------------------------------------- origin's branch by its exact ref
+(deftest ^{:stratum 2} remote-branch-sha-reads-the-exact-ref-test
+  (testing "ls-remote also prints a ref whose tail is refs/heads/fix/x; only refs/heads/fix/x is read"
+    (let [dir    (fs/create-temp-dir {:prefix "git-host-mode-ls-remote-"})
+          wt     (fs/path dir "wt")
+          remote (str (fs/path dir "remote.git"))]
+      (try
+        (fs/create-dirs wt)
+        (init-repo! wt)
+        (sh! dir "git" "init" "-q" "--bare" "remote.git")
+        (sh! wt "git" "remote" "add" "origin" remote)
+        (sh! wt "git" "push" "-q" "origin" "HEAD:refs/heads/a/refs/heads/fix/x")
+        (is (str/includes? (:out (sh! wt "git" "ls-remote" "origin")) "refs/heads/a/refs/heads/fix/x"))
+        (let [r (git/remote-branch-sha! wt "fix/x" nil)]
+          (is (:success? r))
+          (is (nil? (:sha r)) "a branch whose name only ends in fix/x is not fix/x"))
+        (sh! wt "git" "commit" "-q" "--allow-empty" "-m" "tip")
+        (sh! wt "git" "push" "-q" "origin" "HEAD:refs/heads/fix/x")
+        (is (= (:output (git/exec! wt ["git" "rev-parse" "HEAD"]))
+               (:sha (git/remote-branch-sha! wt "fix/x" nil))))
+        (finally (fs/delete-tree dir))))))
+
 ;;------------------------------------------- no git tracing with a credential
 (deftest ^{:stratum 2} credentialed-push-drops-trace-env-test
   (testing "a push carrying the token starts without git's tracing variables,
