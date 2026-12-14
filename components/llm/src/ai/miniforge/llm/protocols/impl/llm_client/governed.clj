@@ -2,11 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.llm.protocols.impl.llm-client.governed
-  "Governed clients (N11 §6.1, §7.2). A client marked for a governed run
-   starts its agent CLI only through a task-capsule exec function, never
-   as a host process. The mark is a key in the client's config, so a client
-   derived from a marked one with `assoc` or `assoc-in` (a role's model, a
-   call's usage recorder) keeps it."
+  "Governed clients (N11 §6.1, §7.2) start their agent CLI only through a
+   task-capsule exec function. The mark is a config key, so a client derived
+   with `assoc` or `assoc-in` (a role's model, a usage recorder) keeps it."
   (:require
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
@@ -38,13 +36,9 @@
    always may use the capture exec function: a backend that does not stream
    uses only it, and a stream that ends empty is retried through it. A
    streaming call on a streaming backend also uses the stream exec
-   function, which is nil when the client runs the host default.
-   The capture function counts even for a stream whose retry is off
-   (`:empty-stream-fallback? false`): every call, streaming included,
-   reads its capsule mark to place the system prompt
-   (`llm-client/call-with-system-prompt`). With a host capture function, a
-   Claude call's system prompt goes to a host temp file passed as
-   `--system-prompt-file`, a path the capsule does not have."
+   function, which is nil when the client runs the host default. With the
+   retry off the capture function still counts: its capsule mark places
+   the system prompt (`llm-client/call-with-system-prompt`)."
   [client streaming?]
   (let [backend-config (get backend-registry/backends (get-in client [:config :backend]))]
     (cond-> [(:exec-fn client)]
@@ -56,11 +50,9 @@
   "The failed response for a call a governed client must not make, or nil.
    A governed client's call on a CLI backend is refused when any exec
    function it may use (`exec-paths`) is not a task-capsule one
-   (`completion/capsule-exec?`): that function would start the agent CLI
-   as a host process, or, for a stream whose retry is off, put a Claude
-   call's system prompt in a host file. nil for a client that is not
-   governed, an HTTP backend, or a call whose every exec function runs in
-   the capsule.
+   (`completion/capsule-exec?`); `exec-paths` says why each counts. nil
+   for a client that is not governed, an HTTP backend, or a call whose
+   every exec function runs in the capsule.
    Callers check before the call, so a refused call starts no process,
    writes no system-prompt file and adds nothing to the usage ledger."
   [client streaming?]

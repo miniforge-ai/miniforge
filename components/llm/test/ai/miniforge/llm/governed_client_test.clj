@@ -21,12 +21,9 @@
   "Every backend that runs an agent CLI: all but the HTTP ones."
   (->> llm/backends (remove (fn [[_ config]] (= "http" (:cmd config)))) keys sort vec))
 
-(def ^{:stratum 0} refused-subtype :anomalies.llm/host-exec-refused)
-
 (defn- ^{:stratum 0} call!
-  "Run `kind` (:complete or :stream) of `request` on `client`. Returns the
-   response, or ::host-start-reached when the call reached a host process
-   start."
+  "Run `kind` (:complete or :stream) of `request` on `client`: the response,
+   or ::host-start-reached when the call reached a host process start."
   [client kind request]
   (try
     (case kind
@@ -44,9 +41,8 @@
     (throw (ex-info "host start reached" {::host-start true}))))
 
 (defn- ^{:stratum 0} capsule-client
-  "A governed `backend` client whose exec function at `exec-key` (default
-   :exec-fn, the capture one) runs in a task capsule, the other keeping
-   its host default; `executed` records each command the capsule runs."
+  "A governed `backend` client whose `exec-key` exec function (default the
+   capture one) runs in a capsule, recording each command in `executed`."
   ([executed backend] (capsule-client executed backend :exec-fn))
   ([executed backend exec-key]
    (let [execute! (fn [_executor _env-id cmd _opts]
@@ -75,10 +71,10 @@
     (is (nil? (llm/governed-client nil)))
     (is (= ::custom (llm/governed-client ::custom)))))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn- ^{:stratum 0} refused? [response]
+  (= :anomalies.llm/host-exec-refused (get-in response [:anomaly :anomaly/subtype])))
 
-(defn- ^{:stratum 1} refused? [response]
-  (= refused-subtype (get-in response [:anomaly :anomaly/subtype])))
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-recorded
   "Run `kind` of `request` (default: a bare prompt) on `client` with host
@@ -119,12 +115,6 @@
       (is (= "ok" (:content response)))
       (is (some #{"claude"} (first @executed)))
       (is (empty? starts))))
-  (testing "given the same client streaming → refused: its stream exec function is the host one"
-    (let [executed (atom [])
-          {:keys [response starts]} (run-recorded (capsule-client executed :claude) :stream)]
-      (is (refused? response))
-      (is (empty? @executed))
-      (is (empty? starts))))
   (testing "given such a cursor client streaming → the capsule runs it: cursor does not stream"
     (let [executed (atom [])
           {:keys [response starts]} (run-recorded (capsule-client executed :cursor) :stream)]
@@ -140,22 +130,21 @@
       (run-recorded client :stream)
       (is (zero? (:calls (llm/usage-totals ledger)))))))
 
-(deftest ^{:stratum 2} test-a-capsule-stream-path-alone-is-not-enough
-  (testing "given a governed client streaming in the capsule with a host capture exec function → refused: an empty stream retries through the capture one"
-    (let [executed (atom [])
-          {:keys [response starts]} (run-recorded (capsule-client executed :claude :stream-exec-fn) :stream)]
-      (is (refused? response))
-      (is (empty? @executed))
-      (is (empty? starts))))
-  (testing "and with the retry off → still refused: the call places its system prompt by the capture function's mark, in a host file the capsule does not have"
-    (let [executed (atom [])
-          client (capsule-client executed :claude :stream-exec-fn)
-          request {:prompt "p" :system "s" :empty-stream-fallback? false}
-          {:keys [response starts]} (run-recorded client :stream request)]
-      (is (refused? response))
-      (is (empty? @executed))
-      (is (empty? starts))
-      (is (string? (llm-client/call-with-system-prompt client request :system-prompt-file))))))
+(deftest ^{:stratum 2} test-one-host-exec-function-refuses-a-stream
+  (doseq [[exec-key request why]
+          [[:exec-fn {:prompt "p"} "its stream exec function is the host one"]
+           [:stream-exec-fn {:prompt "p"} "an empty stream retries through the host capture one"]
+           [:stream-exec-fn {:prompt "p" :system "s" :empty-stream-fallback? false}
+            "with the retry off, the capture one's mark still places the system prompt"]]]
+    (testing (str "given a governed claude stream with only " (name exec-key) " in the capsule → refused: " why)
+      (let [executed (atom [])
+            {:keys [response starts]} (run-recorded (capsule-client executed :claude exec-key) :stream request)]
+        (is (refused? response))
+        (is (empty? @executed))
+        (is (empty? starts)))))
+  (testing "given a host capture exec function → a Claude call's system prompt goes to a host file"
+    (is (string? (llm-client/call-with-system-prompt (capsule-client (atom []) :claude :stream-exec-fn)
+                                                     {:system "s"} :system-prompt-file)))))
 
 (deftest ^{:stratum 2} test-a-refused-call-delivers-no-system-prompt
   (testing "given a governed client and a request with a system prompt → refused before the system prompt is delivered"

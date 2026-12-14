@@ -120,8 +120,9 @@ The tests that build a capsule exec function pass the capsule map: `agent-env-te
 ### Counts and mutants
 
 One run of the 6 changed test namespaces and 14 related ones (the llm stream and process tests, the
-dag-executor interface, executor, Kubernetes and OCI tests): 309 tests, 1407 assertions, 0 failures,
-0 errors. Each mutant below replaced one function for a run of the new tests, and each made them fail:
+dag-executor interface, executor, Kubernetes and OCI tests), after merging the updated base: 311 tests,
+1426 assertions, 0 failures, 0 errors. Each mutant below replaced one function for a run of the new tests, and each made
+  them fail:
 
 1. `exec-args` without the workdir, and without the supervisor (the deadline dropped).
 2. `env-refusal` that refuses nothing.
@@ -130,6 +131,9 @@ dag-executor interface, executor, Kubernetes and OCI tests): 309 tests, 1407 ass
 5. `stream-deadline-ms` that returns a fixed default instead of the monitor's deadline.
 6. `stream-exec-fn` given the capsule workdir as the host process's directory.
 7. `start-stream-process!` without `:hold-stdin?`, so the prompt is written to the held stdin.
+8. `stream-deadline-ms` that passes a nil deadline through, leaving the stream unbounded.
+9. The Kubernetes `exec-argv` without `-i`, so the supervisor gets no stdin.
+10. `supervised-argv` that returns the command unsupervised.
 
 ## Deployment Plan
 
