@@ -11,8 +11,8 @@
 miniforge registers its MCP server in `.cursor/mcp.json` under the key `artifact`, and Cursor matches the server
 part of an `Mcp(server:tool)` rule against that key. A session's `.cursor/cli.json` named `context`, the server's
 key in Claude's `mcp-config.json`, so no MCP rule matched. The rules now name `artifact`, and a role is denied each
-tool of that server that its tool policy does not list: the reviewer can no longer call `context_write`. Every
-session file also denies writes to git metadata and to the agent and session config files miniforge manages, taken
+tool of that server that its tool policy does not list: the reviewer can no longer call `context_write`. Every host
+session's file also denies writes to git metadata and to the agent and session config files miniforge manages, taken
 from the tool policy. Cursor runs with `--force`, which skips the CLI's own protected-path checks, so these denies
 are Cursor's only check on those paths. The `cli-args/cursor-args` docstring now says only what the CLI bundle shows
 `--force` does.
@@ -48,7 +48,7 @@ off Cursor's protected-path checks.
    `.cursor/rules/x.mdc` stays writable, as under the Claude hook. In Cursor a delete is checked as a write, so the
    rules also stop deletes.
 4. `cursor-managed-deny` is those rules followed by the secret-file denies (`cursor-permission-deny`). Every host
-   session's file gets it (capsule sessions get no file, Known Limit 10), and a project's deny that repeats one of
+   session's file gets it (capsule sessions refuse Cursor, Known Limit 10), and a project's deny that repeats one of
    them is not written twice.
 5. `cli-args/cursor-args`: the docstring said `--force` is required to write files in print mode. In the bundle,
    ordinary workspace writes pass without it. What `--force` does there: approve every tool call no deny rule
@@ -79,7 +79,8 @@ off Cursor's protected-path checks.
    3. `cursor-permission-allow-test` expects `Mcp(artifact:context_read)`.
    4. `releaser-cursor-session-denies-shell-test` sets the releaser's role.
 3. Every agent test namespace and the `cli-args` tests: 724 tests, 3603 assertions, 0 failures. After the
-   pre-push review's fixes: 724 tests, 3603 assertions, 0 failures.
+   pre-push review's fixes: 724 tests, 3603 assertions, 0 failures. With main merged in through 682173b2a: 725
+   tests, 3605 assertions, 0 failures.
 4. Mutants, each run against the test named, all killed:
    1. F1: `Mcp` rules name `:mcp/server` again (`cursor-mcp-rules-name-the-mcp-json-key-test`).
    2. F2: no MCP role deny in the file (`write-cursor-permissions-role-deny-test`).
@@ -121,10 +122,11 @@ off Cursor's protected-path checks.
    shell tools stay open unless `disallowed-tools` names them, as before this PR. This applies to
    `with-artifact-session`, which has no caller in `src`, and to `with-session` when the context has no
    `:agent/role`.
-10. Capsule sessions get no Cursor permission file. `write-capsule-mcp-config!` writes no `.cursor` file,
-    `write-cursor-permissions-for-session!` skips a capsule session, and `cursor-allowlist-refusal` does not check
-    one. A governed run with the Cursor backend would run `-p --force` with none of these denies. The
-    task-runner Dockerfiles in the repo do not install Cursor's CLI, so this is not known to happen today.
+10. Capsule sessions get no Cursor permission file: `write-capsule-mcp-config!` writes no `.cursor` file, and
+    `write-cursor-permissions-for-session!` skips a capsule session. Since #2975, merged in from main,
+    `cursor-allowlist-refusal` refuses Cursor in every capsule session (`:capsule-unenforced`), so no capsule session
+    runs Cursor without these denies. #2975's Known Limit 3 names two governed agent calls that build no session
+    and do not reach that check (merge resolution and the gate's semantic judge).
 11. `.cursor/mcp.json` comes back byte for byte only while it still holds what the session wrote. Otherwise cleanup
     removes the `artifact` entry and writes the rest back reformatted (`cleanup-cursor-mcp-config!`). The
     implementer and the tester can change the file through the shell (Known Limit 4).
