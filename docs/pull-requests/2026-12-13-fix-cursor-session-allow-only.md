@@ -79,13 +79,19 @@ A role run under Cursor gets only the tools its role allows, whatever the reposi
 1. Issue #2935: a project's other servers in `.cursor/mcp.json` stay in the session's file.
 2. Issue #2936: every role's Cursor allowlist keeps `Mcp(context:context_write)`, the reviewer's included, and
    `context_write` can write any worktree file, `.cursor/cli.json` among them.
-3. On main, a Cursor call that starts outside the session's config root reads another directory's
-   `.cursor/cli.json`, which this fix never touches: the tester and the releaser pass no `:workdir`, and a session
-   without a worktree writes its allowlist in its temporary directory. PR #2837 refuses those calls, and PR #2932
-   starts the tester in the worktree. LLM calls made outside an agent session, such as the policy-pack semantic
+3. A Cursor call that starts outside the session's config root reads another directory's `.cursor/cli.json`,
+   which this fix never touches: the tester and the releaser pass no `:workdir`, and a session without a worktree
+   writes its allowlist in its temporary directory. PR #2837 (merged) refuses those calls, and PR #2932 starts the
+   tester in the worktree. LLM calls made outside an agent session, such as the policy-pack semantic
    judge's, never install or check an allowlist (issue #2937).
 4. The rest of the project's `.cursor/cli.json` (keys other than `permissions.allow` and `permissions.deny`) stays
-   in the session's file, as before.
+   in the session's file, as before. No such key widens what Cursor does. The checked source is the config schema
+   bundled in the installed Cursor CLI, version 2026.01.23-916f423; Cursor's CLI documentation pages now redirect
+   elsewhere. The CLI merges each project `.cursor/cli.json` against a strict schema that holds only `permissions`
+   (`allow` and `deny`). Keys that change what Cursor does without asking, such as `approvalMode` (`unrestricted`),
+   `sandbox` (`mode`, `networkAccess`, `networkAllowlist`) and `webFetchDomainAllowlist`, are in the schema of the
+   user's `~/.cursor/cli-config.json` only. A project file that holds one fails validation and is not merged. A later
+   CLI version that accepts such a key from a project file would get it through the session's file.
 
 ## Related Issues/PRs
 
