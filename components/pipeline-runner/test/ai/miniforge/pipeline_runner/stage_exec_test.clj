@@ -295,6 +295,15 @@
       (is (= rejected (:stage.outcome/rejected outcome)))
       (is (= (- (count records) rejected) (:artifact/count artifact))))))
 
+(deftest ^{:stratum 2} test-a-failed-spawn-keeps-the-rejected-count
+  (testing "given a rule that rejects one record, and a spawn fn that throws → the stage fails with one rejection"
+    (let [validate-def (stage :validate {:stage/quality-pack {:pack/id :pack :pack/rules [rejecting-rule]}
+                                         :stage/spawn-fn     :notes})
+          throws       (fn [_ _] (throw (ex-info "no notes" {})))
+          result       (runner/execute-stage validate-def {} {:spawn-fns {:notes throws}} (inputs-of records))]
+      (is (= :permanent-failure (outcome-kind result)))
+      (is (= (count (remove :ok? records)) (get-in result [:stage/outcome :stage.outcome/rejected]))))))
+
 (deftest ^{:stratum 2} test-warnings-are-not-rejections
   (testing "given a warning rule that flags one record → nothing rejected, every record kept"
     (let [outcome    (:stage/outcome (validate warning-rule records))

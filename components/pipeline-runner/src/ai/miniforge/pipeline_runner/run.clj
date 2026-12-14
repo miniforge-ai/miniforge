@@ -42,11 +42,15 @@
 (defn- ^{:stratum 0} outcomes-by-record
   "{:pipeline-run/record-outcomes [...]} for a run of a pipeline that
    declares `record-id`. Without a declaration a record has no name that
-   holds from one stage to the next, so there is nothing to report. A run
-   that goes on from `earlier` also says so, under :pipeline-run/recovers."
+   holds from one stage to the next, so there is nothing to report. A stage
+   whose spawning failed has no output, and its run names what it read. A
+   run that goes on from `earlier` also says so, under
+   :pipeline-run/recovers."
   [record-id earlier connectors {:keys [stages stage-outputs stage-runs]}]
   (when record-id
-    (let [ids      (update-vals stage-outputs (partial record-ids record-id))
+    (let [ids      (into (update-vals stage-outputs (partial record-ids record-id))
+                         (map (juxt :stage/id :stage/read-ids))
+                         (filter :stage/read-ids stage-runs))
           outcomes (record-outcomes stages ids stage-runs)]
       (if earlier
         {:pipeline-run/recovers        (:pipeline-run/id earlier)
@@ -113,7 +117,7 @@
         run-atom     (dag/create-run-atom
                        (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
-        policy       (get pipeline-def :pipeline/publication publication/default-policy)
+        policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
         (run-pipeline-dag run-atom stage-map connectors dag-context)

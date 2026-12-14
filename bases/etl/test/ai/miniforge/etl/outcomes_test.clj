@@ -88,15 +88,15 @@
     (runner/run-pack (write-edn! (io/file dir "pipeline.edn") pipeline)
                      (write-edn! (io/file dir "env.edn") env))))
 
-(deftest ^{:stratum 1} test-a-callers-print-limits-do-not-cut-the-file
-  (testing "*print-length* 1 and *print-level* 1 around the write → every record in full"
+(deftest ^{:stratum 1} test-a-callers-printer-does-not-change-the-file
+  (testing "print limits, unreadable strings and #= forms bound around the write → the file reads back with every record"
     (let [dir (temp-dir)]
       (try
         (let [ids      ["a" "b" "c"]
               run      {:pipeline-run/id              (random-uuid)
                         :pipeline-run/record-outcomes (mapv (fn [id] {:record/id id :record/deliveries {"Publish" :delivered}}) ids)}
               pipeline (str (io/file dir "pipeline.edn"))
-              result   (binding [*print-length* 1 *print-level* 1]
+              result   (binding [*print-length* 1 *print-level* 1 *print-readably* false *print-dup* true]
                          (outcomes/keep-outcomes! pipeline (schema/success :pipeline-run run)))]
           (is (= (:pipeline-run/record-outcomes run)
                  (:pipeline-run/record-outcomes (contents result)))))

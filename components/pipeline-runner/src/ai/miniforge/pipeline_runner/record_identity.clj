@@ -66,16 +66,18 @@
    by the declared `record-id`, or nil. Some have no value in a declared
    field or, when `distinct?`, two share an id. A stage that answers for
    each record by id, as validate and publish stages do, could not say which
-   of the two it means."
+   of the two it means. With no `record-id` declared nothing is checked:
+   positions are always there, and never shared."
   [record-id stage-name records distinct?]
-  (let [ids     (record-ids record-id records)
-        missing (count (filter nil? ids))
-        shared  (if distinct? (repeated ids) [])
-        params  {:name stage-name :field record-id}]
-    (cond
-      (pos? missing) (identity-failure :run/record-id-missing (assoc params :count missing))
-      (seq shared)   (assoc (identity-failure :run/record-id-repeated (assoc params :count (count shared)))
-                            :record/repeated-ids shared))))
+  (when record-id
+    (let [ids     (record-ids record-id records)
+          missing (count (filter nil? ids))
+          shared  (if distinct? (repeated ids) [])
+          params  {:name stage-name :field record-id}]
+      (cond
+        (pos? missing) (identity-failure :run/record-id-missing (assoc params :count missing))
+        (seq shared)   (assoc (identity-failure :run/record-id-repeated (assoc params :count (count shared)))
+                              :record/repeated-ids shared)))))
 
 (comment
   (record-ids [:series :date] [{:series "T10Y2Y" :date "2026-01-02"}]))

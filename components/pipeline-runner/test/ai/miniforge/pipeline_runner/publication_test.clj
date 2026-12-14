@@ -48,6 +48,7 @@
   (doseq [[description declared] [["no policy" {:pipeline/record-id :id}]
                                   [":require-complete" {:pipeline/record-id    :id
                                                         :pipeline/publication :require-complete}]
+                                  ["a nil policy" {:pipeline/record-id :id :pipeline/publication nil}]
                                   ["no policy and no record id" {}]]]
     (testing (str description " and one record rejected → the run fails and the sink is never called")
       (let [[finished published] (published-by declared checked-stages records {})]

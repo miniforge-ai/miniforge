@@ -52,11 +52,14 @@
                  unfinished))))
 
 (defn- ^{:stratum 0} render
-  "`value` as EDN text. Print limits a caller has bound would cut records
-   out of the file without a word."
+  "`value` as EDN text, however the caller has bound the printer. A print
+   limit would cut records out of the file without a word, and the other
+   two would write text that does not read back as `value`."
   [value]
-  (binding [*print-length* nil
-            *print-level*  nil]
+  (binding [*print-length*   nil
+            *print-level*    nil
+            *print-readably* true
+            *print-dup*      false]
     (pr-str (coerce/stringify-instants value))))
 
 (defn- ^{:stratum 0} write-new!

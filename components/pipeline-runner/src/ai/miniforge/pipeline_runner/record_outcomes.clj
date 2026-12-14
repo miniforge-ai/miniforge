@@ -30,12 +30,13 @@
 (defn- ^{:stratum 0} stage-view
   "What `stage` did with its records, from its `run`, nil when it did not
    start: the ids it was given and gave on, and its verdicts and deliveries
-   by id."
-  [ids-by-stage runs {:stage/keys [id dependencies] :as stage}]
+   by id. An ingest stage waits for the stages before it and is given
+   nothing by them."
+  [ids-by-stage runs {:stage/keys [id family dependencies] :as stage}]
   (let [run (get runs id)]
     {:stage      stage
      :run        run
-     :given      (distinct (mapcat ids-by-stage dependencies))
+     :given      (when (not= :ingest family) (distinct (mapcat ids-by-stage dependencies)))
      :carried    (set (get ids-by-stage id))
      :rules      (into {} (map (juxt :record/id :rule/ids)) (:quality/rejections run))
      :deliveries (into {} (map (juxt :record/id identity)) (:publish/deliveries run))}))
@@ -66,17 +67,14 @@
 
 (defn- ^{:stratum 0} with-delivery
   "`outcome` after a publish stage: the delivery it reports with what the
-   sink said went wrong, or :not-attempted when it gave its sink nothing.
-   When publish stages share a name, the delivery furthest from :delivered
-   is the record's."
+   sink said went wrong, or :not-attempted when it gave its sink nothing."
   [outcome {:keys [stage deliveries]} id]
   (let [stage-name (:stage/name stage)
         answer     (get deliveries id)
         delivery   (get answer :record/delivery :not-attempted)
-        error      (:delivery/error answer)
-        distance   {:delivered 0 :not-attempted 1 :failed 2 :unknown 3}]
+        error      (:delivery/error answer)]
     (if (= :publish (:stage/family stage))
-      (cond-> (update-in outcome [:record/deliveries stage-name] #(max-key distance (or % delivery) delivery))
+      (cond-> (assoc-in outcome [:record/deliveries stage-name] delivery)
         error (assoc-in [:delivery/errors stage-name] error))
       outcome)))
 
@@ -124,18 +122,21 @@
    the ids of the records each stage produced; `stage-runs` the stages that
    started. A record is :consumed when a stage did not carry it on, as an
    aggregate does not carry on the records it adds up, and no publish stage
-   was given it."
+   was given it. One that only a failed stage produced is :failed."
   [stages ids-by-stage stage-runs]
   (let [runs        (into {} (map (juxt :stage/id identity)) stage-runs)
         views       (map (partial stage-view ids-by-stage runs) stages)
         views-by-id (reduce (fn [acc [id view]] (update acc id (fnil conj []) view))
                             {}
                             (for [view views, id (:given view)] [id view]))
-        produced    (distinct (mapcat (comp ids-by-stage :stage/id) stage-runs))]
+        produced    (distinct (mapcat (comp ids-by-stage :stage/id) stage-runs))
+        failed      (into #{}
+                          (comp (remove (comp #{:completed} :status)) (mapcat (comp ids-by-stage :stage/id)))
+                          stage-runs)]
     (mapv (fn [id]
             (settled (reduce (partial after-stage id)
                              {:record/id         id
-                              :record/processing :processed
+                              :record/processing (if (contains? failed id) :failed :processed)
                               :record/verdict    :unchecked
                               :record/deliveries {}}
                              (get views-by-id id))))
