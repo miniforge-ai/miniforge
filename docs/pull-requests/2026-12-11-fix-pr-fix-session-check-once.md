@@ -8,14 +8,15 @@
 
 ## Overview
 
-PR 2b of 18 that replace PR #2263. Based on PR 2 (`fix/pr-fix-agent-role-files`), which added the caller's check
+PR 2b of 18 that replace PR #2263. Based on main, which has PR 2 (#2828, squash-merged as aa1dd3265). PR 2 added the
+caller's check
 after each implementer session (`:execution/session-check-fn`). This PR fixes four ways that check could be
 bypassed or ignored, found in PR #2828's review. The check now runs once per session, its result is passed on
 instead of asked again, any non-nil result stops the turn, `false` included, a recovery session the check stops
 ends the turn with the stop error, and the implement phase does not run its curator on a stopped turn. A stop
 after a failed LLM call reports the stop, not the call's error. The implementer's session checkpoint is no longer
-written or read through a link. Main has no
-caller check at all, so PR 2 on its own is not worse than main; no caller passes a check until PR 7
+written or read through a link. Before PR 2, main had no caller check at all, so PR 2 on its own was not worse than
+main; no caller passes a check until PR 7
 (`fix/pr-fix-config-guard`).
 
 ## Motivation
@@ -40,14 +41,18 @@ that the implementer's session checkpoint, `.miniforge/session-id`, was written 
 
 1. `implementer.collect/session-stop` documents the contract: nil goes on, anything else stops, `false` included,
    and callers call it once per session and pass the result on.
-2. `collect-session-artifact` and `normalize-implementer-result` take that result (`stop`) instead of calling the
-   check, and collect nothing unless it is nil. Main's #2929 gave `collect-session-artifact` a `call-succeeded?`
+2. `collect-session-artifact` takes that result (`stop`) instead of calling the check, and collects nothing unless
+   it is nil. `normalize-implementer-result` passes nil: `recover-implementer-submission` calls it only after the
+   recovery's check returned nil. Main's #2929 gave `collect-session-artifact` a `call-succeeded?`
    argument; since PR 2 merged main, it takes both, `stop` first.
 3. `implementer/invoke-with-llm` calls the check once after the primary session. The recovery session runs only
    when that result is nil.
 4. `recover-implementer-submission` calls the check once after the recovery session. When it stops the turn,
    nothing is collected or normalized: a `::recovery-stopped?` sentinel carries the check's result, the recovery's
-   answers and its spend, and `invoke-with-llm` returns the session-stopped error with that result.
+   answers and its spend, and `invoke-with-llm` returns the session-stopped error with that result. The recovery's
+   max-turns branch, after
+   the stop in the same `cond`, passes the check's result to collection too, so reordering the `cond` still collects
+   nothing.
 5. The session-stopped error carries `:implementer/stopped-by :session-check` in its data.
    `implement-result/session-stopped-in-result?` reads it, and the implement phase skips its curator for such a
    result, as it already does for a cancelled, cut or timed-out turn, and, since main's #2929, for a failed call
@@ -72,26 +77,33 @@ that the implementer's session checkpoint, `.miniforge/session-id`, was written 
    1. `stopped-turn-reads-nothing-test` adds a check that returns `false`: nothing is collected, no recovery runs,
       and the error carries `false`.
    2. `the-check-runs-once-per-session-test`: a refusal then nil stops the turn after the primary session, with
-      one call and nothing collected. Nil then a refusal stops it after the recovery session, with two calls and
+         one call, nothing collected, and the stopped-by marker. Nil then a refusal stops it after the recovery
+         session, with two calls and
       nothing collected after the recovery; the error carries the second result and the stopped-by marker.
    3. `a-stopped-recovery-that-submits-code-is-refused-test`: the recovery session submits a valid artifact and
       the check then stops it, once with a refusal and once with `false`. The result is the session-stopped error
-      carrying that result, with no output, and its tokens add both turns' (1 and 2).
+      carrying that result, with no output; its tokens add both turns' (1 and 2), and its cost is the recovery's.
    4. `a-stop-after-a-failed-call-reports-the-stop-test`: a `cli_error` response, and an `adaptive_timeout` one
       with a `:stream-idle` envelope, each then stopped after the primary session and, separately, after the
-      recovery session: the message is the stop's, the error data keeps the call's type, and holds no timeout.
+            recovery session: the message is the stop's, the error data keeps the call's type, and holds no timeout.
+   5. `a-stop-outranks-a-max-turns-cut-test`: a primary session cut at max turns and then stopped gives the stop
+      error with no `:implementer/cut-by`; a recovery session cut at max turns and then stopped gives the stop error,
+      with nothing collected after the recovery.
 2. `implement-test/implement-does-not-curate-a-stopped-session-test`: the implementer returns a stopped error and
    the stubbed curator returns a file, standing for what the session left on disk. The curator is not called, the
    phase result is the implementer's error, and there is no degraded handoff and no code.
 3. `collect-test` passes the new `stop` argument. `the-checkpoint-is-never-written-through-a-link-test`, in a
    repository that commits the link: `.miniforge/` linked to a directory in the repository, `.miniforge/` linked to
    an outside directory, and `.miniforge/session-id` linked to an outside file. No checkpoint is read, `git status
-   --porcelain` (with the host's global excludes off) is empty, the outside directory holds only its own file,
+   --porcelain` is empty (the repository sets `core.excludesFile` to `/dev/null` before `git add`), the outside
+   directory holds only its own file,
    and the outside file keeps its bytes.
 4. Every agent and phase-software-factory test namespace, with PR 1b merged in: 1046 tests, 4705 assertions, 0
    failures. After the review fixes: 1055 tests, 4828 assertions, 0 failures, with main merged in. After merging PR
    2, which
-   took main with #2929 and #2939: 1081 tests, 5005 assertions, 0 failures.
+   took main with #2929 and #2939: 1081 tests, 5005 assertions, 0 failures. After the pre-push review's fixes of that
+   merge, with main merged in through aa1dd3265 (PR 2 squash-merged as #2828; this PR's own diff kept its patch-id):
+   1082 tests, 5000 assertions, 0 failures.
 5. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 10
    mutants, all killed: `false` letting the turn go on (C1) or letting collection run (C1b); collection calling the
    check again (C2); a recovery the check stopped, with a refusal (C3) or with `false` (C3b), normalized as usual;
@@ -102,7 +114,9 @@ that the implementer's session checkpoint, `.miniforge/session-id`, was written 
    now drops `session-stopped?` from the phase's skip next to #2929's `wrote-nothing?`. Two more ran here for PR 2's
    refusal test (`cursor-refusal-terminal-test`), whose artifact session code this PR holds unchanged:
    `run-session` reading the session and the worktree after a refusal (N1), or the worktree alone (N1d), both
-   killed.
+   killed. Pre-push review of the merge, 4 mutants, all killed: a primary max-turns cut (O1) or a recovery one (O2)
+   ranked above the stop; a stopped recovery's cost left out (S1); a primary stop without the stopped-by marker
+   (M1). A check called again on the path where nothing stops was not tested: it fails safe.
 
 ## Deployment Plan
 
@@ -123,9 +137,11 @@ for a link in between.
 1. Only the PR monitor's fix loop passes a session check (PR 7), and it calls the implementer directly. The workflow
    runner passes none, so its gates, its commit of the workspace at the phase boundary and its retries run git on
    the worktree as they do on main. If the workflow ever passes a check, those need the same guard.
-2. A session that throws is not checked by the implementer. Nothing in the implementer runs git after it, the agent
-   boundary turns the throw into an error result, and the fix loop compares the git config after every generation
-   (PR 7).
+2. A session that throws is not checked by the implementer. Nothing in the implementer runs git after it; the agent
+   boundary turns the throw into an error result (for a recovery session, `invoke-with-llm`'s own `try+` does), and
+   the fix loop compares the git config after every generation (PR 7). A check that throws is handled the same way:
+   nothing is collected, but the error carries `:exception/class`, which the phase reads as a cut turn and retries
+   even when a gate denies its work. The check has to return its refusal as a value.
 3. The MCP context server still writes its cross-phase cache, `.miniforge/context-cache.edn`, and reads it back
    without checking for a link (`context-cache/save-cache!`, `read-cache-edn`), as on main. The follow-up after
    this stack is issue #2849.
