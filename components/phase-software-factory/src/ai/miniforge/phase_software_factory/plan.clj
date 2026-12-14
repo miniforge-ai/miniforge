@@ -81,11 +81,15 @@
                            already-satisfied? :already-satisfied
                            success?           :completed
                            :else              :failed)
+        termination (phase-terminal/derive-termination-reason result nil)
         updated-ctx (-> ctx
                         (assoc-in [:phase :ended-at] end-time)
                         (assoc-in [:phase :duration-ms] duration-ms)
                         (assoc-in [:phase :status] phase-status)
                         (assoc-in [:phase :metrics] metrics)
+                        ;; The runner's :workflow/phase-completed reads the
+                        ;; termination reason from the phase map.
+                        (update :phase merge termination)
                         ;; Count a completed OR already-satisfied plan; not a failure.
                         (cond-> succeeded-or-done?
                           (update-in [:execution :phases-completed] (fnil conj []) :plan))
@@ -101,7 +105,7 @@
       (merge {:outcome     (phase/outcome result succeeded-or-done?)
               :duration-ms duration-ms
               :tokens      (get metrics :tokens 0)}
-             (phase-terminal/derive-termination-reason result nil)))
+             termination))
     updated-ctx))
 
 (defn ^{:stratum 0} error-plan

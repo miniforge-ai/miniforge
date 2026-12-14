@@ -106,11 +106,13 @@
           (is (not= :success (:outcome @emitted))))))))
 
 (deftest ^{:stratum 1} leave-plan-success-merges-tokens-test
-  (testing "a successful plan merges tokens, marks :completed, and counts as completed"
+  (testing "a successful plan merges tokens, marks :completed, counts as completed,
+            and leaves its termination reason in the phase map for the runner"
     (with-redefs [phase/emit-phase-completed! (fn [_ctx _phase _data] nil)]
       (let [out (plan/leave-plan (leave-plan-ctx
                                   (response/success {:plan/id (random-uuid) :plan/tasks []}
                                                     {:tokens 100 :metrics {:tokens 100}})))]
         (is (= :completed (get-in out [:phase :status])))
         (is (= 100 (get-in out [:execution/metrics :tokens])))
-        (is (some #{:plan} (get-in out [:execution :phases-completed])))))))
+        (is (some #{:plan} (get-in out [:execution :phases-completed])))
+        (is (= :normal (get-in out [:phase :phase/termination-reason])))))))
