@@ -13,6 +13,10 @@ only if that session wrote files itself. Before this change, a failed call
 on a redirect round passed as a successful implementation, carrying the
 files that earlier rounds had already written.
 
+Two places did that promotion: the implementer agent's own file
+collection, and the implement phase's curator, which runs on a failed
+call too. Both are closed here.
+
 ## Motivation
 
 `collect-session-artifact` first tries the promoted worktree artifact.
@@ -37,6 +41,13 @@ started a verify round, which runs the full test suite (20 to 40 minutes
 here). The same holds for any failed call on a redirect round: an
 authentication error, a network failure, a CLI error.
 
+With the agent fixed alone, the phase would still promote those files.
+`enter-implement` runs the curator on a failed call (it skips only a
+cancelled turn, a cut turn and an infra timeout), and the curator
+collects the task's whole change since its base. It would return
+success, and the phase would pass the earlier rounds' files to verify as
+a degraded handoff.
+
 ## How this PR was made
 
 1. Traced the run 70 log lines above to `collect-session-artifact` and
@@ -55,6 +66,13 @@ authentication error, a network failure, a CLI error.
 4. Wrote two tests, then ran the first against main's sources to confirm
    it fails there (4 failures: the refused turn returned `:status
    :success` with `src/earlier_round.clj`).
+5. Copilot's review of the first push found the curator path above. The
+   agent now marks the error of a failed call that produced nothing
+   (`:implementer/wrote-nothing?`), and `enter-implement` skips the curator
+   for it, as it already does for a cut turn (`:implementer/cut-by`). The
+   implementer's own error then stands, so a rate-limit notice reaches
+   `leave-implement` and the runner as written. A phase test checks both,
+   and fails on the code without the change (6 failures).
 
 ## Changes in Detail
 
@@ -73,21 +91,45 @@ authentication error, a network failure, a CLI error.
    `invoke-with-llm` and the max-turns branch of
    `recover-implementer-submission` each pass `llm/success?` of their own
    response.
-3. `components/agent/test/ai/miniforge/agent/implementer_test.clj`:
+   The final `:else` branch of `invoke-with-llm` (the call failed and
+   produced no artifact, even after the recovery turn) adds
+   `:implementer/wrote-nothing? true` to the error's `:data`.
+3. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_result.clj`:
+   new `wrote-nothing-in-result?` (Layer 0) reads that mark.
+4. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj`:
+   `enter-implement` skips the curator when `wrote-nothing-in-result?`
+   holds, and keeps the implementer's error, beside the cut-turn and
+   infra-timeout cases.
+5. `components/agent/test/ai/miniforge/agent/implementer_test.clj`:
    factories `llm-error-response`, `created-file` and `collected-artifact`
    (the shape `synthetic-artifact` builds), a helper
    `invoke-with-collected-files`, and two `testing` blocks in
    `implementer-invoke-test`:
    - A failed call that wrote nothing, with earlier rounds' files in the
-     worktree, returns an error with no `:code/files`; the recovery turn
-     runs and is refused too; no file-artifact fallback is logged.
+     worktree, returns an error with no `:code/files` and with
+     `:implementer/wrote-nothing?`; the recovery turn runs and is refused
+     too; no file-artifact fallback is logged.
    - A failed call (adaptive timeout) that wrote a file returns success
      with the task's whole change, the earlier round's file included.
+6. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/implement_retry_test.clj`:
+   a factory `wrote-nothing-error` and
+   `a-failed-call-that-wrote-nothing-is-not-curated-test`. With partial
+   files or none in the task's tree, the curator is not called and the
+   implementer's error stands. With a rate-limit notice, `leave-implement`
+   ends the phase `:failed` with the `:implement/rate-limited` verdict,
+   where the curator's empty diff gave `:implement/empty-diff`.
 
 ### Behavior changes
 
-- A failed call that wrote nothing now ends implement as an error. The
-  phase handles it as it handles any failed implementer call.
+- A failed call that wrote nothing now ends implement with the
+  implementer's own error, uncurated, on every round. On a first round,
+  such a call used to reach the curator, which found an empty diff: the
+  phase ended with the terminal `:implement/empty-diff` verdict and the
+  curator's message, and recorded the `:curator-rejected` termination
+  reason. Now a rate-limit notice ends it with `:implement/rate-limited`.
+  Any other error fails the implement gates, which fail closed on the
+  missing output, so it ends with `:repair-requested` (or `:exhausted`
+  without an `:on-fail` phase), and the termination reason is `:normal`.
 - A cut turn's `:partial-files` (max-turns or max-total) lists nothing
   when the cut session wrote nothing. Before, it listed the earlier
   rounds' files. The field is diagnostic only; cut turns are not promoted
@@ -103,21 +145,35 @@ A successful call that wrote nothing on a redirect round is still
 collected with the task's whole change. `collect-worktree-files` documents
 that as intended, and it is unchanged here.
 
-The weekly-limit notice is still not classified as a rate limit. None of
-the three limit patterns (`cli_output/rate-limited?`,
-`implement_result.clj`, `patterns/core.clj`) match "You've hit your weekly
-limit". That is a separate fix.
+The weekly-limit notice is classified as a rate limit by
+[#2934](https://github.com/miniforge-ai/miniforge/pull/2934), not here.
+
+A role file from an earlier session (`.miniforge/implement.edn` is
+gitignored and is never cleared) is still read as this session's output.
+On a failed call, that file can still make the result usable. The fix
+belongs in the session reader shared by every role, and is a separate PR.
+
+Files the agent commits during a failed session are not counted as its
+writes: the session-scoped collector compares uncommitted paths. Such a
+call ends as a failed call; the commit stays in the task's tree, and the
+next successful round collects it with the task's whole change. The
+implementer prompt does not ask the agent to commit.
 
 ## Testing Plan
 
-1. `ai.miniforge.agent.implementer-test` and
-   `ai.miniforge.agent.implementer-extended-test`: 76 tests, 357
-   assertions, 0 failures.
-2. The new failed-call test against main's `collect.clj` and
-   `implementer.clj`: 4 failures, as expected.
-3. All 64 `components/agent` test namespaces: 645 tests, 3160 assertions,
+1. The implement phase and implementer namespaces
+   (`implement-retry-test`, `implement-test`, `implement-spend-test`,
+   `implement-result-usage-test`, `artifact-persistence-test`,
+   `implementer-test`, `implementer-extended-test`,
+   `implementer-rejection-spend-test`): 163 tests, 734 assertions,
    0 failures.
-4. clj-kondo and stratum-lint on the changed files: clean.
+2. The new tests against the code without this PR's source changes:
+   `implement-retry-test` and `implementer-test`, 7 failures, as expected.
+3. All 99 test namespaces of `components/agent` and
+   `components/phase-software-factory`: 1019 tests, 4580 assertions,
+   0 failures.
+4. clj-kondo and stratum-lint on the changed files: clean; each file is a
+   fixed point of `stratum-lint --fix`.
 
 ## Deployment Plan
 
@@ -126,8 +182,12 @@ change.
 
 ## Related Issues/PRs
 
-1. #2661: a max-turns cut is detected and retried, not promoted.
-2. #2806: the DAG keeps verify's rate-limit judgement.
+1. [#2661](https://github.com/miniforge-ai/miniforge/pull/2661): a max-turns
+   cut is detected and retried, not promoted.
+2. [#2806](https://github.com/miniforge-ai/miniforge/pull/2806): the DAG keeps
+   verify's rate-limit judgement.
+3. [#2934](https://github.com/miniforge-ai/miniforge/pull/2934): the weekly
+   usage-limit notice is classified as a rate limit.
 
 ## Checklist
 

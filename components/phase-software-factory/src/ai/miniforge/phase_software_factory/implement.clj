@@ -438,6 +438,9 @@
         turn-cut? (implement-result/turn-cut-in-result? impl-result)
         ;; Nor a network drop or backend timeout: its files may be mid-write.
         infra-timeout? (implement-result/infra-timeout-in-result? impl-result)
+        ;; Nor a failed call that wrote nothing: the curator would promote
+        ;; the task's tree, which holds only earlier rounds' files.
+        wrote-nothing? (implement-result/wrote-nothing-in-result? impl-result)
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -446,7 +449,7 @@
         ;; the implementer truly wrote nothing, the curator fast-fails with a
         ;; clear "no files" error instead of silently retrying.
         curator-result
-        (if (or cancelled-turn? turn-cut? infra-timeout?)
+        (if (or cancelled-turn? turn-cut? infra-timeout? wrote-nothing?)
           impl-result
           (try
             (agent/curate-implement-output
@@ -525,8 +528,9 @@
                  ;; gates treat it as RETRIABLE rather than terminal.
                  stalled?
                  (assoc-in impl-result [:error :data :code] :agent-stalled)
-                 ;; Cut turn or infra timeout: not curated, so the agent's error stands.
-                 (or turn-cut? infra-timeout?)
+                 ;; Cut turn, infra timeout, or a failed call that wrote
+                 ;; nothing: not curated, so the agent's error stands.
+                 (or turn-cut? infra-timeout? wrote-nothing?)
                  impl-result
                  ;; Curator found files — use its artifact, even if the
                  ;; implementer reported error. Merge implementer metrics through.

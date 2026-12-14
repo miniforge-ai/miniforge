@@ -381,8 +381,12 @@
                       ;; preserve the full llm-error shape into :data so the
                       ;; phase-completed event carries :type / :stderr /
                       ;; :stdout / :timeout / :exit-code for post-mortem.
+                      ;; `:implementer/wrote-nothing?` keeps the phase's
+                      ;; curator from promoting the task's tree, which holds
+                      ;; only earlier rounds' files.
                       (result-boundary/error-response final
-                                                      (messages/t :error/llm-failed)))]
+                                                      (messages/t :error/llm-failed)
+                                                      {:data {:implementer/wrote-nothing? true}}))]
       ;; Session channel: which files the agent actually read (Codex SPEC
       ;; §7.4.2). The phase layer turns this into consultation provenance.
       ;; some?, not seq: an EMPTY reads log is "known: nothing was read",

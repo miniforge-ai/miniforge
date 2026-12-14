@@ -676,6 +676,8 @@
           result (invoke-with-collected-files (session-map) logger refuse-call
                                               nil earlier-rounds)]
       (is (response/error? result))
+      (is (true? (get-in result [:error :data :implementer/wrote-nothing?]))
+          "the phase's curator must not promote the task's tree either")
       (is (nil? (get-in result [:output :code/files])))
       (is (= 2 @chat-calls) "the submission-recovery turn ran and was refused too")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback)))))

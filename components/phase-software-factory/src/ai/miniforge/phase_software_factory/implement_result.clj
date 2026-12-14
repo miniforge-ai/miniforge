@@ -128,6 +128,13 @@
   [result]
   (some? (get-in result [:error :data :implementer/cut-by])))
 
+(defn ^{:stratum 0} wrote-nothing-in-result?
+  "True when the implementer's call failed and its session wrote nothing
+   (`:implementer/wrote-nothing?`). The task's tree then holds only
+   earlier rounds' files, so the curator must not promote them."
+  [result]
+  (true? (get-in result [:error :data :implementer/wrote-nothing?])))
+
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."
   [result default-msg]
