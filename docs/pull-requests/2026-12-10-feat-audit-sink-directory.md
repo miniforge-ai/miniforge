@@ -211,7 +211,7 @@ Infrastructure: an adapter over the local filesystem, behind the
     read back and the missing `own-receipt` (item 4), and the stale
     revision (the readable-receipt check in item 3).
 11. The conformance tests pass unchanged. The three namespaces run 45
-    tests with 154 assertions.
+    tests with 155 assertions.
 
 ## Deployment Plan
 
