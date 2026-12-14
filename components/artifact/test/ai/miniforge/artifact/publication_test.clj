@@ -6,7 +6,7 @@
             [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-boundary :as boundary]
-            [ai.miniforge.artifact.publication :as publication]
+            [ai.miniforge.artifact.publication-read :as publication-read]
             [ai.miniforge.artifact.publication-files :as files]
             [ai.miniforge.artifact.publication-fixtures :refer [with-directory]]
             [ai.miniforge.artifact.publication-record :as record-codec]
@@ -38,7 +38,7 @@
     (doseq [value values] (is (= value (artifact/publish! directory value))))
     (spit (io/file directory ".artifact-incomplete.tmp") "unfinished")
     (is (= (set values) (set (artifact/list-published directory))))
-    (with-redefs [publication/read-record (constantly nil)]
+    (with-redefs [publication-read/read-record (constantly nil)]
       (is (anomaly/anomaly? (artifact/list-published directory))))
     (spit malformed "{}")
     (is (anomaly/anomaly? (artifact/list-published directory)))

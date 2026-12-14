@@ -24,8 +24,10 @@
    [ai.miniforge.artifact.content-json :as content-json]
    [ai.miniforge.artifact.publication :as publication]
    [ai.miniforge.artifact.publication-boundary :as publication-boundary]
+   [ai.miniforge.artifact.publication-directory :as publication-directory]
    [ai.miniforge.artifact.publication-identity :as publication-identity]
    [ai.miniforge.artifact.publication-inventory :as publication-inventory]
+   [ai.miniforge.artifact.publication-read :as publication-read]
    [ai.miniforge.artifact.snapshot :as snapshot]
    [ai.miniforge.schema.interface :as schema]
    [clojure.string :as str]
@@ -69,7 +71,7 @@
 
 (def ^{:stratum 0} canonical-publication-directory?
   "True for an existing canonical absolute publication directory, without writing or claiming ownership."
-  publication/canonical-directory?)
+  publication-directory/canonical?)
 
 (defn ^{:stratum 0} publish!
   "Synchronously publish an immutable artifact to an existing canonical directory.
@@ -86,7 +88,7 @@
   [directory artifact]
   (if (and (string? directory) (not (str/blank? directory)) (schema/valid-artifact? artifact))
     (publication-boundary/call-with-exception-handling
-     (:artifact/id artifact) #(publication/publish! directory artifact))
+     (:artifact/id artifact) #(publication/publish! (publication-directory/over-directory directory) artifact))
     (publication-boundary/failure :invalid-input :publication/invalid (:artifact/id artifact))))
 
 (defn ^{:stratum 0} read-published
@@ -95,7 +97,7 @@
   [directory id]
   (if (and (string? directory) (not (str/blank? directory)) (uuid? id))
     (publication-boundary/call-with-exception-handling id :fault :publication/read-failed
-                                                     #(publication/read-record directory id))
+                                                     #(publication-read/read-record (publication-directory/over-directory directory) id))
     (publication-boundary/failure :invalid-input :publication/invalid id)))
 
 (defn ^{:stratum 0} list-published
@@ -105,7 +107,7 @@
   [directory]
   (if (and (string? directory) (not (str/blank? directory)))
     (publication-boundary/call-with-exception-handling
-     nil :fault :publication/read-failed (partial publication-inventory/read-records directory))
+     nil :fault :publication/read-failed (partial publication-inventory/read-records (publication-directory/over-directory directory)))
     (publication-boundary/failure :invalid-input :publication/invalid nil)))
 
 ;; Re-export protocol for public API

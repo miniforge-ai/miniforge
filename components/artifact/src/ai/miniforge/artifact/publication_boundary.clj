@@ -16,10 +16,6 @@
        (catch IllegalArgumentException _ false)
        (catch java.io.IOException _ false)))
 
-(defn- ^{:stratum 0} publish-and-confirm! [publish confirm]
-  (let [published (publish)]
-    (if (anomaly/anomaly? published) published (confirm))))
-
 (defn ^{:stratum 0} retain-cleanup-failure
   "One anomaly for an operation that gave `result` and whose cleanup gave
    the anomaly `cleanup`: `result` with the cleanup's failure in its data
@@ -48,8 +44,3 @@
     (if (anomaly/anomaly? cleaned)
       (retain-cleanup-failure :publication/stored result cleaned)
       result)))
-
-(defn ^{:stratum 2} publish-with-cleanup [id publish confirm cleanup]
-  (let [result (call-with-exception-handling id (partial publish-and-confirm! publish confirm))
-        cleaned (call-with-exception-handling id :unavailable :publication/cleanup-failed cleanup)]
-    (if (anomaly/anomaly? cleaned) (retain-cleanup-failure :publication/confirmed-artifact result cleaned) result)))
