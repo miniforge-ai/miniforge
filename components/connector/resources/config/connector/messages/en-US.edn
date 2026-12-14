@@ -15,4 +15,7 @@
 
   ;; Cursor validation (cursor.clj)
   :cursor/type-required                 ":cursor/type is required"
-  :cursor/type-invalid                  ":cursor/type must be one of {allowed}"}}
+  :cursor/type-invalid                  ":cursor/type must be one of {allowed}"
+
+  ;; Publish receipts (receipt.clj)
+  :receipt/unaccounted                  "The sink's receipts do not account for the {records} records it was given: {problems} problem(s)"}}

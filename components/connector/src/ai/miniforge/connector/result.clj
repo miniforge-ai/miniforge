@@ -56,9 +56,3 @@
    :checkpoint/created (Instant/now)
    :checkpoint/status  :committed
    :checkpoint/cursor  cursor-state})
-
-;; -- SinkConnector --
-(defn ^{:stratum 0} publish-result
-  [records-written records-failed]
-  {:publish/records-written records-written
-   :publish/records-failed  records-failed})
