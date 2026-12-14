@@ -76,11 +76,11 @@
   ;; ── Tier 2: Core Reliability ─────────────────────────
   {:id :rn-04
    :spec "work/rn-04-sli-slo-engine.spec.edn"
-   :title "SLI/SLO/Error Budget Engine"
+   :title "Feed SLI inputs from each run's event stream"
    :tier 2
    :depends-on [:rn-01 :rn-02 :rn-03]
-   :effort :L
-   :components {:new [:reliability-metrics] :extend [:observer]}}
+   :effort :S
+   :components {:extend [:agent]}}
 
   {:id :rn-05
    :spec "work/rn-05-degradation-modes.spec.edn"

@@ -121,6 +121,18 @@
       (is (true? (:passed? result)))
       (is (= :nothing-to-test (-> result :warnings first :type))))))
 
+(deftest ^{:stratum 1} already-done-claim-no-test-ran-for-fails-test
+  (testing "given an already-done claim and a runner that reported nothing to
+            test → fails as untested"
+    (let [metrics {:no-tests? true :already-done-claim? true}
+          result  (gate-test/check-tests-pass nil (verify-ctx (zero-test-result metrics)))]
+      (is (false? (:passed? result)))
+      (is (= :claim-untested (-> result :errors first :type)))))
+  (testing "given an already-done claim and tests that passed → passes"
+    (let [metrics {:pass-count 3 :already-done-claim? true}
+          result  (gate-test/check-tests-pass nil (verify-ctx (zero-test-result metrics)))]
+      (is (true? (:passed? result))))))
+
 (deftest ^{:stratum 1} failing-tests-deny-test
   (testing "positive :fail-count in the phase result fails the gate even with
             a nil artifact (the production verify shape)"

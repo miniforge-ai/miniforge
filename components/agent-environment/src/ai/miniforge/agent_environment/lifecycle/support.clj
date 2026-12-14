@@ -150,15 +150,17 @@
   (assoc-in entry [:entry/admissions id :admission/end-unseen?] true))
 
 (defn ^{:stratum 0} uncleared
-  "`result` once the ledger cleared its admission, `cleared` being the
-   change, or when the call failed, bare or as its value. Else the ledger's
-   anomaly in place of the value, with its steps: the entry still shows the
-   call in flight, its outcome unknown."
+  "`result` once the ledger recorded that its call ended, `cleared` being
+   the change. Else the entry may still show the call in flight: a failed
+   call, bare or as its value, is marked `end-unrecorded`; any other has the
+   ledger's anomaly in place of its value, with its steps, its outcome
+   unknown."
   [cleared result]
   (let [value (get result :call/value result)]
-    (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? value)))
-      (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
-      result)))
+    (cond
+      (not (anomaly/anomaly? cleared)) result
+      (anomaly/anomaly? value) (controller/end-unrecorded result)
+      :else (assoc result :call/value cleared :call/reason (anomaly/subtype cleared)))))
 
 (defn ^{:stratum 0} survives-cancel?
   "True for an admission whose operation a cancelled entry still admits."
@@ -185,12 +187,27 @@
 (defn ^{:stratum 0} live-grant
   "The grant whose id is `grant-id`, read now through the controller's
    `:current-grant`: nil when there is no id or the authority holds none,
-   or a `grant-unavailable` anomaly when the authority cannot be read."
+   or a `grant-unavailable` anomaly when the authority cannot be read,
+   answering an anomaly or throwing an exception. An Error is thrown on,
+   and so is an interrupt, with the thread's interrupt flag set: an
+   InterruptedException or file-channel interruption, or a subclass, or an
+   InterruptedIOException of that exact class, whose subclasses, such as
+   SocketTimeoutException, report timeouts instead."
   [c grant-id]
-  (let [current (when grant-id ((:controller/current-grant c) grant-id))]
-    (if (anomaly/anomaly? current)
-      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
-      current)))
+  ;; Plain try: this component has no slingshot dependency (rule 211).
+  (try
+    (let [current (when grant-id ((:controller/current-grant c) grant-id))]
+      (if (anomaly/anomaly? current)
+        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
+        current))
+    (catch Exception exception
+      ;; Classes by name: Babashka does not expose the file-channel ones.
+      (let [lineage (map #(.getName ^Class %) (take-while some? (iterate #(.getSuperclass ^Class %) (class exception))))
+            interrupts #{"java.lang.InterruptedException" "java.nio.channels.ClosedByInterruptException"
+                         "java.nio.channels.FileLockInterruptionException"}]
+        (if (or (some interrupts lineage) (= "java.io.InterruptedIOException" (first lineage)))
+          (do (.interrupt (Thread/currentThread)) (throw exception))
+          (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id}))))))
 
 (defn ^{:stratum 0} subject-of
   [acting request environment]
@@ -250,33 +267,6 @@
   (or (lease/lease-refusal entry operation lease (now c))
       (admission/principal-refusal acting (:entry/request entry))))
 
-(defn- ^{:stratum 1} withdrawn? [c entry]
-  (let [withdraw (partial protocol/revoke-key! (provider c))
-        target (controller/target entry)]
-    (= :outcome/applied (uninterruptible #(answered withdraw target)))))
-
-(defn- ^{:stratum 1} after-denial [c entry reason]
-  (cond
-    (or (nil? reason) (not (admission/key-asked? (:entry/request entry)))) reason
-    (withdrawn? c entry) (vary-meta (refusal/reason-anomaly reason {}) assoc ::controller/withdrawal :outcome/applied)
-    :else (let [failure (refusal/reason-anomaly :anomalies.agent-environment/key-revocation-uncertain {:grant/reason reason})]
-            (vary-meta failure assoc ::controller/withdrawal :outcome/uncertain))))
-
-(defn ^{:stratum 1} authority-refusal
-  "Nil when `operation` runs under no live grant, or when the grant that
-   authorized `entry` still authorizes `acting` for its request now; else
-   the refusal reason, or the anomaly when the authority cannot be read.
-   Checked at each call, so a revoked grant refuses even a call queued
-   before the revocation. A definitive denial on a keyed entry also
-   withdraws its binding. A lookup failure alone cannot establish revocation."
-  [c operation acting entry]
-  (let [effect (get admission/operation-effects operation)
-        grant (when effect (live-grant c (:entry/grant-id entry)))]
-    (cond
-      (nil? effect) nil
-      (anomaly/anomaly? grant) grant
-      :else (after-denial c entry (admission/grant-refusal effect grant acting (:entry/request entry) (now c))))))
-
 (defn ^{:stratum 1} grant-record-refusal
   "Nil when, at the time read after the lookup, `request` has not expired
    and the grant authority's own record of the grant whose id `grant` names
@@ -306,11 +296,11 @@
 
 (defn ^{:stratum 1} kept-unseen!
   "Mark `admission` on `lease`'s entry as returned with its end unseen and
-   return `result`, the provider's failure: the call may still run, so it
-   stays in flight until a confirmed stop or a verified release ends it."
+   return `result`, the provider's failure, or `uncleared`'s when the
+   ledger did not mark it: the call may still run, so it stays in flight
+   until a confirmed stop or a verified release ends it."
   [c lease admission result]
-  (controller/settle! c lease (partial admission-end-unseen (:admission/id admission)))
-  result)
+  (uncleared (controller/settle! c lease (partial admission-end-unseen (:admission/id admission))) result))
 
 (defn ^{:stratum 1} cancel-stops
   "Ids of the calls admitted on `entry` that a cancel refuses: the work a
