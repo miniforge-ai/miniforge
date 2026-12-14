@@ -105,7 +105,8 @@
    anomaly saying it printed no pid."
   [result]
   (or (when-let [[_ pid claimed] (when (succeeded? result)
-                                   (re-matches #"(\d+)( claimed)?" (str/trim (str (:exec/stdout result)))))]
+                                   (re-matches (re-pattern (str "(" shell/process-identity ")( claimed)?"))
+                                               (str/trim (str (:exec/stdout result)))))]
         {:launch/pid pid :launch/claimed? (some? claimed)})
       (launch-failed result)))
 
@@ -115,7 +116,7 @@
   [handle config attempt turn]
   (let [dir (shell/run-dir (:config/workdir config) attempt turn)
         recorded (command/read-present handle (settings/timeout-ms) (shell/turn-file dir shell/launch-pid))
-        pid (when (string? recorded) (re-matches #"\d+" (str/trim recorded)))]
+        pid (when (string? recorded) (re-matches shell/process-identity (str/trim recorded)))]
     (cond
       (nil? recorded) nil
       (anomaly/anomaly? recorded) recorded
@@ -136,7 +137,7 @@
       (not (succeeded? (run-script! handle (shell/credential-script credentials))))
       (conj :anomalies.agent-worker/credential-missing)
 
-      (not (succeeded? (run-script! handle (shell/present-script shell/group-tool))))
+      (not (succeeded? (run-script! handle (shell/process-probe-script))))
       (conj :anomalies.agent-worker/cancel-tool-missing))))
 
 (defn ^{:stratum 1} status

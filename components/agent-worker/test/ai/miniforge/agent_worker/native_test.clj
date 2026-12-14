@@ -207,7 +207,7 @@
     (testing "given the same text and no spend grant any more → that turn, recovered under the lease alone"
       (let [steered (steer nil "Go on.")]
         (is (= 2 (:session/turn steered)))
-        (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered))))
+        (is (= (str nf/second-turn-dir "#" nf/recovered-pid) (:session/process-ref steered))))
       (is (= 1 (second-launches))))))
 
 (deftest ^{:stratum 1} test-a-turn-whose-launch-reply-was-lost-launches-once
@@ -229,7 +229,7 @@
       (is (= :anomalies.agent-worker/turn-uncertain (reason (steer nil "Go on."))) "the turn runs another call's text")
       (nf/launched! w nf/second-turn-dir (:session/binding session) "Go on.")
       (let [steered (steer nil "Go on.")]
-        (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered)))
+        (is (= (str nf/second-turn-dir "#" nf/recovered-pid) (:session/process-ref steered)))
         (is (= 2 (:session/turn steered)))
         (is (= "native-7" (:session/native-id steered)) "the id turn 1 reported, which the steer resumed")
         (is (not (anomaly/anomaly? (worker/inspect (:wc w) (:acting w) steered))) "the recovered turn is the recorded session")
@@ -291,7 +291,7 @@
       (is (= :anomalies.agent-worker/turn-uncertain (reason (start nil)))))
     (testing "given the pid recorded and no spend grant any more → recovered under the lease alone, nothing launched"
       (nf/launched! w nf/turn-dir (:submission/binding submission) prompt)
-      (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
+      (is (= (str nf/turn-dir "#" nf/recovered-pid) (:session/process-ref (start nil))))
       (is (= 2 (count (nf/launched-scripts w)))))))
 
 (deftest ^{:stratum 1} test-a-launch-that-cannot-tell-whose-turn-is-recorded-may-still-run
@@ -299,7 +299,7 @@
         launch #(turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) {:worker/attempt 1} 1 prompt nil)
         pid! #(env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") %)]
     (testing "given a recorded pid whose launch's owner key cannot be read → that failure, marked may still run"
-      (pid! "4343\n")
+      (pid! (str nf/recovered-pid "\n"))
       (let [failed (launch)]
         (is (= :not-found (:anomaly/type failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
@@ -320,7 +320,7 @@
       (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
     (testing "given the pid recorded and no spend grant any more → the retry recovers the session, nothing launched"
       (nf/launched! w nf/turn-dir (:submission/binding submission) prompt)
-      (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
+      (is (= (str nf/turn-dir "#" nf/recovered-pid) (:session/process-ref (start nil))))
       (is (= 1 (count (nf/launched-scripts w)))))))
 
 (deftest ^{:stratum 1} test-a-launch-whose-inputs-were-not-written-started-nothing
@@ -342,7 +342,7 @@
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
       (testing (str "given " missing ", the pid recorded and no spend grant any more → the retry recovers the session")
         (nf/launched! w nf/turn-dir (:submission/binding submission) prompt)
-        (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
+        (is (= (str nf/turn-dir "#" nf/recovered-pid) (:session/process-ref (start nil))))
         (is (= 1 (count (nf/launched-scripts w))) "nothing launched again")))))
 
 (deftest ^{:stratum 1} test-missing-harness-credential-or-cancel-tool-fails-preflight

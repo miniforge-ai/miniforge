@@ -20,6 +20,7 @@
    argument is single-quoted; the prompt travels in a file, never on a
    command line."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -53,10 +54,12 @@
   "Where a turn's first launch records the wrapper's pid, under the `launch/` directory that claims the turn."
   "launch/pid")
 
-(def ^{:stratum 0} status-scans
-  "How many scans of the process table the status line makes before it
-   gives up on one that no process creation interrupted."
-  5)
+(def ^{:stratum 0} process-identity
+  "The leader's PID, start time, PID namespace and boot ID."
+  #"(?:[2-9]|[1-9][0-9]+):[0-9]+:[1-9][0-9]*:[0-9a-f]{32}")
+
+(def ^{:private true :stratum 0} process-helper
+  (delay (slurp (io/resource "config/agent-worker/process_group.py"))))
 
 (def ^{:stratum 0} claimed-exit
   "Exit status of a launch line that found its turn claimed and no pid
@@ -103,58 +106,8 @@
 
 (defn ^{:stratum 1} command-line [argv] (str/join " " (map quote-arg argv)))
 
-(defn ^{:stratum 1} status-script
-  "Running while any live, non-zombie member of the turn's process group
-   (whose id is the wrapper `pid`) remains: the wrapper until it records the
-   exit, and any tool that ignored TERM and outlived it. Only then does the
-   exit file count, since the harness can write files and could write that
-   one early. A PID 1 that never reaps leaves zombies, so the state is read
-   from each thread's `/proc/<pid>/task/<tid>/stat` after its command name,
-   not from `kill -0`; a process whose leading thread ended shows as a
-   zombie in its own stat while its other threads still run. A stat is read
-   whole, line by line, since a task's name can hold a newline; one that
-   cannot be read, or reads without the `) ` that ends the name, fails the
-   line while its task remains, so an unreadable member never counts as
-   gone. The scan reads with shell builtins, so it
-   starts no process, and counts as finding no member only when the pid
-   namespace's last allocated pid (`/proc/loadavg`) is the same before and
-   after it: a tool forked during the scan, after the members listed at its
-   start had exited, would otherwise go unseen. A scan that never settles
-   fails the line."
-  [dir pid]
-  (let [exit-file (quote-arg (turn-file dir "exit"))]
-    (str "[ -d /proc/self/task ] || exit 1; n=0; while :; do read -r _ _ _ _ a < /proc/loadavg || exit 1; "
-         "for f in /proc/[0-9]*/task/[0-9]*/stat; do "
-         "t=; { while IFS= read -r l; do t=\"$t$l \"; done < \"$f\"; } 2>/dev/null; "
-         "case \"$t\" in *\") \"*) ;; *) [ -e \"${f%/stat}\" ] && exit 1; continue;; esac; set -- ${t##*) }; "
-         "if [ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
-         "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && break; n=$((n+1)); "
-         "[ \"$n\" -lt " status-scans " ] || { echo 'the process table kept changing' >&2; exit 1; }; done; "
-         "if [ -f " exit-file " ]; then cat " exit-file "; else echo gone; fi")))
-
-(defn ^{:stratum 1} cancel-script
-  "Signal the turn's whole process group, whose id is the wrapper `pid`, so
-   tools the harness started stop with it; the wrapper only handles TERM and
-   then records the exit. `kill -TERM -<id>` is the form busybox ash, dash
-   and bash all signal a group with: dash and bash 3.2 read the id in
-   `-s TERM -<id>` as an option, and busybox reads `--` as a bad pid. An
-   empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1`
-   signal far more than the turn. Before signalling it marks the turn
-   `cancel` in `dir`, which the wrapper checks after it forks the harness,
-   so a TERM that reaches the wrapper before the harness exists still stops
-   it. Each cancel makes its own mark, `cancel-<its shell pid>`, a
-   directory: `mkdir` follows no link, and anything named with the prefix
-   counts, a dangling link included. Exits nonzero when nothing was
-   signalled, so the request reports false, and then removes its own mark,
-   leaving nothing behind to stop a later start; a concurrent cancel that
-   did signal keeps its own.
-   A mark it can neither make nor find still signals, but exits nonzero:
-   a harness not started yet could then still start. Its flags are set
-   before use, so none is inherited from the environment's shell."
-  [dir pid]
-  (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; m=" (quote-arg (turn-file dir cancel-mark))
-       "-$$; made=0; k=0; mkdir \"$m\" 2>/dev/null && made=1; [ -e \"$m\" ] || [ -L \"$m\" ] || k=1; kill -TERM -\"$p\" 2>/dev/null"
-       " || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit $k"))
+(defn- ^{:stratum 1} process-command [operation & args]
+  (str/join " " (map quote-arg (into ["python3" "-I" "-c" @process-helper operation] args))))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 
@@ -177,50 +130,56 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} process-probe-script []
+  (str group-tool " " (process-command "probe")))
+
+(defn ^{:stratum 2} process-identity-script [pid]
+  (process-command "identity" pid))
+
+(defn ^{:stratum 2} status-script
+  "Inspect the recorded incarnation. Only read the exit after its group drains."
+  [dir ref]
+  (if (re-matches process-identity ref)
+    (process-command "status" dir ref)
+    "echo gone"))
+
+(defn ^{:stratum 2} cancel-script
+  "Mark cancellation before signaling the exact process group through a pidfd.
+   A failed signal removes only this call's mark. A missing mark suppresses
+   acknowledgement even if the signal was sent."
+  [dir ref]
+  (if (re-matches process-identity ref)
+    (str "m=" (quote-arg (turn-file dir cancel-mark)) "-$$; made=0; k=0; "
+         "mkdir \"$m\" 2>/dev/null && made=1; [ -e \"$m\" ] || [ -L \"$m\" ] || k=1; "
+         (process-command "cancel" ref) " 2>/dev/null"
+         " || { [ \"$made\" = 1 ] && rmdir \"$m\"; exit 1; }; exit $k")
+    "exit 1"))
+
 (defn ^{:stratum 2} launch-script
-  "Start the turn once. Making `launch/` claims it; only the call that made it
-   moves its inputs from `staging` into the turn directory, so a retry never
-   rewrites what a running harness reads. That call runs `argv` in `workdir` in
-   the background with the prompt on stdin and its stream and errors in files.
-   Before it runs the harness, the wrapper ignores TERM and records its own
-   pid, written aside and renamed so no reader sees it half written; then it
-   closes its stdout, and only then does the call print the pid it started, not
-   the file the harness can write. So no caller holds the pid, and no cancel
-   can signal it, until the wrapper ignores TERM and its pid is recorded; a
-   cancel cannot kill the wrapper half started and leave no pid and no exit.
-   When the wrapper ends without recording its pid, nothing started, so the
-   call releases the claim and exits 1, and a retry can launch. A launch shell
-   that dies after starting the wrapper leaves no harness running unrecorded,
-   and a claim whose wrapper never recorded stays without a pid, so its turn
-   stays in flight. The wrapper runs under `group-tool`, which does not fork
-   for a background job, so it leads a group whose id is that pid and the
-   harness runs in it. The wrapper then handles TERM by noting it (a handler,
-   not an ignore, so the harness keeps the default) and writes the exit status
-   once the harness ends. It runs the harness from a subshell, which resets
-   that handler, checks for a cancel mark or a noted TERM and execs it: a
-   cancel marks before it signals, so either the subshell sees the mark and
-   exits `sigterm-exit`, or the signal finds the harness's process. The noted
-   TERM starts at 0, so none is inherited from the environment. When moving the
-   inputs fails, nothing started, so that call removes the claim and its staged
-   inputs and exits 1, and a retry can launch. A call that finds the turn
-   claimed removes its own staged inputs and prints the recorded pid followed
-   by `claimed`, so its caller checks that the turn was launched for its call,
-   or exits `claimed-exit` when none is recorded yet."
+  "Claim and stage a turn once. The wrapper publishes its PID and incarnation
+   before starting the harness. It holds the group identity until every other
+   live member exits, then records the harness exit."
   [workdir dir staging argv]
   (let [pid-file (turn-file dir launch-pid)
         mark (quote-arg (turn-file dir cancel-mark))
-        wrapper (str "c=0; trap \"\" TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
-                     " " (quote-arg pid-file) " || exit 1; exec > /dev/null; trap c=1 TERM; "
+        wrapper (str "c=0; trap \"\" TERM; identity=$("
+                     (process-command "identity") " \"$$\") || exit 1; "
+                     "printf '%s\\n' \"$identity\" > " (quote-arg (str pid-file ".new")) " && mv "
+                     (quote-arg (str pid-file ".new")) " " (quote-arg pid-file)
+                     " || exit 1; printf '%s\\n' \"$identity\"; exec > /dev/null; trap c=1 TERM; "
                      "( for f in " mark "*; do { [ -e \"$f\" ] || [ -L \"$f\" ]; } && exit " sigterm-exit "; done; "
                      "[ \"$c\" = 1 ] && exit " sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
-                     "; echo $? > " (quote-arg (turn-file dir "exit")))
+                     "; result=$?; "
+                     (process-command "drain") " \"$$\" && echo \"$result\" > " (quote-arg (turn-file dir "exit")))
         discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")
         release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
     (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
          (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then p=$("
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null & echo \"$!\"); if [ -e "
-         (quote-arg pid-file) " ]; then echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null &); if [ -n \"$p\" ]; then "
+         "echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
          discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
          " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi")))
+
+(comment (process-probe-script))
