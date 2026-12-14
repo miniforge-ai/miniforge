@@ -19,13 +19,13 @@
   "Boundary validation for the interface: an invalid input is an
    `:invalid-input` anomaly naming the schema it failed, and no receipt."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.messages :as msg]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.tenancy.interface :as tenancy]
    [malli.core :as m]))
 

@@ -115,7 +115,7 @@ Where a run's built images are pushed and pulled.
 Miniforge's own records and artifacts, kept outside disposable compute.
 
 1. Ports:
-   1. `LedgerStore` (`agent-environment`, `interface/ledger.clj`):
+   1. `LedgerStore` (`ledger-store`, `interface/protocol.clj`):
       `read-entry`, `write-entry!` (compare-and-set on revision), `entries`.
       Exists.
    2. `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):

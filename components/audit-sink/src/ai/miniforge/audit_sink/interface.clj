@@ -8,11 +8,11 @@
    `LedgerStore`. It detects a rewritten, missing or deleted entry on read;
    an identity that can write both stores can defeat it."
   (:require
-   [ai.miniforge.agent-environment.interface :as agent-environment]
    [ai.miniforge.audit-sink.conformance :as conformance]
    [ai.miniforge.audit-sink.conformance.checks :as checks]
    [ai.miniforge.audit-sink.memory :as memory]
-   [ai.miniforge.audit-sink.sink :as sink]))
+   [ai.miniforge.audit-sink.sink :as sink]
+   [ai.miniforge.ledger-store.interface :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,7 +61,7 @@
 (defn ^{:stratum 1} memory-sink
   "An empty sink held in memory, entries and checkpoint alike."
   []
-  (chained-sink (memory-entries) (agent-environment/memory-ledger) memory-sink-id))
+  (chained-sink (memory-entries) (ledger-store/memory-ledger) memory-sink-id))
 
 (comment
   (require '[ai.miniforge.audit-sink.interface.protocol :as protocol])

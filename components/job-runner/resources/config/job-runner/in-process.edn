@@ -1,0 +1,3 @@
+{:concurrency 2
+ :capacity 16
+ :shutdown-wait-ms 1000}

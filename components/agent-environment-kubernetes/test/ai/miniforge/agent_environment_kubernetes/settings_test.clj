@@ -106,6 +106,27 @@
     (doseq [k [:kubernetes/ready-timeout-seconds :kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]
       (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason (dissoc (fx/settings) k))) (str k)))))
 
+(deftest ^{:stratum 1} test-readiness-settings-are-required-and-checked
+  (doseq [bad [(dissoc (fx/settings) :kubernetes/cluster-domain) (assoc (fx/settings) :kubernetes/cluster-domain "Cluster.Local")
+               (dissoc (fx/settings) :kubernetes/check-grace-ms) (assoc (fx/settings) :kubernetes/check-grace-ms 0)]]
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason bad))))
+  (is (nil? (reason (fx/settings)))))
+
+(deftest ^{:stratum 1} test-check-pod-settings-are-required-and-a-bad-one-is-named
+  (let [named-in (fn [bad] (set (map (comp first :in) (get-in (kubernetes/settings-failure bad) [:anomaly/data :explain :errors]))))
+        keys-checked [:kubernetes/check-image :kubernetes/check-limits :kubernetes/check-start-ms :kubernetes/check-poll-ms]]
+    (doseq [k keys-checked
+            :let [missing (dissoc (fx/settings) k)]]
+      (is (= [:anomalies.agent-environment-kubernetes/invalid-settings true] [(reason missing) (contains? (named-in missing) k)])
+          (str "missing " k)))
+    (doseq [[k value] [[:kubernetes/check-image "busybox:latest"]
+                       [:kubernetes/check-limits {:limits/cpu-millicores 100 :limits/memory-mib 32}]
+                       [:kubernetes/check-start-ms 0]
+                       [:kubernetes/check-poll-ms -1]]
+            :let [bad (assoc (fx/settings) k value)]]
+      (is (= [:anomalies.agent-environment-kubernetes/invalid-settings true] [(reason bad) (contains? (named-in bad) k)])
+          (str "bad " k)))))
+
 (deftest ^{:stratum 1} test-declared-services-are-pinned-probed-and-distinct
   (let [with-services #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/services %))
         db (first fx/services)]

@@ -36,38 +36,32 @@
 (def ^{:stratum 0} ^:private stylesheet-path
   "/css/app.css")
 
+(def ^{:stratum 0} ^:private theme-boot-script-path
+  "/js/theme-boot.js")
+
 (def ^{:stratum 0} ^:private htmx-script-path
   "/js/htmx.min.js")
 
 (def ^{:stratum 0} ^:private htmx-ws-script-path
   "/js/htmx-ws.js")
 
-(def ^{:stratum 0} ^:private i18n-script-path
-  "/js/i18n.js")
-
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
 
-(def ^{:stratum 0} ^:private filter-script-paths
-  ["/js/filters/runtime.js"
-   "/js/filters/state.js"
-   "/js/filters/persistence.js"
-   "/js/filters/apply.js"
-   "/js/filters/ui.js"
-   "/js/filters/init.js"])
-
-(defn- ^{:stratum 0} messages-hydration-script
-  "Serialize the loaded message catalog into an inline <script> block so
-   the browser-side translator has the same strings the server uses.
+(defn- ^{:stratum 0} messages-data-block
+  "Serialize the loaded message catalog into a JSON data block, so the
+   browser-side translator (i18n.js) has the same strings the server uses.
+   A script of type application/json is data: the browser does not run it.
 
    Locale today is en-US only. When a second locale lands, this is the
    place to negotiate Accept-Language → catalog → emit."
   []
   (let [payload (json/generate-string (messages/all-as-json-map))
-        ;; Standard JSON-in-HTML escape: prevent the JSON from terminating
-        ;; the <script> early if a string value ever contains `</`.
-        safe (str/replace payload "</" "<\\/")]
-    [:script (hutil/raw-string (str "window.MINIFORGE_MESSAGES = " safe ";"))]))
+        ;; `<` appears in JSON only inside strings, where \u003c is the same
+        ;; character. With no `<` left, no value can close the block (`</`)
+        ;; or open an HTML comment (`<!--`) that changes where it ends.
+        safe (str/replace payload "<" "\\u003c")]
+    [:script#miniforge-messages {:type "application/json"} (hutil/raw-string safe)]))
 
 (def ^{:stratum 0} ^:private sidebar-nav-items
   [{:pane :dashboard     :href "/"              :label-key :layout/nav-dashboard}
@@ -98,7 +92,7 @@
 (defn- ^{:stratum 0} share-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick "window.miniforge.filters && window.miniforge.filters.shareCurrentView()"
+   {:data-action "share-view"
     :title (messages/t :layout/share-title)}
    (messages/t :layout/share-label)])
 
@@ -113,13 +107,13 @@
 (defn- ^{:stratum 0} refresh-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick "location.reload()"}
+   {:data-action "reload-page"}
    (messages/t :layout/refresh-label)])
 
 (defn- ^{:stratum 0} clear-filters-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick "window.miniforge.filters && window.miniforge.filters.clearFilters('global')"
+   {:data-action "clear-filters"
     :title (messages/t :layout/clear-filters-title)}
    (messages/t :layout/clear-label)])
 
@@ -135,7 +129,7 @@
 (defn- ^{:stratum 0} save-view-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick (messages/t :layout/save-view-onclick)
+   {:data-action "save-view"
     :title (messages/t :layout/save-view-title)}
    (messages/t :layout/save-view-label)])
 
@@ -201,9 +195,9 @@
    [:meta {:charset "utf-8"}]
    [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
    [:title (messages/t :layout/page-title {:title title})]
+   [:script {:type "module" :async true :blocking "render" :src theme-boot-script-path}]
    [:link {:rel "stylesheet" :href stylesheet-path}]
-   (messages-hydration-script)
-   [:script {:src i18n-script-path}]
+   (messages-data-block)
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
 
@@ -212,7 +206,7 @@
   [:div.theme-picker
    [:label {:for "theme-select"} (messages/t :layout/theme-label)]
    [:select#theme-select.theme-select
-    {:onchange "window.miniforge.switchTheme(this.value)"
+    {:data-action "switch-theme"
      :title    (messages/t :layout/theme-title)}
     (for [[value label-key] theme-options]
       [:option {:value value} (messages/t label-key)])]])
@@ -234,9 +228,9 @@
          (mapv #(nav-item current-pane %) sidebar-nav-items))])
 
 (defn- ^{:stratum 1} footer-scripts
+  "app.js is the one ES module entry; it imports i18n.js and the filter modules."
   []
-  (into [[:script {:src app-script-path}]]
-        (mapv (fn [path] [:script {:src path}]) filter-script-paths)))
+  [[:script {:type "module" :src app-script-path}]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

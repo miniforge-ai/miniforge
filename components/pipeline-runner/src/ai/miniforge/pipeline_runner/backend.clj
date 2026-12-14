@@ -57,11 +57,13 @@
 (defn- ^{:stratum 0} cancel-requested?
   "True once `flag` is set, or when `caller-cancelled?`, the caller's own
    :cancelled? fn, answers true. A caller with none, or nil, cancels only
-   through the flag."
+   through the flag. The flag is read again after the caller's fn returns,
+   so a cancel acknowledged while that fn ran still stops the next stage."
   [flag caller-cancelled?]
   (or @flag
       (and (some? caller-cancelled?)
-           (true? (caller-cancelled?)))))
+           (true? (caller-cancelled?)))
+      @flag))
 
 (defn- ^{:stratum 0} failed-run
   "A failed result for run `id`, whose message `message-key` fills in from
@@ -139,7 +141,8 @@
   "A backend that runs each plan in this process. `worker` is {:bind
    (fn [plan]) :connectors {...} :context {...}}; bind returns
    schema/success with :pipeline, or a schema/failure that becomes the
-   run's result. A run starts on a new thread at submit."
+   run's result. A run starts at submit, on a new thread named
+   pipeline-run-<its run id>."
   [worker]
   (let [runs (atom {})]
     (reify backend/ExecutionBackend

@@ -26,15 +26,13 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.judge-settings :as judge-settings]
-   [ai.miniforge.agent-environment.ledger.file :as file-ledger]
-   [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
-   [ai.miniforge.agent-environment.ledger.journal :as journal-ledger]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
-   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
+   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
-   [ai.miniforge.agent-environment.validation :as v]))
+   [ai.miniforge.agent-environment.validation :as v]
+   [ai.miniforge.ledger-store.interface :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -62,7 +60,7 @@
 
 (defn ^{:stratum 0} create-controller
   "A controller over `:provider` that keeps its leases in `:ledger`, a
-   `LedgerStore` (see `interface.ledger`); controllers sharing one store
+   `LedgerStore` (see ledger-store); controllers sharing one store
    share its leases. `:clock` returns the current Instant, `:emit!`
    receives every receipt, and `:persist!` stores one artifact
    `(persist! lease path text)` outside the environment, returning its reference or
@@ -77,7 +75,9 @@
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy, export and judge also need the acquire's grant to still authorize
-   it when they run. Providers check no authority of their own. `:judge`
+   it when they run. A definitive denial of that grant on a keyed lease
+   withdraws the key through NamespaceKeyProvider. An unconfirmed withdrawal
+   returns key-revocation-uncertain. Providers check no authority of their own. `:judge`
    overrides the readiness judge's bounds in `judge.edn`, and `:sleep!`
    waits between its snapshots: `(sleep! ms)`, false when cut short
    (default: the calling thread sleeps). A bound that is not a positive
@@ -99,10 +99,14 @@
 (defn ^{:stratum 0} acquire!
   "The environment for `request`, or a refusal or failure anomaly. The same
    request again returns the same environment; a different request for the
-   same run and task is refused. `grant` must be a live root
-   `:effect/provision` grant issued to the acting principal whose scope
-   covers the request's tenant, run and task. A provision that stops part
-   way is cleaned up and receipted, and returns `provisioning-failed`."
+   same run and task is refused. `grant` names a grant that the grant
+   authority (`:current-grant`) records as a live root `:effect/provision`
+   grant issued to the acting principal whose scope covers the request's
+   tenant, run and task; the record decides, not the copy presented. A
+   request with `:environment/namespace-key? true` also needs that scope to
+   bind it to true and a NamespaceKeyProvider declaring `:capabilities/namespace-key?`.
+   A grant that binds it admits only such requests. A provision that stops
+   part way is cleaned up and receipted, and returns `provisioning-failed`."
   [c acting grant request]
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
       (lifecycle/acquire! c acting grant request)))
@@ -115,7 +119,7 @@
 
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
-   Refused, with no provider call, unless `acting` is the principal that
+   Refused without running the command unless `acting` is the principal that
    acquired it and the grant that authorized the acquire still does now.
    The call is recorded on the lease's ledger entry before it reaches the
    provider and cleared after: when the ledger cannot record it, nothing is
@@ -202,19 +206,21 @@
   "An empty ledger store held in memory. It does not survive its process:
    use it for tests and fake-backed runs only."
   []
-  (memory-ledger/create))
+  (ledger-store/memory-ledger))
 
 (defn ^{:stratum 0} file-ledger
   "A durable ledger store keeping one record file per key under `dir`,
    created on first write. A write returns only once its record is on
-   stable storage, and controllers in any process sharing `dir` share its
-   leases. Instants in entries read back as Instants. Each write replaces
-   the key's record; `journal-ledger` keeps every revision. A key is a
-   vector of UUIDs, strings, keywords and integers other than BigInts that
-   reads back as written; any other is refused as invalid input, since its
-   file name could be another key's."
+   stable storage, and a read returns only acknowledged writes: reading a
+   stored key holds its lock, so it needs write access to `dir`.
+   Controllers in any process sharing `dir` share its leases. Instants in
+   entries read back as Instants. Each write replaces the key's record;
+   `journal-ledger` keeps every revision. A key is a vector of UUIDs,
+   strings, keywords and integers other than BigInts that reads back as
+   written; any other is refused as invalid input, since its file name
+   could be another key's."
   [dir]
-  (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+  (or (v/check v/LocalPath dir) (ledger-store/file-ledger dir)))
 
 (defn ^{:stratum 0} journal-ledger
   "A durable ledger store under `dir` that keeps every revision as a
@@ -223,7 +229,7 @@
    `file-ledger`, and refuses the same keys; a record changed, missing or
    out of place makes that key's ledger unavailable."
   [dir]
-  (or (v/check v/LocalPath dir) (journal-ledger/create dir)))
+  (or (v/check v/LocalPath dir) (ledger-store/journal-ledger dir)))
 
 (defn ^{:stratum 0} ledger-history
   "Every revision of key `k` in the journal ledger under `dir`, oldest
@@ -231,7 +237,7 @@
    whole chain verified; or the refusal naming the first record that does
    not hold."
   [dir k]
-  (or (v/check v/LocalPath dir) (journal-ledger/history dir k)))
+  (or (v/check v/LocalPath dir) (ledger-store/ledger-history dir k)))
 
 (defn ^{:stratum 0} export-ledger-history!
   "Write every key's history in the journal ledger under `dir` to `file`:
@@ -243,7 +249,7 @@
    :ledger-history/digest d}`, or the refusal for a chain that does not
    verify or a directory that cannot be read."
   [dir file]
-  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/export! dir file)))
+  (or (v/check v/LocalPath dir v/LocalPath file) (ledger-store/export-ledger-history! dir file)))
 
 (defn ^{:stratum 0} restore-ledger-history!
   "Replay the history export in `file` into the journal ledger under `dir`,
@@ -258,7 +264,7 @@
    [k]}`; a refused write returns its anomaly with both lists so far, and
    restoring again finishes the job."
   [dir file]
-  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/restore! dir file)))
+  (or (v/check v/LocalPath dir v/LocalPath file) (ledger-store/restore-ledger-history! dir file lease/misplaced?)))
 
 (defn ^{:stratum 0} sweep-orphans!
   "Delete every environment the provider holds at one of `acting`'s
@@ -300,7 +306,7 @@
    the store's own, or one for an entry with no single EDN form to write
    or digest."
   [store file]
-  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/export! store file)))
+  (or (v/check v/LedgerStore store v/LocalPath file) (ledger-store/export-ledger! store file lease/misplaced?)))
 
 (defn ^{:stratum 0} restore-ledger!
   "Restore the export in `file` into ledger store `store`, overwriting
@@ -316,7 +322,7 @@
    anomaly carrying both lists so far, and restoring the same export again
    finishes the job."
   [store file]
-  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/restore! store file)))
+  (or (v/check v/LedgerStore store v/LocalPath file) (ledger-store/restore-ledger! store file lease/misplaced?)))
 
 (defn ^{:stratum 0} fake-provider
   "An in-memory provider; `ai.miniforge.agent-environment.fake` documents
@@ -347,3 +353,10 @@
    given."
   [opts]
   (conformance/run-readiness opts))
+
+(defn ^{:stratum 0} port-anomaly
+  "The anomaly a provider returns from a readiness port call for `reason`,
+   such as `:anomalies.agent-environment/observe-timeout`, with `data`:
+   typed and worded as the controller's own anomalies for that reason."
+  [reason data]
+  (refusal/reason-anomaly reason data))

@@ -16,8 +16,25 @@
 ;; run. Without bb or clj-kondo where the checkout is (on the host for
 ;; local runs, in the capsule for governed ones) the linter cannot start,
 ;; and the gate denies.
+;;
+;; stratum-lint (`bb lint:stratum-files`) runs --fix over the files, then
+;; the check: the fixes stay in the worktree for the phase's persistence
+;; commit, and a finding --fix cannot resolve (an over-budget file, SL003)
+;; denies. Task commits skip .githooks, so this is the only place agent
+;; changes meet stratum-lint before review. It runs first because --fix
+;; regroups definitions under Layer headings: clj-kondo, after it, checks
+;; the source the phase persists, not the source before the fix. Verify
+;; runs the :lint gate too, after its tests; there --fix has nothing left
+;; to change unless the workflow's implement gates omit :lint. It resolves
+;; the pinned, private stratum-lint repository like the pre-commit hook
+;; does: without GitHub access or a cached copy (~/.gitlibs) where the
+;; checkout is, it cannot start, and the gate denies.
 {:lint/linters
- [{:id         :clj-kondo
+ [{:id         :stratum-lint
+   :extensions ["clj" "cljc"]
+   :command    ["bb" "lint:stratum-files"]
+   :timeout-ms 180000}
+  {:id         :clj-kondo
    :extensions ["clj" "cljc" "cljs" "bb" "edn"]
    :command    ["bb" "lint:kondo-files"]
    :timeout-ms 120000}]}

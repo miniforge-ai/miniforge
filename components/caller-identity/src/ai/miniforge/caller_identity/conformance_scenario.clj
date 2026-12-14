@@ -21,7 +21,8 @@
    the principals each caller acts for. A harness translates it into its adapter's model.
    tenant-a: alice and bob act on their own runs, dave also accepts his own, carol reads
    any run, no caller acts for frank. tenant-b: erin acts on her own runs and approves
-   any. app-a acts for alice, bob, carol and dave; app-b for erin."
+   any. app-a acts for alice, bob, carol and dave; app-b for erin. Every grant covers
+   runs of the implement workflow; alice's also cover deploy."
   (:require
    [ai.miniforge.caller-identity.port :as port]
    [ai.miniforge.tenancy.interface :as tenancy])
@@ -37,20 +38,32 @@
 
 (def ^{:stratum 0} own-runs #{:run/submit :run/read :run/control})
 
+(defn ^{:stratum 0} workflow
+  "The workflow ref the scenario's runs of `workflow-id` name."
+  [workflow-id]
+  {:workflow/id workflow-id :workflow/version "1.0.0"})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} tenant [label]
   {:tenant/id (id label) :tenant/kind :customer-org :tenant/display-name label :tenant/created-at now})
 
-(defn ^{:stratum 1} member [label tenant-label own tenant-wide]
-  (let [principal {:principal/id (id label)
-                   :principal/tenant-id (id tenant-label)
-                   :principal/kind :human
-                   :principal/display-name label}]
-    {:member/principal principal :member/own-runs own :member/tenant-runs tenant-wide}))
+(defn ^{:stratum 1} member
+  "A member whose grants cover the workflow ids `workflow-ids`, implement alone when left out."
+  ([label tenant-label own tenant-wide] (member label tenant-label own tenant-wide #{"implement"}))
+  ([label tenant-label own tenant-wide workflow-ids]
+   (let [principal {:principal/id (id label)
+                    :principal/tenant-id (id tenant-label)
+                    :principal/kind :human
+                    :principal/display-name label}]
+     {:member/principal principal :member/own-runs own :member/tenant-runs tenant-wide
+      :member/workflows workflow-ids})))
 
-(defn ^{:stratum 1} run [owner tenant-label]
-  {:resource/tenant-id (id tenant-label) :resource/owner-id (id owner)})
+(defn ^{:stratum 1} run
+  "`owner`'s run in `tenant-label` of the workflow `workflow-id`, implement when left out."
+  ([owner tenant-label] (run owner tenant-label "implement"))
+  ([owner tenant-label workflow-id]
+   {:resource/tenant-id (id tenant-label) :resource/owner-id (id owner) :resource/workflow (workflow workflow-id)}))
 
 (def ^{:stratum 1} callers
   {"app-a" #{(id "alice") (id "bob") (id "carol") (id "dave")}
@@ -60,7 +73,7 @@
 
 (def ^{:stratum 2} scenario
   (let [tenants [(tenant "tenant-a") (tenant "tenant-b")]
-        members [(member "alice" "tenant-a" own-runs #{})
+        members [(member "alice" "tenant-a" own-runs #{} #{"implement" "deploy"})
                  (member "bob" "tenant-a" own-runs #{})
                  (member "carol" "tenant-a" #{} #{:run/read})
                  (member "dave" "tenant-a" (conj own-runs :run/accept) #{})
@@ -79,3 +92,7 @@
                      callers)
         authenticated (port/authenticate adapter (material caller (id actor)))]
     (tenancy/establish-acting authenticated now)))
+
+(comment
+  (run "alice" "tenant-a" "deploy")
+  (get-in scenario [:directory/members (id "alice") :member/workflows]))

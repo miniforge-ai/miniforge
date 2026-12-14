@@ -1,0 +1,12 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; The keywords and messages are the ones agent-environment used before the
+;; store moved here, so callers that match on them see no change.
+{:ledger-store/messages
+ {:anomalies.agent-environment/invalid-input "Agent-environment inputs failed validation"
+  :anomalies.agent-environment/ledger-unavailable "The lease ledger store did not answer; the ledger does not record this call"
+  :anomalies.agent-environment/ledger-conflict "The ledger entry changed under every write attempt; retry the call"
+  :anomalies.agent-environment/ledger-export-invalid "The ledger export cannot be restored: it is unreadable, malformed, changed after export, or stores an entry under another key"
+  :anomalies.agent-environment/ledger-restore-conflict "The store already holds a different entry for a key in the export; nothing was restored"}}

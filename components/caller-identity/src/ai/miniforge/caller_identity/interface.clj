@@ -20,8 +20,9 @@
    caller is calling and which principal, in which tenant, it acts for; and whether an
    acting context may take a run action. An identity adapter supplies the identity model,
    and `check-adapter` checks one against the conformance scenario; the reference
-   adapter, for local use and tests, reads a static directory. Functions return a value
-   or an anomaly; none throws."
+   adapter, for local use and tests, reads a static directory, and the signed reference
+   adapter also checks that each request is signed by its caller. Functions return a
+   value or an anomaly; none throws."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.conformance :as conformance]
@@ -29,6 +30,9 @@
    [ai.miniforge.caller-identity.port :as port]
    [ai.miniforge.caller-identity.reference.adapter :as adapter]
    [ai.miniforge.caller-identity.reference.directory :as directory]
+   [ai.miniforge.caller-identity.reference.request :as request]
+   [ai.miniforge.caller-identity.reference.secret-file :as secret-file]
+   [ai.miniforge.caller-identity.reference.signed :as signed]
    [ai.miniforge.caller-identity.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -54,15 +58,17 @@
 (defn ^{:stratum 0} authorize
   "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}` from
    `authorizer` for the tenancy ActingContext `acting` taking `action`, one of `actions`,
-   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. `s` is a
-   `PolicyRevision`. An adapter that allows an action on another tenant's run, or names a
-   revision outside `PolicyRevision`, is refused as invalid adapter output."
+   on `resource` (`:resource/tenant-id`, `:resource/owner-id`, and `:resource/workflow`,
+   `{:workflow/id :workflow/version}`); else an anomaly. A resource without a workflow is
+   invalid input. `s` is a `PolicyRevision`. An adapter that allows an action on another
+   tenant's run, or names a revision outside `PolicyRevision`, is refused as invalid
+   adapter output."
   [authorizer acting action resource]
   (port/authorize authorizer acting action resource))
 
 (def ^{:stratum 0} conformance-scenario
-  "The world `check-adapter` runs in: tenants, members with their grants, and the
-   principals each caller acts for."
+  "The world `check-adapter` runs in: tenants, members with their grants and the workflows
+   those cover, and the principals each caller acts for."
   scenario/scenario)
 
 (defn ^{:stratum 0} check-adapter
@@ -81,6 +87,19 @@
   [directory]
   (adapter/reference-adapter directory))
 
+(defn ^{:stratum 0} signed-reference-adapter
+  "Authenticate `signed/Material` using `:directory/signing-keys` and the
+   configured timestamp skew, then check the directory's grants.
+   `options` may supply a zero-argument `:now` function returning an Instant."
+  ([directory] (signed-reference-adapter directory {}))
+  ([directory options] (signed/signed-adapter directory options)))
+
+(defn ^{:stratum 0} request-signature
+  "Sign `signed/Material` using a 32-byte lowercase hexadecimal key.
+   Returns lowercase HMAC-SHA256 hex or an invalid-input anomaly."
+  [signing-key material]
+  (request/signature signing-key material))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} load-reference-adapter
@@ -88,3 +107,18 @@
   [path]
   (anomaly/let-ok [directory (directory/read-edn path)]
     (reference-adapter directory)))
+
+(defn ^{:stratum 1} load-signed-reference-adapter
+  "`signed-reference-adapter` over the directory in the EDN file at `path`. The file
+   holds signing keys, so one that any user but its owner may read, write or run is
+   refused before it is read."
+  ([path] (load-signed-reference-adapter path {}))
+  ([path options]
+   (anomaly/let-ok [directory (secret-file/read-edn path)]
+     (signed-reference-adapter directory options))))
+
+(comment
+  (let [adapter (reference-adapter conformance-scenario)
+        material (fn [caller-id principal-id] {:material/caller-id caller-id :material/principal-id principal-id})]
+    [(remove :check/passed? (check-adapter {:build reference-adapter :material material}))
+     (authenticate adapter (material "app-a" (scenario/id "alice")))]))
