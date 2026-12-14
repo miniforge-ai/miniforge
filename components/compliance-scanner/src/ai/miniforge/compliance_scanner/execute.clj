@@ -194,8 +194,9 @@
    file patched, because each was refused or none of its fixes applied, or
    whose PR doc was not written, opened none and is left out, though its
    refusals are counted. When the tree holds uncommitted changes or
-   untracked files (`git/clean-tree?`), no rule is run and :files-refused holds only the
-   `dirty-refusal`. A rule whose fix was not undone ends the run (`halts?`)."
+   untracked files (`git/clean-tree?`), no rule is run and :files-refused
+   holds only the `dirty-refusal`. A rule whose fix was not undone ends
+   the run (`halts?`)."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)

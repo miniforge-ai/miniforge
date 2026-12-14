@@ -55,8 +55,9 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
 
 1. Ignored files do not appear in `git status`. A plan naming an ignored file would patch it, but
    `git add` refuses ignored paths, so the fix would stay in the tree uncommitted.
-2. An untracked file under `.miniforge/` or `docs/compliance/` is not checked. Neither directory holds
-   a file the scan fixes, and the run writes no PR doc there.
+2. Nothing under `.miniforge/` or `docs/compliance/` is checked, tracked or untracked. Before this PR
+   a change to a tracked file there made the tree dirty. Neither directory holds a file the scan fixes,
+   and the run writes no PR doc there.
 
 ## Testing Plan
 
