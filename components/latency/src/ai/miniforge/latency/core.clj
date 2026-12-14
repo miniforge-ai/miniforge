@@ -31,33 +31,36 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Plain try: this component has no slingshot dependency (rule 211). A throw is caught only to keep
-;; its span, then thrown on unchanged.
+;; Plain try: this component has no slingshot dependency (rule 211). The thunk's throw is caught only
+;; to keep its span, then thrown on unchanged; a failure to time it goes to `failed!`.
 (defn ^{:stratum 1} timed
   "Call `thunk` between two reads of `clock`, a no-argument function
    returning milliseconds, hand `keep!` the span once, and return the
    thunk's value. The span is `fields` with the start, end, milliseconds
    and bucket added. A thunk that throws still has its span kept, ended
    when it threw and marked `:span/outcome :threw`; then the same
-   throwable is thrown on, with any other failure to keep the span
-   attached to it as suppressed. The buckets are read first, so a bad config fails
-   before `thunk` runs."
-  [clock keep! fields thunk]
+   throwable is thrown on, a failure to keep its span attached to it as
+   suppressed. A `clock` or `keep!` that throws loses the span and nothing
+   else: `failed!`, which must not throw, receives what it threw. The
+   buckets are read first, so a bad config fails before `thunk` runs."
+  [clock keep! failed! fields thunk]
   (let [config @config/shipped
-        start (clock)
-        ended-span (fn [outcome]
-                     (let [end (clock)
-                           ms (- end start)]
-                       (cond-> (assoc fields :span/start-ms start :span/end-ms end :span/ms ms
-                                      :span/bucket (bucket-in config ms))
-                         outcome (assoc :span/outcome outcome))))
+        opened (try [(clock)] (catch Throwable t (failed! t) nil))
+        close! (fn [outcome]
+                 (when-let [[start] opened]
+                   (try (let [end (clock)
+                              ms (- end start)]
+                          (keep! (cond-> (assoc fields :span/start-ms start :span/end-ms end :span/ms ms
+                                                :span/bucket (bucket-in config ms))
+                                   outcome (assoc :span/outcome outcome)))
+                          nil)
+                        (catch Throwable t (failed! t) t))))
         value (try (thunk)
                    (catch Throwable t
-                     (try (keep! (ended-span :threw))
-                          (catch Throwable failed
-                            (when-not (identical? t failed) (.addSuppressed t failed))))
+                     (let [failure (close! :threw)]
+                       (when-not (or (nil? failure) (identical? t failure)) (.addSuppressed t failure)))
                      (throw t)))]
-    (keep! (ended-span nil))
+    (close! nil)
     value))
 
 (defn ^{:stratum 1} summary
@@ -80,5 +83,5 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (timed #(System/currentTimeMillis) prn {:span/name :demo} #(Thread/sleep 5))
+  (timed #(System/currentTimeMillis) prn prn {:span/name :demo} #(Thread/sleep 5))
   :rcf)
