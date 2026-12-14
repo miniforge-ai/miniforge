@@ -31,11 +31,12 @@
 (defn- ^{:stratum 1} read-as
   "What a request with `pairs` as its query asks for when it has this form,
    or nil."
-  [{:keys [methods pattern parameters]} method raw-path pairs]
+  [{:keys [methods pattern parameters paged?]} method raw-path pairs]
   (when-let [[_ repository resource] (and (contains? methods method) (re-matches pattern raw-path))]
     (let [kept (meaningful parameters pairs)
           repositories (into [repository] (keep (fn [[k v]] (when (= "from" k) v))) kept)]
-      (when (and (every? forms/repository? repositories)
+      (when (and (or (not paged?) (= kept pairs))
+                 (every? forms/repository? repositories)
                  (or (empty? kept) (apply distinct? (map first kept))))
         {:request/repositories repositories
          :request/target (str "/v2/" repository "/" resource (query/text kept))}))))
@@ -45,8 +46,9 @@
 (defn ^{:stratum 2} parse
   "The repositories a request touches and the target to forward it to, or
    nil when it is not one a push or a pull makes. A parameter that means
-   nothing to the request is dropped. One given twice makes it unreadable:
-   the registry might take the other value. `from`, the repository a blob is
+   nothing to the request is dropped, except from a list, which it makes
+   unreadable: it may say which page is meant. So does one given twice: the
+   registry might take the other value. `from`, the repository a blob is
    mounted from, is touched too."
   [method raw-path raw-query]
   (when (<= (count raw-path) longest-path)

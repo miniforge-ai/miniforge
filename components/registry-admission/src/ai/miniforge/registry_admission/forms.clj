@@ -40,10 +40,12 @@
 
 (def ^{:stratum 2} forms
   "Every request served. Deleting, and listing every repository, are left
-   out: no run needs them."
+   out: no run needs them. One that is `:paged?` links to its next page. A
+   parameter it does not name may be the registry's own cursor, so it cannot
+   be dropped: the client would get the first page again."
   [(form #{"GET" "HEAD" "PUT"} (str "manifests/(?:" tag "|" digest ")") [])
    (form #{"GET" "HEAD"} (str "blobs/" digest) [])
    (form #{"POST"} "blobs/uploads/" ["digest" "mount" "from"])
    (form #{"GET" "PATCH" "PUT"} (str "blobs/uploads/" upload-session) ["_state" "digest"])
-   (form #{"GET"} "tags/list" ["n" "last"])
-   (form #{"GET"} (str "referrers/" digest) ["artifactType"])])
+   (assoc (form #{"GET"} "tags/list" ["n" "last"]) :paged? true)
+   (assoc (form #{"GET"} (str "referrers/" digest) ["artifactType" "n" "last"]) :paged? true)])

@@ -29,7 +29,8 @@
                                      ["PUT" "manifests/latest"]
                                      ["GET" (str "manifests/" digest)]
                                      ["GET" "tags/list" "n=2&last=v1"]
-                                     ["GET" (str "referrers/" digest)]]]
+                                     ["GET" (str "referrers/" digest)]
+                                     ["GET" (str "referrers/" digest) "artifactType=a%2Fb&n=2&last=sha256%3Aab"]]]
       (let [path (str "t/r/group/tool/" resource)]
         (is (= [(cond-> path query (str "?" query)) ["t/r/group/tool"]] (asked method path query)))))))
 
@@ -68,4 +69,7 @@
 
 (deftest ^{:stratum 1} unknown-parameters-are-dropped-test
   (testing "given parameters that mean nothing to a request → they are not forwarded"
-    (is (= ["t/r/app/tags/list?n=1" ["t/r/app"]] (asked "GET" "t/r/app/tags/list" "n=1&from=x/y/z&debug=1")))))
+    (is (= ["t/r/app/manifests/v1" ["t/r/app"]] (asked "GET" "t/r/app/manifests/v1" "from=x/y/z&debug=1"))))
+  (testing "given a list's own cursor under another name → nil, not the first page again"
+    (doseq [path ["t/r/app/tags/list" (str "t/r/app/referrers/" digest)]]
+      (is (nil? (asked "GET" path "n=1&nextToken=ab"))))))

@@ -49,13 +49,16 @@ contains the component. No shipped product does.
 4. **A mount without a source becomes a plain upload.** The specification lets a registry
    look for the blob in every repository then.
 5. **A query parameter given twice is refused.** The registry might take the other value.
+6. **A list with a parameter not known here is refused.** Tags and referrers come in pages,
+   by `n` and `last`. A registry may name its cursor something else. Dropping that would
+   give the client the first page again, without end.
 
 ## Testing Plan
 
-1. 11 tests, 56 assertions, no network. They cover each form a push or a pull makes, the
+1. 11 tests, 59 assertions, no network. They cover each form a push or a pull makes, the
    requests that are refused, mounts, expiry, revocation, altered secrets and malformed
    headers.
-2. 29 mutations of the component, all caught. Six went uncaught until tests were added
+2. 33 mutations of the component, all caught. Six went uncaught until tests were added
    for another run of the same tenant, a mount from another run, a password with text after
    it, and the two length limits.
 
