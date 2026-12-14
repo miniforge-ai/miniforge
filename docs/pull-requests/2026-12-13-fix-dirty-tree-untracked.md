@@ -25,8 +25,9 @@ phase's own outputs. Changes to tracked files are checked everywhere, as before,
 takes only its own paths, so a staged change cannot ride along in its PR. A commit git refuses is
 undone like a refused PR doc: before, the run pushed the rule's branch with no commit on it and
 reported the failed `gh pr create` as a PR, and the patched files stayed modified for the next rule.
-After a commit and push, a `gh pr create` that prints no URL, as for a PR that already exists, gave
-`:pr-url ""`, which `execute!` counted as a PR, since "" is truthy. That is now a refusal too.
+After a commit, the push was not checked either, and a `gh pr create` that prints no URL, as for a PR
+that already exists or a branch that was never pushed, gave `:pr-url ""`, which `execute!` counted as
+a PR, since "" is truthy. Both are now refusals.
 
 A plan from the scan itself does not name untracked files. Content-scan rules read the files
 `repo-index/build-index` lists from `git ls-tree -r HEAD`, and the exceptions-as-data walk is never
@@ -56,16 +57,18 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
       committed, whatever else is staged. It returns false when `git add` or `git commit` exits
       non-zero, after resetting the index to HEAD and putting the PR doc back as HEAD has it, or
       deleting it.
-   2. `push-and-open-pr!` pushes and opens the PR, and runs only after a commit. When `gh pr create`
+   2. `push-and-open-pr!` pushes and opens the PR, and runs only after a commit. When git does not
+      push the branch, it returns a `:push-failed` anomaly and does not run `gh`. When `gh pr create`
       prints no URL, it returns a `:pr-failed` anomaly naming the branch it pushed, which stays on the
-      remote, in place of the PR. `fix-and-pr-for-rule!` adds it to `:files-refused` and counts nothing,
-      and the outcome has no `:pr-url`, so `execute!`'s `filterv :pr-url` leaves it out of `:prs`.
+      remote. Either takes the PR's place: `fix-and-pr-for-rule!` adds it to `:files-refused` and
+      counts nothing, and the outcome has no `:pr-url`, so `execute!`'s `filterv :pr-url` leaves it out
+      of `:prs`.
    `fix-and-pr-for-rule!` handles a false `commit-rule!` as it handles a PR doc refused after
    patching: `commit-refusal` joins `:files-refused`, each patched file is restored
    (`restore-patched!`), and a file not restored adds the `rollback-refusal` on which `execute!` stops
    (`halts?`). The `dirty-refusal` and `execute!` docstrings name untracked files.
-3. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed` and
-   `:execute/pr-failed` are new;
+3. Messages: `:execute/dirty-tree-refused` names untracked files; `:execute/commit-failed`,
+   `:execute/push-failed` and `:execute/pr-failed` are new;
    `:execute/rollback-failed` names a failed commit too.
 
 ## Behavior Changes
@@ -74,8 +77,9 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
    and runs no rule. Commit, stash (`git stash -u`) or ignore the file first.
 2. A rule whose fix git does not commit opens no PR, pushes nothing, and leaves its files as they were,
    with a `:commit-failed` refusal.
-3. A rule whose PR `gh pr create` does not open is a `:pr-failed` refusal, not a PR, and its fixes are
-   not counted. Its branch stays pushed; delete it or open the PR by hand.
+3. A rule whose branch git does not push is a `:push-failed` refusal, and its fix stays committed on
+   the local branch. A rule whose PR `gh pr create` does not open is a `:pr-failed` refusal, and its
+   branch stays pushed; delete it or open the PR by hand. Neither is a PR, and neither counts its fixes.
 
 ## Known Limits
 
@@ -109,10 +113,12 @@ Domain: the `compliance-scanner` component only. Stacked on #2943: the base bran
    The git stubs here and in `symlink_test.clj` now return a result map, as `git!` does.
 5. `pr_doc_refusal_test.clj`, `a-pr-gh-does-not-open-is-refused-test`, with `gh` stubbed to print no
    URL: one `:pr-failed` refusal naming the pushed branch, no PR, nothing counted, and the push made.
+   With git stubbed so the push fails: one `:push-failed` refusal naming the branch, no PR, nothing
+   counted, and `gh` not run.
 
 ### Results
 
-All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 199 tests, 871
+All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`: 199 tests, 875
 assertions, 0 failures, 0 errors.
 
 ### Mutants
@@ -129,6 +135,7 @@ Each mutant was applied in memory and `pr-doc-refusal-test` and `execute-repo-co
 7. C3, the PR doc left after a failed commit: 2 failures.
 8. C4, the index not reset after a failed commit: 1 failure.
 9. P1, a blank PR URL counted as a PR: 2 failures, 1 error.
+10. P2, a failed push taken as done: 4 failures, run after the push check landed (baseline then: 12 tests, 88 assertions).
 
 ## Deployment Plan
 
@@ -145,5 +152,5 @@ None.
 - [x] The plan phase's own outputs do not
 - [x] Tracked changes are checked unfiltered, and the rule's commit takes only its own paths
 - [x] A failed commit is undone and refused, with nothing pushed
-- [x] A PR `gh` did not open is refused, not counted
+- [x] A branch git did not push, or a PR `gh` did not open, is refused, not counted
 - [x] One mutant per change, each killed
