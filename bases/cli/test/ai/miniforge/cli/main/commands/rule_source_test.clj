@@ -69,7 +69,11 @@
             {"packs/b.pack.edn" (pr-str {:pack/rules [] :pack/id "loosened"})} {:pack "b"}]
            ["a file the PR adds that shadows the bundled pack of its name"
             {"packs/b.pack.edn" (pr-str {:pack/rules []})}
-            {"kubernetes-1.0.0" (pr-str {:pack/rules [] :pack/id "loosened"})} {:pack "kubernetes-1.0.0"}]]]
+            {"kubernetes-1.0.0" (pr-str {:pack/rules [] :pack/id "loosened"})} {:pack "kubernetes-1.0.0"}]
+           ["a file the PR deletes that shadowed the bundled pack of its name"
+            {"packs/b.pack.edn" (pr-str {:pack/rules []})
+             "kubernetes-1.0.0" (pr-str {:pack/rules [] :pack/id "strict"})}
+            {"kubernetes-1.0.0" nil} {:pack "kubernetes-1.0.0"}]]]
     (testing label
       (fx/with-pr base-extra pr-files
         (fn [root base]

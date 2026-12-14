@@ -233,9 +233,10 @@
    would otherwise report no findings as a pass. The review is refused,
    too, when its rule source lies in `repo-path` and the PR changes it
    against `base-ref`, or holds a link (`rule-source/pr-rules-refusal`):
-   those rules are the PR's own. The rule source is the file
-   `resolve-pack` reads for a named pack (`options/pack-source`), which
-   for a bare name may be a file of that name, else the standards path.
+   those rules are the PR's own. For a named pack, both the path as given
+   and the file `resolve-pack` reads (`options/pack-source`) are checked:
+   a PR that deletes a file named for a bundled pack makes `resolve-pack`
+   read the bundled one. With no pack, the standards path is checked.
    That check runs before the pack is read or the standards compiled: a
    PR can link the pack to `/dev/zero`, which a read would never finish."
   [repo-path
@@ -244,9 +245,9 @@
            rules     :all
            out       :table}
     :as   opts}]
-  (let [source   (if pack (options/pack-source pack) standards)
+  (let [sources  (if pack (distinct [(str pack) (options/pack-source pack)]) [standards])
         early    (or (options/standards-refusal opts)
-                     (rule-source/pr-rules-refusal repo-path base-ref source))
+                     (some #(rule-source/pr-rules-refusal repo-path base-ref %) sources))
         pack-map (when (and pack (not early)) (options/resolve-pack pack))
         refusal  (or early
                      (when (anomaly/anomaly? pack-map) pack-map)
