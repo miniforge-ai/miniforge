@@ -56,6 +56,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} unjudged?
+  "Whether the run's file has every record, none with a verdict."
+  [run]
+  (and (= fx/ids (mapv :record/id (outcomes run)))
+       (every? (comp #{:unchecked} :record/verdict) (outcomes run))
+       (= {:unchecked (count fx/ids)} (:records/by-verdict (counts run)))))
+
+(defn- ^{:stratum 1} delivery-totals
+  "The run's delivery totals for the publish stage, as its file has them."
+  [run]
+  (get-in (counts run) [:records/by-delivery (:publish fx/stage-names)]))
+
 (defn- ^{:stratum 1} separate-states?
   "Whether the outcome says how the record was processed, what the rules
    said of it and, unless they rejected it, how its delivery ended."
@@ -68,28 +80,6 @@
   "The record ids the run's file has under each value of `f`, sorted."
   [f run]
   (update-vals (group-by f (outcomes run)) (comp (partial into (sorted-set)) (partial map :record/id))))
-
-(defn ^{:stratum 1} verdict-or-error
-  "A rule that rejected records ran. A validator that gave no verdict
-   rejected none, and nothing was published."
-  [observed]
-  (let [judged (get observed :partial)
-        broken (for [{:fixture/keys [id expect]} fx/broken-validators
-                     :let [run (get observed id)]]
-                 [(false? (:success? run))
-                  (= [] (:requests run))
-                  (= 0 (get-in (counts run) [:records/by-verdict :rejected] 0))
-                  (if (= :quality-rule/unresolved expect)
-                    (= [[expect] []] [(:problems run) (:stage-runs run)])
-                    (= [:execution #{expect}]
-                       ((juxt :error-kind (comp set :rule-errors)) (stage-run run :check))))])]
-    (result :outcomes/verdict-or-error :reason/verdict-or-error
-            (cons (first fx/deliveries) fx/broken-validators) observed
-            (into [(= :completed (:status (stage-run judged :check)))
-                   (= [] (:rule-errors (stage-run judged :check)))
-                   (= (count fx/rejected) (:violations (stage-run judged :check)))]
-                  cat
-                  broken))))
 
 (defn ^{:stratum 1} policy
   "Under :require-complete a run that leaves a record out fails, and one
@@ -110,6 +100,29 @@
                 [(count rejections) (set (map :rule/ids rejections))])])))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} verdict-or-error
+  "A rule that rejected records ran. A validator that gave no verdict
+   rejected none, and nothing was published. Its run's file says so of each
+   record; one refused before it read any has no file."
+  [observed]
+  (let [judged (get observed :partial)
+        broken (for [{:fixture/keys [id expect]} fx/broken-validators
+                     :let [run (get observed id)]]
+                 [(false? (:success? run))
+                  (= [] (:requests run))
+                  (if (= :quality-rule/unresolved expect)
+                    (= [[expect] [] nil] ((juxt :problems :stage-runs :file) run))
+                    (and (unjudged? run)
+                         (= [:execution #{expect}]
+                            ((juxt :error-kind (comp set :rule-errors)) (stage-run run :check)))))])]
+    (result :outcomes/verdict-or-error :reason/verdict-or-error
+            (cons (first fx/deliveries) fx/broken-validators) observed
+            (into [(= :completed (:status (stage-run judged :check)))
+                   (= [] (:rule-errors (stage-run judged :check)))
+                   (= (count fx/rejected) (:violations (stage-run judged :check)))]
+                  cat
+                  broken))))
 
 (defn ^{:stratum 2} every-record
   "Each run's file has one outcome for each of the 100 records."
@@ -132,8 +145,7 @@
              (= {:delivered fx/delivered :failed fx/failed :unknown fx/unknown nil fx/rejected}
                 (ids-by delivery run))
              (= {:accepted 93 :rejected 7} (:records/by-verdict (counts run)))
-             (= {(:publish fx/stage-names) {:delivered 90 :failed 2 :unknown 1}}
-                (:records/by-delivery (counts run)))])))
+             (= {:delivered 90 :failed 2 :unknown 1} (delivery-totals run))])))
 
 (defn ^{:stratum 2} receipts
   "Receipts that do not account for each record once fail the run, name the
@@ -152,8 +164,8 @@
 
 (defn ^{:stratum 2} recovery
   "A recovery sends only the failed records, and the unknown one only when
-   the stage allows it. The service takes no confirmed record twice, and
-   the totals stay those of the first run."
+   the stage allows it. The service takes no confirmed record twice. The
+   delivery totals follow, and the others stay those of the first run."
   [observed]
   (let [{first-run :partial :keys [recovery repeatable-recovery]} observed
         processed (juxt :records/total :records/by-processing :records/by-verdict)]
@@ -163,6 +175,8 @@
              (= {:delivered (into fx/delivered fx/failed) :unknown fx/unknown nil fx/rejected}
                 (ids-by delivery recovery))
              (= {:delivered fx/accepted nil fx/rejected} (ids-by delivery repeatable-recovery))
+             (= [{:delivered 92 :unknown 1} {:delivered 93}]
+                (map delivery-totals [recovery repeatable-recovery]))
              (= (merge (zipmap fx/accepted (repeat 1)) (zipmap fx/unknown (repeat 2)))
                 (:taken repeatable-recovery))
              (= (zipmap fx/accepted (repeat 1)) (:taken recovery))

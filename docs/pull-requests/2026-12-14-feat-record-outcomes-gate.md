@@ -41,7 +41,7 @@ its fixtures and configuration.
 ## Testing Plan
 
 1. `record-outcomes-test` runs the gate through the harness, where every criterion has to pass.
-2. It also changes the evidence in 24 ways, such as reporting the unknown record as delivered. Each change has to fail
+2. It also changes the evidence in 29 ways, such as reporting the unknown record as delivered. Each change has to fail
    the criterion that judges it.
 3. `bb qualify pipeline/record-outcomes` on the committed tree.
 

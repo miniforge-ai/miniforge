@@ -44,10 +44,15 @@
 
 (def ^{:stratum 0} ^:private counts-path [:file :pipeline-run/record-counts])
 
+(def ^{:stratum 0} ^:private delivery-totals-path
+  [:file :pipeline-run/record-counts :records/by-delivery "Publish"])
+
 (defn- ^{:stratum 0} as-delivered
   "Every open delivery in `outcomes` reported as delivered."
   [outcomes]
   (mapv #(update % :record/deliveries update-vals (constantly :delivered)) outcomes))
+
+(defn- ^{:stratum 0} as-accepted [outcomes] (mapv #(assoc % :record/verdict :accepted) outcomes))
 
 (defn- ^{:stratum 0} counted-twice [outcomes] (conj outcomes (first outcomes)))
 
@@ -104,6 +109,9 @@
              [criteria/verdict-or-error [:partial :stage-runs] without-evidence "no violations"]
              [criteria/verdict-or-error [:validator-timeout :stage-runs] completed "timeout completed"]
              [criteria/verdict-or-error [:validator-parse-error :requests] (constantly [["r-001"]]) "parse error published"]
+             [criteria/verdict-or-error [:validator-timeout :file] (constantly nil) "no file for a timeout"]
+             [criteria/verdict-or-error (cons :validator-parse-error outcomes-path) as-accepted "a verdict from no answer"]
+             [criteria/verdict-or-error (cons :validator-parse-error counts-path) (constantly nil) "no totals"]
              [criteria/verdict-or-error [:validator-unavailable :problems] (constantly []) "unavailable rule not named"]
              [criteria/receipts [:malformed :stage-runs] without-evidence "malformed receipt not named"]
              [criteria/receipts [:contradictory :success?] (constantly true) "contradictory receipts accepted"]
@@ -113,6 +121,9 @@
              [criteria/recovery [:recovery :requests] (constantly [["r-081" "r-082" "r-083"]]) "unknown record sent again"]
              [criteria/recovery [:repeatable-recovery :taken] taken-again "confirmed record taken twice"]
              [criteria/recovery (concat [:recovery] counts-path [:records/total]) dec "totals changed"]
+             [criteria/recovery (concat [:recovery] delivery-totals-path) (constantly {:delivered 90 :failed 2 :unknown 1})
+              "the first run's delivery totals"]
+             [criteria/recovery (concat [:repeatable-recovery] delivery-totals-path) (constantly nil) "no delivery totals"]
              [criteria/recovery [:recovery :file :pipeline-run/recovers] (constantly nil) "recovery not recorded"]]]
       (let [r (criterion (update-in @observed (vec path) tamper))]
         (is (= :status/fail (:criterion/status r)) label)

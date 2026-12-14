@@ -18,8 +18,8 @@
 (ns ai.miniforge.etl.qualification.record-outcomes-service
   "The fake service the record outcomes gate publishes to, and the
    validators it checks records with. The service is an atom that keeps the
-   :requests it got and how often it has :taken each record, so nothing
-   leaves this process."
+   ids of the records in the :requests it got, and how often it has :taken
+   each record, so nothing leaves this process."
   (:require
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.data-quality.interface :as dq]
@@ -76,9 +76,10 @@
     {:connector/status :closed})
 
   conn/SinkConnector
-  (publish [_ _handle _schema-name _records {:publish/keys [record-ids]}]
-    (swap! service take-records answers record-ids)
-    (let [receipts (map #(conn/receipt % (get answers % :acknowledged)) record-ids)]
+  (publish [_ _handle _schema-name records _opts]
+    (let [ids      (mapv :id records)
+          receipts (map #(conn/receipt % (get answers % :acknowledged)) ids)]
+      (swap! service take-records answers ids)
       (conn/publish-result (break-receipts fault receipts)))))
 
 ;------------------------------------------------------------------------------ Layer 2
