@@ -464,9 +464,10 @@
                 cli-written? (= cli-written-model (get-in data [:message :model]))
                 with-usage (fn [parsed]
                              (cond-> parsed
-                               message-usage (assoc :message-usage message-usage)
-                               (and message-usage message-id)
-                               (assoc :message-id message-id)))]
+                               (seq message-usage) (assoc :message-usage message-usage)
+                               (and (seq message-usage) message-id) (assoc :message-id message-id)
+                               (seq (:llm/invalid-usage-fields (meta message-usage)))
+                               (vary-meta assoc :llm/message-usage message-usage :llm/message-id message-id)))]
             (cond
               (seq tool-names)
               (let [first-tool (first tool-blocks)]
@@ -505,7 +506,8 @@
             (cond-> {:delta "" :done? true
                      :final-content (:result data)
                      :cost-usd (:total_cost_usd data)}
-              usage (assoc :usage usage)
+              (seq usage) (assoc :usage usage)
+              (seq (:llm/invalid-usage-fields (meta usage))) (vary-meta assoc :llm/final-usage usage)
               (seq errors) (assoc :errors errors)
               (:session_id data) (assoc :session-id (:session_id data))
               (:num_turns data)  (assoc :num-turns (:num_turns data))

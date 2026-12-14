@@ -88,14 +88,17 @@
    environment, where a negative or NaN cost could raise the budget a
    resumed turn is given."
   [chunks]
-  (let [final (last (keep :usage chunks))
+  (let [final (last (keep #(or (:llm/final-usage (meta %)) (:usage %)) chunks))
         counts (if final
                  {:input-tokens (token-counts final billed-input-fields) :output-tokens (token-counts final [:output-tokens])}
                  (reduce add-message {:input-tokens [] :output-tokens []}
-                         (for [{:keys [message-usage] :as chunk} chunks :when message-usage]
-                           (assoc chunk
-                                  ::input (token-counts message-usage billed-input-fields)
-                                  ::output (token-counts message-usage [:output-tokens])))))
+                         (for [chunk chunks
+                               :let [{:llm/keys [message-usage message-id]} (meta chunk)
+                                     usage (or message-usage (:message-usage chunk))]
+                               :when usage]
+                           (assoc chunk :message-id (or message-id (:message-id chunk))
+                                  ::input (token-counts usage billed-input-fields)
+                                  ::output (token-counts usage [:output-tokens])))))
         input (total (:input-tokens counts))
         output (total (:output-tokens counts))
         cost (last (keep :cost-usd chunks))]

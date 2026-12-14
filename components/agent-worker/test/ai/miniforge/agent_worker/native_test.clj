@@ -392,6 +392,11 @@
         (let [u (usage (result (str fields ",\"output_tokens\":2")))]
           (is (nil? (:usage/input-tokens u)))
           (is (= 2 (:usage/output-tokens u))))))
+    (testing "given a malformed final count without valid counts → do not use earlier messages"
+      (let [u (usage (str/join "\n" [claude-message-a (result "\"input_tokens\":null")]))]
+        (is (nil? (:usage/input-tokens u)))
+        (is (nil? (:usage/output-tokens u)))
+        (is (= 0.25 (:usage/cost-usd u)))))
     (testing "given a cut turn with one malformed per-message count → no partial input sum"
       (let [valid (claude-message "msg-x" 3 1)
             broken (str/replace (claude-message "msg-y" 4 2) "\"input_tokens\":4"
