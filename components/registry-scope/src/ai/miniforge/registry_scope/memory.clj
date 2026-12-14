@@ -20,8 +20,8 @@
   "A host no resolver answers for (RFC 6761)."
   "registry.invalid")
 
-(defn- ^{:stratum 0} before? [^Instant now expires-at]
-  (< (.toEpochMilli now) (inst-ms expires-at)))
+(defn- ^{:stratum 0} before? [^Instant now ^Instant expires-at]
+  (.isBefore now expires-at))
 
 (defn ^{:stratum 0} disconnect!
   "Make the registry unreachable for its issuer."
