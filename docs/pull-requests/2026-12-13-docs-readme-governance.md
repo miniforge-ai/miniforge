@@ -42,6 +42,13 @@ controls. Several of its claims were also not true of the code.
 7. A container runtime was listed as required. The default local mode uses a git
    worktree and no container.
 
+### Left out on purpose
+
+`mf pr respond` is not recommended. It runs each fix in a new task worktree on
+its own branch (`worktree.provision`), and nothing brings that branch into the
+pull request before the push. It also replies and resolves the threads before
+it pushes. This needs a code fix in its own pull request.
+
 ### Added to `readme.md`
 
 1. What each phase checks, the limits that stop a run, and what happens after
@@ -58,7 +65,8 @@ from the container prerequisite and the wording of the `mf doctor` sentence.
 
 ## Testing Plan
 
-1. Each claim in the new text was traced to source on `ccf7eb81c`.
+1. Each claim in the new text was traced to source on `ccf7eb81c`. That is a
+   reading of the code; no workflow was run.
 2. `markdownlint` passes on every changed file.
 3. Every relative link resolves, and every external link returns 200. The one
    exception is claude.ai, which answers scripts with 403; that link is

@@ -41,7 +41,8 @@ the pull request that added it, and lists the work in progress.
 
 1. By default an agent runs as your user, on your machine, with your files,
    network and credentials. Its file tools are held to the task's worktree, but
-   a shell command can reach outside it.
+   a shell command can reach outside it. If the worktree cannot be created, the
+   run logs a warning and works in your own checkout.
 2. Do not rely on `--execution-mode governed` yet: the agent process still
    starts on the host. [#2847](https://github.com/miniforge-ai/miniforge/pull/2847)
    makes such a run refuse to start instead.
@@ -80,14 +81,16 @@ own pull request.
 
 Some checks depend on your repository. The syntax and leftover-name checks read
 Clojure code only. The lint check runs the linters you declare in
-`.miniforge/config.edn`, and passes when you declare none.
+`.miniforge/config.edn`. It passes when you declare none, unless you also set
+`:lint/required? true`.
 
 ### When a Run Stops
 
 1. A failed implement, verify or review check sends the change back to
    implement, with the errors.
 2. The run fails after at most three tries of a phase in a row, or five returns
-   to implement in total.
+   to implement in total. When a plan has several tasks, each task keeps its own
+   count.
 3. Three reviews in a row with no progress also end it.
 4. A failed plan or release check ends the run without a retry.
 5. An agent that goes silent, or runs past its role's time limit, is stopped.
