@@ -159,10 +159,11 @@
    now, and the call's admission, cleared once the provider answers. A
    refused call never runs. A denied grant on a keyed entry triggers only
    key withdrawal. A call that throws is `answered`'s anomaly,
-   settled and receipted as any failure. The call settles and is receipted
-   `uninterruptible`: a durable ledger's file channel closes on an
-   interrupt, even one this thread already consumed, and the call's end
-   would then go unrecorded. An interrupt the call returned with, from a
+   settled and receipted as any failure. A grant lookup that threw during
+   the call, between provider calls, is thrown on after the receipt. The
+   call settles and is receipted `uninterruptible`: a durable ledger's
+   file channel closes on an interrupt, even one this thread already
+   consumed, and the call's end would then go unrecorded. An interrupt the call returned with, from a
    provider's answer or a pause cut short, or one that lands meanwhile, is
    set again after. `settled` runs after the receipt, on the same thread,
    its value ignored: telemetry that never delays or fails the receipt."
@@ -174,11 +175,13 @@
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
-      :else (let [result (support/answered call (controller/target entry))]
-              (support/uninterruptible
-               #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
-                  (when settled (settled))
-                  finished))))))
+      :else (let [result (support/answered call (controller/target entry))
+                  finished (support/uninterruptible
+                            #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
+                               (when settled (settled))
+                               finished))]
+              (grant-check/rethrow! result)
+              finished))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

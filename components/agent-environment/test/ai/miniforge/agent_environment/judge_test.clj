@@ -308,6 +308,25 @@
         (is (= expected (if (anomaly/anomaly? result) (anomaly/subtype result) (outcome result))))
         (is (= [2 [:a] [receipted] []] [@reads (checks-run w) (fx/outcomes w :environment/judge) (in-flight w)]))))))
 
+(deftest ^{:stratum 2} test-a-retrys-grant-lookup-that-fails-settles-the-judge-as-refused
+  (doseq [[label thrown] [["an unreadable authority" (RuntimeException. "authority down")]
+                          ["an interrupt" (InterruptedException. "stopped")]
+                          ["an Error" (AssertionError. "broken")]]]
+    (testing (str "given " label " at the retry's grant lookup → receipted refused, nothing in flight, a throw then thrown on")
+      (let [paused (atom false)
+            w (leased-world (unready-for 3600) {})
+            lookup (get-in w [:c :controller/current-grant])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock (get-in w [:c :controller/clock]) :sleep! (fn [_] (reset! paused true))
+                                       :current-grant #(if (compare-and-set! paused true false) (throw thrown) (lookup %))})
+            answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))
+            interrupted? (Thread/interrupted)]
+        (if (instance? RuntimeException thrown)
+          (is (= :anomalies.agent-environment/grant-unavailable (anomaly/subtype answer)))
+          (is (identical? thrown answer)))
+        (is (= [[:outcome/refused] [] (instance? InterruptedException thrown)]
+               [(fx/outcomes w :environment/judge) (in-flight w) interrupted?]))))))
+
 (deftest ^{:stratum 2} test-seconds-too-large-for-milliseconds-still-end-in-a-verdict
   (doseq [[label make-provider options decl expected]
           [["a check timeout" (faked {}) {}

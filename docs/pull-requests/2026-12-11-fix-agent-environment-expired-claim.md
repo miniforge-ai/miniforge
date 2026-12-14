@@ -39,10 +39,19 @@ Environment admission and lifecycle.
    Their stratum metadata put them in support's layer 1, though they call one another and
    support's layer-1 fns. Once support was edited, stratum-lint's autofix spread it over five
    layers, which SL003 refuses (at most three).
+6. A refusal the judge's own re-check returns between snapshots is receipted refused, as the
+   same refusal is before the call starts. `refusal/as-refusal` marks it and
+   `refusal/result-outcome` honors the mark. Before, `grant-unavailable` and `ledger-unavailable`
+   (type `:unavailable`) were receipted refused on the first check and failed on a retry.
+7. A grant lookup that throws between judge snapshots (an interrupt or an Error) no longer reads
+   as a provider throw. The judge returns `grant-check/lookup-thrown`'s `grant-unavailable`
+   refusal, which carries the throw. `leased` clears the admission, receipts the call refused,
+   then throws it on with `grant-check/rethrow!`. Before, `support/answered` marked it as a call
+   that may still be running, so the admission stayed open though no provider call was running.
 
 ## Testing
 
-1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 231 tests, 1000 assertions, 0
+1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 232 tests, 1006 assertions, 0
   failures, 0 errors.
 2. `namespace_key_test`: a request that expires during provider preflight is refused before the
    ledger, for a new claim and for a replay of a provisioned one. An authority that throws gives
@@ -67,6 +76,15 @@ Environment admission and lifecycle.
    7. Interrupt classes matched by exact class only: killed by `namespace_key_test` (the
       subclasses would be refused).
    8. The interrupt flag not set before rethrowing: killed by `namespace_key_test`.
+   9. `result-outcome` ignoring the refusal mark: killed by `judge_test`.
+   10. The judge's re-check returning its refusal unmarked: killed by `judge_test`.
+   11. The retry lookup catching only `ExceptionInfo`: killed by `judge_test`.
+   12. `leased` not throwing the lookup's throw on: killed by `judge_test`.
+   13. `lookup-thrown` not carrying the throw: killed by `judge_test`.
+6. `judge_test/test-a-retrys-grant-lookup-that-fails-settles-the-judge-as-refused`: the retry's
+   lookup throws a RuntimeException (receipted refused as `grant-unavailable`), an
+   InterruptedException or an AssertionError (receipted refused, then the same throwable reaches
+   the caller, with the interrupt flag set for the interrupt). Nothing is left in flight.
 
 ## Known Limits
 

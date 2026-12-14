@@ -28,6 +28,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} lookup-thrown
+  "The `grant-unavailable` anomaly for a grant lookup that threw `t` during
+   a call, carrying `t` so that the call is settled before `t` goes on."
+  [t grant-id]
+  (vary-meta (refusal/thrown-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id} t)
+             assoc ::thrown t))
+
+(defn ^{:stratum 0} rethrow!
+  "Throw what a grant lookup threw during the call that returned `result`; nil when none did."
+  [result]
+  (when-let [t (::thrown (meta result))] (throw t)))
+
 (defn- ^{:stratum 0} withdrawn?
   "True when the provider confirms it withdrew `entry`'s namespace key."
   [c entry]
