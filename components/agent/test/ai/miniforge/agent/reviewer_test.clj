@@ -172,6 +172,17 @@
         (is (= usage? (:usage-unavailable? result)) why)
         (is (= cost? (:cost-unavailable? result)) why)))))
 
+(deftest ^{:stratum 0} split-review-success-keeps-every-split-usage-marker-test
+  (testing "every split parsed: the merged review holds the splits' tokens, cost and markers"
+    (let [split (fn [extra] (merge {:parsed-content {:review/decision :approved} :content "review" :tokens 5
+                                    :cost-usd 0.05M :usage-unavailable? false :cost-unavailable? false}
+                                   extra))
+          spend #(select-keys (r-combine/combine-normalized-review-results [(split {}) (split %)])
+                              [:tokens :cost-usd :usage-unavailable? :cost-unavailable?])]
+      (is (= {:tokens 10 :cost-usd 0.10M :usage-unavailable? false :cost-unavailable? false} (spend {})))
+      (is (= {:tokens 5 :cost-usd 0.05M :usage-unavailable? true :cost-unavailable? true}
+             (spend {:tokens 0 :cost-usd nil :usage-unavailable? true}))))))
+
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
   ;; the run's durable record is their in-session-order concatenation,
