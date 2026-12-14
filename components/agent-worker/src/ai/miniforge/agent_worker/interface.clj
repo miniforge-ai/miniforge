@@ -115,3 +115,10 @@
    (`:worker/claude`, `:worker/codex`), or a `worker-unavailable` anomaly."
   [kind]
   (native/create kind))
+
+(defn ^{:stratum 0} governed-codex-worker
+  "Build the opt-in hosted Codex worker. The trusted composition supplies
+   the gateway URL and the environment injects its short-lived workload
+   bearer as MINIFORGE_MODEL_TOKEN."
+  [base-url]
+  (native/create-governed-codex base-url))
