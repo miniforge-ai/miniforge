@@ -41,7 +41,7 @@
    [cheshire.core :as json]
    [clojure.string :as str]
    [malli.core :as m]
-   [slingshot.slingshot :refer [try+]])
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]))
@@ -55,6 +55,12 @@
    [:dir [:string {:min 1}]]
    [:mcp-config-path [:string {:min 1}]]
    [:artifact-path [:string {:min 1}]]])
+
+(def ^{:stratum 0} capsule-artifact-dir-prefix
+  "A capsule session's writable directory, the context server's artifact
+   dir: in the capsule's /tmp, outside the checkout, so `git add -A` there
+   never stages it."
+  "/tmp/miniforge-artifacts-")
 
 (defn ^{:stratum 0} create-session!
   "Create a new artifact session with a temporary directory.
@@ -139,8 +145,15 @@
                   {:missing :execution/execute-fn
                    :component :agent/artifact-session})))
 
+(defn- ^{:stratum 0} missing-session-files-fn!
+  []
+  (throw (ex-info (msg/t :artifact-session/session-files-fn-missing)
+                  {:missing :execution/write-session-files-fn
+                   :component :agent/artifact-session})))
+
 (defn ^{:stratum 0} cleanup-capsule-session!
-  "Remove the session directory inside the capsule.
+  "Remove the session's writable directory inside the capsule, then its
+   session files (`:remove-session-files!`).
 
    Runs with the thread's interrupt flag cleared and sets it again
    afterwards. An interrupted agent call (the implement watchdog's kill)
@@ -148,20 +161,28 @@
    `docker exec` is interruptible, so the removal would otherwise stop
    before it ran."
   [session]
-  (let [interrupted? (Thread/interrupted)]
-    (try+
-      ((:exec! session) (:executor session) (:environment-id session)
-                        (str "rm -rf " (file-artifacts/shell-quote (:dir session))) {:workdir (:workdir session)})
-      ;; JVM Errors stay fatal. A new interrupt during the cleanup is
-      ;; kept visible as the flag, without replacing the session outcome.
-      (catch Error fatal (throw fatal))
-      (catch InterruptedException _ (.interrupt (Thread/currentThread)))
-      ;; `Object`, not `Exception`: try+ matches an ex-info by its data
-      ;; map, so a class selector would let it escape and replace the
-      ;; outcome of the session being cleaned up.
-      (catch Object _ nil)
+  (let [interrupted?   (Thread/interrupted)
+        new-interrupt? (volatile! false)
+        step!          (fn [f]
+                         (try+
+                           (f)
+                           ;; JVM Errors stay fatal. A new interrupt is kept
+                           ;; visible as the flag once both steps ran, without
+                           ;; replacing the session outcome.
+                           (catch Error fatal (throw fatal))
+                           (catch InterruptedException _ (vreset! new-interrupt? true))
+                           ;; `Object`, not `Exception`: try+ matches an ex-info
+                           ;; by its data map, so a class selector would let it
+                           ;; escape and replace the outcome of the session.
+                           (catch Object _ nil)))]
+    (try
+      (step! #((:exec! session) (:executor session) (:environment-id session)
+                                (str "rm -rf " (file-artifacts/shell-quote (:dir session)))
+                                {:workdir (:workdir session)}))
+      (when-let [remove! (:remove-session-files! session)]
+        (step! #(remove! (:executor session) (:environment-id session) (:session-id session))))
       (finally
-        (when interrupted?
+        (when (or interrupted? @new-interrupt?)
           (.interrupt (Thread/currentThread)))))))
 
 ;; Session → MCP opts
@@ -435,36 +456,55 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} governed-session-args
+  "The `create-capsule-session!` arguments for a governed `context`: the
+   executor, environment, capsule workdir and executor functions the
+   workflow put in it (`:execution/execute-fn`,
+   `:execution/write-session-files-fn`, `:execution/remove-session-files-fn`)."
+  [context]
+  [(:execution/executor context)
+   (:execution/environment-id context)
+   (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
+   (or (:execution/execute-fn context) (missing-execute-fn!))
+   {:write-session-files!  (:execution/write-session-files-fn context)
+    :remove-session-files! (:execution/remove-session-files-fn context)}])
+
 (defn ^{:stratum 1} write-capsule-mcp-config!
-  "Write MCP config and Claude settings inside the capsule.
-   The server command resolves to capsule-local bb/miniforge binary:
-   `bb miniforge` runs the CLI, whose subcommand is `context-server`
-   (`mcp-context-server` is the name of the bb task, not a CLI command)."
+  "Write the MCP config and Claude settings as the capsule's session files
+   (`:write-session-files!`): read-only to the agent and outside the
+   checkout. The context server and the hook run `bb miniforge`
+   (`context-server` is the CLI subcommand; `mcp-context-server` is only a
+   bb task name). The server's artifact dir is the session's writable
+   `:dir`. Throws, after removing the session, when the files cannot be
+   written: the CLI must not run without them."
   [session]
-  (let [exec!       (:exec! session)
-        executor    (:executor session)
-        env-id      (:environment-id session)
-        session-dir (:dir session)
-        ;; Inside the capsule, bb and miniforge are available directly
-        srv-cmd     {:command "bb" :args ["miniforge" "context-server"
-                                          "--artifact-dir" session-dir]}
-        mcp-config  (json/generate-string
-                     {"mcpServers" {"context" {"command" (:command srv-cmd)
-                                               "args"    (:args srv-cmd)}}}
-                     {:pretty true})
-        hook-cmd    (hook-eval-command ["bb" "miniforge"] (:role session) (:workdir session))
-        settings    (json/generate-string (cli-config/pre-tool-use-settings
-                                           hook-cmd (cli-config/role-allowed-tools (:role session)))
-                                          {:pretty true})]
-    ;; Write configs inside capsule
-    (exec! executor env-id (str "cat > " (file-artifacts/shell-quote (:mcp-config-path session)) " << 'MCPEOF'\n" mcp-config "\nMCPEOF")
-           {:workdir (:workdir session)})
-    (exec! executor env-id (str "cat > " (file-artifacts/shell-quote (str session-dir "/claude-settings.json")) " << 'SETTINGSEOF'\n" settings "\nSETTINGSEOF")
-           {:workdir (:workdir session)})
+  (let [write!     (or (:write-session-files! session)
+                       (do (cleanup-capsule-session! session) (missing-session-files-fn!)))
+        mcp-config (json/generate-string
+                    {"mcpServers" {"context" {"command" "bb"
+                                              "args"    ["miniforge" "context-server" "--artifact-dir" (:dir session)]}}}
+                    {:pretty true})
+        hook-cmd   (hook-eval-command ["bb" "miniforge"] (:role session) (:workdir session))
+        settings   (json/generate-string (cli-config/pre-tool-use-settings
+                                          hook-cmd (cli-config/role-allowed-tools (:role session)))
+                                         {:pretty true})
+        ;; A writer that throws, not only one that fails, removes the session.
+        written    (try+ (write! (:executor session) (:environment-id session) (:session-id session)
+                                 {"mcp-config.json" mcp-config "claude-settings.json" settings})
+                         (catch Object _ (cleanup-capsule-session! session) (throw+)))
+        config-dir (get-in written [:data :dir])]
+    (when-not (and (:ok? written) config-dir)
+      (cleanup-capsule-session! session)
+      (throw (ex-info (msg/t :artifact-session/session-files-failed
+                                  {:reason (get-in written [:error :message] (pr-str written))})
+                      {:component :agent/artifact-session
+                       :error     (:error written)})))
     (assoc session
+           :config-dir config-dir
+           :mcp-config-path (str config-dir "/mcp-config.json")
            :mcp-allowed-tools mcp-tools
            :supervision {:hook-eval-cmd hook-cmd
-                         :settings-path (str session-dir "/claude-settings.json")
+                         :settings-path (str config-dir "/claude-settings.json")
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
                          :policy :workspace-write})))
 
@@ -619,27 +659,35 @@
 
 (defn ^{:stratum 1} create-capsule-session!
   "Create an artifact session inside a task capsule.
-   Session directory is created inside the capsule's workspace via executor.
-   Returns session map with capsule-relative paths and resolved exec! fn.
+   Its writable directory (`:dir`, the context server's artifact dir) is
+   made in the capsule's /tmp via the executor; `write-capsule-mcp-config!`
+   writes its config as session files. Returns the session map with
+   capsule paths and the executor functions.
 
    Three-arity form fails with a configuration error because agent must not
-   reach upward into dag-executor. Four-arity form accepts the execute-fn
-   injected by workflow."
+   reach upward into dag-executor. The workflow injects the executor's
+   `execute-fn` and, in `session-fns`, its `:write-session-files!` and
+   `:remove-session-files!`; without them the config write fails."
   ([executor env-id workdir]
    (create-capsule-session! executor env-id workdir (missing-execute-fn!)))
   ([executor env-id workdir execute-fn]
-   (let [exec!       execute-fn
-         session-dir (str workdir "/.miniforge-session")
-         _           (exec! executor env-id (str "mkdir -p " (file-artifacts/shell-quote session-dir)) {:workdir workdir})]
-     {:dir               session-dir
-      :mcp-config-path   (str session-dir "/mcp-config.json")
-      :artifact-path     (str session-dir "/artifact.edn")
-      :capsule?          true
-      :explicit-workdir? true
-      :exec!             exec!
-      :executor          executor
-      :environment-id    env-id
-      :workdir           workdir
+   (create-capsule-session! executor env-id workdir execute-fn {}))
+  ([executor env-id workdir execute-fn {:keys [write-session-files! remove-session-files!]}]
+   (let [exec!      execute-fn
+         session-id (str (random-uuid))
+         dir        (str capsule-artifact-dir-prefix session-id)
+         _          (exec! executor env-id (str "mkdir -p " (file-artifacts/shell-quote dir)) {:workdir workdir})]
+     {:dir                   dir
+      :session-id            session-id
+      :artifact-path         (str dir "/artifact.edn")
+      :capsule?              true
+      :explicit-workdir?     true
+      :exec!                 exec!
+      :write-session-files!  write-session-files!
+      :remove-session-files! remove-session-files!
+      :executor              executor
+      :environment-id        env-id
+      :workdir               workdir
       :pre-session-snapshot (try
                               (file-artifacts/snapshot-via-executor
                                exec! executor env-id workdir)
@@ -728,26 +776,6 @@
        (finally
          (cleanup-session! session#)))))
 
-(defmacro ^{:stratum 2} with-capsule-artifact-session
-  "Execute body with a capsule-aware artifact session (N11 §6.3).
-   Like with-artifact-session but session files live inside the task capsule.
-   Binding form: [session executor env-id workdir execute-fn]."
-  [[session-sym executor env-id workdir execute-fn] & body]
-  (let [execute-fn-form (or execute-fn
-                            `(throw (ex-info
-                                      "Capsule artifact sessions require :execution/execute-fn"
-                                      {:missing :execution/execute-fn
-                                       :component :agent/artifact-session})))]
-    `(let [session# (-> (create-capsule-session! ~executor ~env-id ~workdir ~execute-fn-form)
-                        write-capsule-mcp-config!)
-           ~session-sym session#]
-       (try
-         (let [result# (do ~@body)]
-           {:llm-result result#
-            :artifact (read-capsule-artifact session#)})
-         (finally
-           (cleanup-capsule-session! session#))))))
-
 (defn ^{:stratum 2} with-readonly-session
   "Like `with-session`, but for READ-ONLY agents (e.g. the reviewer) that
    consume the MCP context cache but produce NO worktree artifact.
@@ -780,14 +808,10 @@
                    :codex-answer-log answer-log})
                 (finally (cleanup-fn session))))]
     (if (governed? context)
-      (let [executor (:execution/executor context)
-            env-id   (:execution/environment-id context)
-            workdir  (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
-            exec!    (or (:execution/execute-fn context) (missing-execute-fn!))
-            session  (-> (create-capsule-session! executor env-id workdir exec!)
-                         (assoc :role (:agent/role context))
-                         write-capsule-mcp-config!)]
-        (run session read-capsule-codex-answers cleanup-capsule-session!))
+      (run (-> (apply create-capsule-session! (governed-session-args context))
+               (assoc :role (:agent/role context))
+               write-capsule-mcp-config!)
+           read-capsule-codex-answers cleanup-capsule-session!)
       (let [workdir (:execution/worktree-path context)
             session (-> (if workdir
                           (create-session! {:workdir workdir
@@ -819,14 +843,10 @@
     :codex-answers :codex-answer-log :pre-session-snapshot :session-mode}"
   [context body-fn]
     (if (governed? context)
-      (let [executor (:execution/executor context)
-            env-id   (:execution/environment-id context)
-            workdir  (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
-            exec!    (or (:execution/execute-fn context) (missing-execute-fn!))
-            session  (-> (create-capsule-session! executor env-id workdir exec!)
+      (run-session (-> (apply create-capsule-session! (governed-session-args context))
                        (assoc :role (:agent/role context))
-                       write-capsule-mcp-config!)]
-      (run-session session body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule))
+                       write-capsule-mcp-config!)
+                   body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule)
     (let [workdir (:execution/worktree-path context)
           session (-> (if workdir
                         (create-session! {:workdir workdir
