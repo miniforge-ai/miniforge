@@ -17,6 +17,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
+   [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.test :refer [deftest is testing]]))
@@ -45,10 +46,19 @@
            (get-in (proto/exec-argv (worktree/create-worktree-executor {:base-path "/nonexistent-base"})
                                     "env-1" ["claude"] {})
                    [:error :code]))))
-  (testing "given a host-guarded executor → its delegate's answer"
+  (testing "given a host-guarded executor → its delegate's answer, unsupported around a worktree"
     (is (= (proto/exec-argv (podman-executor) "env-1" ["claude"] {:workdir "/w"})
            (proto/exec-argv (host-guarded/->HostGuardedExecutor (podman-executor))
-                            "env-1" ["claude"] {:workdir "/w"})))))
+                            "env-1" ["claude"] {:workdir "/w"})))
+    (is (= :unsupported
+           (get-in (proto/exec-argv (host-guarded/guard-host-git
+                                     (worktree/create-worktree-executor {:base-path "/nonexistent-base"}))
+                                    "env-1" ["claude"] {})
+                   [:error :code]))))
+  (testing "given an unavailable executor → its selection failure"
+    (is (= (unavailable/selection-failure {:code :no-runtime :message "none"})
+           (proto/exec-argv (unavailable/->UnavailableExecutor {:code :no-runtime :message "none"})
+                            "env-1" ["claude"] {})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -73,37 +83,56 @@
         (is (= 1 @lookups)))
       (testing "given a job with no pod → the lookup's error"
         (is (= :pod-not-found (get-in (proto/exec-argv executor "job-2" ["claude"] {}) [:error :code]))))
+      (testing "given an empty env map → not refused"
+        (is (result/ok? (proto/exec-argv executor "job-1" ["claude"] {:env {}}))))
       (testing "given env entries → refused before any lookup, naming them"
         (reset! lookups 0)
         (let [r (proto/exec-argv executor "job-3" ["claude"] {:env {"B" "2" "A" "1"}})]
           (is (= :env-unsupported (get-in r [:error :code])))
           (is (= (messages/t :executor/exec-argv-env {:names "[\"A\" \"B\"]"}) (get-in r [:error :message]))))
-        (is (zero? @lookups))))))
+        (is (zero? @lookups))))
+    (testing "given a lookup that throws → an exec-failed result with its message"
+      (with-redefs [client/get-pod-for-job (fn [& _] (throw (ex-info "api down" {})))]
+        (is (= {:code :exec-failed :message "api down"}
+               (select-keys (:error (proto/exec-argv executor "job-5" ["claude"] {})) [:code :message])))))
+    (testing "given an interrupted lookup → the interrupt is rethrown and the thread's flag set"
+      (with-redefs [client/get-pod-for-job (fn [& _] (throw (InterruptedException. "stop")))]
+        (let [thrown (try (proto/exec-argv executor "job-6" ["claude"] {})
+                          nil
+                          (catch InterruptedException e e))
+              ;; Read (and clear) the flag before `is`, which clears it.
+              flag (Thread/interrupted)]
+          (is (some? thrown))
+          (is flag))))))
 
 (deftest ^{:stratum 2} test-oci-exec-argv
   (testing "given a deadline and a workdir → podman exec -i -w, the container, the supervised command"
     (is (= (into [(podman) "exec" "-i" "-w" "/workspace" "c1"] supervised)
            (:argv (:data (dag-exec/exec-argv (podman-executor) "c1" ["claude" "-p"]
                                              {:timeout-ms deadline-ms :workdir "/workspace"}))))))
-  (testing "given no deadline → no -i and no supervisor"
-    (is (= [(podman) "exec" "c1" "claude" "-p"]
+  (testing "given no deadline → execute!'s default deadline, so the command is still supervised"
+    (is (= (into [(podman) "exec" "-i" "c1"] (env-deadline/supervised-argv oci-run/default-exec-timeout-ms ["claude" "-p"]))
            (:argv (:data (dag-exec/exec-argv (podman-executor) "c1" ["claude" "-p"] {}))))))
+  (testing "given an empty env map → not refused"
+    (is (result/ok? (dag-exec/exec-argv (podman-executor) "c1" ["claude"] {:env {}}))))
   (testing "given env entries → refused, naming them"
     (let [r (dag-exec/exec-argv (podman-executor) "c1" ["claude"] {:env {"B" "2" "A" "1"}})]
       (is (result/err? r))
       (is (= :env-unsupported (get-in r [:error :code])))
       (is (= (messages/t :executor/exec-argv-env {:names "[\"A\" \"B\"]"}) (get-in r [:error :message])))))
-  (testing "given the same call to execute! → the runtime runs the same arguments"
-    (let [seen (atom nil)]
-      ;; The budget is fixed: time spent before it is read would shorten it.
-      (with-redefs [env-deadline/budget-ms (constantly deadline-ms)
-                    oci-run/run-runtime-process-until (fn [_close-at _host-ms _descriptor args]
-                                                        (reset! seen (vec args))
-                                                        {:exit 0 :out "" :err ""})]
-        (oci-ctr/exec-in-container (:descriptor (podman-executor)) "c1" ["claude" "-p"]
-                                   {:timeout-ms deadline-ms :workdir "/workspace"} (System/nanoTime)))
-      (is (= (into ["exec" "-i" "-w" "/workspace" "c1"] supervised)
-             (vec (take (+ 5 (count supervised)) @seen)))))))
+  (doseq [opts [{:timeout-ms deadline-ms :workdir "/workspace"} {}]]
+    (testing (str "given the same call to execute! → the runtime runs the same arguments: " (pr-str opts))
+      (let [seen (atom nil)
+            started 1000]
+        ;; The budget is read from the deadline and the fixed start, so time
+        ;; spent before it is read cannot shorten it.
+        (with-redefs [env-deadline/budget-ms (fn [close-at] (quot (- close-at started) 1000000))
+                      oci-run/run-runtime-process-until (fn [_close-at _host-ms _descriptor args]
+                                                          (reset! seen (vec args))
+                                                          {:exit 0 :out "" :err ""})]
+          (oci-ctr/exec-in-container (:descriptor (podman-executor)) "c1" ["claude" "-p"] opts started))
+        (is (= (vec (rest (:argv (:data (dag-exec/exec-argv (podman-executor) "c1" ["claude" "-p"] opts)))))
+               @seen))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

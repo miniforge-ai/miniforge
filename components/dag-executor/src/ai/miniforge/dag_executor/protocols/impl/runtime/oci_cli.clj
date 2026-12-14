@@ -55,7 +55,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
-    :refer [default-stop-timeout exec-deadline runtime-cmd]]
+    :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]))
@@ -192,8 +192,10 @@
     (if (seq (:env opts))
       (result/err :env-unsupported
                   (messages/t :executor/exec-argv-env {:names (str (vec (sort (keys (:env opts)))))}))
+      ;; execute!'s deadline, its default included (`exec-deadline`).
       (result/ok {:argv (apply runtime-cmd descriptor
-                               (exec-args environment-id command opts (:timeout-ms opts) []))})))
+                               (exec-args environment-id command opts
+                                          (get opts :timeout-ms default-exec-timeout-ms) []))})))
 
   (copy-to! [_this environment-id local-path remote-path]
     (try

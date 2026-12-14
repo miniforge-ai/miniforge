@@ -97,7 +97,8 @@
      Arguments:
      - environment-id: ID from acquire-environment!
      - command: Command to run (string or vector)
-     - opts: {:timeout-ms long   ; deadline for the in-environment supervisor
+     - opts: {:timeout-ms long   ; the in-environment supervisor's deadline,
+                                 ; with execute!'s default when absent
               :workdir string}   ; as execute! applies it
        An :env entry is refused: per-call entries need files the executor
        removes after its own call, which a caller-run process cannot do.
