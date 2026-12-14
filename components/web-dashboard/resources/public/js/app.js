@@ -295,7 +295,9 @@ function workflowCommand(el) {
 
 // The server answers success only when the train changed, so the toast
 // names the button the operator pressed. Merge Next also sends the PR its
-// confirmation named; the server acts only while that PR is next.
+// confirmation named; the server acts only while that PR is next. The panel
+// refreshes either way: a refused Merge Next means the train moved on, and
+// the next attempt must name the PR that is next now.
 function trainAction(el) {
   const { trainId, trainAction: action, prNumber } = el.dataset;
   const label = el.textContent.trim();
@@ -309,27 +311,73 @@ function trainAction(el) {
         throw new Error(apiErrorMessage(res, t('fleet/error-train-action')));
       }
       showToast(t('toast/train-action-applied', { action: label }), 'success');
-      dispatchRefresh();
     })
-    .catch((err) => toastError(err.message));
+    .catch((err) => toastError(err.message))
+    .finally(dispatchRefresh);
 }
 
 // JS-006: while a control's request is in flight, the control says so and
-// cannot send it again. The toast that follows shows success or failure.
-function whilePending(el, request) {
-  if (!request) {
-    return;
+// cannot send it again. A request is keyed by what its control does, so a
+// copy of the control that a panel refresh renders meanwhile is pending
+// too. The toast that follows shows success or failure.
+const requestsInFlight = new Set();
+const idleLabels = new WeakMap();
+
+function requestKey(el) {
+  const target = Object.entries(el.dataset).filter(([name]) => name !== 'confirm');
+  return JSON.stringify(target.sort());
+}
+
+function controlsFor(key) {
+  return Array.from(document.querySelectorAll('[data-action]'))
+    .filter((el) => requestKey(el) === key);
+}
+
+function showPending(el) {
+  if (!idleLabels.has(el)) {
+    idleLabels.set(el, el.textContent);
   }
-  const label = el.textContent;
   el.disabled = true;
   el.setAttribute('aria-busy', 'true');
   el.textContent = t('status/working');
+}
+
+function showIdle(el) {
+  if (!idleLabels.has(el)) {
+    return;
+  }
+  el.textContent = idleLabels.get(el);
+  idleLabels.delete(el);
+  el.disabled = false;
+  el.removeAttribute('aria-busy');
+}
+
+function whilePending(el, start) {
+  const key = requestKey(el);
+  if (requestsInFlight.has(key)) {
+    return;
+  }
+  const request = start();
+  if (!request) {
+    return;
+  }
+  requestsInFlight.add(key);
+  showPending(el);
+  controlsFor(key).forEach(showPending);
   request.finally(() => {
-    el.disabled = false;
-    el.removeAttribute('aria-busy');
-    el.textContent = label;
+    requestsInFlight.delete(key);
+    showIdle(el);
+    controlsFor(key).forEach(showIdle);
   });
 }
+
+document.addEventListener('htmx:afterSettle', () => {
+  document.querySelectorAll('[data-action]').forEach((el) => {
+    if (requestsInFlight.has(requestKey(el))) {
+      showPending(el);
+    }
+  });
+});
 
 // A click on a row follows the row's own link. The link itself and any
 // other control in the row handle their own clicks.
@@ -351,17 +399,17 @@ const clickActions = {
   'add-filter': (el) => filters.addFilter(el.dataset.filterId, ':=', el.dataset.filterValue, 'global'),
   'clear-filters': () => filters.clearFilters('global'),
   'close-filter-modal': (el) => el.closest('[data-filter-modal]')?.remove(),
-  'fleet-add-repo': (el) => whilePending(el, fleetAddRepo()),
-  'fleet-discover-and-sync': (el) => whilePending(el, fleetDiscoverAndSync()),
-  'fleet-discover-repos': (el) => whilePending(el, fleetDiscoverRepos()),
-  'fleet-sync-prs': (el) => whilePending(el, fleetSyncPrs()),
+  'fleet-add-repo': (el) => whilePending(el, fleetAddRepo),
+  'fleet-discover-and-sync': (el) => whilePending(el, fleetDiscoverAndSync),
+  'fleet-discover-repos': (el) => whilePending(el, fleetDiscoverRepos),
+  'fleet-sync-prs': (el) => whilePending(el, fleetSyncPrs),
   'follow-row-link': followRowLink,
   'reload-page': () => window.location.reload(),
   'save-view': saveView,
   'share-view': () => filters.shareCurrentView(),
   'toggle-cloud-filter': (el) => filters.toggleCloudFilter(el),
-  'train-action': (el) => whilePending(el, trainAction(el)),
-  'workflow-command': (el) => whilePending(el, workflowCommand(el))
+  'train-action': (el) => whilePending(el, () => trainAction(el)),
+  'workflow-command': (el) => whilePending(el, () => workflowCommand(el))
 };
 
 const changeActions = {
