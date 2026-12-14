@@ -21,7 +21,8 @@
    it).
 
    Layer 0: Git command runner + branch-slug helper
-   Layer 1: Branch setup (reset to origin/main, create rule branch)"
+   Layer 1: Branch setup (reset to origin/main, create rule branch) and the
+            return to where the run started"
   (:require [clojure.java.shell :as shell]
             [clojure.string     :as str]))
 
@@ -61,3 +62,22 @@
   [repo-path branch]
   (git! repo-path "branch" "-D" branch)  ;; safe to fail if absent
   (git! repo-path "checkout" "-b" branch "origin/main"))
+
+(defn ^{:stratum 1} start-ref
+  "Where HEAD is in repo-path: `[:branch name]`, or `[:commit sha]` when
+   HEAD is detached. Nil when git cannot tell, as in a repo with no commit."
+  [repo-path]
+  (let [{:keys [exit out]} (git! repo-path "rev-parse" "--abbrev-ref" "HEAD")
+        branch             (str/trim (str out))]
+    (cond
+      (not (zero? exit))   nil
+      (not= "HEAD" branch) [:branch branch]
+      :else                (let [{:keys [exit out]} (git! repo-path "rev-parse" "HEAD")]
+                             (when (zero? exit) [:commit (str/trim out)])))))
+
+(defn ^{:stratum 1} return-to!
+  "Switch repo-path back to `start`, a `start-ref`. True when git did."
+  [repo-path [kind ref]]
+  (zero? (:exit (if (= :branch kind)
+                  (git! repo-path "switch" ref)
+                  (git! repo-path "switch" "--detach" ref)))))
