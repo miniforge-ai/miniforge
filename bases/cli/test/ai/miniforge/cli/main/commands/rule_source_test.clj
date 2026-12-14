@@ -105,8 +105,10 @@
 (deftest ^{:stratum 0} a-review-of-rules-whose-links-loop-is-refused-before-they-compile-test
   (fx/with-pr {"rules/x" [:link "."] "rules/y" [:link "."]} {}
     (fn [root base]
-      (let [result (deref (future (fx/review root base {:standards "rules"})) 10000 nil)]
+      (let [run    (future (fx/review root base {:standards "rules"}))
+            result (deref run 10000 nil)]
         (fx/write! root {"rules/x" nil "rules/y" nil})
+        (deref run 60000 nil)
         (is (some? result) "refused within 10 s, not stalled compiling")
         (is (re-find #"/rules/[xy] under the rules at" (:output result)))))))
 

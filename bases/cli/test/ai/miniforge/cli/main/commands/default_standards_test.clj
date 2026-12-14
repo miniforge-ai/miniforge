@@ -171,8 +171,10 @@
         (testing "a default whose links loop exits 1 at once, before it compiles"
           (let [dir (standards-dir! base {"rule.mdc" rule-mdc})]
             (fx/write! dir {"x" [:link "."] "y" [:link "."]})
-            (let [result (deref (future (run dir {})) 10000 nil)]
+            (let [review (future (run dir {}))
+                  result (deref review 10000 nil)]
               (fx/write! dir {"x" nil "y" nil})
+              (deref review 60000 nil)
               (is (= {:exits [1] :lists 0} (select-keys result [:exits :lists]))))))
         (testing "a default with a rule, or a named pack with no default, lists the PRs"
           (doseq [[default opts] [[(standards-dir! base {"rule.mdc" rule-mdc}) {}]
