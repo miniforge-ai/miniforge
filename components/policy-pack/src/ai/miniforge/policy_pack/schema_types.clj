@@ -28,17 +28,24 @@
      detection-types, task/repo/approver-types, DetectionMode,
      RemediationStrategy/Type, ExcludeContext, RuleExample, PackCategory,
      PackDependency, TrustLevel, AuthorityChannel, TaxonomyRef) — pure data,
-     no same-file dependents
+     no same-file dependents — and the message translator
    Layer 1: RuleEnforcement, DetectionType, TaskType, RepoType, ApproverType,
-     RuleRemediation, PackOverride (each composes Layer 0 enums/types)
+     RuleRemediation, PackOverride (each composes Layer 0 enums/types), Glob
+     (over the translator)
    Layer 2: RuleApplicability, RuleDetection, RuleEnforcementConfig (compose
      Layer 1 schemas)
 
    Based on policy-pack.spec"
   (:require
+   [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.schema.interface :as shared]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private t
+  (messages/create-translator "config/policy-pack/messages/system.edn"
+                              :policy-pack/system))
 
 ;; Enums and base types
 (def ^{:stratum 0} rule-severities
@@ -168,6 +175,15 @@
    [:auto-fixable-default {:optional true} boolean?]
    [:exclude-contexts {:optional true} [:vector ExcludeContext]]])
 
+(def ^{:stratum 1} Glob
+  "Schema for one `:file-globs` or `:exclude-globs` pattern: a glob that
+   compiles (`glob/valid?`). One that does not matches no path, which in
+   `:exclude-globs` scans the files the rule meant to skip, so the rule is
+   refused and the error names the pattern."
+  [:and string?
+   [:fn {:error/fn (fn [{:keys [value]} _] (t :schema/invalid-glob {:pattern value}))}
+    glob/valid?]])
+
 (def ^{:stratum 1} PackOverride
   "Schema for an overlay pack rule override.
    Only :rule/severity and :rule/enabled? are overridable per N4 spec."
@@ -182,11 +198,19 @@
 (def ^{:stratum 2} RuleApplicability
   "Schema for when a rule applies.
 
-   All fields are optional - if omitted, rule applies to all matching contexts."
+   All fields are optional - if omitted, rule applies to all matching contexts.
+
+   :exclude-globs is the one field with inverse polarity: a path matching any
+   of its patterns is out of scope regardless of :file-globs, and regardless of
+   :file-globs being absent. It carries a scope carve-out a rule would
+   otherwise only be able to state in prose — `excludeGlobs` in MDC
+   frontmatter (see meta/rule-format in the standards submodule).
+
+   Every pattern in :file-globs and :exclude-globs must compile (`Glob`)."
   [:map
    [:task-types {:optional true} [:set TaskType]]
-   [:file-globs {:optional true} [:vector string?]]
-   [:exclude-globs {:optional true} [:vector string?]]
+   [:file-globs {:optional true} [:vector Glob]]
+   [:exclude-globs {:optional true} [:vector Glob]]
    [:resource-patterns {:optional true} [:vector [:or string? [:fn {:error/message "should be a regex pattern"} #(instance? java.util.regex.Pattern %)]]]]
    [:repo-types {:optional true} [:set RepoType]]
    [:phases {:optional true} [:set keyword?]]])

@@ -114,6 +114,15 @@
 
 (defn- ^{:stratum 0} verbs [calls] (set (map (comp first :args) @calls)))
 
+(defn- ^{:stratum 0} created-kinds
+  "The kind of each manifest the recorded `calls` created, in order."
+  [calls]
+  (keep #(when (= "create" (first (:args %))) (get (json/parse-string (:stdin %)) "kind")) calls))
+
+(defn- ^{:stratum 0} binding-create?
+  [args stdin]
+  (and (= "create" (first args)) (str/includes? (str stdin) "\"kind\":\"RoleBinding\"")))
+
 (defn- ^{:stratum 0} pod-create?
   "True for the call creating the workload pod; the namespace create sends
    the same arguments, so only the manifest body tells them apart."
@@ -247,21 +256,35 @@
       (is (empty? @calls)))))
 
 (deftest ^{:stratum 1} test-cancel-is-applied-only-when-nothing-is-left-running
-  (let [cancel-with #(protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target)]
+  (let [cancel-with #(first (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target))))]
     (testing "given nothing left, something left, or the script failing"
-      (is (= [:outcome/applied] (outcomes (:cancel/steps (cancel-with (fx/result 0 ""))))))
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with (fx/remote-exit 3 ""))))))
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with (fx/remote-exit 1 "")))))))
+      (is (= [:outcome/applied :outcome/uncertain :outcome/failed]
+             (mapv cancel-with [(fx/result 0 "") (fx/remote-exit 3 "") (fx/remote-exit 1 "")]))))
     (testing "given kubectl ending without reporting the script's exit → uncertain, the signal may have gone out"
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with dropped-stream))))))
+      (is (= :outcome/uncertain (cancel-with dropped-stream))))
     (testing "given the call sent but its answer lost → uncertain, the signal may have gone out"
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with lost))))))
+      (is (= :outcome/uncertain (cancel-with lost))))
     (testing "given the call never started → failed, nothing was sent"
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with fx/unsent))))))
-    (testing "given a refusal before dispatch → failed, nothing was sent"
-      (is (= [:outcome/failed]
+      (is (= :outcome/failed (cancel-with fx/unsent))))
+    (testing "given a refusal before dispatch → both steps failed, nothing was sent"
+      (is (= [:outcome/failed :outcome/failed]
              (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/namespace-read fx/other-uid)]] healthy))
                                                         fx/target))))))))
+
+(deftest ^{:stratum 1} test-cancel-deletes-every-check-pod-and-waits-until-each-is-gone
+  (let [calls (atom [])
+        cancelled #(outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["delete" "pods"] %]] healthy)) fx/target)))]
+    (testing "given the check pods deleted and gone → applied, after the workload's stop, found by the check label"
+      (is (= [:outcome/applied :outcome/applied] (cancelled (fx/result 0 ""))))
+      (is (= ["delete" "pods" "-n" fx/namespace-name "-l" "miniforge.ai/readiness-check=true" "--ignore-not-found=true"
+              "--grace-period=1" "--wait=true"]
+             (:args (peek @calls))))
+      (is (= "exec" (first (:args (peek (pop @calls)))))))
+    (testing "given the delete refused, or never started → failed: none was deleted"
+      (is (= [[:outcome/applied :outcome/failed] [:outcome/applied :outcome/failed]] (mapv cancelled [(fx/refusal "Forbidden") fx/unsent]))))
+    (testing "given its answer lost, or its wait ending before the pods were gone → uncertain: one may still run"
+      (is (= [[:outcome/applied :outcome/uncertain] [:outcome/applied :outcome/uncertain]]
+             (mapv cancelled [lost (fx/failed-with "error: timed out waiting for the condition on pods/check-x")]))))))
 
 (deftest ^{:stratum 1} test-calls-reach-only-the-pod-bound-to-the-target-uid
   (let [calls (atom [])]
@@ -355,6 +378,20 @@
     (operation provider)
     {:calls @calls :earliest earliest :latest (kubectl/deadline-in budget-ms)}))
 
+(deftest ^{:stratum 1} test-pod-access-is-bound-before-the-pod
+  (testing "given a healthy cluster → the namespace, then the provider's pod access in it, then the pod"
+    (let [calls (atom [])]
+      (protocol/provision! (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy)) fx/target fx/request)
+      (is (= ["Namespace" "RoleBinding" "Pod"] (created-kinds @calls)))))
+  (testing "given the binding refused, or its answer lost → that step failed or uncertain, and no pod created"
+    (doseq [[answer outcome] [[(fx/refusal "Forbidden") :outcome/failed] [fx/policy-refusal :outcome/failed] [lost :outcome/uncertain]]]
+      (let [calls (atom [])
+            run (fx/provider-runner calls healthy)
+            runner (fn [settings args stdin] (if (binding-create? args stdin) answer (run settings args stdin)))
+            provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) runner) fx/target fx/request)]
+        (is (= [:outcome/applied outcome] (outcomes (:provision/steps provisioned))))
+        (is (= ["Namespace"] (created-kinds @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-preflight-through-a-tunnel-reaches-the-runtime-and-node-checks
@@ -378,7 +415,7 @@
       (doseq [answer [elsewhere same-uid-elsewhere]
               result (file-calls (provider calls (into [[["get" "namespace"] answer]] healthy)))]
         (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype result))))
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["get" "namespace"] elsewhere]] healthy)) fx/target)))))
+      (is (= [:outcome/failed :outcome/failed] (outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["get" "namespace"] elsewhere]] healthy)) fx/target)))))
       (is (not (contains? (verbs calls) "exec")))))
   (testing "given a UID naming no cluster → refused, nothing runs"
     (let [calls (atom [])]
@@ -392,16 +429,16 @@
         (is (= :anomalies.agent-environment-kubernetes/profile-changed (anomaly/subtype result))))
       (is (not (contains? (verbs calls) "exec")))))
   (testing "given the namespace made under another profile → a cancel still stops its work"
-    (is (= [:outcome/applied]
+    (is (= [:outcome/applied :outcome/applied]
            (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/profiled-read fx/uid fx/stale-profile)]] healthy))
                                                       fx/target)))))))
 
 (deftest ^{:stratum 2} test-provision-step-outcomes
   (let [steps #(outcomes (:provision/steps (protocol/provision! (provider (atom []) (into % healthy)) fx/target fx/request)))]
-    (testing "given the namespace and pod created and the pod ready → every step applied"
-      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied] (steps []))))
+    (testing "given the namespace, pod access and pod created and the pod ready → every step applied"
+      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/applied] (steps []))))
     (testing "given the pod refused, as admission would → a partial provision"
-      (is (= [:outcome/applied :outcome/failed]
+      (is (= [:outcome/applied :outcome/applied :outcome/failed]
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
     (testing "given a refused namespace create, or one that never started → failed"
       (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]])))
@@ -417,7 +454,7 @@
 
 (deftest ^{:stratum 2} test-a-lost-pod-create-is-uncertain-not-failed
   (let [result (protocol/provision! (pod-create-answered healthy lost) fx/target fx/request)]
-    (is (= [:outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
+    (is (= [:outcome/applied :outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
 
 (deftest ^{:stratum 2} test-a-call-whose-end-kubectl-did-not-see-may-still-run
   (testing "given the dispatched call timing out, interrupted or overflowing → each failure marked"
@@ -456,7 +493,7 @@
     (let [calls (atom [])
           provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
       (is (= (:target/uid fx/target) (:provision/uid provisioned)))
-      (is (= (mapv #(vector fx/server "a.cluster.example" %) ["get" "create" "create" "wait" "get"])
+      (is (= (mapv #(vector fx/server "a.cluster.example" %) ["get" "create" "create" "create" "wait" "get"])
              @calls))))
   (testing "given a kubeconfig naming no server → refused before any cluster call"
     (let [calls (atom [])
@@ -470,19 +507,19 @@
         applied :outcome/applied
         failed :outcome/failed]
     (testing "given the workload and both services ready → a step per service, every step applied"
-      (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/db :service-ready/cache :step/pod-ready]
+      (is (= [:step/namespace :step/pod-access :step/workload :step/workload-ready :service-ready/db :service-ready/cache :step/pod-ready]
              (mapv :step/name (:provision/steps (provisioned (serviced-pod "True" {"workload" true "db" true "cache" true}))))))
-      (is (= [applied applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
+      (is (= [applied applied applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
     (testing "given a service that never passes its probe → its step and the pod's failed, the others applied"
-      (is (= [applied applied applied applied failed failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
+      (is (= [applied applied applied applied applied failed failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
     (testing "given every container ready but a readiness gate holding the pod not Ready → the pod step failed"
-      (is (= [applied applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" true})))))
+      (is (= [applied applied applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" true})))))
     (testing "given every container ready but the pod off the mapped RuntimeClass → the workload step failed"
-      (is (= [applied applied failed applied applied applied]
+      (is (= [applied applied applied failed applied applied applied]
              (steps (fx/result 0 (fx/pod-json "dedicated-kernel" nil "True" {"workload" true "db" true "cache" true}))))))
     (testing "given a Running pod whose containers report no status, or a pod that cannot be read → every readiness step failed"
-      (is (= [applied applied failed failed failed failed] (steps (serviced-pod "False" {}))))
-      (is (= [applied applied failed failed failed failed] (steps fx/unreachable))))))
+      (is (= [applied applied applied failed failed failed failed] (steps (serviced-pod "False" {}))))
+      (is (= [applied applied applied failed failed failed failed] (steps fx/unreachable))))))
 
 (deftest ^{:stratum 2} test-an-acquire-and-a-release-each-end-within-one-deadline
   (let [{:kubernetes/keys [ready-timeout-seconds delete-timeout-seconds command-timeout-ms]} (fx/settings)

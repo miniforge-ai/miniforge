@@ -23,6 +23,7 @@
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
    [ai.miniforge.llm.usage-ledger :as usage-ledger]
    [ai.miniforge.response.interface :as response]))
 
@@ -35,21 +36,25 @@
   ;; the backend call, not the system-prompt file: a failed file write
   ;; starts no CLI and spends nothing. A streaming call gets the ledger's
   ;; per-call recorder on the client: it records each backend invocation
-  ;; itself, before its final callback, which may throw.
+  ;; itself, before its final callback, which may throw. A governed
+  ;; client's call that would start the agent CLI on the host is refused
+  ;; before any of that (`governed/host-exec-refusal`).
   (complete* [this request]
-    (impl/call-with-system-prompt
-     this request
-     (fn [req] (usage-ledger/record-call! usage-ledger (fn [_] (impl/complete-impl this req))))))
+    (or (governed/host-exec-refusal this false)
+        (impl/call-with-system-prompt
+         this request
+         (fn [req] (usage-ledger/record-call! usage-ledger (fn [_] (impl/complete-impl this req)))))))
 
   (complete-stream* [this request on-chunk]
-    (impl/call-with-system-prompt
-     this request
-     (fn [req]
-       (usage-ledger/record-call!
-        usage-ledger
-        (fn [record-own!]
-          (impl/complete-stream-impl (assoc this :usage-ledger/record-own! record-own!)
-                                     req on-chunk))))))
+    (or (governed/host-exec-refusal this true)
+        (impl/call-with-system-prompt
+         this request
+         (fn [req]
+           (usage-ledger/record-call!
+            usage-ledger
+            (fn [record-own!]
+              (impl/complete-stream-impl (assoc this :usage-ledger/record-own! record-own!)
+                                         req on-chunk)))))))
 
   (get-config [this]
     (impl/get-config-impl this)))

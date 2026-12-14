@@ -17,11 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.scheduler
   "One scheduling step: run the next ready stage with its collected inputs,
-   inject any spawned children, and record the result in the run atom."
+   wire in the children its result says it spawned, and record the result
+   in the run atom."
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
-            [ai.miniforge.pipeline-runner.spawn
-             :refer [generate-spawns inject-spawned-stages!]]
+            [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -59,7 +59,7 @@
 
 (defn ^{:stratum 2} step-pipeline
   "Execute the next ready stage. Returns [stage-outputs stage-runs cursors stage-map].
-   If the stage defines a :stage/spawn-fn, spawned child tasks are injected into
+   The children a stage's result lists under :stage/spawns are injected into
    the run-atom and stage-map before the parent is marked complete."
   [run-atom stage-map connectors context stage-outputs stage-runs cursors]
   (let [stage-id  (first (dag/ready-tasks @run-atom))
@@ -69,12 +69,12 @@
         inputs    (collect-inputs stage-def stage-map stage-outputs)
         result    (execute-stage stage-def connectors context inputs)
 
-        ;; Inject spawned child stages before marking parent terminal so they
-        ;; depend on parent-id and become ready once parent completes.
-        spawns         (when (= :completed (:status result))
-                         (generate-spawns stage-def context (:records result)))
-        new-stage-map  (if (seq spawns)
-                         (inject-spawned-stages! run-atom stage-map spawns stage-def)
+        ;; Inject the children the stage decided on before marking parent
+        ;; terminal so they depend on parent-id and become ready once parent
+        ;; completes.
+        children       (:stage/spawns result)
+        new-stage-map  (if (seq children)
+                         (inject-spawned-stages! run-atom stage-map children stage-id)
                          stage-map)
         _              (apply-stage-result! run-atom stage-id result)]
     [(if (:records result) (assoc stage-outputs stage-id (:records result)) stage-outputs)

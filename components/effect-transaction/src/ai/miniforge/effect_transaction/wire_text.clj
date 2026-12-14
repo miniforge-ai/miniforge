@@ -39,12 +39,19 @@
    nesting, so a value nested deep enough overflows the stack, and a
    StackOverflowError is an Error that callers catching Exception do not
    catch. `past-bound` checks a value against `max-depth` and `max-parts`
-   without recursing; the store calls it before it normalizes or prints a record."
+   without recursing; the store calls it before it normalizes or prints a record.
+   A symbol or keyword prints unescaped, so its text can hold forms nested far
+   deeper than the value; `past-bound` also refuses one whose text does not
+   read back as itself, text holding an unpaired surrogate, which UTF-8
+   cannot encode, and any value that is not plain EDN data, whose printed
+   form the walk cannot see into."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
    [clojure.edn :as edn]
    [clojure.walk :as walk])
   (:import
+   [java.nio.charset CharsetEncoder StandardCharsets]
    [java.sql Timestamp]
    [java.time Instant]
    [java.util Collection Map]))
@@ -69,15 +76,60 @@
    forever."
   1000000)
 
+(defn- ^{:stratum 0} unreadable-name?
+  "True when `v` is a symbol or keyword whose printed text does not read back
+   as `v`. The printer writes a name's text unescaped, so one name can print
+   as many forms, nested past `max-depth`. Text that starts with whitespace,
+   a comma, a dispatch `#` or another EDN reader macro character is refused
+   unread: the reader would skip it or open a form there. The reader reads
+   any other text as one token, without recursing, and stops where the
+   token ends, so text holding more than the name reads back as another
+   value."
+  [v]
+  (and (ident? v)
+       (let [text (str v)
+             start (first text)]
+         (or (nil? start)
+             (Character/isWhitespace (char start))
+             (contains? #{\, \# \" \; \^ \( \) \[ \] \{ \} \\} start)
+             ;; Plain try: effect-transaction has no slingshot dependency
+             ;; (rule 211, case 1). The reader throws for an invalid token.
+             (try
+               (not= v (edn/read-string text))
+               (catch Exception _ true))))))
+
+(defn- ^{:stratum 0} unpaired-surrogate?
+  "True when `v` is a string, character, symbol or keyword whose text holds
+   a UTF-16 surrogate without its pair. UTF-8 cannot encode one, so the
+   store would write `?` in its place."
+  [v]
+  (and (or (string? v) (char? v) (ident? v))
+       (not (.canEncode ^CharsetEncoder (.newEncoder StandardCharsets/UTF_8)
+                        ^CharSequence (str v)))))
+
+(defn- ^{:stratum 0} plain-scalar?
+  "True for a value EDN writes as one token or one tagged string: nil, a
+   boolean, string, character, symbol, keyword, UUID, `inst?` value, or a
+   number of a class the reader also makes. Any other Number prints its own
+   `toString`, which can be any text."
+  [v]
+  (or (nil? v) (boolean? v) (string? v) (char? v) (ident? v) (uuid? v)
+      (contains? #{Long Integer Short Byte Double Float java.math.BigInteger
+                   java.math.BigDecimal clojure.lang.BigInt clojure.lang.Ratio}
+                 (class v))
+      (inst? v)))
+
 (defn- ^{:stratum 0} children
   "The values one level below `v`: a map's keys and values, and a set's or
    sequence's items, as runtime-signing's canonical encoder counts them. A
    Java map or collection counts too, since the printer writes it as an EDN
-   one. Nil for any other value."
+   one. Empty, not nil, for an empty one. Nil for any other value, a record
+   included: it prints as `#name{...}`, which the store does not read."
   [v]
   (cond
+    (record? v) nil
     (or (map? v) (instance? Map v)) (mapcat (juxt key val) v)
-    (or (coll? v) (instance? Collection v)) (seq v)
+    (or (coll? v) (instance? Collection v)) (sequence v)
     :else nil))
 
 (defn- ^{:stratum 0} ->instant
@@ -137,11 +189,33 @@
   [^String text]
   (edn/read-string {:readers {'inst read-instant}} text))
 
+(defn ^{:stratum 1} bound-refusal
+  "The `:invalid-input` refusal for `record`, which passes `bound`, one of
+   the bounds `past-bound` names."
+  [record bound]
+  (let [[subtype message] (case bound
+                            :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
+                            :parts [:anomalies.effect-transaction/too-large :store/too-large]
+                            :name [:anomalies.effect-transaction/unreadable-name :store/unreadable-name]
+                            :surrogate [:anomalies.effect-transaction/unpaired-surrogate :store/unpaired-surrogate]
+                            :plain [:anomalies.effect-transaction/not-plain-data :store/not-plain-data])]
+    (anomaly/sub-anomaly :invalid-input subtype (msg/t message {:max-depth max-depth :max-parts max-parts})
+                         {:effect/id (:effect/id record)
+                          :effect/max-depth max-depth
+                          :effect/max-parts max-parts})))
+
 (defn ^{:stratum 1} past-bound
-  "Nil when `value` is within both bounds; else the one it passes. `:depth`
-   when a part sits deeper than `max-depth`, `value` itself at depth 0 and its
-   `children` one level below it. `:parts` when it holds more than
-   `max-parts` parts, `value` counted as one. The walk keeps, on the heap, one
+  "Nil when `value` is within the store's bounds; else the one it passes.
+   `:depth` when a part sits deeper than `max-depth`, `value` itself at depth
+   0 and its `children` one level below it. `:parts` when it holds more than
+   `max-parts` parts, `value` counted as one. `:name` when a part is a symbol
+   or keyword whose printed text does not read back as itself, since that
+   text can nest deeper than the part. `:surrogate` when a part is text
+   holding an unpaired UTF-16 surrogate, which UTF-8 cannot encode, so the
+   store would write `?` in its place. `:plain` when a part is neither a
+   `plain-scalar?` nor a collection `children` walks: an atom, an exception,
+   a tagged literal or a record prints as forms the walk does not see. The
+   walk keeps, on the heap, one
    frame per level: a depth and the parts at that depth not yet visited. It
    takes one part at a time, so it neither recurses nor realizes more of a
    collection than it visits: an infinite sequence is refused at the bound,
@@ -155,6 +229,9 @@
         (empty? parts) (recur (pop frames) taken)
         (< max-depth depth) :depth
         (= max-parts taken) :parts
+        (unreadable-name? (first parts)) :name
+        (unpaired-surrogate? (first parts)) :surrogate
+        (not (or (children (first parts)) (plain-scalar? (first parts)))) :plain
         :else (recur (conj (pop frames)
                            [depth (rest parts)]
                            [(inc depth) (children (first parts))])

@@ -69,6 +69,7 @@
    [ai.miniforge.cli.main.commands.control-plane :as cmd-cp]
    [ai.miniforge.cli.main.commands.operator-serve :as cmd-operator-serve]
    [ai.miniforge.cli.main.commands.scan :as cmd-scan]
+   [ai.miniforge.cli.main.commands.webhook-serve :as cmd-webhook]
    [ai.miniforge.cli.main.commands.init :as cmd-init]
    [ai.miniforge.cli.main.commands.worktree :as cmd-worktree]
    [ai.miniforge.cli.main.commands.runtime :as cmd-runtime]
@@ -303,6 +304,8 @@
 
 (defn ^{:stratum 0} pr-monitor-cmd [m] (cmd-pr/pr-monitor-cmd (util/get-opts m)))
 
+(defn ^{:stratum 0} webhook-serve-cmd [m] (cmd-webhook/webhook-serve-cmd (util/get-opts m)))
+
 (defn ^{:stratum 0} pr-review-monitor-cmd [m] (cmd-pr-review-monitor/pr-review-monitor-cmd (util/get-opts m)))
 
 (defn ^{:stratum 0} pr-resume-dispatcher-cmd [m] (cmd-pr-resume/pr-resume-dispatcher-cmd (util/get-opts m)))
@@ -441,7 +444,9 @@
     :spec {:pack      {:alias :p}
            :rules     {:alias :r}
            :since     {:alias :s}
-           :standards {:default "standards/miniforge"}
+           ;; no :default: `scan` refuses a --standards path that is not a
+           ;; directory, so it must see whether the user named one
+           :standards {:default-desc "standards/miniforge"}
            :execute   {:coerce :boolean :alias :x}
            :report    {:coerce :boolean :default true}
            :no-lint   {:coerce :boolean}
@@ -630,7 +635,9 @@
     :spec {:url       {:alias :u}
            :repo      {}
            :base      {:alias :b}
-           :standards {:default "standards/miniforge"}
+           ;; no :default, as for `scan`: a named --standards path that is not
+           ;; a directory is refused, so the command must see whether one was named
+           :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
            :rules     {:alias :r}
            :out       {:default "table"}
@@ -644,13 +651,20 @@
            :poll-interval {:alias :p}
            :repo          {}}}
 
+   {:cmds ["webhook" "serve"] :fn webhook-serve-cmd :restrict true
+    :spec {:triggers    {}
+           :host        {}
+           :port        {:coerce :long}
+           :secret-file {}}}
+
    ;; N13 §2.2 Standards Reviewer auto-trigger (single-pass v0)
    {:cmds ["pr" "review-monitor"]
     :fn pr-review-monitor-cmd
     :restrict true
     :spec {:repo      {}
            :author    {:alias :a}
-           :standards {:default "standards/miniforge"}
+           ;; no :default, as for `scan` and `pr review`
+           :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
            :rules     {:alias :r}
            :once      {:coerce :boolean :default true}}}

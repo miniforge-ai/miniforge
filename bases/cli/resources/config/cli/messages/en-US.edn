@@ -608,6 +608,16 @@
   :pr/policy-respond-escalated "pr policy-respond: comment {cid} escalated — {reason}"
   :pr/policy-respond-failed "pr policy-respond: PR #{n} — [{code}] {message}"
 
+  ;; Webhook intake
+  :webhook/triggers-required "--triggers <file.edn> is required: the trigger rules that decide which events start which workflows."
+  :webhook/triggers-invalid "{path} is not a readable trigger file. Every rule is a map with :on (one of :pr/merged :pr/opened :pr/ci-failed), :repo \"owner/name\" and :run {:workflow-id <keyword>}. When given, :branch-pattern must compile, and :match and :run :input-from-event must be maps."
+  :webhook/secret-required "--secret-file <file> is required: a readable file holding the webhook secret, without which no delivery can be verified."
+  :webhook/start-refused "mf webhook serve did not start: {reason}"
+  :webhook/listening "Receiving GitHub webhooks at {url} with {count} trigger rule(s). Press Ctrl+C to stop."
+  :webhook/stopping "Stopping webhook intake..."
+  :webhook/run-failed "Triggered run of {workflow-id} failed: {reason}"
+  :webhook/runs-unfinished "Stopped with {count} triggered run(s) still running: {workflows}. Their worktree, capsule or artifact cleanup may not have finished."
+
   ;; PR Monitor
   :pr/monitor-starting "Starting PR monitor for author: {author}"
   :pr/monitor-polling "Polling every {seconds}s in {dir}"
@@ -720,6 +730,9 @@
   :workflow-runner/artifact-store-close-warning "Warning: some artifacts may not have been saved or indexed in the artifact store"
   :workflow-runner/governed-required "Refused: this config requires governed execution ([:execution :require-governed?] is true), and this run would execute in {mode} mode. Run with --execution-mode governed, or set [:execution :require-governed?] to false."
   :workflow-runner/unknown-execution-mode "Unknown execution mode {mode}: use local or governed."
+  :workflow-runner/governed-plan-unsupported "Refused: a plan or DAG file runs its agents on this host, and this run is governed (--execution-mode governed, or [:execution :require-governed?] in the config). Nothing was started. Run a spec file for a governed run."
+  :workflow-runner/governed-resume-unsupported "Refused: a resumed run runs its agents on this host, and this resume is governed (--execution-mode governed, or [:execution :require-governed?] in the config). Nothing was started. Governed runs cannot be resumed yet."
+  :workflow-runner/governed-chain-unsupported "Refused: a chain runs its agents on this host, and the config requires governed execution ([:execution :require-governed?] is true). Nothing was started."
   :pr/respond-governed-unsupported "Refused: pr respond runs its fix in this checkout and pushes it from here, and does not run governed yet (a governed fix would not reach the PR branch). This run asked for governed execution, through --execution-mode governed or [:execution :require-governed?] in the config."
   :workflow-runner/local-mode-notice "   Local mode: the agent runs on this machine with your user's privileges, unisolated. Run with --execution-mode governed to isolate it in a container capsule."
   :workflow-runner/codex-network-notice "   Codex network access: on ([:llm :codex :network-access?] is true). Commands the Codex agent runs can reach the network."
@@ -884,6 +897,7 @@
   :scan/repo-not-found       "Repository not found: {path}"
   :scan/scan-failed          "Scan failed: {message}"
   :scan/edn-parse-error      "Failed to parse EDN from {source}: {message}"
+  :scan/file-unreadable      "{source} could not be read, so none of its rules can run: {error}"
   :scan/banner               "Scanning {path} ..."
   :scan/policy-summary       "Found {count} violation(s) across {files} files ({duration-ms}ms)"
   :scan/classification       "  Auto-fixable: {auto-count}  Needs review: {review-count}"
@@ -908,6 +922,13 @@
   :scan/rule-timeout         "  {rule}: timeout (skipped)"
   :scan/rule-error           "  {rule}: error — {message}"
   :scan/rule-findings        "  {rule}: {count} finding(s) ({files} files, {duration-ms}ms)"
+  :scan/rule-refused         "{rule}: refused — {reason}"
+  :scan/incomplete           "Scan incomplete: {count} refusal(s) above, so the findings do not cover every rule"
+  :scan/standards-not-found  "Standards path {path} is not a directory, so none of its rules can run"
+  :scan/pack-not-found       "Pack {pack} is neither a file nor a bundled pack, so none of its rules can run"
+  :scan/pack-empty           "Pack {pack} has no rules, so the policy scan runs none"
+  :scan/pack-invalid         "Pack {pack} is not a map with a :pack/rules list, so none of its rules can run"
+  :scan/file-skipped         "Not scanned ({reason}): {path}"
 
   :scan/exec-banner          "Executing auto-fixes..."
   :scan/exec-summary         "Fixed {fixed} violation(s) across {files} file(s)"

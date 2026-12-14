@@ -69,7 +69,11 @@ work/dogfood-tasks*.edn
 work/dogfood-session-*.edn
 work/*-local.spec.edn
 work/*-wip.edn
-.miniforge/
+# Local miniforge state stays ignored; the repo-local config (N9 §4.1),
+# which declares the :lint gate's linters, is tracked.
+/.miniforge/*
+!/.miniforge/config.edn
+*/**/.miniforge/
 .worktrees/
 
 # ETL cross-run cursor watermarks. cursor-store writes these next to the

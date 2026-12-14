@@ -15,6 +15,7 @@
         ai.miniforge/workbench-etl-adapter     {:local/root "../../components/workbench-etl-adapter"}
         ai.miniforge/pipeline-runner           {:local/root "../../components/pipeline-runner"}
         ai.miniforge/pipeline-config           {:local/root "../../components/pipeline-config"}
+        ai.miniforge/pipeline-plan             {:local/root "../../components/pipeline-plan"}
         ai.miniforge/pipeline                  {:local/root "../../components/pipeline"}
         ai.miniforge/connector                 {:local/root "../../components/connector"}
         ai.miniforge/connector-auth            {:local/root "../../components/connector-auth"}

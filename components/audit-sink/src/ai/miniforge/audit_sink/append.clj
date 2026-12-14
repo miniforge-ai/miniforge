@@ -8,10 +8,10 @@
    store a pending entry starts the append again; a lost race for the claim
    returns the ledger's conflict."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.audit-sink.anomalies :as anomalies]
-   [ai.miniforge.audit-sink.checkpoint :as checkpoint]))
+   [ai.miniforge.audit-sink.checkpoint :as checkpoint]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -55,5 +55,5 @@
 
 (comment
   (require '[ai.miniforge.audit-sink.memory :as memory]
-           '[ai.miniforge.agent-environment.interface :as agent-environment])
-  (append-entry! (memory/create) (agent-environment/memory-ledger) [:audit-sink "repl"] {:event :start}))
+           '[ai.miniforge.ledger-store.interface :as ledger-store])
+  (append-entry! (memory/create) (ledger-store/memory-ledger) [:audit-sink "repl"] {:event :start}))

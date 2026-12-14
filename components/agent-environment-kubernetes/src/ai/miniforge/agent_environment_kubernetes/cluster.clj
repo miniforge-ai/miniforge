@@ -26,7 +26,9 @@
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [clojure.walk :as walk]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,8 +37,10 @@
 
 (def ^{:stratum 0} refusal-reasons
   "kubectl error reasons by which the API server refused a request outright,
-   so nothing was created or deleted."
-  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
+   so nothing was created or deleted. An admission policy's refusal is
+   Invalid by default, which kubectl prints as `The <kind> \"<name>\" is
+   invalid: ...`."
+  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)" " is invalid: "])
 
 (defn ^{:stratum 0} selector-arg [selector]
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
@@ -167,11 +171,37 @@
       (cond-> {:kubernetes/server url}
         (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
 
-(defn ^{:stratum 1} parsed [result]
-  (when (ok? result) (json/parse-string (:kubectl/out result) true)))
+(defn ^{:stratum 1} parsed
+  "The JSON object a successful `-o json` call printed, keys as keywords;
+   nil for a failed call; `output-unparseable` when a successful call
+   printed anything else, nothing included, so its answer confirms nothing."
+  [result]
+  (when (ok? result)
+    (let [value (try+
+                  (json/parse-string (:kubectl/out result) true)
+                  (catch Exception _ nil))]
+      (if (map? value)
+        value
+        (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/output-unparseable
+                             (msg/t :anomalies.agent-environment-kubernetes/output-unparseable) {})))))
 
 (defn ^{:stratum 1} runtime-class? [run class-name]
   (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
+
+(defn ^{:stratum 1} runtime-class-scheduling
+  "`class-name`'s own scheduling as `{:nodeSelector {key value}
+   :tolerations [toleration]}`, both empty when it sets none; nil when no
+   such class is installed; the read's anomaly when it failed. Selector
+   keys stay strings, since a label key's `/` would become a keyword
+   namespace."
+  [run class-name]
+  (let [result (run ["get" "runtimeclass" class-name "-o" "json" "--ignore-not-found=true"] nil)
+        found (when (ok? result) (not-empty (str/trim (str (:kubectl/out result)))))
+        scheduling (when found (get (json/parse-string found) "scheduling"))]
+    (cond
+      (not (ok? result)) (unreadable result)
+      found {:nodeSelector (get scheduling "nodeSelector" {})
+             :tolerations (mapv walk/keywordize-keys (get scheduling "tolerations"))})))
 
 (defn ^{:stratum 1} placement-available?
   "Require a successful node read. A runtime configured for scale-from-zero
