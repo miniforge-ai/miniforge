@@ -109,7 +109,14 @@ Where a run's built images are pushed and pulled.
    tenant's prefix, an expired or revoked credential, a credential with
    the wrong secret, and credential issue to anything but trusted miniforge
    code.
-6. Today nothing issues registry credentials. The Kubernetes provider pulls
+6. Conformance: `run-conformance` (`registry-scope` interface) checks any
+   adapter. It pushes and pulls through the registry itself, because the
+   issuer's word for what a credential may do proves nothing. The adapter's
+   owner supplies the push and the pull. They also supply another
+   registry's host, and how to put an image anywhere, wait out an expiry,
+   cut the registry off, and ask for a credential as another identity.
+   Without one of those five, the checks that need it are unrun.
+7. Today nothing issues registry credentials. The Kubernetes provider pulls
    digest-pinned images only (`PinnedImage` in its settings) and sets no
    pull secrets.
 

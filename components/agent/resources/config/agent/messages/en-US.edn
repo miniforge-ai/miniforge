@@ -86,9 +86,11 @@
   "Cursor was not run: this call passes no working directory, so Cursor would start in the JVM's own working directory, and the check cannot confirm that is {root}, where the session installed the role's permission allowlist. Run this role with another backend."
   :artifact-session/cursor-allowlist-missing
   "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."
+  :artifact-session/cursor-allowlist-capsule-unenforced
+  "Cursor was not run: this governed call would run it in the task capsule, where the role's Cursor permissions are not installed, and Cursor runs with --force. Run this role with another backend."
 
   ;; Artifact session cleanup — the config root was moved or swapped for
   ;; a link after the session started (artifact_session.clj
   ;; cleanup-session!). {root} is the session's config root.
   :artifact-session/config-root-moved
-  "Session cleanup did not restore or delete the agent CLI config files under {root}: that directory was moved or replaced after the session started, so the cleanup could reach files outside it. Check .codex/config.toml, .cursor/mcp.json and .cursor/cli.json under {root} by hand."}}
+  "Session cleanup did not restore or delete the agent CLI config files and role files under {root}: that directory was moved or replaced after the session started, so the cleanup could reach files outside it. Check .codex/config.toml, .cursor/mcp.json, .cursor/cli.json and .miniforge/ under {root} by hand."}}
