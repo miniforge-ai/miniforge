@@ -61,7 +61,12 @@ config.
    sessions restore: `create-capsule-session!` records no role files, and `role-file-bytes` reads the host's file
    system. A role file the snapshot cannot read is recorded as `::unread`, logged (`:warn/role-file-unread`) and left
    alone at cleanup; the read's exception had made `create-session!` fail, so the turn failed before its session ran
-   (pre-push review).
+   (pre-push review). After Copilot's review of cc488632d, the snapshot reads attributes without following links, so
+   only a missing path counts as no file; a path it cannot read (under a `.miniforge/` with no search permission) and
+   a directory are recorded as `::unread` too. Cleanup deletes a directory at a role file path without following
+   links. It deletes a regular file with no original, or one it cannot read, without reading it; the saved bytes
+   then go to a new file, which does not take the unreadable file's mode (`replace-file!` copies the mode of a file
+   it replaces).
 4. Session cleanup no longer follows a link when it puts a role file back. A session could replace `implement.edn`,
    or `.miniforge/`, with a link, so the restore wrote the saved bytes, or deleted a file, outside the worktree.
    `readers/restore-role-files!` now leaves a role file alone when any entry on its path below the worktree is a
@@ -107,6 +112,13 @@ config.
    `an-unreadable-role-file-is-left-alone-test`: a role file with mode 000 is recorded as unread, and after cleanup
    it has its mode and bytes (skipped when the test runs as a user that reads every file).
    `a-session-without-a-worktree-records-no-role-files-test`: a session with no worktree records no role files.
+   `a-role-file-the-snapshot-cannot-reach-is-left-alone-test`: `.miniforge/` at mode 000 during the snapshot,
+   restored by the session: the role file keeps its bytes. `a-role-file-made-unreadable-is-still-put-back-test`: a
+   role file the session writes and sets to mode 000 is deleted when there was none, and gets the saved bytes back
+   when there was one, readable. `a-directory-at-a-role-file-path-test`: a saved role file the session replaced with
+   a directory comes back, a directory the session created is deleted, and one from before the session is kept; a
+   link in that directory to an outside directory is deleted, not followed. The
+   mode 000 tests check nothing when run as a user that reads every file.
 3. `artifact-session-restore-test/a-session-role-file-is-read-before-it-is-put-back-test`: a session that rewrites
    an earlier `implement.edn` gets the new file in `:worktree-artifacts`, and cleanup then puts the old bytes back.
 4. `implementer-session-check-test`: a stopped turn collects nothing, starts no recovery session, and fails with the
@@ -121,7 +133,8 @@ config.
 7. Every agent test namespace, with PR 1's review fixes merged in: 664 tests, 3228 assertions, 0 failures. With PR
    1b, PR 1c and the role-link fix: 677 tests, 3355 assertions, 0 failures, with main merged in. With main merged in
    (through e1f4133cb) and #2939's check taken: 694 tests, 3483 assertions, 0 failures. After the pre-push review's
-   fixes: 697 tests, 3496 assertions, 0 failures.
+   fixes: 697 tests, 3496 assertions, 0 failures. After Copilot's review of cc488632d: 700 tests, 3506 assertions, 0
+   failures.
 8. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), rerun after
    the merges of main, 17 mutants, all killed: collection after a stopping check (S1); a stopped turn that is not an
    error (S2) or gets a recovery session (S3); a role-file restore that ignores links on the path (N7b) or writes
@@ -138,11 +151,17 @@ config.
    `a-session-role-file-is-read-before-it-is-put-back-test` now reaches, so it no longer waits for PR 12);
    `run-session` reading the session and the worktree after a refusal (N1), or the worktree alone (N1d), against
    item 6's test; and R1 again, as `role-file-bytes` changed. `restore-role-file!`'s explicit skip of an unread
-   record was not mutated: without it, the failed read inside the same `try+` leaves the file alone too. The review
+   record is mutated as V6 below. The review
    also reported no test of the failed-call branch's checkpoint removal; that branch calls the same `written` thunk
    that XC10b covers, so no test was added. It reported the restore's write (`replace-file!`) untested;
    `role-files-are-put-back-test` rewrites a role file and gets the saved bytes back through it. Three docstrings that
-   said a role file outlives its session, or named the PR monitor's check, were corrected.
+   said a role file outlives its session, or named the PR monitor's check, were corrected. Copilot review fixes, 11
+   mutants, all killed: a failed read throwing out of the snapshot (U1, replacing the earlier U1); a path the
+   snapshot cannot read recorded as no file (V1); a file read before it is deleted (V2); an unreadable file with
+   saved bytes read instead of deleted (V3), or caught and replaced, keeping its mode 000 (V3b); a directory at a
+   role file path not deleted (V4), or deleted following links (V7); a directory from before the session recorded
+   as no file (V5); a path recorded as unread restored anyway (V6); the snapshot following a link at `.miniforge/`
+   (R1a) or at the role file (R1b), replacing R1.
 
 ## Deployment Plan
 
@@ -156,7 +175,9 @@ now kept: cleanup puts back what was there when each session started. In a repos
 A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through
 `agent-processes`), but when it exits normally nothing in miniforge stops what it started. Stopping such processes
 is a separate PR, `fix/agent-session-tree-on-exit`. Such a process can swap a role file for a link between the
-cleanup's link check and its move. While cleanup deletes what the session left at a recorded link's path, such a
+cleanup's link check and its move. It can also swap `.miniforge/` for a link to an outside directory between that
+check and the delete of a directory at a role file path; the delete then follows that link. While cleanup deletes
+what the session left at a recorded link's path, such a
 process can also swap a directory inside it for a link between the walk's check and its read of that directory, and
 the delete then follows the link.
 
@@ -176,7 +197,12 @@ bypassed or ignored: a `false` result, a second call, a recovery session it stop
 (`fix/pr-fix-session-check-once`) fixes them. Main has no session check at all. A role file or `.miniforge/` that
 the session replaced with a link is left in place, and `restore-role-files!` returns those links, but
 `cleanup-session!` reports nothing: in a repository that does not ignore `.miniforge/`, the worktree stays dirty and
-PR 10's guard refuses the next fix.
+PR 10's guard refuses the next fix. A role path the snapshot could not read is left alone at cleanup; under a
+`.miniforge/` with no search permission that is every role, so a role file the session creates there stays. Restore
+failures are silent: a directory the session left at a role file path with contents cleanup cannot read or delete
+stays, partly deleted; a `.miniforge/` the session replaced with a regular file stays, and the saved role files are
+not put back; a fifo the session left is kept. On JDK 21 every role under a `.miniforge/` that is a regular file is
+recorded as unread, where a newer JDK reports no file.
 
 ## Related Issues/PRs
 
