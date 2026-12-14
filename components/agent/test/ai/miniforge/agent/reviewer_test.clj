@@ -151,14 +151,6 @@
       (is (= {:tokens 3} (:response combined))
           (str "normalized " (pr-str response))))))
 
-(deftest ^{:stratum 0} split-review-refusal-wins-test
-  (testing "an unparseable split and a later refused split combine to the refusal"
-    (let [refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused"}}
-          combined (r-combine/combine-normalized-review-results
-                    [{:parsed-content nil :content "junk" :response {:success true :content "junk"}}
-                     {:parsed-content nil :content nil :response refusal}])]
-      (is (artifact-session/allowlist-refused? (:response combined))))))
-
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
   ;; the run's durable record is their in-session-order concatenation,

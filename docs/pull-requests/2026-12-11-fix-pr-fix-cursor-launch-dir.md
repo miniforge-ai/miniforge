@@ -13,7 +13,9 @@ the only limit on its tools is the `.cursor/cli.json` allowlist in the directory
 when that file has a link on its path. This PR refuses it in every other case where the allowlist the session
 installed is not the one Cursor would read. One check, `artifact-session/cursor-allowlist-refusal`, now takes the LLM
 options a call is about to use, and every agent call that can run Cursor goes through it. PR 1c
-(`fix/pr-fix-tester-workdir`) starts the tester in the task worktree, so that Cursor can run there again.
+(`fix/pr-fix-tester-workdir`) starts the tester in the task worktree, so that Cursor can run there again. It also
+keeps PR 1's cleanup from following the config root itself out of the worktree, and makes a refusal terminal: a
+refused session returns the refusal, never an artifact or changed file already in the worktree.
 
 Behavior change for Cursor users: until PR 1c lands, the tester and the releaser are refused under Cursor unless
 the task worktree is the JVM's working directory. The releaser stays refused after PR 1c (see Known Limits). Claude,
@@ -31,6 +33,24 @@ PR #2824's review found two ways around PR 1's refusal, both already present on 
 
 A search for other calls found three more that run Cursor without an installed allowlist: the enumeration retry of
 a single-session review, the releaser, which never checked, and the curator's report.
+
+PR #2824's review thread 4893640139 found that PR 1's cleanup checks for links only below the config root. A
+default session's root is its temporary directory. Swapped for a link to a directory holding a regular
+`.cursor/cli.json`, it sent the cleanup there, and the cleanup deleted that file, since the session had recorded none
+before. A worktree root swapped the same way had the same exposure. The fix does not fit under PR #2824's 600-line
+budget, so it is here.
+
+PR #2824's review thread 4905494061 found that a refusal could still come back as a usable result. Cursor never ran,
+but `run-session` still read the session's MCP artifact and the worktree's `.miniforge/<role>.edn` files, and the
+implementer still collected the worktree's changed files as its fallback. `normalize-llm-result` counts any of them
+as usable even when the response failed, so an old `.miniforge/plan.edn`, `verify.edn` or changed file was returned
+as the role's result. The implement phase's curator, which runs after any implementer error, also collected the
+working tree after a refused turn and could promote it. This fix is here for the same budget reason.
+
+This PR's review thread 4907306444 found the same loss one step later. When the implementer's first turn ran and its
+submission-recovery session was refused, because `.cursor/cli.json` became a link between the two sessions, the
+recovery produced no artifact. `recover-implementer-submission` then returned its no-artifact sentinel, the turn's
+error was built from the first turn without the refusal's type, and the curator collected the working tree.
 
 ## Changes in Detail
 
@@ -59,6 +79,29 @@ a single-session review, the releaser, which never checked, and the curator's re
    one, so the reviewer reports the refusal and skips the enumeration retry.
 6. `llm/client-backend` returns nil for anything that is not an LLMClient, as `client-model` and
    `client-network-access?` already do. The check calls it for every client, including the stubs tests pass.
+7. `create-session!` records where the config root leads (`readers/path-identity`: its real path and file key, the
+   device and inode). `cleanup-session!` reads it again (`config-root-moved?`). When the root was moved, replaced
+   or swapped for a link since the session started, it touches no config file, prints why on stderr
+   (`:artifact-session/config-root-moved`) and returns a `:conflict` anomaly. The session directory is still
+   deleted without following links, except when it is the moved root, a default session's: then a link or an
+   empty directory there is removed and any other directory is left, since it is no longer the session's. That
+   check runs whether or not the session wrote a config file. A
+   worktree given through a link records the link's target, so it keeps working. A session with no recorded
+   identity counts as moved while its root can be read. The real path alone would miss a root replaced by
+   another directory at the same path; the file key alone would miss a swap on a file system without file keys.
+8. A refusal is terminal before every read that could turn it into a result. `run-session` returns only the refusal:
+   it reads neither the session's outputs nor the worktree's role files, and prints no "no artifact found" warning.
+   The implementer skips its working-tree fallback (`collect-session-artifact`), and so does its
+   submission-recovery turn (`normalize-implementer-result`) when that turn's own session is refused. The implement
+   curator returns a refused implementer result as is, before it collects any file. `allowlist-refused?` moves to
+   `artifact-session.readers`, which `run-session` already reads through, and keeps its artifact-session name as an
+   alias. It also recognizes an agent result built from the refusal, where `result-boundary/error-response` keeps
+   the type under `:data`. Neither submission retry runs after a refused first turn: both need content or a
+   `cli_error` or `adaptive_timeout` type.
+9. A recovery turn refused after an allowed first turn stays a refusal. `recover-implementer-submission` returns
+   the refused result instead of its no-artifact sentinel, so `invoke-with-llm` builds the turn's error from it: the
+   error keeps the refusal's type, and the curator returns it without collecting. The first turn's tokens and cost
+   are still added to the totals; the refused turn spent nothing, so the cost is not marked incomplete.
 
 ## Testing Plan
 
@@ -84,23 +127,65 @@ a single-session review, the releaser, which never checked, and the curator's re
       4893231468).
    6. `cursor-is-refused-without-its-allowlist-test` covers the `:linked` reason with the new options and checks that
       the refusal names the linked file.
-2. `reviewer-test`:
-   1. `split-review-refusal-wins-test`: an unparseable split and a later refused split combine to the refusal.
-   2. `test-split-review-refusal-skips-the-retry`: a split review whose first split is unparseable and whose
-      second is refused fails with the refusal. The LLM is called once (the first split), and no check runs outside
+   7. `cleanup-leaves-a-moved-config-root-alone-test`: a default session's root swapped for a link to a directory
+      holding a regular `.cursor/cli.json`: the file keeps its bytes, cleanup returns the refusal, and the link is
+      deleted without being followed. A default session's root and a worktree, each replaced by another directory
+      at the same path with its own `cli.json`: the file keeps its bytes and cleanup returns the refusal. A
+      default session that wrote no config file, its root replaced the same way: cleanup returns nil and the
+      file keeps its bytes. A worktree given through a link has its config files removed as usual. A session with no
+      recorded identity
+      touches nothing. The link tests' helper `cleanup-through!` now builds its session with `create-session!`
+      and asserts that cleanup returns nil, so those tests reach the link checks past the new one.
+   8. `cursor-refusal-terminal-test/a-refused-role-returns-the-refusal-test` runs the planner, the tester and the
+      implementer through `core/invoke` in a real session on a git worktree whose `.cursor/cli.json` links outside
+      it. The worktree already holds a valid `.miniforge/plan.edn`, a valid `.miniforge/verify.edn`, or a
+      `.miniforge/implement.edn` and a changed file. Each role returns the refusal, with no Cursor call, and the
+      implement curator, given the implementer's result and the same worktree, returns that result unchanged.
+   9. `cursor-refusal-terminal-test/run-session-reads-nothing-after-a-refusal-test` calls `run-session` directly
+      with a refused body, an explicit worktree that has no role file, and an outputs reader that would return an
+      artifact. The reader is never called, the result has no artifact, and no "no artifact found" warning is
+      emitted. `a-refused-recovery-turn-collects-no-files-test` calls `normalize-implementer-result` with a refusal
+      on a git worktree holding a new file: the result has no artifact and no artifact source.
+2. `reviewer-test/test-split-review-refusal-skips-the-retry`: a split review whose first split is unparseable and
+   whose second is refused fails with the refusal. The LLM is called once (the first split), and no check runs outside
       a session, so no retry ran. The stub refuses every check after the first, which relies on split sessions
       running one after another, as `invoke-reviewer-sessions` does with `mapv`.
-3. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016 tests,
+3. `usage-unavailable-marker-test/a-recovery-turn-with-no-artifact-adds-its-spend-test` runs the implementer's two
+   turns, the first an allowed turn with prose and no artifact, the second refused. The result is the refusal, its
+   tokens and cost are the first turn's, its cost is not marked incomplete, and the implement curator returns it
+   unchanged. The curator's own refusal check is tested on a worktree with a changed file in item 1.8; here it gets a
+   path that does not exist, which a collection would have reached. The token and cost assertions also hold without
+   the fix, where the first turn's error carries the same spend; they check that the fix keeps that spend. The
+   refusal and curator assertions are the ones that fail without it (mutant N7).
+4. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016 tests,
    5172 assertions, 0 failures. After the review fixes and PR 1's merge of main, the same namespaces again: 1019
-   tests, 5190 assertions, 0 failures.
-4. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants,
+   tests, 5190 assertions, 0 failures. After the config-root check and the terminal refusal: 1023 tests, 5228
+   assertions, with main merged
+   in; 4 fail, all in llm's `network_probe_proxy_test`, and fail the same way on main (611477651), where #2873 put
+   http-kit 2.9.0 on the dev classpath; with http-kit 2.8.0 they pass (issue #2921). After the refused-recovery fix
+   and the removal of `split-review-refusal-wins-test` as redundant, to keep this PR within 600 lines: its mutant
+   (B5) is killed by `test-split-review-refusal-skips-the-retry` alone, rerun after the removal: 1022 tests, 5232
+   assertions, with main merged in; 4 fail, all in llm's `network_probe_proxy_test`, and fail the same way on main
+   (611477651), where #2873 put http-kit 2.9.0 on the dev classpath; with http-kit 2.8.0 they pass (issue #2921).
+5. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 15 mutants,
    all killed: `:elsewhere` never refused, by the no-worktree reviewer test and by the unit test (B1, B1b); the
    directories compared without resolving links, so the same directory through a link is refused (B2); `:missing`
    never returned (B3); the allowlist installed with no config root (B4); a refused split hidden by an unparseable
-   one, by the combine test and by the split review (B5, B5b); the split and the single enumeration retries and the
+   one, by `test-split-review-refusal-skips-the-retry` (B5); the split and the single enumeration retries and the
    curator's report calling the LLM without the check (B6 to B8); the releaser unchecked, by the every-session test
    and by the linked-allowlist test (B9, B9b); `llm/client-backend` throwing on a non-client (B10); and the reviewer,
    the implementer and the releaser checking other options than they call the LLM with (B11 to B13).
+   Terminal refusal, 7 mutants, all killed: `run-session` reading the session and the worktree after a refusal (N1);
+   the implementer falling back to worktree files after a refusal (N2); the curator collecting files for a refused
+   implementer result (N3); `run-session` reading the session's outputs (N4) or warning that no artifact was found
+   (N5) after a refusal; the recovery turn collecting files after its session was refused (N6); a refused recovery turn
+   returned as the no-artifact sentinel, so the turn's error lost the refusal (N7).
+   Config-root check, 7 mutants, 6 killed: cleanup ignoring a moved root (K1); a session with no recorded identity
+   counted as unmoved (K2); a worktree given through a link counted as moved, from comparing the recorded real path
+   with the path as given (K3); the identity without its file key (K5); a moved session directory deleted with its
+   contents (K6), or checked only when the session wrote a config file (K7). K4, the identity keeping the path as
+   given instead of its real path, survives: the file key alone sees every swap these tests make, and the real path
+   matters only on a file system without file keys, which this host does not have.
 
 ## Deployment Plan
 
@@ -109,12 +194,22 @@ directory Cursor would start in and the session's directory, and says to run the
 (review thread 4893360502 on PR #2837). An explicit worktree moves Cursor's start directory only for the roles that pass
 their session's worktree as `:workdir`: the implementer, planner and reviewer and the submission retry. PR 1c
 makes the tester one of them; the releaser stays refused (Known Limits). The reviewer's enumeration retry no
-longer runs under Cursor, so a review that does not parse fails instead of being asked again.
+longer runs under Cursor, so a review that does not parse fails instead of being asked again. After a refusal the
+implement phase gets the refusal as the implementer's error and retries it within its iteration budget, as it does
+other implementer errors. Before, its curator collected the worktree: it promoted any changed files there as the
+turn's work, or, with none, ended the phase with `:curator/no-files-written`.
 
 ## Security Considerations
 
 The check runs just before each Cursor call, so a process that changes `.cursor/cli.json` between the check and
-Cursor's read is not seen (PR 1 has the same window). In the default local mode the session runs with the user's
+Cursor's read is not seen (PR 1 has the same window). Likewise the config root's identity is read once at cleanup:
+a process the session left running can swap the root between that read and the cleanup's writes. Setup has the same
+window: the identity is recorded when the session is created, before setup writes the config files, and a process
+left by an earlier session can swap the root in between. The same holds for the allowlist write at the start of
+each session body (`write-cursor-permissions-for-session!`, called by `cursor-allowlist-refusal`): it checks for
+links below the root, not the root's identity, so a root swapped after setup has the allowlist merged into the
+`cli.json` it then holds, and cleanup leaves that file as it is. In the default local mode the session runs with the
+user's
 own rights, so the allowlist narrows what Cursor does; it does not contain it.
 
 ## Known Limits
@@ -128,6 +223,21 @@ own rights, so the allowlist narrows what Cursor does; it does not contain it.
    committed into the PR unless it is gitignored. This stack adds the releaser's check but does not move its
    working directory.
 2. Until PR 1c lands, the tester is refused under Cursor unless the task worktree is the JVM's working directory.
+3. A worktree that does not exist when the session starts has no recorded identity, so its cleanup leaves the config
+   files the session wrote there and says so.
+4. The check compares the root with the session's own start. A session started after the swap takes the swapped
+   root as its worktree, as it takes any worktree given through a link, and writes and cleans its config files
+   there.
+5. The session wrappers (`with-artifact-session`, `with-readonly-session`, `with-session`) call cleanup in a `finally`
+   and drop its result, so the refusal reaches the operator only on stderr.
+6. A refusal is terminal for the agent's result, not for callers that read the worktree itself. The merge-resolution
+   loop (`workflow/merge_resolution.clj`) checks the conflicted paths for markers after each attempt and commits
+   when none remain, and the phase-boundary persist (`persist-workspace-at-phase-boundary!`) commits the worktree
+   after every phase. Both see the worktree as the refused turn left it, unchanged, as they would after a turn that
+   wrote nothing; a refused turn still counts as a merge-resolution attempt. This PR does not change either.
+7. The implementer writes `.miniforge/session-id` in its working directory after the agent returns
+   (`write-session-checkpoint!`), with no check of the config root. It is not reached after a refusal, which has
+   no session id. This is on main and is not changed here.
 
 ## Follow-ups
 

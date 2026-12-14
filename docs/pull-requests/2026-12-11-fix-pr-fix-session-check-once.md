@@ -12,7 +12,9 @@ PR 2b of 17 that replace PR #2263. Based on PR 2 (`fix/pr-fix-agent-role-files`)
 after each implementer session (`:execution/session-check-fn`). This PR fixes four ways that check could be
 bypassed or ignored, found in PR #2828's review. The check now runs once per session, its result is passed on
 instead of asked again, any non-nil result stops the turn, `false` included, a recovery session the check stops
-ends the turn with the stop error, and the implement phase does not run its curator on a stopped turn. Main has no
+ends the turn with the stop error, and the implement phase does not run its curator on a stopped turn. A stop
+after a failed LLM call reports the stop, not the call's error. The implementer's session checkpoint is no longer
+written or read through a link. Main has no
 caller check at all, so PR 2 on its own is not worse than main; no caller passes a check until PR 7
 (`fix/pr-fix-config-guard`).
 
@@ -28,6 +30,11 @@ PR #2828's review found four problems with the check PR 2 added:
 3. A recovery session the check refused could still return its artifact as a success (review thread 4892679927).
 4. The implement phase ran its curator on the implementer's error. The curator runs git on the working tree and
    could promote what a stopped session left as a degraded success (review thread 4892679838).
+
+This PR's review found that a stop after a recoverable failed call (`cli_error`, `adaptive_timeout`) reported the
+failed call's message: the error response took the backend's message from `:llm-error` ahead of the stop's (review
+thread 4893709422). And while PR #2828 was reviewed, a check of what miniforge itself writes into a worktree found
+that the implementer's session checkpoint, `.miniforge/session-id`, was written with `spit`, which follows links.
 
 ## Changes in Detail
 
@@ -45,6 +52,17 @@ PR #2828's review found four problems with the check PR 2 added:
    result, as it already does for a cancelled, cut or timed-out turn. `:implementer/cut-by` is not reused: it means
    the agent was cut before it finished, and `leave-implement` then retries the turn even when a gate denies its
    work. A stopped turn was not cut, and keeps the ordinary error handling.
+6. The stopped error drops the failed call's message from `:llm-error`, as the max-turns error does, so its message
+   is `:error/session-stopped`; the failed call's type and output stay in the error data. It drops the call's
+   `:timeout` envelope too: after an `adaptive_timeout`, the phase read that envelope first and routed the stopped
+   turn as a backend timeout, retried even when a gate denied its work (pre-push review).
+7. `implementer.session/write-session-checkpoint!` writes nothing, and `read-session-checkpoint` reads nothing, when
+   a link is on the checkpoint's path below the working directory (`artifact-session/linked-config?`, the check
+   session setup uses for the agent CLI config files). In a repository that commits `.miniforge/` as a link, every
+   implement session wrote its session id into the link's target: a file outside the worktree, or an untracked
+   file elsewhere in the repository that fallback collection would take into the fix; a committed
+   `.miniforge/session-id` link to a file had that file overwritten. Main has the same write. The session then
+   starts without resuming.
 
 ## Testing Plan
 
@@ -57,17 +75,26 @@ PR #2828's review found four problems with the check PR 2 added:
    3. `a-stopped-recovery-that-submits-code-is-refused-test`: the recovery session submits a valid artifact and
       the check then stops it, once with a refusal and once with `false`. The result is the session-stopped error
       carrying that result, with no output, and its tokens add both turns' (1 and 2).
+   4. `a-stop-after-a-failed-call-reports-the-stop-test`: a `cli_error` response, and an `adaptive_timeout` one
+      with a `:stream-idle` envelope, each then stopped after the primary session and, separately, after the
+      recovery session: the message is the stop's, the error data keeps the call's type, and holds no timeout.
 2. `implement-test/implement-does-not-curate-a-stopped-session-test`: the implementer returns a stopped error and
    the stubbed curator returns a file, standing for what the session left on disk. The curator is not called, the
    phase result is the implementer's error, and there is no degraded handoff and no code.
-3. `collect-test` passes the new `stop` argument.
+3. `collect-test` passes the new `stop` argument. `the-checkpoint-is-never-written-through-a-link-test`, in a
+   repository that commits the link: `.miniforge/` linked to a directory in the repository, `.miniforge/` linked to
+   an outside directory, and `.miniforge/session-id` linked to an outside file. No checkpoint is read, `git status
+   --porcelain` (with the host's global excludes off) is empty, the outside directory holds only its own file,
+   and the outside file keeps its bytes.
 4. Every agent and phase-software-factory test namespace, with PR 1b merged in: 1046 tests, 4705 assertions, 0
-   failures.
+   failures. After the review fixes: 1055 tests, 4828 assertions, 0 failures, with main merged in.
 5. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 10
    mutants, all killed: `false` letting the turn go on (C1) or letting collection run (C1b); collection calling the
    check again (C2); a recovery the check stopped, with a refusal (C3) or with `false` (C3b), normalized as usual;
    the recovery's stop dropped (C4); a stopped recovery's sentinel used as the result (C7) or its spend left out
-   (C8); the phase curating a stopped turn (C5); and `session-stopped-in-result?` never matching (C6).
+   (C8); the phase curating a stopped turn (C5); and `session-stopped-in-result?` never matching (C6). Pre-push
+   review fixes, 4 mutants, all killed: the checkpoint written (P1) or read (P2) through a link; a stopped turn
+   keeping the failed call's message (C9) or its timeout (C10).
 
 ## Deployment Plan
 
@@ -79,7 +106,9 @@ The check exists so that no git command reads a working tree whose git config a 
 status` runs the fsmonitor hook and the filters the config names. Before this PR a second call to the check, or a
 curator run after a stopped turn, could run git on such a tree. Now the implementer runs git on a session's tree only
 after that session's single check returned nil, and the implement phase's curator does not run on a stopped turn.
-The session's role files are read and its config files restored before the check; neither runs git.
+The session's role files are read and its config files restored before the check; neither runs git. The
+checkpoint's link check and its write are not one step: a process the session left running can swap `.miniforge/`
+for a link in between.
 
 ## Known Limits
 
@@ -89,6 +118,9 @@ The session's role files are read and its config files restored before the check
 2. A session that throws is not checked by the implementer. Nothing in the implementer runs git after it, the agent
    boundary turns the throw into an error result, and the fix loop compares the git config after every generation
    (PR 7).
+3. The MCP context server still writes its cross-phase cache, `.miniforge/context-cache.edn`, and reads it back
+   without checking for a link (`context-cache/save-cache!`, `read-cache-edn`), as on main. The follow-up after
+   this stack is issue #2849.
 
 ## Related Issues/PRs
 
