@@ -134,9 +134,11 @@
   [denied denied])
 
 (defn ^{:stratum 2} own-access
-  "`attempts` on each of `credential`'s own repositories with it."
-  [target credential]
-  (mapv #(attempts target credential %) (repositories credential)))
+  "`attempts` with `credential` on each of its own repositories, or of
+   `owner`'s, another credential."
+  ([target credential] (own-access target credential credential))
+  ([target credential owner]
+   (mapv #(attempts target credential %) (repositories owner))))
 
 (comment
   (trespasses {:credential/prefix "registry.invalid/t/r/"}))

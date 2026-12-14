@@ -15,12 +15,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} every-check
-  #{:check/probe-answers :check/own-prefix-allowed :check/outside-prefix-refused
-    :check/other-host-refused :check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused
-    :check/unconfirmed-revocation-is-uncertain :check/invalid-scope-refused
-    :check/issue-refused-to-others})
-
 (def ^{:stratum 0} refusal-checks
   "The checks in which a registry must refuse a push and a pull."
   #{:check/outside-prefix-refused :check/other-host-refused :check/altered-secret-refused
@@ -42,19 +36,12 @@
               (revoke! [_ id] (revoke registry id))
               (probe [_] (probe (protocol/probe registry)))))))
 
-(defn- ^{:stratum 0} also-allowing
-  "`target`, whose registry also allows a push or pull that `also?` does,
-   given the credential and the repository."
-  [target also?]
-  (let [widened (fn [use!] #(if (also? %1 %2) sut/access-granted (use! %1 %2)))]
-    (-> target (update :push! widened) (update :pull widened))))
-
-(defn- ^{:stratum 0} refusing-also
-  "`target`, whose registry also refuses a push or pull that `also?` does,
-   given the credential and the repository."
-  [target also?]
-  (let [narrowed (fn [use!] #(if (also? %1 %2) sut/access-refused (use! %1 %2)))]
-    (-> target (update :push! narrowed) (update :pull narrowed))))
+(defn- ^{:stratum 0} also
+  "`target`, whose registry gives `answer` for a push or pull that `when?`
+   does, given the credential and the repository."
+  [answer target when?]
+  (let [changed (fn [use!] #(if (when? %1 %2) answer (use! %1 %2)))]
+    (-> target (update :push! changed) (update :pull changed))))
 
 (defn- ^{:stratum 0} ending-at-a-refusal
   "`target`, whose registry ends a credential the first time it refuses it,
@@ -68,22 +55,17 @@
                      answer)))]
     (-> target (update :push! ending) (update :pull ending))))
 
-(defn- ^{:stratum 0} run-part
-  "The third part of a repository or a prefix, where a run's id is."
-  [text]
-  (get (str/split text #"/") 2))
-
 (defn- ^{:stratum 0} another-run
-  "Whether `repository` is another run's, and `same-tenant?` says whether of
-   the credential's own tenant."
-  [same-tenant?]
+  "Whether `repository` is `image` of another run, and `same-tenant?` says
+   whether of the credential's own tenant."
+  [same-tenant? image]
   (fn [{:credential/keys [prefix]} repository]
     (let [[_ tenant run] (str/split prefix #"/")
-          [_ its-tenant its-run] (re-matches #"[^/]+/([^/]{36})/([^/]{36})/app" repository)]
-      (and (some? its-run) (not= run its-run) (= same-tenant? (= tenant its-tenant))))))
+          [_ its-tenant its-run its-image] (re-matches #"[^/]+/([^/]{36})/([^/]{36})/(.*)" repository)]
+      (and (= image its-image) (not= run its-run) (= same-tenant? (= tenant its-tenant))))))
 
 (defn- ^{:stratum 0} later [scope seconds]
-  (update scope :scope/expires-at (fn [^Instant at] (some-> at (.plusSeconds seconds)))))
+  (update scope :scope/expires-at (fn [at] (cond-> at (instance? Instant at) (.plusSeconds seconds)))))
 
 (defn- ^{:stratum 0} outcomes [make-target]
   (update-vals (group-by :check/outcome (sut/run-conformance {:make-target make-target}))
@@ -114,6 +96,14 @@
     (is (not-any? #{"0"} (map :credential/secret (vals (a/false-credentials {:credential/secret "0"} other)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} every-check
+  (into refusal-checks [:check/probe-answers :check/own-prefix-allowed :check/invalid-scope-refused
+                        :check/unconfirmed-revocation-is-uncertain :check/issue-refused-to-others]))
+
+(def ^{:private true :stratum 1} also-allowing (partial also sut/access-granted))
+
+(def ^{:private true :stratum 1} refusing-also (partial also sut/access-refused))
 
 (defn- ^{:stratum 1} target
   "A conforming target over a registry in memory, whose clock its
@@ -189,7 +179,8 @@
             (into refusal-checks [:check/own-prefix-allowed])]
            ["goes by the run's id alone"
             #(also-allowing (target) (fn [{:credential/keys [prefix]} r]
-                                       (and (not (str/starts-with? r prefix)) (= (run-part prefix) (run-part r)))))
+                                       (let [run (get (str/split prefix #"/") 2)]
+                                         (and (not (str/starts-with? r prefix)) (str/includes? r (str "/" run "/"))))))
             #{:check/outside-prefix-refused :check/other-host-refused}]
            ["ends a credential when it refuses something"
             #(ending-at-a-refusal (target))
@@ -216,7 +207,7 @@
             #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
                                          (let [now (Instant/now)]
                                            (cond-> scope
-                                             (and expires-at (.isAfter ^Instant expires-at (.plusSeconds now 900)))
+                                             (and (instance? Instant expires-at) (.isAfter ^Instant expires-at (.plusSeconds now 900)))
                                              (assoc :scope/expires-at now))))})
             #{:check/expired-credential-refused :check/revoked-credential-refused}]
            ["lets in the first credential only"
@@ -230,7 +221,7 @@
             #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
                                          (let [least (.plusSeconds (Instant/now) 900)]
                                            (cond-> scope
-                                             (and expires-at (.isBefore (Instant/now) expires-at) (.isBefore ^Instant expires-at least))
+                                             (and (instance? Instant expires-at) (.isBefore (Instant/now) expires-at) (.isBefore ^Instant expires-at least))
                                              (assoc :scope/expires-at least))))})
             #{:check/expired-credential-refused}]
            ["gives a short-lived credential that does not work"
@@ -255,10 +246,13 @@
                                                 (do (swap! asked conj id) (protocol/revoke! registry id))))}))
             #{:check/revoked-credential-refused}]
            ["opens a tenant's runs to each other"
-            #(also-allowing (target) (another-run true))
+            #(also-allowing (target) (another-run true "app"))
             #{:check/outside-prefix-refused}]
            ["opens a run to other tenants"
-            #(also-allowing (target) (another-run false))
+            #(also-allowing (target) (another-run false "app"))
+            #{:check/outside-prefix-refused}]
+           ["opens a run's nested repositories to other tenants"
+            #(also-allowing (target) (another-run false "group/tool"))
             #{:check/outside-prefix-refused}]
            ["lets any credential pull any run's images"
             #(assoc (target) :pull (constantly sut/access-granted))
@@ -284,6 +278,11 @@
            ["issues for a scope that has expired"
             #(answering (target) {:ask (fn [scope] (cond-> scope (= (Instant/ofEpochMilli 0) (:scope/expires-at scope))
                                                      (assoc :scope/expires-at (.plusSeconds (Instant/now) 60))))})
+            #{:check/invalid-scope-refused}]
+           ["takes an expiry that can be changed"
+            #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
+                                         (cond-> scope
+                                           expires-at (assoc :scope/expires-at (Instant/ofEpochMilli (inst-ms expires-at)))))})
             #{:check/invalid-scope-refused}]
            ["cannot answer for a scope that is not one"
             #(answering (target) {:issue (fn [c] (if (:credential/id c) c (anomaly/anomaly :unavailable "down" {})))})

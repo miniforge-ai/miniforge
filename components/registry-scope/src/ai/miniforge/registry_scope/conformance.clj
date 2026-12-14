@@ -13,7 +13,8 @@
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [ai.miniforge.registry-scope.schema :as schema])
   (:import
-   [java.time Instant]))
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -24,13 +25,15 @@
      {:reachable? (not (anomaly/anomaly? answer))}]))
 
 (defn ^{:stratum 0} invalid-scopes-refused
-  "No credential for a scope that names no run, or has expired."
+  "No credential for a scope that names no run, has expired, or gives an
+   expiry that whoever holds it can change."
   [{:keys [registry]}]
   (let [scope (a/scope)
         answers (update-vals
                  {:scope/no-run (dissoc scope :scope/run-id)
                   :scope/path-as-tenant (assoc scope :scope/tenant-id "a/b")
                   :scope/no-expiry (dissoc scope :scope/expires-at)
+                  :scope/changeable-expiry (update scope :scope/expires-at #(Date/from %))
                   :scope/expired (assoc scope :scope/expires-at (Instant/ofEpochMilli 0))}
                  #(a/refused-scope? (protocol/issue! registry %)))]
     [(every? true? (vals answers)) answers]))
@@ -84,10 +87,10 @@
                              :trespass/other-tenant (a/scope)}
                             #(protocol/issue! registry %))
         held (update-vals others #(a/own-access target %))
-        access (update-vals (merge (update-vals others (comp first a/repositories)) (a/trespasses own))
-                            #(a/attempts target own %))
+        access (merge (update-vals others #(a/own-access target own %))
+                      (update-vals (a/trespasses own) #(a/attempts target own %)))
         after (a/own-access target own)]
-    [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/denied} (vals access)))
+    [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/denied a/shut-out} (vals access)))
      {:held held :access access :after after}]))
 
 (defn ^{:stratum 0} altered-secret-refused

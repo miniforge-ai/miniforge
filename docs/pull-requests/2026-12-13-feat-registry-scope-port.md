@@ -53,7 +53,8 @@ the opt-in `agent-environments` project uses.
    8. `:check/unconfirmed-revocation-is-uncertain`: with the registry cut
       off, a revocation is not called applied.
    9. `:check/invalid-scope-refused`: no credential without a run, with a
-      path for a tenant, without an expiry, or with one that has passed.
+      path for a tenant, without an expiry, with one that has passed, or
+      with a `java.util.Date`, which its holder can change.
    10. `:check/issue-refused-to-others`: an identity that is not miniforge's
        gets no credential for a scope that gets miniforge one.
 2. The hosting-target contract describes the checks and what the adapter's
@@ -83,7 +84,7 @@ the opt-in `agent-environments` project uses.
 3. A target without the other host and the three hooks leaves four checks
    unrun.
 4. No result quotes a secret, even when a revocation answers with one.
-5. 68 deliberate changes to the component, one at a time, were each caught
+5. 71 deliberate changes to the component, one at a time, were each caught
    by a test.
 
 ## Deployment Plan
@@ -100,7 +101,7 @@ contains the component, and nothing calls it yet.
 
 ## Follow-ups
 
-The local adapter: a registry in the local cluster behind a token service.
+The local adapter: a gateway that miniforge runs in front of a registry.
 
 ## Checklist
 
