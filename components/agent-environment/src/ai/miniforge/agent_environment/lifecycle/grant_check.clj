@@ -35,19 +35,16 @@
   (vary-meta (refusal/thrown-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id} t)
              assoc ::thrown t))
 
-;; Plain try: this component has no slingshot dependency (rule 211). What
-;; settling throws must not hide the lookup's throwable, often an interrupt.
-(defn ^{:stratum 0} rethrown-after!
-  "`(settle)`'s value; when a grant lookup threw during the call that
-   returned `result`, that throwable instead, thrown once `settle` has run,
-   with anything else `settle` threw attached to it as suppressed."
-  [result settle]
-  (if-let [t (::thrown (meta result))]
-    (do (try (settle)
-             (catch Throwable settling
-               (when-not (identical? t settling) (.addSuppressed ^Throwable t settling))))
-        (throw t))
-    (settle)))
+(defn ^{:stratum 0} lookup-throwable
+  "What a grant lookup threw during the call that returned `result`, or nil."
+  [result]
+  (::thrown (meta result)))
+
+(defn ^{:stratum 0} suppress!
+  "Attach `failure` to `t` as suppressed, unless it is `t` itself, which
+   `addSuppressed` refuses with an IllegalArgumentException."
+  [^Throwable t failure]
+  (when-not (identical? t failure) (.addSuppressed t failure)))
 
 (defn- ^{:stratum 0} withdrawn?
   "True when the provider confirms it withdrew `entry`'s namespace key."
@@ -57,6 +54,18 @@
     (= :outcome/applied (support/uninterruptible #(support/answered withdraw target)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211). What
+;; settling throws must not hide the lookup's throwable, often an interrupt.
+(defn ^{:stratum 1} rethrown-after!
+  "`(settle)`'s value; when a grant lookup threw during the call that
+   returned `result`, that throwable instead, thrown once `settle` has run,
+   with anything else `settle` threw attached to it as suppressed."
+  [result settle]
+  (if-let [t (lookup-throwable result)]
+    (do (try (settle) (catch Throwable settling (suppress! t settling)))
+        (throw t))
+    (settle)))
 
 ;; Plain try: this component has no slingshot dependency (rule 211). No
 ;; provider call runs during the lookup, so what it throws is kept for

@@ -91,6 +91,21 @@
          (vreset! result (refusal/reason-anomaly (support/thrown-reason t) {}))
          (throw t))))
 
+;; Plain try: this component has no slingshot dependency (rule 211). Only a span that fails to close
+;; after the call returned a grant lookup's throwable is caught, so that throwable stays primary.
+(defn- ^{:stratum 0} span-closed
+  "`(timed)`'s value: the call, timed as a span, its value kept in
+   `result`. When the span fails to close after the call returned a grant
+   lookup's throwable, the call's value instead, with the failure attached
+   to that throwable as suppressed, so `leased` settles the call and
+   throws the throwable on. Any other failure goes on."
+  [result timed]
+  (try (timed)
+       (catch Throwable failure
+         (if-let [t (grant-check/lookup-throwable @result)]
+           (do (grant-check/suppress! t failure) @result)
+           (throw failure)))))
+
 (defn- ^{:stratum 0} verdict-call
   "A verdict as the call's value, its reason on the receipt; an anomaly as is."
   [verdict]
@@ -205,8 +220,9 @@
                   (if ended ended (recur (inc attempt))))))]
     (if (:controller/spans! c)
       (let [result (volatile! nil)]
-        (verdict-call (latency/timed #(inst-ms (support/now c)) #(vreset! telemetry (batch % @spans @result))
-                                     {:span/name :judge/call} #(recorded result run))))
+        (verdict-call (span-closed result (fn [] (latency/timed #(inst-ms (support/now c))
+                                                                #(vreset! telemetry (batch % @spans @result))
+                                                                {:span/name :judge/call} #(recorded result run))))))
       (verdict-call (run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

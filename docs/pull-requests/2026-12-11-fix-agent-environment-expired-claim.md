@@ -55,10 +55,17 @@ Environment admission and lifecycle.
 8. Only the lookup is captured. A throw elsewhere in the re-check, such as the clock read after
    the lookup answered, goes on as any throw from the call does: `support/answered` receipts it
    as a provider throw, not as an unreadable authority.
+9. With `:spans!`, the judge times the whole call as a span that closes after the call returns.
+   If closing it fails, from its clock read or the span sink, after the call returned a lookup
+   throwable, `judge/span-closed` returns the call's value and attaches the failure to that
+   throwable as suppressed (`grant-check/suppress!`). `leased` then settles as in item 7. Before,
+   the failure left the call as a provider throw: the lookup throwable was lost, and the
+   admission stayed open as a call that may still run. Any other failure to close goes on as
+   before; #2946 tracks keeping span failures out of every call's outcome.
 
 ## Testing
 
-1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 234 tests, 1016 assertions, 0
+1. `clojure -M:poly test brick:agent-environment`, which also runs agent-worker, passed: 235 tests, 1020 assertions, 0
   failures, 0 errors.
 2. `namespace_key_test`: a request that expires during provider preflight is refused before the
    ledger, for a new claim and for a replay of a provisioned one. An authority that throws gives
@@ -94,6 +101,9 @@ Environment admission and lifecycle.
    17. The capture widened back to the whole authority check: killed by `judge_test`.
    18. `caught-lookup` without its catch: killed by `judge_test`.
    19. `rethrown-after!` suppressing a throwable into itself: killed by `judge_test`.
+   20. `span-closed` throwing the close failure on despite a lookup throwable: killed by `judge_test`.
+   21. `span-closed` dropping the close failure instead of suppressing it: killed by `judge_test`.
+   Mutants 14, 15, 16 and 19 were run again on the code as it stands after item 9: all killed.
 6. `judge_test/test-a-retrys-grant-lookup-that-fails-settles-the-judge-as-refused`: the retry's
    lookup throws a RuntimeException (receipted refused as `grant-unavailable`), an
    InterruptedException or an AssertionError (receipted refused, then the same throwable reaches
@@ -106,6 +116,10 @@ Environment admission and lifecycle.
 8. `judge_test/test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage`: the
    clock read just after the retry's lookup answered throws. The call ends as `provider-threw`,
    receipted failed and kept in flight, as any throw from a call is.
+9. `judge_test/test-a-retrys-lookup-throwable-outlives-a-call-span-that-fails-to-close`: with
+   `:spans!`, the retry's lookup throws an interrupt or an Error, and the clock read that closes
+   the call span throws. The call is receipted refused with nothing in flight, and the caller
+   gets the lookup's throwable with the clock's failure as its only suppressed exception.
 
 ## Known Limits
 
@@ -120,3 +134,7 @@ Environment admission and lifecycle.
    uncertain. That is the cautious direction: uncertain never claims a stop. A judge whose
    retry's lookup throws now takes this path too; before, its admission stayed open as a call
    that may still run. #2938 tracks receipting the unconfirmed clear.
+4. With `:spans!`, a span that fails to close (its clock read or its sink) still replaces the
+   judge's value with a provider throw and keeps the admission open, unless the call returned a
+   lookup throwable (Changes in Detail item 9). #2946 tracks keeping telemetry failures out of
+   every call's outcome.

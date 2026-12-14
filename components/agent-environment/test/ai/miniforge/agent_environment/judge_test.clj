@@ -351,6 +351,29 @@
           (is (= [thrown (if again? [] [sink-failure])] [answer (vec (.getSuppressed ^Throwable answer))])))
         (is (= [[] (instance? InterruptedException thrown)] [(in-flight w) interrupted?]))))))
 
+(deftest ^{:stratum 2} test-a-retrys-lookup-throwable-outlives-a-call-span-that-fails-to-close
+  (doseq [[label thrown] [["an interrupt" (InterruptedException. "stopped")]
+                          ["an Error" (AssertionError. "broken")]]]
+    (testing (str "given " label " at the retry's grant lookup and a clock that fails as the call span closes → "
+                  "receipted refused, nothing in flight, the lookup's throwable with the clock's failure suppressed")
+      (let [paused (atom false)
+            looked (atom false)
+            clock-failure (RuntimeException. "clock down")
+            w (leased-world (unready-for 3600) {})
+            lookup (get-in w [:c :controller/current-grant])
+            clock (get-in w [:c :controller/clock])
+            c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                      {:clock #(if (compare-and-set! looked true false) (throw clock-failure) (clock))
+                                       :sleep! (fn [_] (reset! paused true)) :spans! (fn [_] nil)
+                                       :current-grant #(if (compare-and-set! paused true false)
+                                                         (do (reset! looked true) (throw thrown))
+                                                         (lookup %))})
+            answer (try (env/judge! c (:a w) (:lease w) one-check nil) (catch Throwable t t))
+            interrupted? (Thread/interrupted)]
+        (is (= [thrown [clock-failure]] [answer (vec (.getSuppressed ^Throwable answer))]))
+        (is (= [[:outcome/refused] [] (instance? InterruptedException thrown)]
+               [(fx/outcomes w :environment/judge) (in-flight w) interrupted?]))))))
+
 (deftest ^{:stratum 2} test-a-throw-after-the-retrys-lookup-answered-is-not-an-authority-outage
   (testing "given a clock read that throws once the retry's grant lookup answered → a provider throw, kept in flight"
     (let [paused (atom false)
