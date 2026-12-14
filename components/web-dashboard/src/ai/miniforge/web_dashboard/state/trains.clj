@@ -211,12 +211,18 @@
     (catch Object _ nil)))
 
 (defn ^{:stratum 0} execute-train-action!
-  [mgr tid action]
+  "Run `action` on train `tid`. Merge Next marks the next ready PR as
+   merging only when that PR is `expected-pr`, the one the operator
+   confirmed. If the train has moved on since the page loaded, nothing
+   changes and the result is nil."
+  [mgr tid action expected-pr]
   (try+
     (case action
       :pause (pr-train/pause-train mgr tid "Manual pause")
       :resume (pr-train/resume-train mgr tid)
-      :merge-next (pr-train/merge-next mgr tid)
+      :merge-next (when (and expected-pr
+                             (= expected-pr (first (pr-train/get-ready-to-merge mgr tid))))
+                    (pr-train/merge-next mgr tid))
       nil)
     (catch Object _ nil)))
 
@@ -619,12 +625,13 @@
           readiness-factor-order)))
 
 (defn ^{:stratum 2} train-action!
-  "Execute action on a PR train."
-  [state train-id action]
+  "Execute action on a PR train. `expected-pr` is the PR number Merge Next
+   was confirmed for; the other actions ignore it."
+  [state train-id action expected-pr]
   (when-let [mgr (:pr-train-manager @state)]
     (when-let [tid (parse-train-id train-id)]
       (when-let [normalized-action (normalize-train-action action)]
-        (execute-train-action! mgr tid normalized-action)))))
+        (execute-train-action! mgr tid normalized-action expected-pr)))))
 
 (defn ^{:stratum 2} fetch-dags
   [state]

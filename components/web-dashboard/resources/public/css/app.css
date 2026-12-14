@@ -709,6 +709,12 @@ tbody td {
   border-color: var(--color-brand-secondary);
 }
 
+/* Says why a train shows no Merge Next: no PR is ready. */
+.train-action-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 /* A link styled as a button (navigation) keeps the button's box. */
 a.btn {
   display: inline-block;
