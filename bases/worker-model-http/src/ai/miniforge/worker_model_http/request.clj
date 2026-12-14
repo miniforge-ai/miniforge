@@ -34,9 +34,9 @@
   (and (= "namespace" (get tool "type")) (= "message_user" (get tool "name"))))
 
 (defn- ^{:stratum 0} normalize-item [item]
-  (cond-> (dissoc item "id")
-    (= "message" (get item "type"))
-    (update "content" #(mapv (fn [part] {"type" "input_text" "text" (get part "text")}) %))))
+  (if (= "assistant" (get item "role"))
+    item
+    (dissoc item "id" "phase")))
 
 (defn ^{:stratum 0} credential [header]
   (when (and (string? header) (<= (count header) 8192))
@@ -62,7 +62,7 @@
 
 (defn ^{:stratum 2} provider-input
   "Normalize the exact bytes eligible for provider dispatch. Strip local
-   IDs and metadata, disable reasoning, and request a buffered
+   input IDs and metadata, disable reasoning, and request a buffered
    upstream result so receipt settlement precedes any sandbox output."
   [profile body]
   (when (supported? profile body)

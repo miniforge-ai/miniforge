@@ -16,7 +16,8 @@ a workload bearer. Provider credentials stay in the trusted service.
 ## Changes in Detail
 
 - Assemble and bound a text and local-tool request for the pinned model.
-  Remove CLI session metadata, local item IDs and cache keys. Keep provider
+  Remove CLI session metadata, local input IDs and cache keys. Keep typed
+  assistant output in follow-up requests. Keep provider
   storage disabled and use reasoning effort `none`. Refuse hosted tools,
   remote media, provider-side conversation references and unrecognized wire
   fields.
@@ -26,7 +27,8 @@ a workload bearer. Provider credentials stay in the trusted service.
 - Buffer the typed provider result so settlement precedes any SSE output
   to the worker. A duplicate invocation or one with an unknown outcome
   retains its original effect and cannot trigger another provider call.
-  The provider port uses a fixed endpoint and disables redirects.
+  The trusted Responses executor sends the signed request bytes to its
+  fixed endpoint and disables redirects.
 
 ## Testing Plan
 
@@ -45,7 +47,8 @@ tool, and produced the expected fixture file.
 
 Compose the gateway handler with trusted live workload authentication,
 a durable resolver for exact signed intents, a context eligibility policy
-and the provider port. Terminate TLS in front of the loopback listener.
+and the provider port. Set deployment-specific connection and read
+timeouts through the provider EDN settings. Terminate TLS in front of the loopback listener.
 Select the governed worker explicitly and issue a short-lived workload
 bearer in `MINIFORGE_MODEL_TOKEN`. Install the pinned Codex CLI with an
 isolated home. Pin the same model in the worker submission and gateway

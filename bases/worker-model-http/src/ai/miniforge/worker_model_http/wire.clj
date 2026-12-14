@@ -28,11 +28,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} text-part? [part]
-  (and (only-keys? part #{"type" "text" "annotations"})
-       (#{"input_text" "output_text"} (get part "type"))
-       (string? (get part "text"))
-       (or (nil? (get part "annotations")) (= [] (get part "annotations")))))
+(defn- ^{:stratum 1} text-part? [type part]
+  (and (= type (get part "type")) (string? (get part "text"))
+       (if (= "output_text" type)
+         (and (only-keys? part #{"type" "text" "annotations"}) (= [] (get part "annotations")))
+         (only-keys? part #{"type" "text"}))))
 
 (defn ^{:stratum 1} local-tool? [{:strs [type name description parameters strict format] :as tool}]
   (and (contains? tool-types name) (= type (tool-types name)) (string? description)
@@ -53,12 +53,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} input-item? [{:strs [type role content call_id output phase] :as item}]
+(defn ^{:stratum 2} input-item? [{:strs [type role id status content call_id output phase] :as item}]
   (case type
-    "message" (and (only-keys? item #{"type" "id" "role" "content" "phase"})
-                   (#{"developer" "system" "user" "assistant"} role)
-                   (or (nil? phase) (and (= "assistant" role) (#{"commentary" "final_answer"} phase)))
-                   (vector? content) (seq content) (every? text-part? content))
+    "message" (and (only-keys? item #{"type" "id" "role" "content" "phase" "status"})
+                   (vector? content) (seq content)
+                   (if (= "assistant" role)
+                     (and (string? id) (re-matches #"msg_[A-Za-z0-9_-]+" id) (= "completed" status)
+                          (or (nil? phase) (#{"commentary" "final_answer"} phase))
+                          (every? (partial text-part? "output_text") content))
+                     (and (#{"developer" "system" "user"} role) (nil? phase) (nil? status)
+                          (every? (partial text-part? "input_text") content))))
     ("function_call" "custom_tool_call") (tool-call? item)
     ("function_call_output" "custom_tool_call_output")
     (and (only-keys? item #{"type" "id" "call_id" "output"}) (string? call_id) (string? output))

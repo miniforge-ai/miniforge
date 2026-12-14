@@ -31,15 +31,11 @@
 
 (def ^{:stratum 0} ^:private endpoint (URI/create "https://api.openai.com/v1/responses"))
 
-(def ^{:stratum 0} ^:private connect-timeout-ms 5000)
-
-(def ^{:stratum 0} ^:private read-timeout-ms 120000)
-
 (def ^{:stratum 0} ^:private max-result-bytes (* 4 1024 1024))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} send! [api-key ^String input]
+(defn- ^{:stratum 1} send! [api-key {:provider/keys [connect-timeout-ms read-timeout-ms]} ^String input]
   (let [payload (.getBytes input StandardCharsets/UTF_8)
         ^HttpURLConnection conn (.openConnection (.toURL endpoint) Proxy/NO_PROXY)]
     (doto conn
@@ -66,10 +62,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} generate! [api-key {:model/keys [destination id input]}]
+(defn ^{:stratum 2} generate! [api-key settings {:model/keys [destination id input]}]
   (let [body (json/decode input)]
     (when (and (= :openai/responses destination) (map? body)
                (= input (request/provider-input {:model/id id} (assoc body "stream" true))))
-      (send! api-key input))))
+      (send! api-key settings input))))
 
 (comment ::trusted-openai-provider)

@@ -61,6 +61,12 @@
     "output" [{"type" "message" "id" "msg_fixture" "status" "completed" "role" "assistant"
                "content" [{"type" "output_text" "text" "fixture result" "annotations" []}]}]}))
 
+(deftest ^{:stratum 0} test-provider-settings-validate-before-dispatch
+  (let [settings {:provider/connect-timeout-ms 1000 :provider/read-timeout-ms 5000}]
+    (is (fn? (gateway/openai-provider "fixture-provider-key" settings)))
+    (is (nil? (gateway/openai-provider "fixture-provider-key" (assoc settings :provider/read-timeout-ms 0))))
+    (is (nil? (gateway/openai-provider "fixture-provider-key" (assoc settings :provider/url "https://fixture.invalid"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} turn
@@ -140,6 +146,17 @@
         (is (= {:model/provider-id "resp_fixture"} (:effect/observed record)))
         (is (= 409 (:status (handler (post (assoc turn "prompt_cache_key" "modified-ignored-id"))))))
         (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-follow-up-retains-typed-assistant-history
+  (with-store
+    (fn [dir]
+      (let [assistant {"type" "message" "role" "assistant" "id" "msg_fixture"
+                       "status" "completed" "phase" "commentary"
+                       "content" [{"type" "output_text" "text" "fixture preamble" "annotations" []}]}
+            {:keys [handler calls]} (ledger-fixture dir (fn [_ _] (answer "resp_fixture")))
+            follow-up (update turn "input" conj assistant)]
+        (is (= 200 (:status (handler (post follow-up)))))
+        (is (= assistant (last (get (json/decode (:model/input (first @calls))) "input"))))))))
 
 (deftest ^{:stratum 2} test-refusals-before-provider-dispatch
   (with-store

@@ -19,6 +19,7 @@
   "API surface class 1. A scoped Responses endpoint for the native Codex worker."
   {:miniforge/runtime :jvm-only}
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.worker-model-http.provider :as provider]
    [ai.miniforge.worker-model-http.response :as response]
    [ai.miniforge.worker-model-http.route :as route]
@@ -34,13 +35,16 @@
 
 (def ^{:stratum 0} ^:private max-header-line-bytes 16384)
 
-(defn ^{:stratum 0} openai-provider
-  "Build the trusted provider port with the service's own key."
-  [api-key]
-  (when (and (string? api-key) (re-matches #"[A-Za-z0-9_-]+" api-key))
-    (partial provider/generate! api-key)))
+(def ^{:stratum 0} ^:private provider-config "config/worker-model-http/provider.edn")
+
+(def ^{:stratum 0} ^:private TimeoutMs [:int {:min 1 :max Integer/MAX_VALUE}])
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private ProviderSettings
+  [:map {:closed true}
+   [:provider/connect-timeout-ms TimeoutMs]
+   [:provider/read-timeout-ms TimeoutMs]])
 
 (defn ^{:stratum 1} listen-loopback!
   "Serve locally behind the deployment's authenticated TLS boundary, or
@@ -68,5 +72,17 @@
         (not= :post request-method) (response/error 405 "model_method_not_allowed")
         (not configured?) (response/error 503 "model_authority_unavailable")
         :else (route/responses! ports prepare! profile incoming max-body-bytes)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} openai-provider
+  "Build the trusted provider port with the service's own key. Deployments
+   can supply validated EDN settings in place of the shipped settings.
+   Invalid credentials or settings leave the port unavailable."
+  ([api-key] (openai-provider api-key (config/read-config-resource-or provider-config nil)))
+  ([api-key settings]
+   (when (and (string? api-key) (re-matches #"[A-Za-z0-9_-]+" api-key)
+              (m/validate ProviderSettings settings))
+     (partial provider/generate! api-key settings))))
 
 (comment ::sandbox-responses)
