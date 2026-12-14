@@ -81,11 +81,10 @@
   "setsid")
 
 (defn ^{:stratum 0} turn-mark
-  "In the environment of every process a turn starts, so one whose group
-   leader has gone can still be told from a later group's. The `#` ends it:
-   turn 1-1's is not the start of turn 1-10's."
+  "The environment entry every process a turn starts inherits, so one whose
+   group leader has gone can still be told from a later group's."
   [dir]
-  (str "MINIFORGE_WORKER_TURN=" dir "#"))
+  (str "MINIFORGE_WORKER_TURN=" dir))
 
 (defn ^{:stratum 0} split-ref
   "`[dir id]` from a process reference; the id follows the last `#`, so a
@@ -124,21 +123,24 @@
   "Shell text defining `live`: it succeeds while a live member of the
    turn's process group remains, fails when none does, and ends the line with
    exit 1 when it cannot tell. While a process has the wrapper's pid, its
-   start time decides whose group it is; after that, only `turn-mark` does. It
-   cannot tell when a member's stat is unreadable, when an unmarked member
-   outlives the wrapper, or while new processes keep outrunning its scan."
+   start time decides whose group it is. After that, one member with
+   `turn-mark` does: Linux lets a process join only a group of its own
+   session, and reuses no number while a member remains. It cannot tell when a
+   process's tasks or a stat are unreadable, when no member that outlived the
+   wrapper is marked, or while new processes keep outrunning its scan."
   [dir id]
   (let [[pid start] (str/split id #"\.")]
     (str "[ -d /proc/self/task ] || exit 1; "
          "rd() { t=; l=; { while IFS= read -r l || [ -n \"$l\" ]; do t=\"$t$l \"; l=; done < \"$1\"; } 2>/dev/null; }; "
+         "mk() { { tr '\\000\\012' '\\012\\040' < \"$1\"; } 2>/dev/null | ( while IFS= read -r l; do [ \"$l\" = "
+         (quote-arg (turn-mark dir)) " ] && exit 0; done; exit 1 ); }; "
          "live() { n=0; while :; do u=; read -r _ _ _ _ a < /proc/loadavg || exit 1; "
-         "for f in /proc/[0-9]*/task/[0-9]*/stat; do rd \"$f\"; "
-         "case \"$t\" in *\") \"*) ;; *) [ -e \"${f%/stat}\" ] && exit 1; continue;; esac; set -- ${t##*) }; "
+         "for d in /proc/[0-9]*; do for f in \"$d\"/task/[0-9]*; do rd \"$f/stat\"; "
+         "case \"$t\" in *\") \"*) ;; *) [ \"$f\" != \"$d/task/[0-9]*\" ] || f=$d; [ -e \"$f\" ] && exit 1; continue;; esac; set -- ${t##*) }; "
          "[ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ] || continue; "
          "rd " (quote-arg (str "/proc/" pid "/stat"))
          "; case \"$t\" in *\") \"*) set -- ${t##*) }; [ \"${20}\" = " (quote-arg start) " ]; return;; esac; "
-         "rd \"${f%/stat}/environ\"; case \"$t\" in *" (quote-arg (turn-mark dir)) "*) return 0;; esac; "
-         "[ -e \"${f%/stat}\" ] && u=1; done; "
+         "mk \"$f/environ\" && return 0; [ -e \"$f\" ] && u=1; done; done; "
          "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && [ -z \"$u\" ] && return 1; n=$((n+1)); "
          "[ \"$n\" -lt " group-scans " ] || { echo " (quote-arg (msg/t :status/group-unsettled)) " >&2; exit 1; }; done; }; ")))
 

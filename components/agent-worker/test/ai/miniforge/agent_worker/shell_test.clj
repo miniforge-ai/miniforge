@@ -153,9 +153,6 @@
 (deftest ^{:stratum 0} test-a-process-ref-splits-at-its-last-hash
   (is (= ["/work#1/.miniforge/worker/1-1" "4242.7"] (shell/split-ref (shell/process-ref "/work#1/.miniforge/worker/1-1" "4242.7")))))
 
-(deftest ^{:stratum 0} test-a-turns-mark-is-not-part-of-a-later-turns
-  (is (not (str/includes? (shell/turn-mark "/w/1-10") (shell/turn-mark "/w/1-1")))))
-
 (deftest ^{:stratum 0} test-status-output-maps-to-states
   (testing "given an exit status file → completed, failed, or cancelled by SIGTERM"
     (is (= {:status/state :state/completed :status/exit 0} (shell/status-of "0\n")))
@@ -170,22 +167,12 @@
     (is (= :state/unknown (:status/state (shell/status-of "256"))))
     (is (= :state/unknown (:status/state (shell/status-of "99999999999999999999"))))))
 
-(deftest ^{:stratum 0} test-status-tells-the-turns-group-from-the-process-table
-  (let [dir (str (Files/createTempDirectory "table" (make-array FileAttribute 0)))
-        line (str/replace (shell/status-script dir "42.7") "/proc/" (str dir "/proc/"))
-        stat (fn [state start] (str "42 (a ) b\nc) " state " 1 42 " (str/join (repeat 16 "0 ")) start " 0\n"))]
-    (.mkdirs (io/file dir "proc/self/task"))
-    (.mkdirs (io/file dir "proc/42/task/42"))
-    (spit (str dir "/proc/loadavg") "0.00 0.00 0.00 1/1 42\n")
-    (spit (str dir "/exit") "0\n")
-    (doseq [[given text expected] [["the wrapper alive → running" (stat "S" 7) [0 "running"]]
-                                   ["the wrapper a zombie → the recorded exit" (stat "Z" 7) [0 "0"]]
-                                   ["its pid given to a later process → the recorded exit" (stat "S" 8) [0 "0"]]
-                                   ["a stat that cannot be read whole → the line fails" "42 (a" [1 ""]]]]
-      (testing (str "given " given)
-        (doseq [file ["/proc/42/stat" "/proc/42/task/42/stat"]] (spit (str dir file) text))
-        (let [result (sh/sh "sh" "-c" line)]
-          (is (= expected [(:exit result) (str/trim (:out result))])))))))
+(defn- ^{:stratum 0} temp-dir [] (str (Files/createTempDirectory "table" (make-array FileAttribute 0))))
+
+(defn- ^{:stratum 0} stat-line
+  "A `/proc` stat of a process in group 42, whose name holds a newline and `) `."
+  [state start]
+  (str "42 (a ) b\nc) " state " 1 42 " (str/join (repeat 16 "0 ")) start " 0\n"))
 
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))
@@ -194,7 +181,41 @@
   (doseq [id ["" "0.7" "1.7" "x.7"]]
     (is (= 1 (:exit (sh/sh "sh" "-c" (shell/cancel-script "/nonexistent" id)))) (pr-str id))))
 
+(defn- ^{:stratum 0} status-over
+  "Exit and output of the status line of turn 42.7 in `dir` over a fake `/proc` that holds `files`, its recorded exit 0."
+  [dir files]
+  (doseq [[path text] (merge {"exit" "0\n" "proc/loadavg" "0.00 0.00 0.00 1/1 42\n" "proc/self/task/1/stat" ""} files)]
+    (io/make-parents (io/file dir path))
+    (spit (io/file dir path) text))
+  (let [result (sh/sh "sh" "-c" (str/replace (shell/status-script dir "42.7") "/proc/" (str dir "/proc/")))]
+    [(:exit result) (str/trim (:out result))]))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-status-tells-the-turns-group-from-the-process-table
+  (doseq [[given text expected] [["the wrapper alive → running" (stat-line "S" 7) [0 "running"]]
+                                 ["the wrapper a zombie → the recorded exit" (stat-line "Z" 7) [0 "0"]]
+                                 ["its pid given to a later process → the recorded exit" (stat-line "S" 8) [0 "0"]]
+                                 ["a stat that cannot be read whole → the line fails" "42 (a" [1 ""]]]]
+    (testing (str "given " given)
+      (is (= expected (status-over (temp-dir) {"proc/42/stat" text "proc/42/task/42/stat" text})))))
+  (testing "given a process whose tasks cannot be listed → the line fails"
+    (is (= [1 ""] (status-over (temp-dir) {"proc/43/stat" (stat-line "S" 9)})))))
+
+(deftest ^{:stratum 1} test-only-a-whole-environment-entry-marks-a-survivor
+  (doseq [[given environ expected] [["the mark among other entries → running" "A=1\u0000%s\u0000B=2\u0000" [0 "running"]]
+                                    ["a longer name that ends like the mark's → the line fails" "SAVED_%s\u0000" [1 ""]]
+                                    ["the mark inside another value → the line fails" "NOTE=%s\u0000" [1 ""]]
+                                    ["the mark on a line of another value → the line fails" "NOTE=a\n%s\u0000" [1 ""]]
+                                    ["a later turn's mark → the line fails" "%s0\u0000" [1 ""]]]
+          :let [dir (temp-dir)
+                survivor {"proc/43/task/43/stat" (stat-line "S" 9)
+                          "proc/43/task/43/environ" (format environ (shell/turn-mark dir))}]]
+    (testing (str "given the wrapper gone and a survivor with " given)
+      (is (= expected (status-over dir survivor)))
+      (when (= [0 "running"] expected)
+        (is (= expected (status-over dir {"proc/41/task/41/stat" (stat-line "S" 9) "proc/41/task/41/environ" "A=1\u0000"}))
+            "an unmarked member beside it is in the same session, so in the turn's group")))))
 
 (deftest ^{:stratum 1} test-status-stays-running-while-a-thread-outlives-its-leading-thread
   (when (.exists (io/file "/proc/self/stat"))
@@ -290,7 +311,7 @@
                 (is (wait! #(= "0\n" (:out (status))))))
               (testing (str "given " given " → neither running nor ended can be told, and a cancel signals nothing")
                 (is (= 1 (:exit (status))))
-                (is (str/includes? (:err (status)) "carries no turn mark"))
+                (is (str/includes? (:err (status)) "carries the turn mark"))
                 (is (= 1 (:exit (line (shell/cancel-script dir id)))))
                 (is (.isAlive survivor))))
             (finally (.destroyForcibly survivor))))))))
