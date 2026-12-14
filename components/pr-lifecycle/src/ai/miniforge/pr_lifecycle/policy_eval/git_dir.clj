@@ -57,8 +57,11 @@
 (def ^{:stratum 0} hooks-disabled-args
   "Global git options that stop every hook from running, for the git
    commands the fix loop issues after writing LLM-proposed files. No hook
-   can exist below /dev/null."
-  ["-c" "core.hooksPath=/dev/null"])
+   can exist below /dev/null, core.fsmonitor=false keeps git from
+   running the fsmonitor hook the config can name, and
+   protocol.ext.allow=never keeps a remote or insteadOf rule on the ext::
+   transport from running its command."
+  ["-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false" "-c" "protocol.ext.allow=never"])
 
 (defn ^{:stratum 0} git-env
   "This process's environment without the variables that bind git to one
@@ -122,6 +125,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} hooks-disabled-env
+  "`hooks-disabled-args` as environment variables (GIT_CONFIG_COUNT,
+   GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n), for git commands that other
+   code starts in a fix worktree: every git started with them, a child
+   of git included, runs as with the options."
+  (let [pairs (map #(str/split % #"=" 2) (take-nth 2 (rest hooks-disabled-args)))]
+    (into {"GIT_CONFIG_COUNT" (str (count pairs))}
+          (mapcat (fn [i [k v]] [[(str "GIT_CONFIG_KEY_" i) k] [(str "GIT_CONFIG_VALUE_" i) v]])
+                  (range) pairs))))
+
 (defn ^{:stratum 1} metadata
   "Ask git, run in canonical `root`, where this worktree's metadata lives.
    Returns `{:dirs [...] :links [...]}` of canonical paths, or nil when git
@@ -151,14 +164,15 @@
 (defn ^{:stratum 1} tracked-exactly?
   "True when git's index holds exactly canonical `path` of the worktree at
    canonical `root`; a tracked path below it does not count. False when
-   git cannot answer."
+   git cannot answer. ls-files reads the index, so it runs with
+   `hooks-disabled-args`: no fsmonitor runs."
   [root path]
   (try+
    (let [rel (.relativize (java.nio.file.Paths/get (str root) (make-array String 0))
                           (java.nio.file.Paths/get (str path) (make-array String 0)))
-         {:keys [exit out]} (process/sh {:dir root :env (git-env)}
-                                        "git" "--literal-pathspecs" "ls-files" "-z" "--"
-                                        (str rel))]
+         {:keys [exit out]} (apply process/sh {:dir root :env (git-env)}
+                                   "git" (concat hooks-disabled-args
+                                                 ["--literal-pathspecs" "ls-files" "-z" "--" (str rel)]))]
      (boolean (and (zero? exit)
                    (some #(= rel (java.nio.file.Paths/get (str %) (make-array String 0)))
                          (remove str/blank? (str/split (str out) #"\u0000"))))))

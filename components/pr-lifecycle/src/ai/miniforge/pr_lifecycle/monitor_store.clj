@@ -102,6 +102,11 @@
       (when-not (some #{"." ".."} [owner repo-name])
         (mapv str/lower-case [owner repo-name])))))
 
+(defn ^{:stratum 1} segments-dir
+  "State directory of the repo whose [owner name] are `segments`."
+  [[owner repo-name]]
+  (io/file (state-root) "repos" owner repo-name))
+
 (defn ^{:stratum 1} read-map
   "nil when `file` does not exist, its map when it holds exactly one EDN map,
    else an anomaly. Never writes. Takes no lock: writers publish by atomic
@@ -123,11 +128,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} repo-dir
+  "State directory of `repo-slug`, or nil when the slug is not owner/name.
+   It exists once a monitor of the repo has saved any state."
+  [repo-slug]
+  (some-> (slug-segments repo-slug) segments-dir))
+
 (defn ^{:stratum 2} repo-file
   "State file `file-name` for `repo-slug`, or nil when the slug is not owner/name."
   [repo-slug file-name]
-  (when-let [[owner repo-name] (slug-segments repo-slug)]
-    (io/file (state-root) "repos" owner repo-name file-name)))
+  (some-> (slug-segments repo-slug) segments-dir (io/file file-name)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

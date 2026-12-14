@@ -93,7 +93,12 @@
                                          (catch Exception _ nil))]
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
-                                snap))})))
+                                snap))
+      ;; The role files already in an explicit worktree: their stamps, so
+      ;; `run-session` takes only the ones this session writes, and their
+      ;; bytes, so `cleanup-session!` puts them back as they were.
+      :pre-session-role-files (when workdir (readers/role-file-stamps workdir))
+      :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
   "Write context cache EDN to the session directory.
@@ -194,9 +199,13 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase - stale artifacts from previous phases
-   will appear in :worktree-artifacts but are ignored by callers that key
-   on a specific role.
+   regardless of the current phase, except role files that were there
+   when the session started and that it did not rewrite
+   (`readers/stale-roles`), such as one an interrupted run left behind.
+   On the host, `cleanup-session!` puts the role files back as they were
+   before the session, so its own role files never outlive it. Artifacts
+   other roles wrote in this session appear in :worktree-artifacts but
+   are ignored by callers that key on a specific role.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -221,8 +230,11 @@
     (let [result              (body-fn session)
           workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
+          stale-roles         (readers/stale-roles workdir (:pre-session-role-files session)
+                                                   (:pre-session-role-bytes session))
           worktree-artifacts  (if (:explicit-workdir? session)
-                                (readers/collect-worktree-artifacts read-role-artifact workdir)
+                                (readers/collect-worktree-artifacts read-role-artifact workdir
+                                                                    stale-roles)
                                 {})
           {:keys [artifact context-misses context-reads codex-answers
                   codex-answer-log]} (read-outputs-fn session)
@@ -237,7 +249,7 @@
           ;; iteration to avoid extra executor round-trips per role.
           any-file-existed?   (and (:explicit-workdir? session)
                                    (= mode :host)
-                                   (readers/any-worktree-files-exist? workdir))]
+                                   (readers/any-worktree-files-exist? workdir stale-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
       ;; worktree-promotion channel succeeded. Suppresses alarm for the normal
       ;; Write-based submission pattern while still being visible for diagnostics.
@@ -287,9 +299,13 @@
   "Alias of `parsing/capsule-output-boundary`."
   parsing/capsule-output-boundary)
 
-(def ^{:stratum 0} backup-cursor-permissions!
-  "Alias of `cli-config/backup-cursor-permissions!`."
-  cli-config/backup-cursor-permissions!)
+(defn ^{:stratum 0} linked-config?
+  "True when an entry on the way from `config-root` (default: the
+   process's working directory, as for the config files) down to the
+   agent CLI config file `f` is a symbolic link (`readers/linked-entry`):
+   a write, restore or delete of `f` would follow it out of the worktree."
+  [config-root f]
+  (some? (readers/linked-entry (or config-root (System/getProperty "user.dir")) f)))
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -437,7 +453,9 @@
    No-op for capsule sessions — Cursor configs are host-only. Returns the
    path, or nil when skipped."
   [session disallowed-tools]
-  (when-not (:capsule? session)
+  (when-not (or (:capsule? session)
+                (linked-config? (:config-root session)
+                                (cli-config/cursor-permissions-file (:config-root session))))
     (write-cursor-permissions! (:config-root session)
                                (:mcp-allowed-tools session)
                                disallowed-tools)))
@@ -455,7 +473,12 @@
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,
-   .cursor/cli.json) in :mcp-cleanup-files for teardown.
+   .cursor/cli.json) in :mcp-cleanup-files for teardown. For each it
+   keeps, in :mcp-config-restore, the bytes it had before (nil when
+   absent) and the bytes it wrote, so teardown can restore them exactly;
+   nothing is copied into the worktree for that. A project
+   file with a link on its path (`linked-config?`) is not written: the
+   agent CLI then runs without miniforge's entry in it.
 
    Arguments:
    - session - Session map from create-session!
@@ -464,20 +487,31 @@
   [session]
   (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
         config-root   (:config-root session)
+        ;; A config file with a link on its path is not written, so that
+        ;; neither the write nor the restore follows the link.
+        [codex-file cursor-file perms-file]
+        (map #(when-not (linked-config? config-root %) %)
+             [(cli-config/codex-config-file config-root)
+              (cli-config/cursor-mcp-file config-root)
+              (cli-config/cursor-permissions-file config-root)])
+        originals     (into {} (map (juxt str cli-config/file-bytes))
+                            (remove nil? [codex-file cursor-file perms-file]))
         mcp-config    {"mcpServers" {"context" {"command" (:command srv-cmd)
                                                 "args"    (:args srv-cmd)}}}
         _             (spit (:mcp-config-path session)
                             (json/generate-string mcp-config {:pretty true}))
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
-        codex-path    (cli-config/write-codex-mcp-config! config-root srv-cmd)
-        cursor-path   (cli-config/write-cursor-mcp-config! config-root srv-cmd)
-        _             (backup-cursor-permissions! config-root)
-        cursor-perms  (write-cursor-permissions! config-root mcp-tools nil)
+        codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
+        cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
            :mcp-allowed-tools mcp-tools
-           :mcp-cleanup-files [codex-path cursor-path cursor-perms]
+           :mcp-cleanup-files (filterv some? [codex-path cursor-path cursor-perms])
+           :mcp-config-restore (into {} (for [[path original] originals]
+                                          [path {:original original
+                                                 :written (cli-config/file-bytes path)}]))
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
@@ -488,20 +522,36 @@
 (defn ^{:stratum 1} cleanup-session!
   "Delete the temporary session directory and clean up injected configs.
 
-   Removes the [mcp_servers.artifact] block from .codex/config.toml and the
-   artifact entry from .cursor/mcp.json (preserving any other config), and
-   restores .cursor/cli.json to its exact pre-session contents from the
-   backup snapshot (or deletes it if miniforge created it).
+   Puts .codex/config.toml and .cursor/mcp.json back byte for byte (or
+   deletes them if miniforge created them) when they still hold what
+   `write-mcp-config!` wrote; a tracked config reformatted here would be
+   a change the implementer collects. If the agent changed one, removes
+   only the [mcp_servers.artifact] block or the artifact entry
+   (preserving the agent's change). Restores .cursor/cli.json to its
+   exact pre-session bytes from :mcp-config-restore, whatever the session
+   left there (or deletes it if miniforge created it). Puts the
+   `.miniforge/<role>.edn` files of an explicit worktree back as they
+   were before the session
+   (`readers/restore-role-files!`); `run-session` has read them by then.
+   A config file with a link on its path now (`linked-config?`) is left
+   as it is: its restore, and the cleanup that would delete or rewrite
+   it, would follow the link out of the worktree.
 
    Arguments:
    - session - Session map from create-session!"
   [session]
+  (some->> (:pre-session-role-bytes session)
+           (readers/restore-role-files! (:workdir session)))
   ;; Clean up injected MCP entries from project-scoped config files
-  (doseq [path (:mcp-cleanup-files session)]
-    (cond
-      (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
-      (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
-      (str/ends-with? path "cli.json") (cleanup-cursor-permissions! path)))
+  (doseq [path (:mcp-cleanup-files session)
+          :when (not (linked-config? (:config-root session) path))]
+    (when-not (some->> (get (:mcp-config-restore session) path)
+                       (cli-config/restore-config! path))
+      (cond
+        (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
+        (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
+        (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
+                                           path (get-in (:mcp-config-restore session) [path :original])))))
   ;; Delete temp session directory
   (try
     (let [dir (io/file (:dir session))]

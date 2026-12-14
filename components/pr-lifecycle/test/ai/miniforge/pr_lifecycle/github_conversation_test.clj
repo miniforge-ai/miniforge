@@ -36,8 +36,8 @@
     (with-redefs [github/reply-to-comment (fn [& _] failure)
                   github/get-thread-id
                   (fn [& _] (throw (ex-info "must not resolve" {})))]
-      (let [result (conversation/link-fix-pr-to-comment
-                    "/repo" 42 7 99 nil)]
+      (let [result (conversation/reply-and-resolve
+                    "/repo" 42 7 "Fixed in commit abc123." nil)]
         (is (dag/err? result))
         (is (= :reply-failed (get-in result [:error :code])))
         (is (string? (get-in result [:error :message])))
@@ -49,8 +49,8 @@
   (with-redefs [github/reply-to-comment (fn [& _] (reply-success))
                 github/get-thread-id
                 (fn [& _] (throw (ex-info "auto-resolution disabled" {})))]
-    (let [result (conversation/link-fix-pr-to-comment
-                  "/repo" 42 7 99 nil :auto-resolve false)]
+    (let [result (conversation/reply-and-resolve
+                  "/repo" 42 7 "Fixed in commit abc123." nil :auto-resolve false)]
       (is (= {:reply-posted true
               :resolved false
               :reply-url "https://github.test/reply/1"}
@@ -60,7 +60,7 @@
   (let [failure (dag/err :thread-not-found "review thread was not found")]
     (with-redefs [github/reply-to-comment (fn [& _] (reply-success))
                   github/get-thread-id (fn [& _] failure)]
-      (let [result (conversation/link-fix-pr-to-comment "/repo" 42 7 99 nil)]
+      (let [result (conversation/reply-and-resolve "/repo" 42 7 "Fixed in commit abc123." nil)]
         (is (dag/ok? result))
         (is (true? (get-in result [:data :reply-posted])))
         (is (false? (get-in result [:data :resolved])))
@@ -77,10 +77,10 @@
                   github/resolve-conversation
                   (fn [_ thread-id]
                     (dag/ok {:thread-id thread-id :resolved true}))]
-      (let [result (conversation/link-fix-pr-to-comment
-                    "/repo" 42 7 99 nil)]
-        (testing "the reply links the exact fix PR"
-          (is (= "Fixed in PR #99" @reply-message)))
+      (let [result (conversation/reply-and-resolve
+                    "/repo" 42 7 "Fixed in commit abc123." nil)]
+        (testing "the reply posts the message it was given"
+          (is (= "Fixed in commit abc123." @reply-message)))
         (is (= {:reply-posted true
                 :resolved true
                 :reply-url "https://github.test/reply/1"
@@ -92,7 +92,7 @@
                 github/get-thread-id (fn [& _] (thread-success true))
                 github/resolve-conversation
                 (fn [& _] (throw (ex-info "already resolved" {})))]
-    (let [result (conversation/link-fix-pr-to-comment "/repo" 42 7 99 nil)]
+    (let [result (conversation/reply-and-resolve "/repo" 42 7 "Fixed in commit abc123." nil)]
       (is (true? (get-in result [:data :resolved])))
       (is (true? (get-in result [:data :already-resolved]))))))
 
@@ -101,7 +101,7 @@
     (with-redefs [github/reply-to-comment (fn [& _] (reply-success))
                   github/get-thread-id (fn [& _] (thread-success false))
                   github/resolve-conversation (fn [& _] failure)]
-      (let [result (conversation/link-fix-pr-to-comment "/repo" 42 7 99 nil)]
+      (let [result (conversation/reply-and-resolve "/repo" 42 7 "Fixed in commit abc123." nil)]
         (is (dag/ok? result))
         (is (true? (get-in result [:data :reply-posted])))
         (is (false? (get-in result [:data :resolved])))

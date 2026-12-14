@@ -18,7 +18,7 @@
 (ns ai.miniforge.release-executor.git-env-test
   "The host-mode git calls act on the worktree they run in, even when this
    process's environment binds git to another repository (as a git hook's
-   environment does)."
+   environment does), and push-commit! sends the commit it names."
   (:require
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.shell :as shell]
@@ -78,4 +78,49 @@
         (testing "the push sends the worktree's branch"
           (is (:success? (git/push-branch! worktree "fix/x")))
           (is (= (git! worktree "rev-parse" "HEAD") (git! remote "rev-parse" "fix/x")))))
+      (finally (fs/delete-tree base)))))
+
+(deftest ^{:stratum 2} push-commit-sends-the-named-commit-test
+  (let [base     (fs/create-temp-dir {:prefix "release-push-commit-"})
+        worktree (repo! (fs/path base "worktree") "init")
+        remote   (str (fs/path base "remote.git"))
+        commit!  (fn [text]
+                   (spit (str (fs/path worktree "a.txt")) text)
+                   (git! worktree "commit" "-q" "-am" text)
+                   (git! worktree "rev-parse" "HEAD"))]
+    (try
+      (git! base "init" "-q" "--bare" remote)
+      (git! worktree "remote" "add" "origin" remote)
+      (git! worktree "checkout" "-q" "-b" "fix/x")
+      (git! worktree "push" "-q" "origin" "fix/x")
+      (let [init (git! worktree "rev-parse" "HEAD")
+            fix  (commit! "fixed\n")
+            later (commit! "later\n")]
+        (testing "a branch named exactly the commit's id, pointing at a later commit, does not change what is pushed"
+          (git! worktree "branch" fix later)
+          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil)))
+          (is (= fix (git! remote "rev-parse" "fix/x")))
+          (git! worktree "branch" "-D" fix))
+        (testing "the remote gets the named commit, not the one the local branch names"
+          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil)))
+          (is (= fix (git! remote "rev-parse" "fix/x"))))
+        (testing "a ref name or an abbreviated id is refused"
+          (is (not (:success? (git/push-commit! worktree "HEAD" "fix/x" nil nil))))
+          (is (not (:success? (git/push-commit! worktree (subs fix 0 12) "fix/x" nil nil)))))
+        (testing "a push that is not a fast-forward is rejected"
+          (is (not (:success? (git/push-commit! worktree init "fix/x" nil nil)))))
+        (is (= fix (git! remote "rev-parse" "fix/x")))
+        (testing "with push.followTags set, an annotated tag on the pushed history is not sent"
+          (git! worktree "config" "push.followTags" "true")
+          (git! worktree "tag" "-a" "-m" "fake annotation" "v-fake" init)
+          (git! worktree "reset" "-q" "--hard" fix)
+          (let [next-fix (commit! "next\n")]
+            (is (:success? (git/push-commit! worktree next-fix "fix/x" nil nil)))
+            (is (= next-fix (git! remote "rev-parse" "fix/x")))
+            (is (= "" (git! remote "tag" "--list")))))
+        (testing "with push.recurseSubmodules=only set, the commit still reaches the remote"
+          (git! worktree "config" "push.recurseSubmodules" "only")
+          (let [after (commit! "after\n")]
+            (is (:success? (git/push-commit! worktree after "fix/x" nil nil)))
+            (is (= after (git! remote "rev-parse" "fix/x"))))))
       (finally (fs/delete-tree base)))))

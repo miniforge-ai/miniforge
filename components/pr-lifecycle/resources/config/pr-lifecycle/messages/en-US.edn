@@ -84,4 +84,12 @@
   :fsm/terminal-state
   "Cannot transition from terminal state: {status}"
   :fsm/invalid-transition
-  "No controller transition defined for [{from-status} -> {to-status}]"}}
+  "No controller transition defined for [{from-status} -> {to-status}]"
+
+  ;; Fix loop — reply to the review comment a fix addressed
+  :fix/fixed-in-commit
+  "Fixed in commit {sha}."
+
+  ;; PR monitor — reply on the PR when the fix loop could not reply in the comment's thread
+  :monitor/fix-reply
+  "Addressed in commit {sha}.\n\n---\n*Fixed by miniforge's autonomous PR monitor.*"}}

@@ -1,0 +1,102 @@
+;; Programs and options the fix loop's helper check (`fix-helpers`) treats
+;; as running code it cannot see. Git runs helpers in the worktree, so an
+;; interpreter can load worktree code without naming an existing path
+;; (`python -m mod`, `node x` finding x.js, `perl -Ilib`, `ruby -I.`).
+;;
+;; :interpreters are regexes matched against the base name of a helper's
+;; program, as written and as resolved. A launcher (env, nice, nohup,
+;; timeout, xargs) runs its arguments as a program, so it counts too. For
+;; one of these, there must be an argument that is not an option (a
+;; script: with none, it reads code from stdin, which for a filter is the
+;; file's content), and every such argument must be an absolute path that
+;; resolves outside the worktree and its git dirs, so a placeholder git
+;; fills in, such as %f, is refused. awk, sed, make, expect and osascript
+;; run their arguments' contents as code too.
+;;
+;; :code-options are refused outright after an interpreter: a one-dash
+;; option whose letters include one of :short (clusters such as -ec
+;; included), or a two-dash option named in :long, with or without =value.
+;; -s (sh reads commands from stdin) and -i (an interactive interpreter
+;; reads them after the script) count, since a filter's stdin is the file;
+;; so does a lone `-`, the stdin script operand.
+;;
+;; :stdin-roots are directories where an absolute script path can name the
+;; process's own stdin (/dev/stdin, /dev/fd/0, /proc/self/fd/0); a script
+;; there is refused.
+;;
+;; :env-programs maps the environment variables that name a command git
+;; runs to the config key whose rules apply to them: the monitor's git
+;; children inherit them, and a value naming a worktree file is refused as
+;; that key would be.
+;;
+;; :implicit-programs are the programs git runs by name when the config and
+;; the environment name none: the default ssh command, the signing programs
+;; of each gpg.format, the http transports' remote helpers and the local
+;; transport's pack programs. Each is resolved as a bare name is, on git's
+;; exec path then PATH, and refused when it resolves into the worktree or a
+;; git dir, as through a link in a PATH directory outside them, or to no
+;; file while an entry of that name exists there.
+;;
+;; :ssh-configs maps the configuration files ssh reads to the directory a
+;; relative Include in them, or in a file they include, is taken from;
+;; Includes are followed :ssh-include-depth levels deep, ssh's own limit.
+;; :native-schemes are the URL schemes git handles without a remote helper,
+;; compared case-sensitively as git compares them (`SSH://` is not ssh);
+;; a remote's vcs, a `<transport>::` URL or another scheme makes git run
+;; `git-remote-<name>`, checked and digested as the :implicit-programs are.
+;; :refused-remote-helpers are remote helpers the fix loop never runs, in
+;; any case: git-remote-ext runs a command named in the URL, and a remote's
+;; vcs or an insteadOf rewrite reaches it as a URL on ext:: does.
+;;
+;; :ssh-command-keys are the config keys whose value is an ssh command, as
+;; are the :env-programs variables that stand for them. An -F option there
+;; selects another configuration file, whose Includes are followed as
+;; ~/.ssh/config's are. :ssh-arg-options are the one-letter ssh options
+;; that take an argument, from ssh's getopt string.
+;;
+;; :max-digest-bytes bounds what a file digest reads; a larger file, or one
+;; that is not a regular file, refuses the fix instead of being read.
+;; :max-config-bytes bounds the ssh and gpg configuration files the same
+;; way, and is all of an ssh configuration file read for its Includes.
+;;
+;; :gnupg-home is where gpg, gpgsm and gpg-agent read their .conf files
+;; when GNUPGHOME is not set. The snapshot digests these files, so a
+;; session that adds a ProxyCommand or a program option to them is refused.
+{:fix-helpers/interpreters
+ ["sh" "bash" "dash" "zsh" "ksh" "python[0-9.]*" "node" "deno" "bun"
+  "perl[0-9.]*" "ruby[0-9.]*" "php[0-9.]*" "lua[0-9.]*" "Rscript" "pwsh"
+  "tclsh[0-9.]*" "env" "nice" "nohup" "timeout" "xargs" "awk" "gawk" "mawk"
+  "nawk" "sed" "gsed" "make" "gmake" "expect" "osascript"]
+
+ :fix-helpers/code-options
+ {:short "cemrIMpsi"
+  :long  ["eval" "require" "import" "loader" "experimental-loader" "print"
+          "rcfile" "init-file" "interactive"]}
+
+ :fix-helpers/stdin-roots ["/dev" "/proc"]
+
+ :fix-helpers/implicit-programs
+ ["ssh" "ssh-keygen" "gpg" "gpgsm" "git-remote-http" "git-remote-https"
+  "git-receive-pack" "git-upload-pack"]
+
+ :fix-helpers/ssh-configs
+ {"~/.ssh/config"      "~/.ssh"
+  "/etc/ssh/ssh_config" "/etc/ssh"}
+ :fix-helpers/ssh-include-depth 16
+ :fix-helpers/ssh-command-keys ["core.sshcommand"]
+ :fix-helpers/ssh-arg-options "bceilmopBDEFIJLOPQRSwW"
+ :fix-helpers/native-schemes ["ssh" "git" "file" "ssh+git" "git+ssh"]
+ :fix-helpers/refused-remote-helpers ["git-remote-ext"]
+ :fix-helpers/max-digest-bytes 268435456
+ :fix-helpers/max-config-bytes 1048576
+ :fix-helpers/gnupg-home "~/.gnupg"
+ :fix-helpers/env-programs
+ {"GIT_SSH_COMMAND"     "core.sshcommand"
+  "GIT_SSH"             "core.sshcommand"
+  "GIT_ASKPASS"         "core.askpass"
+  "SSH_ASKPASS"         "core.askpass"
+  "GIT_PROXY_COMMAND"   "core.gitproxy"
+  "GIT_EXTERNAL_DIFF"   "diff.external"
+  "GIT_EDITOR"          "core.editor"
+  "GIT_SEQUENCE_EDITOR" "sequence.editor"
+  "GIT_PAGER"           "core.pager"}}

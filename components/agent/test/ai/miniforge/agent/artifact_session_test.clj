@@ -160,6 +160,14 @@
       (spit (io/file wt ".miniforge" "plan.edn") plan-edn-str))
     (.getPath wt)))
 
+(defn- ^{:stratum 0} writing-plan
+  "A with-session body that writes `plan-edn-str` to .miniforge/plan.edn
+   in the session's worktree, as an agent does, and returns `result`."
+  [plan-edn-str result]
+  (fn [session]
+    (spit (io/file (:workdir session) ".miniforge" "plan.edn") plan-edn-str)
+    result))
+
 (deftest ^{:stratum 0} read-worktree-artifact-nil-args-test
   (testing "returns nil for nil workdir or nil role (no throw)"
     (is (nil? (session/read-worktree-artifact nil :plan)))
@@ -337,13 +345,11 @@
         ;; old string-stripping cleanup could not preserve.
         (let [original (json/generate-string {"permissions" {"allow" ["Shell(git)" "Write(**)"]}})]
           (spit cli original)
-          (session/backup-cursor-permissions! (str tmp))
           (session/write-cursor-permissions! (str tmp) session/mcp-tools ["Write" "Edit" "MultiEdit"])
           (is (not= original (slurp cli)) "writer mutates the live file")
-          (cleanup-fn (str cli))
+          (cleanup-fn (str cli) (.getBytes original))
           (is (= original (slurp cli)) "cleanup restores the exact original")
-          (is (not (.exists (io/file dir (str "cli.json" @#'cli-config/cursor-permissions-backup-suffix))))
-              "backup file is removed after restore"))
+          (is (= ["cli.json"] (vec (.list dir))) "no other file is left in .cursor"))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
@@ -355,10 +361,9 @@
           cleanup-fn @#'session/cleanup-cursor-permissions!]
       (try
         (.mkdirs tmp)
-        (session/backup-cursor-permissions! (str tmp)) ; no-op: nothing to back up
         (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
         (is (.exists cli))
-        (cleanup-fn (str cli))
+        (cleanup-fn (str cli) nil)
         (is (not (.exists cli)) "generated file is deleted, leaving no stray config")
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
@@ -623,12 +628,12 @@
     ;; If the agent wrote plan.edn but it contains malformed EDN, the parse
     ;; warning (:warn/worktree-artifact-parse) is the correct diagnostic.
     ;; :warn/no-artifact-found must NOT also fire — the file DID exist.
-    (let [wt  (make-worktree-with-plan "{{{invalid edn not parseable")
+    (let [wt  (make-worktree-with-plan nil)
           err (java.io.StringWriter.)
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :bad-edn)))
+          (session/with-session ctx (writing-plan "{{{invalid edn not parseable" :bad-edn)))
         (let [stderr (str err)]
           (is (str/includes? stderr "failed to parse worktree artifact")
               "parse WARN must still fire to alert on the malformed file")
@@ -842,11 +847,11 @@
     ;; Container-promotion path: agent wrote .miniforge/plan.edn into the
     ;; worktree but did not call MCP submit_artifact. WARN must be suppressed
     ;; because the primary submission channel was satisfied.
-    (let [wt     (make-worktree-with-plan (pr-str (plan-artifact)))
+    (let [wt     (make-worktree-with-plan nil)
           err    (java.io.StringWriter.)
           ctx    {:execution/worktree-path wt}
           result (binding [*err* err]
-                   (session/with-session ctx (constantly :worktree-only)))]
+                   (session/with-session ctx (writing-plan (pr-str (plan-artifact)) :worktree-only)))]
       (try
         (is (= :worktree-only (:llm-result result)))
         (is (map? (get (:worktree-artifacts result) :plan))
@@ -888,12 +893,12 @@
     ;; Normal Write-based submission: agent wrote .miniforge/plan.edn, skipped
     ;; MCP submit_artifact. Should surface a diagnostic INFO (not a WARN) so
     ;; operators can confirm the worktree-promotion path was used.
-    (let [wt  (make-worktree-with-plan (pr-str (plan-artifact)))
+    (let [wt  (make-worktree-with-plan nil)
           err (java.io.StringWriter.)
           ctx {:execution/worktree-path wt}]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :worktree-only)))
+          (session/with-session ctx (writing-plan (pr-str (plan-artifact)) :worktree-only)))
         (let [stderr (str err)]
           (is (str/includes? stderr "MCP artifact not submitted")
               "INFO must note that MCP was skipped and worktree-promotion succeeded")

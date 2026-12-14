@@ -229,6 +229,21 @@
                  :execution/environment-metadata {:base-sha (head-of dir)}}]
         (is (= :secrets-detected (-> (check {} ctx) :errors first :type)))))))
 
+(deftest ^{:stratum 1} a-hook-the-checkout-names-does-not-run-test
+  (testing "the scan's git add runs no post-index-change hook, though the checkout's config names one"
+    (let [dir  (temp-git-repo {"src/app.clj" "(ns app)\n"})
+          ran  (java.io.File. (str dir ".hook-ran"))
+          hook (java.io.File. dir ".githooks/post-index-change")]
+      (try
+        (sh! dir "config" "core.hooksPath" ".githooks")
+        (.mkdirs (.getParentFile hook))
+        (spit hook (str "#!/bin/sh\ntouch '" ran "'\n"))
+        (.setExecutable hook true)
+        (spit (str dir "/src/app.clj") "(ns app)\n(def x 1)\n")
+        (is (:passed? (check {:code/files []} {:execution/worktree-path dir})))
+        (is (not (.exists ran)))
+        (finally (.delete ran))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} an-added-copy-of-an-existing-line-counts-test

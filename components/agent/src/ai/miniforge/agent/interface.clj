@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+   [ai.miniforge.agent.implementer.session :as impl-session]
    [ai.miniforge.agent.interface.classification :as classification]
    [ai.miniforge.agent.interface.llm :as llm]
    [ai.miniforge.agent.interface.memory :as memory]
@@ -339,6 +340,14 @@
    response map or a sequence of them; defaults to a canned response.
    Returns a value satisfying the LLMBackend protocol."
   llm/create-mock-llm)
+
+(def ^{:stratum 0} resolve-llm-client-for-role
+  "Return an LLM client set to the model agent `role` runs with on the
+   client's backend (user tier setting, else llm.model, else miniforge's
+   model for the tier on that backend). The backend never changes; with
+   no model for it the client is returned as is. Args: role (keyword),
+   client (nil returns nil)."
+  llm/resolve-llm-client-for-role)
 
 (def ^{:stratum 0} create-base-agent
   "Create a base (functional) agent from callbacks. Arg: options map requiring
@@ -779,6 +788,12 @@
    quotes so paths with spaces, $, or other shell metacharacters are
    safe to use in commands passed to sh -c."
   file-artifacts/shell-quote)
+
+(def ^{:stratum 0} session-checkpoint-path
+  "Where, relative to its working directory, the implementer keeps its
+   session id between sessions. A runtime file, not task work: skip it
+   when collecting a working tree's changes or deciding it is clean."
+  impl-session/session-checkpoint-path)
 
 ;; Tool supervision
 (def ^{:stratum 0} evaluate-tool-use

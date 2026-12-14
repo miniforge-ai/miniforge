@@ -40,6 +40,7 @@
    [ai.miniforge.pr-lifecycle.review-monitor :as review]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.github :as github]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
    [ai.miniforge.pr-lifecycle.listener-registry :as listener-registry]
@@ -347,31 +348,26 @@
      ; => {:success true :data {:thread-id \"PRRT_...\" :resolved true}}"
   github/resolve-conversation)
 
-(def ^{:stratum 0} link-fix-pr-to-comment
-  "Link a fix PR to a review comment and resolve the conversation.
-
-   This is the main entry point for conversation resolution after
-   creating a fix PR. It:
-   1. Posts a reply linking to the fix PR
-   2. Resolves the conversation thread (if configured)
+(def ^{:stratum 0} reply-and-resolve
+  "Reply to a review comment and resolve its conversation thread.
 
    Arguments:
    - worktree-path: Path to git worktree
-   - pr-number: Original PR number (where comment was made)
-   - comment-id: Comment ID to reply to
-   - fix-pr-number: Fix PR number to link
+   - pr-number: PR number (where the comment was made)
+   - comment-id: Review comment ID to reply to
+   - message: Reply text
    - logger: Optional logger instance
 
    Options:
-   - :auto-resolve - Whether to resolve conversation (default true)
-   - :message-template - Custom message template
+   - :auto-resolve - Whether to resolve the thread (default true)
 
-   Returns DAG result with success status and actions taken
+   Returns DAG result with :reply-posted, :resolved and :reply-url;
+   a failed resolution keeps the reply's success.
 
    Example:
-     (link-fix-pr-to-comment \"/path/to/repo\" 148 2780310737 150 logger)
+     (reply-and-resolve \"/path/to/repo\" 148 2780310737 \"Fixed in commit abc123.\" logger)
      ; => {:success true :data {:reply-posted true :resolved true :thread-id \"PRRT_...\"}}"
-  conversation/link-fix-pr-to-comment)
+  conversation/reply-and-resolve)
 
 (def ^{:stratum 0} git-head-sha
   "Return the full HEAD SHA of `worktree-path`, or nil. Convenience
@@ -590,10 +586,24 @@
   policy-fs/safe-worktree-entry-path)
 
 (def ^{:stratum 0} hooks-disabled-git-args
-  "Global git options that stop every hook from running. The fix loop
-   puts them before each git command it issues after writing generated
-   files; other writers of agent output can do the same."
+  "Global git options that stop every hook from running, the fsmonitor
+   hook included. The fix loop puts them before each git command it
+   issues after writing generated files; other writers of agent output
+   can do the same."
   git-dir/hooks-disabled-args)
+
+(def ^{:stratum 0} hooks-disabled-git-env
+  "`hooks-disabled-git-args` as environment variables (GIT_CONFIG_COUNT,
+   GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n), for git commands a caller does
+   not build itself, such as the implementer's file collection."
+  git-dir/hooks-disabled-env)
+
+(def ^{:stratum 0} approve-fix-config!
+  "The operator's approval of a fix worktree as it is now: record its git
+   configuration as the one fixes may run with, and clear its quarantine.
+   Args: [worktree-path]. Returns {:keys [config key names, subsections
+   shown as *] :cleared quarantine-record-or-nil}, or an anomaly."
+  fix-trust/approve!)
 
 ;; Fix loop
 (def ^{:stratum 0} create-fix-context
@@ -627,7 +637,8 @@
    - :max-attempts - Max fix attempts (default 3)
    - :event-bus - Event bus for publishing events
 
-   Returns {:success? bool :commit-sha string :attempts int :metrics {...}}"
+   Returns {:success? bool :commit-sha string :reply-posted? bool
+            :attempts int :metrics {...}}"
   fix/run-fix-loop)
 
 (def ^{:stratum 0} fix-ci-failure

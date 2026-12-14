@@ -19,6 +19,22 @@
   :monitor-state/invalid-budget
   "PR monitor budget file {path} does not hold a budget for PR #{pr-number}; miniforge will not overwrite it."
 
+  ;; monitor-fix-guard — no generate-fn, so no fix can be generated
+  :monitor/fix-without-generate-fn
+  "Cannot fix change-request — no generate-fn configured"
+
+  ;; monitor-fix-guard — a change-request fix needs the PR's branch checked out
+  :monitor/worktree-not-on-pr-branch
+  "Not fixing: {path} has {checked-out} at {head} checked out, not the PR branch {branch} at {sha} or at a fix this monitor pushed on top of it. This comment is skipped and not retried; the monitor fixes only the PR whose head it has checked out."
+
+  ;; monitor-fix-guard — the fix would commit and push every dirty file
+  :monitor/worktree-dirty
+  "Not fixing: {path} has uncommitted changes or untracked files, which the fix would commit and push with it. This comment is skipped and not retried; commit, stash or remove them first."
+
+  ;; monitor-fix-guard — another monitor is fixing in the same worktree
+  :monitor/worktree-locked
+  "Not fixing: another monitor holds the fix lock on {path}, or the lock could not be taken. This comment is skipped and not retried."
+
   :monitor-state/invalid-watermarks
   "PR monitor watermarks file {path} does not hold a map of PR number to watermark; miniforge will not overwrite it."
 
@@ -83,4 +99,68 @@
 
   ;; fix-loop — CI fix refused because there is no log text to fix from
   :fix/ci-logs-missing
-  "CI failed but no failed-job logs were fetched; the fixer is not run without them"}}
+  "CI failed but no failed-job logs were fetched; the fixer is not run without them"
+
+  ;; fix-loop — reply to the review comment with the pushed fix commit
+  :fix/replying-with-commit
+  "Replying to the review comment with the fix commit"
+  :fix/replied-with-commit
+  "Replied to the review comment with the fix commit"
+  :fix/reply-skipped
+  "Not replying to the review comment: no comment id or PR number"
+  :fix/follow-up-failed
+  "Conversation follow-up failed (non-fatal)"
+
+  ;; fix-loop — a fix refused before it is written: a fix gate failed
+  :fix/gates-failed
+  "Fix not committed: it failed the {gates} gate: {errors}"
+
+  ;; fix-loop — a fix refused because HEAD, the PR branch or the git
+  ;; config moved, or because origin or HEAD cannot be read before it
+  :fix/head-moved
+  "Fix not committed or pushed: the fix session moved HEAD or the branch {branch} in {path}, so a push would carry commits the fix gates never read. Commits the session added: [{commits}]. They are left in place."
+  :fix/head-unreadable
+  "Fix not started: git cannot read HEAD in {path}, so the commits a push would carry cannot be checked"
+  :fix/tip-unreadable
+  "Fix not started: the tip of {branch} on origin cannot be read from {path}, so there is no commit to measure the fix from: {error}"
+  :fix/no-remote-branch
+  "origin has no branch {branch}"
+  :fix/head-not-at-base
+  "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."
+  :fix/git-config-changed
+  "Fix not committed or pushed: the git configuration of {path} changed during the fix session ({keys}), and the commit and push would run with it. It is left as the session left it."
+  :fix/git-config-changed-before-push
+  "Fix committed but not pushed: the git configuration of {path} changed after the fix session ({keys}), and the push would run with it. Commit {sha} and the configuration are left in place."
+  :fix/git-config-changed-before-stage
+  "Fix not committed or pushed: the git configuration of {path} changed after the fix session ({keys}), and staging the fix would run with it. It is left in place."
+  :fix/git-config-changed-before-commit
+  "Fix staged but not committed or pushed: the git configuration of {path} changed after the fix session ({keys}), and the commit would run with it. The staged index is discarded; the configuration is left in place."
+
+  ;; fix-trust — a fix not started because the worktree is quarantined or
+  ;; its git configuration is not the approved one
+  :fix/quarantined
+  "Fix not started: {path} is quarantined after a {reason} refusal. Inspect it, then approve its git configuration with `mf pr monitor --approve-config --repo {path}`."
+  :fix/quarantine-unreadable
+  "Fix not started: the quarantine record of {path} cannot be read: {error}"
+  :fix/quarantine-failed
+  "The refusal could not quarantine {path}: {error}"
+  :fix/config-unreadable
+  "Fix not started: git cannot read the configuration of {path}"
+  :fix/approve-config-unreadable
+  "git cannot read the configuration of {path}, so it cannot be approved"
+  :fix/approved-config-unreadable
+  "Fix not started: the approved git configuration of {path} cannot be read: {error}"
+  :fix/approve-helper-in-worktree
+  "the git configuration of {path}, or the PATH git runs with, has commands the fix loop cannot check, or that can run a file from the checkout or its git directory ({keys}), so it cannot be approved. Change {keys} first"
+  :fix/helper-in-worktree
+  "Fix not started: the git configuration of {path}, or the PATH git runs with, has commands the fix loop cannot check, or that can run a file from the checkout or its git directory ({keys}), so a fix session could change what they run. Change {keys}, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
+  :fix/config-not-approved
+  "Fix not started: no git configuration is approved for {path}. Inspect it, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
+  :fix/git-config-not-approved
+  "Fix not started: the git configuration of {path} is not the approved one ({keys}), and git would run with it. {path} is quarantined; inspect it, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
+  :fix/commit-moved
+  "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
+  :fix/commit-rejected
+  "Fix committed but not pushed: commit {sha} in {path} does not pass the fix gates as committed: {error}. It is left in place."
+  :fix/commit-unreadable
+  "git cannot read the files commit {sha} changes"}}

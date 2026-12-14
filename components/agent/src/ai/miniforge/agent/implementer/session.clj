@@ -34,7 +34,13 @@
   "Git ref for the currently acquired promoted workspace."
   "HEAD")
 
-(def ^{:stratum 0} ^:private session-checkpoint-filename ".miniforge/session-id")
+(def ^{:stratum 0} session-checkpoint-path
+  "Where, relative to its working directory, the implementer keeps its
+   Claude session id between sessions. Not task work: a repository that
+   does not ignore `.miniforge/` shows it to git as a changed file, so
+   file collection (`implementer.collect`) and the PR monitor's dirty
+   check skip this path."
+  ".miniforge/session-id")
 
 (def ^{:stratum 0} implementer-disallowed-tools
   "Native read/search tools the implementer MUST NOT call — forces it onto the
@@ -77,11 +83,11 @@
    at the worktree root) got committed into git and every fresh worktree
    inherited a stale UUID — passing `--resume <stale>` to Claude CLI
    caused the session to die in ~5s with no output. Path is now under
-   `.miniforge/`, which is gitignored, and readers tolerate anything."
+   `.miniforge/` (`session-checkpoint-path`), and readers tolerate anything."
   [working-dir]
   (when working-dir
     (try
-      (let [f (io/file working-dir session-checkpoint-filename)]
+      (let [f (io/file working-dir session-checkpoint-path)]
         (when (.exists f)
           (let [s (str/trim (slurp f))]
             (when-not (str/blank? s) s))))
@@ -89,7 +95,7 @@
 
 (defn- ^{:stratum 1} write-session-checkpoint! [working-dir session-id]
   (when (and working-dir session-id)
-    (let [f (io/file working-dir session-checkpoint-filename)]
+    (let [f (io/file working-dir session-checkpoint-path)]
       (io/make-parents f)
       (spit f session-id))))
 
