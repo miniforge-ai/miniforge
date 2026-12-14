@@ -315,7 +315,7 @@
       (with-redefs [llm/chat call! llm/chat-stream call!]
         (is (= :missing (refusal-reason (#'reviewer/invoke-enumeration-retry-session cursor "p" nil "s" nil))))
         (is (zero? @calls) "split retry")
-        (is (nil? (llm-response/recover-review-enumeration cursor {} nil "p" "prior")))
+        (is (nil? (:parsed-content (llm-response/recover-review-enumeration cursor {} nil "p" "prior"))))
         (is (zero? @calls) "single retry")
         (is (nil? (#'evidence/try-llm-chat cursor "s" "p")))
         (is (zero? @calls) "curator")))))
