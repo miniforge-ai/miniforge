@@ -6,22 +6,20 @@
    credential admits (hosting-target contract, need 2). The credentials are
    held in an atom the caller keeps, and nothing here uses the network."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.registry-admission.core :as core]
-   [ai.miniforge.registry-admission.credentials :as credentials]))
+   [ai.miniforge.registry-admission.credentials :as credentials]
+   [ai.miniforge.registry-admission.messages :as msg]
+   [ai.miniforge.registry-scope.interface :as registry-scope]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} scope? (m/validator registry-scope/Scope))
 
 (def ^{:stratum 0} version-path
   "Where a client asks whether its credential is taken before it uses it."
   core/version-path)
-
-(defn ^{:stratum 0} issue!
-  "Add to `issued`, an atom that starts as an empty map, a credential for the
-   run `scope` names on `host`, and return it: a `registry-scope` Credential.
-   Returns an `:invalid-input` anomaly when `scope` is not a `registry-scope`
-   Scope or has expired by `now`, an Instant. The atom holds no secret."
-  [issued host scope now]
-  (credentials/issue! issued host scope now))
 
 (defn ^{:stratum 0} revoke!
   "Take the credential `id` out of `issued`. No later request is admitted
@@ -44,3 +42,15 @@
    `:refusal/unreachable` when the registry did not answer."
   [reason]
   (core/refusal reason))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} issue!
+  "Add to `issued`, an atom that starts as an empty map, a credential for the
+   run `scope` names on `host`, and return it: a `registry-scope` Credential.
+   Returns an `:invalid-input` anomaly when `scope` is not a `registry-scope`
+   Scope or has expired by `now`, an Instant. The atom holds no secret."
+  [issued host scope now]
+  (if (scope? scope)
+    (credentials/issue! issued host scope now)
+    (anomaly/anomaly :invalid-input (msg/t :scope/invalid) {})))

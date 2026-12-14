@@ -8,8 +8,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.registry-admission.messages :as msg]
    [ai.miniforge.registry-scope.interface :as registry-scope]
-   [clojure.string :as str]
-   [malli.core :as m])
+   [clojure.string :as str])
   (:import
    [java.security MessageDigest SecureRandom]
    [java.time Instant]
@@ -20,8 +19,6 @@
 (def ^{:private true :stratum 0} secret-bytes
   "The length of a secret: 256 bits, so it cannot be guessed."
   32)
-
-(def ^{:private true :stratum 0} scope? (m/validator registry-scope/Scope))
 
 (defn- ^{:stratum 0} sha-256 ^bytes [^String text]
   (.digest (MessageDigest/getInstance "SHA-256") (.getBytes text "UTF-8")))
@@ -70,10 +67,10 @@
 
 (defn ^{:stratum 2} issue!
   "Add to `issued` a credential for the run `scope` names on `host`, and
-   return it, or an anomaly when `scope` cannot be used. The credentials
-   that expired by `now` are dropped."
+   return it, or an anomaly when `scope` has expired. The credentials that
+   expired by `now` are dropped."
   [issued host {:scope/keys [expires-at] :as scope} now]
-  (if-not (and (scope? scope) (live? now {:expires-at expires-at}))
+  (if-not (live? now {:expires-at expires-at})
     (anomaly/anomaly :invalid-input (msg/t :scope/invalid) {})
     (let [id (str (random-uuid))
           secret (new-secret)
