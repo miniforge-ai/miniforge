@@ -41,10 +41,13 @@
 (defn- ^{:stratum 0} outcomes-by-record
   "{:pipeline-run/record-outcomes [...]} for a run of a pipeline that
    declares `record-id`. Without a declaration a record has no name that
-   holds from one stage to the next, so there is nothing to report."
+   holds from one stage to the next, so there is nothing to report. A stage
+   whose spawning failed has no output, and its run names what it read."
   [record-id {:keys [stages stage-outputs stage-runs]}]
   (when record-id
-    (let [ids (update-vals stage-outputs (partial record-ids record-id))]
+    (let [ids (into (update-vals stage-outputs (partial record-ids record-id))
+                    (map (juxt :stage/id :stage/read-ids))
+                    (filter :stage/read-ids stage-runs))]
       {:pipeline-run/record-outcomes (record-outcomes stages ids stage-runs)})))
 
 (defn- ^{:stratum 0} run-pipeline-dag
