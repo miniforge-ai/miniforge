@@ -54,7 +54,11 @@
   (let [named (into (set (keys selector)) (map :key) tolerations)]
     (first (remove named (iterate #(str % "-other") "miniforge.ai/unlisted")))))
 
-(def ^{:private true :stratum 0} always-true {:exec {:command ["true"]}})
+(def ^{:private true :stratum 0} handlers
+  "What a probe or a hook may do, each in a way the API server takes."
+  {:exec {:command ["true"]} :httpGet {:port 8080} :tcpSocket {:port 8080} :grpc {:port 8080}})
+
+(def ^{:private true :stratum 0} local-profile {:type "Localhost" :localhostProfile "other.json"})
 
 (def ^{:stratum 0} account-namespace (:namespace manifests/provider-account))
 
@@ -70,10 +74,20 @@
 
 (defn- ^{:stratum 0} in-spec [pod change] (update pod :spec merge change))
 
-(defn- ^{:stratum 0} in-container [pod change] (update-in pod [:spec :containers 0] merge change))
+(defn- ^{:stratum 0} in-each-container
+  "The pod `own` with each of `changes` merged in at `path` of one of its
+   containers, the others as they were, by the change's key and the
+   container's name."
+  [own path changes]
+  (into {} (for [[i container] (map-indexed vector (get-in own [:spec :containers]))
+                 [refusal change] changes]
+             [[refusal (:name container)] (update-in own (into [:spec :containers i] path) merge change)])))
 
-(defn- ^{:stratum 0} secured [pod change]
-  (update-in pod [:spec :containers 0 :securityContext] merge change))
+(defn- ^{:stratum 0} options
+  "A change for each value of each option in `table`, keyed under `refusal`."
+  [refusal table]
+  (for [[option values] table, value values]
+    [[refusal option value] {option value}]))
 
 (defn- ^{:stratum 0} with-volume [pod volume] (update-in pod [:spec :volumes] conj (assoc volume :name "other")))
 
@@ -94,13 +108,17 @@
      :refusal/older-standard (label "pod-security.kubernetes.io/enforce-version" "v1.30")}))
 
 (defn- ^{:stratum 0} unscheduled
-  "`own` without each node selector and each toleration of its own, unless
-   its RuntimeClass, with the scheduling `added`, puts it back."
+  "`own` without each node selector and each toleration of its own, and
+   with another value for each node selector, unless its RuntimeClass, with
+   the scheduling `added`, puts it back."
   [own added]
   (let [{selector :nodeSelector tolerations :tolerations} (:spec own)
         put-back (set (map #(merge {:operator "Equal" :value ""} %) (:tolerations added)))]
-    (into (into {} (for [[label value] selector :when (not= value (get-in added [:nodeSelector label]))]
-                     [[:refusal/without-selector label] (update-in own [:spec :nodeSelector] dissoc label)]))
+    (into (into {} (for [[label value] selector
+                         :when (not= value (get-in added [:nodeSelector label]))
+                         [refusal change] {:refusal/without-selector #(dissoc % label)
+                                           :refusal/other-selector #(assoc % label (if (= "other" value) "another" "other"))}]
+                     [[refusal label] (update-in own [:spec :nodeSelector] change)]))
           (for [toleration tolerations :when (not (put-back toleration))]
             [[:refusal/without-toleration toleration]
              (assoc-in own [:spec :tolerations] (vec (remove #{toleration} tolerations)))]))))
@@ -160,6 +178,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:private true :stratum 1} own-options
+  "Security options that no pod or container may set, with values for each.
+   `restricted` pod security takes all but the unconfined one. `procMount`
+   is not here: a cluster without that feature drops it and takes the pod."
+  {:seLinuxOptions [{:type "container_t"} {:level "s0:c1,c2"}]
+   :appArmorProfile [{:type "RuntimeDefault"} local-profile {:type "Unconfined"}]
+   :windowsOptions [{:runAsUserName "user"}]})
+
 (def ^{:stratum 1} installed
   "The kind, the name and any namespace of each object that
    `interface/install-access!` makes. A permission may name one object, so
@@ -180,14 +206,16 @@
    the room's role, so only admission can refuse it here, where no room is."
   [own]
   (let [[account] (:subjects own)
-        everyone {:apiGroup "rbac.authorization.k8s.io" :kind "Group" :name "system:authenticated"}]
+        everyone {:apiGroup "rbac.authorization.k8s.io" :kind "Group" :name "system:authenticated"}
+        user {:apiGroup "rbac.authorization.k8s.io" :kind "User" :name "other"}]
     {:refusal/other-role (assoc-in own [:roleRef :name] "view")
      :refusal/room-role (assoc-in own [:roleRef :name] room/role)
      :refusal/unowned-namespace (assoc-in own [:metadata :namespace] unowned-namespace)
      :refusal/other-account (assoc own :subjects [(assoc account :name "default")])
      :refusal/same-account-elsewhere (assoc own :subjects [(assoc account :namespace unowned-namespace)])
      :refusal/second-subject (update own :subjects conj (assoc account :name "default"))
-     :refusal/group (assoc own :subjects [everyone])}))
+     :refusal/group (assoc own :subjects [everyone])
+     :refusal/user (assoc own :subjects [user])}))
 
 (def ^{:stratum 1} foreign-namespaces
   "Namespaces the provider did not make that the checks ask about: one that
@@ -197,61 +225,39 @@
 (defn ^{:stratum 1} host-access
   "Pods that share something of the node's, or outrank other workloads."
   [own]
-  {:refusal/host-network (in-spec own {:hostNetwork true})
-   :refusal/host-processes (in-spec own {:hostPID true})
-   :refusal/host-ipc (in-spec own {:hostIPC true})
-   :refusal/host-path (with-volume own {:hostPath {:path "/"}})
-   :refusal/configuration-volume (with-volume own {:configMap {:name "kube-root-ca.crt"}})
-   :refusal/secret-volume (with-volume own {:secret {:secretName "other"}})
-   :refusal/token-volume (with-volume own {:projected {:sources [{:serviceAccountToken {:path "token"}}]}})
-   :refusal/downward-volume (with-volume own {:downwardAPI {:items [{:path "name" :fieldRef {:fieldPath "metadata.name"}}]}})
-   :refusal/claimed-volume (with-volume own {:persistentVolumeClaim {:claimName "other"}})
-   :refusal/ephemeral-volume (with-volume own {:ephemeral {:volumeClaimTemplate
-                                                           {:spec {:accessModes ["ReadWriteOnce"]
-                                                                   :resources {:requests {:storage "1Mi"}}}}}})
-   :refusal/driver-volume (with-volume own {:csi {:driver "other"}})
-   :refusal/host-port (in-container own {:ports [{:containerPort 8080 :hostPort 8080}]})
-   :refusal/account-token (in-spec own {:automountServiceAccountToken true})
-   :refusal/high-priority (in-spec own {:priorityClassName "system-node-critical"})
-   :refusal/slow-to-stop (in-spec own {:terminationGracePeriodSeconds (inc longest-stop-seconds)})})
-
-(defn ^{:stratum 1} privileges
-  "Pods that run as root, unconfined, or with more than no capability.
-   The init container is the workload's own, so a rule about images or
-   limits takes it. The other options set are ones that `restricted` pod
-   security allows."
-  [own]
-  (let [pod-security #(update-in own [:spec :securityContext] merge %)
-        workload (get-in own [:spec :containers 0])
-        profile (keyword (str "container.apparmor.security.beta.kubernetes.io/" (:name workload)))]
-    (into {:refusal/root (pod-security {:runAsNonRoot false :runAsUser 0})
-           :refusal/root-container (secured own {:runAsNonRoot false :runAsUser 0})
-           :refusal/no-seccomp (pod-security {:seccompProfile {:type "Unconfined"}})
-           :refusal/kept-capabilities (secured own {:capabilities {}})
-           :refusal/added-capability (secured own {:capabilities {:drop ["ALL"] :add ["NET_BIND_SERVICE"]}})
-           :refusal/privilege-escalation (secured own {:allowPrivilegeEscalation true})
-           :refusal/privileged (secured own {:privileged true :allowPrivilegeEscalation true})
-           :refusal/own-seccomp (secured own {:seccompProfile {:type "RuntimeDefault"}})
-           :refusal/own-user (secured own {:runAsUser manifests/unprivileged-id})
-           :refusal/own-group (secured own {:runAsGroup manifests/unprivileged-id})
-           :refusal/init-container (in-spec own {:initContainers [(assoc workload :name "init")]})
-           :refusal/kernel-parameter (pod-security {:sysctls [{:name "net.ipv4.ip_unprivileged_port_start" :value "0"}]})
-           :refusal/apparmor-annotation (assoc-in own [:metadata :annotations profile] "runtime/default")}
-          (for [[option value] {:seLinuxOptions {:type "container_t"}
-                                :appArmorProfile {:type "RuntimeDefault"}
-                                :windowsOptions {:runAsUserName "user"}}
-                [whose with] {:pod pod-security :container (partial secured own)}]
-            [[:refusal/own-option whose option] (with {option value})]))))
+  (into {:refusal/host-network (in-spec own {:hostNetwork true})
+         :refusal/host-processes (in-spec own {:hostPID true})
+         :refusal/host-ipc (in-spec own {:hostIPC true})
+         :refusal/host-path (with-volume own {:hostPath {:path "/"}})
+         :refusal/network-volume (with-volume own {:nfs {:server "127.0.0.1" :path "/"}})
+         :refusal/configuration-volume (with-volume own {:configMap {:name "kube-root-ca.crt"}})
+         :refusal/secret-volume (with-volume own {:secret {:secretName "other"}})
+         :refusal/token-volume (with-volume own {:projected {:sources [{:serviceAccountToken {:path "token"}}]}})
+         :refusal/downward-volume (with-volume own {:downwardAPI {:items [{:path "name" :fieldRef {:fieldPath "metadata.name"}}]}})
+         :refusal/claimed-volume (with-volume own {:persistentVolumeClaim {:claimName "other"}})
+         :refusal/ephemeral-volume (with-volume own {:ephemeral {:volumeClaimTemplate
+                                                                 {:spec {:accessModes ["ReadWriteOnce"]
+                                                                         :resources {:requests {:storage "1Mi"}}}}}})
+         :refusal/driver-volume (with-volume own {:csi {:driver "other"}})
+         :refusal/account-token (in-spec own {:automountServiceAccountToken true})
+         :refusal/default-account-token (in-spec own {:automountServiceAccountToken nil})
+         :refusal/high-priority (in-spec own {:priorityClassName "system-node-critical"})
+         :refusal/slow-to-stop (in-spec own {:terminationGracePeriodSeconds (inc longest-stop-seconds)})}
+        (in-each-container own [] {:refusal/host-port {:ports [{:containerPort 8080 :hostPort 8080}]}})))
 
 (defn ^{:stratum 1} probes
   "Pods with a probe or hook the kubelet would send from the node."
   [own]
-  {:refusal/liveness-probe (in-container own {:livenessProbe always-true})
-   :refusal/startup-probe (in-container own {:startupProbe always-true})
-   :refusal/lifecycle-hook (in-container own {:lifecycle {:preStop always-true}})
-   :refusal/http-probe (in-container own {:readinessProbe {:httpGet {:port 8080}}})
-   :refusal/tcp-probe-elsewhere (in-container own {:readinessProbe {:tcpSocket {:port 8080 :host "127.0.0.1"}}})
-   :refusal/grpc-probe (in-container own {:readinessProbe {:grpc {:port 8080}}})})
+  (in-each-container
+   own []
+   (into {:refusal/tcp-probe-elsewhere {:readinessProbe {:tcpSocket {:port 8080 :host "127.0.0.1"}}}}
+         (concat (for [[probe kinds] {:readinessProbe [:httpGet :grpc]
+                                      :livenessProbe (keys handlers)
+                                      :startupProbe (keys handlers)}
+                       kind kinds]
+                   [[:refusal/probe probe kind] {probe (select-keys handlers [kind])}])
+                 (for [hook [:postStart :preStop], kind [:exec :httpGet :tcpSocket]]
+                   [[:refusal/hook hook kind] {:lifecycle {hook (select-keys handlers [kind])}}])))))
 
 (defn ^{:stratum 1} placements
   "Pods that choose where they run. `own` is the pod of one level of
@@ -263,6 +269,14 @@
         own-placement (placed (:spec own))
         others (dissoc (into {} (map (juxt placed identity)) (map manifests/placement (vals runtimes))) own-placement)
         key-elsewhere (unlisted own-placement)
+        exact {:key key-elsewhere :operator "Equal" :value "" :effect "NoSchedule"}
+        tolerated (update-vals {:refusal/any-taint {:operator "Exists"}
+                                :refusal/unlisted-taint exact
+                                :refusal/any-value (assoc (dissoc exact :value) :operator "Exists")
+                                :refusal/any-effect (dissoc exact :effect)
+                                :refusal/unlisted-eviction (assoc exact :effect "NoExecute")
+                                :refusal/never-evicted {:key "node.kubernetes.io/not-ready" :operator "Exists" :effect "NoExecute"}}
+                               (partial tolerating own))
         unplaced (update own :spec dissoc :runtimeClassName :nodeSelector :tolerations)
         toward-control-plane {:requiredDuringSchedulingIgnoredDuringExecution
                               {:nodeSelectorTerms [{:matchExpressions [{:key control-plane :operator "Exists"}]}]}}]
@@ -274,10 +288,9 @@
            :refusal/spread (in-spec own {:topologySpreadConstraints [{:maxSkew 1
                                                                       :topologyKey "kubernetes.io/hostname"
                                                                       :whenUnsatisfiable "DoNotSchedule"}]})
-           :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})
-           :refusal/any-taint (tolerating own {:operator "Exists"})
-           :refusal/unlisted-taint (tolerating own {:key key-elsewhere :operator "Equal" :value "" :effect "NoSchedule"})}
-          (concat (unscheduled own (get classes (get-in own [:spec :runtimeClassName])))
+           :refusal/scheduler (in-spec own {:schedulerName "other-scheduler"})}
+          (concat (remove (comp #{own-placement} placed :spec val) tolerated)
+                  (unscheduled own (get classes (get-in own [:spec :runtimeClassName])))
                   (map-indexed (fn [i other] [[:refusal/other-placement i] (in-spec unplaced other)]) (vals others))))))
 
 (defn ^{:stratum 1} other-classes
@@ -301,6 +314,41 @@
                   class (in-spec {:runtimeClassName class}))]))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} privileges
+  "Pods that run as root, unconfined, or with more than no capability, and
+   ones that set a security option the provider leaves alone. The init
+   container is the workload's own, so a rule about images or limits takes
+   it."
+  [own]
+  (let [pod-security #(update-in own [:spec :securityContext] merge %)
+        containers (get-in own [:spec :containers])
+        profile #(keyword (str "container.apparmor.security.beta.kubernetes.io/" (:name %)))
+        container-options (assoc own-options
+                                 :seccompProfile [{:type "RuntimeDefault"} local-profile {:type "Unconfined"}]
+                                 :runAsUser [manifests/unprivileged-id]
+                                 :runAsGroup [manifests/unprivileged-id]
+                                 :runAsNonRoot [true])]
+    (into {:refusal/init-container (in-spec own {:initContainers [(update (first containers) :name (partial str "init-"))]})}
+          (concat
+           (update-vals (into {:refusal/root {:runAsNonRoot false :runAsUser 0}
+                               :refusal/image-user {:runAsNonRoot nil :runAsUser nil}
+                               :refusal/kernel-parameter {:sysctls [{:name "net.ipv4.ip_unprivileged_port_start" :value "0"}]}}
+                              (options :refusal/pod-option
+                                       (assoc own-options :seccompProfile [nil local-profile {:type "Unconfined"}])))
+                        pod-security)
+           (in-each-container own [:securityContext]
+                              (into {:refusal/root-container {:runAsNonRoot false :runAsUser 0}
+                                     :refusal/kept-capabilities {:capabilities {}}
+                                     :refusal/some-capabilities {:capabilities {:drop ["NET_RAW"]}}
+                                     :refusal/added-capability {:capabilities {:drop ["ALL"] :add ["NET_BIND_SERVICE"]}}
+                                     :refusal/privilege-escalation {:allowPrivilegeEscalation true}
+                                     :refusal/default-escalation {:allowPrivilegeEscalation nil}
+                                     :refusal/privileged {:privileged true :allowPrivilegeEscalation true}}
+                                    (options :refusal/container-option container-options)))
+           (for [container containers]
+             [[:refusal/apparmor-annotation (:name container)]
+              (assoc-in own [:metadata :annotations (profile container)] "runtime/default")])))))
 
 (def ^{:stratum 2} reads-elsewhere
   "Ways to see into pods the provider did not make, as `kubectl auth can-i`
