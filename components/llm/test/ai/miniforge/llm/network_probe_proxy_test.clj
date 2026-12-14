@@ -173,7 +173,6 @@
     (let [request (probe-request anthropic-probe-url {"HTTPS_PROXY" corp-proxy})]
       (is (= corp-proxy (:proxy-url request)))
       (is (true? (:tunnel? request)))
-      (is (= -1 (:keepalive request)) "a tunnel is never reused for the next probe")
       (is (= "https://api.anthropic.com:443/" (:url request))
           "the URL names the port, so the CONNECT target carries it")))
 
@@ -309,6 +308,15 @@
         (is (= (mapv (fn [n] [n expected-connect-line]) (range 1 (inc probe-count)))
                @seen)
             "one connection per probe, each a CONNECT to api.anthropic.com:443")))))
+
+(deftest ^{:stratum 2} http-probe-through-local-proxy-test
+  (testing "an http probe asks the proxy for the URL itself, with no tunnel"
+    (with-open [server (java.net.ServerSocket. 0)]
+      (let [seen (atom [])
+            env {"HTTP_PROXY" (str "http://127.0.0.1:" (.getLocalPort server))}]
+        (serve-connects! server seen (connect-reply "200 OK"))
+        (is (= :healthy (nh/probe-network local-http-probe-url {:env env})))
+        (is (= [[1 (str "HEAD " local-http-probe-url " HTTP/1.1")]] @seen))))))
 
 (deftest ^{:stratum 2} probe-through-proxy-that-cannot-reach-provider-test
   (testing "a CONNECT answered 502/503/504 is a failed probe"
