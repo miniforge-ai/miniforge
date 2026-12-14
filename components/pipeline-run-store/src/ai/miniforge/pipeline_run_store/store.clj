@@ -76,6 +76,13 @@
                                     :started (:run/implementation state)
                                     :current implementation}]))
 
+(defn- ^{:stratum 0} worth-resuming?
+  "Whether the run in `state` has not ended and some stage of it ever
+   started. Without one there is nothing that a new run would repeat."
+  [{:run/keys [status stages]}]
+  (and (= :running status)
+       (boolean (some (comp seq :stage/attempts) (vals stages)))))
+
 (defn- ^{:stratum 0} claimed
   "The run of `plan` as this process owns it, once `(next-state state)` is
    stored; or the anomaly that stopped it, with the claim given up. A value
@@ -122,13 +129,14 @@
 
 (defn ^{:stratum 1} start!
   "Begin a run of `plan` and own it. Refused while the store has an
-   unfinished run of the same id, unless `replace?` says to give that up.
+   unfinished run of the same id that started some stage, unless `replace?`
+   says to give that up.
    The results of the run it replaces are deleted, once its own state is on
    disk."
   [store {:keys [plan implementation replace?]}]
   (let [run-id  (:plan/run-id plan)
-        started (fn [{:run/keys [status execution-id]}]
-                  (if (and (= :running status) (not replace?))
+        started (fn [{:run/keys [execution-id] :as state}]
+                  (if (and (worth-resuming? state) (not replace?))
                     (refusal :conflict :store/run-unfinished {:run run-id :execution execution-id})
                     (transition/begin (assoc (claimant)
                                              :plan           plan
@@ -166,6 +174,18 @@
                      next-state)))]
     (uninterrupted #(owner-lock/while-held
                      lock change (fn [] (refusal :conflict :store/run-released {:run run-id}))))))
+
+(defn ^{:stratum 1} ended-results
+  "[[stage-id result] ...] for every stage of the owned run that ended, in
+   that order. The first anomaly stops the read."
+  [{:owned/keys [results] :as owned}]
+  (let [state (current-state owned)
+        read  (fn [ended stage-id]
+                (let [stored (result/stored results state stage-id)]
+                  (if (anomaly/anomaly? stored)
+                    (reduced stored)
+                    (conj ended [stage-id stored]))))]
+    (uninterrupted #(reduce read [] (:run/ended-stages state)))))
 
 (defn ^{:stratum 1} stage-result
   "What stage `stage-id` of the run in `state` produced; see

@@ -105,8 +105,8 @@
   "Begin a run from {:plan :implementation :replace?} and return it, owned
    by this process. A `:conflict` anomaly when a process owns the run
    already, or when `store` has an unfinished execution of it and
-   `:replace?` is not true. A run that has ended is replaced, and the
-   replaced run's results are deleted."
+   `:replace?` is not true. A run that has ended, or that never started a
+   stage, is replaced, and the replaced run's results are deleted."
   [store run]
   (store/start! store run))
 
@@ -142,6 +142,14 @@
    cannot read it, or has another one than `state` recorded."
   [store state stage-id]
   (store/stage-result store state stage-id))
+
+(defn ^{:stratum 0} ended-results
+  "What each stage of `owned` that ended left behind, in the order they
+   ended: [[stage-id result] ...], a nil result for a stage that ended
+   `:unknown`. An anomaly, as `stage-result` gives it, when one cannot be
+   read."
+  [owned]
+  (store/ended-results owned))
 
 (defn ^{:stratum 0} current-state
   "The state of `owned` as it was last written."

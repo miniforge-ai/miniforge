@@ -28,6 +28,7 @@
    [ai.miniforge.pipeline-run-store.store-fixtures
     :refer [*dir* in-own-directory reason run-id store wanted]]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]])
   (:import
    [java.nio.file Files]
@@ -135,10 +136,13 @@
       (is (= before (slurp (record-file))))
       (run-store/release-run! owner))))
 
-(deftest ^{:stratum 1} test-a-new-run-replaces-only-an-ended-one
+(deftest ^{:stratum 1} test-a-new-run-replaces-only-what-nobody-would-resume
   (let [start-run  #(run-store/start-run! (store) (merge wanted %))
         execution  (comp :run/execution-id run-store/current-state)
+        untouched  (start-run {})
+        _          (run-store/release-run! untouched)
         unfinished (start-run {})
+        _          (run-store/update-run! unfinished #(start % (stage-id "Extract")))
         _          (run-store/release-run! unfinished)
         refused    (start-run {})
         replaced   (start-run {:replace? true})
@@ -146,7 +150,7 @@
         _          (run-store/release-run! replaced)
         after-end  (start-run {})]
     (is (= [:conflict :store/run-unfinished] (reason refused)))
-    (is (apply distinct? (map execution [unfinished replaced after-end])))
+    (is (apply distinct? (map execution [untouched unfinished replaced after-end])))
     (run-store/release-run! after-end)))
 
 (deftest ^{:stratum 1} test-what-cannot-be-resumed
@@ -166,14 +170,21 @@
   (run-store/release-run! (run-store/start-run! (store) wanted))
   (let [file    (record-file)
         written (slurp file)]
-    (doseq [[expected text] {:unavailable (subs written 0 (quot (count written) 2))
-                             :unsupported (.replace written ":run/state-version 1" ":run/state-version 2")}]
+    (doseq [[expected text] {[:unavailable :record/unreadable]    (subs written 0 (quot (count written) 2))
+                             [:unsupported :record/other-version] (.replace written ":run/state-version 1" ":run/state-version 2")}]
       (spit file text)
       (is (= (repeat 3 expected)
-             (map :anomaly/type [(run-store/run-state (store) run-id)
-                                 (run-store/resume-run! (store) wanted)
-                                 (run-store/start-run! (store) (assoc wanted :replace? true))])))
+             (map reason [(run-store/run-state (store) run-id)
+                          (run-store/resume-run! (store) wanted)
+                          (run-store/start-run! (store) (assoc wanted :replace? true))])))
       (is (= text (slurp file))))))
+
+(deftest ^{:stratum 1} test-a-refusal-names-the-file-and-the-problem
+  (run-store/release-run! (run-store/start-run! (store) wanted))
+  (spit (record-file) "{:cut")
+  (let [message (:anomaly/message (run-store/run-state (store) run-id))]
+    (is (str/includes? message (.getPath (record-file))))
+    (is (str/includes? message "EOF while reading"))))
 
 (deftest ^{:stratum 1} test-a-change-that-cannot-be-stored-does-not-happen
   (let [owner  (run-store/start-run! (store) wanted)
@@ -185,7 +196,7 @@
              (reason (run-store/update-run! owner #(assoc % :run/status :lost))))))
     (testing "a directory that takes no new file"
       (allow! "r-x------")
-      (is (= :unavailable (:anomaly/type (run-store/update-run! owner extracted))))
+      (is (= [:unavailable :record/not-written] (reason (run-store/update-run! owner extracted))))
       (allow! "rwx------"))
     (is (= before (run-store/current-state owner) (run-store/run-state (store) run-id)))
     (is (= 1 (count (:run/ended-stages (run-store/update-run! owner extracted)))))

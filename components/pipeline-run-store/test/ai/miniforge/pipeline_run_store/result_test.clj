@@ -23,6 +23,7 @@
    [ai.miniforge.pipeline-run-store.interface :as run-store]
    [ai.miniforge.pipeline-run-store.run-fixtures :refer [at later stage-id start]]
    [ai.miniforge.pipeline-run-store.store-fixtures :refer [*dir* in-own-directory reason store wanted]]
+   [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing use-fixtures]])
   (:import
@@ -87,6 +88,23 @@
       (is (nil? (run-store/stage-result (store) state (stage-id "Check"))))
       (run-store/release-run! owned))))
 
+(deftest ^{:stratum 2} test-ended-stages-are-read-in-the-order-they-ended
+  (let [first-owner (extracting {})
+        extracted   (extract (run-store/current-state first-owner))
+        checked     (stage-id "Check")]
+    (is (= [] (run-store/ended-results first-owner)))
+    (end! first-owner (run-store/current-state first-owner) produced)
+    (is (= [[extracted produced]] (run-store/ended-results first-owner)))
+    (run-store/update-run! first-owner #(run-store/start-attempt % checked {:repeatable? false :at later}))
+    (run-store/release-run! first-owner)
+    (let [owned (run-store/resume-run! (store) wanted)]
+      (testing "a stage that ended unknown has no result"
+        (is (= [[extracted produced] [checked nil]] (run-store/ended-results owned))))
+      (testing "one result that cannot be read is an anomaly, not a gap"
+        (io/delete-file (first (result-files (run-store/current-state owned))))
+        (is (= [:unavailable :result/not-as-recorded] (reason (run-store/ended-results owned)))))
+      (run-store/release-run! owned))))
+
 (deftest ^{:stratum 2} test-a-result-that-cannot-be-stored-ends-nothing
   (let [owned  (extracting {})
         before (run-store/current-state owned)]
@@ -97,8 +115,14 @@
       (let [directory (io/file (run-directory before) (str (:run/execution-id before)))
             allow!    #(Files/setPosixFilePermissions (.toPath directory) (PosixFilePermissions/fromString %))]
         (allow! "r-x------")
-        (is (= :unavailable (:anomaly/type (end! owned before produced))))
+        (is (= [:unavailable :result/not-written] (reason (end! owned before produced))))
         (allow! "rwx------")))
+    (testing "nor does one where a file has the directory's place"
+      (let [directory (io/file (run-directory before) (str (:run/execution-id before)))]
+        (fs/delete-tree directory)
+        (spit directory "a file")
+        (is (= [:unavailable :result/not-written] (reason (end! owned before produced))))
+        (io/delete-file directory)))
     (is (= before (run-store/current-state owned)))
     (is (empty? (result-files before)))
     (is (= 1 (count (:run/ended-stages (end! owned before produced)))))
@@ -155,7 +179,7 @@
       (spit file (.replace text was now))
       (is (= [:unavailable :result/not-as-recorded] (reason (read! state)))))
     (spit file (subs text 0 40))
-    (is (= :unavailable (:anomaly/type (read! state))))
+    (is (= [:unavailable :result/unreadable] (reason (read! state))))
     (io/delete-file file)
     (is (= [:unavailable :result/not-as-recorded] (reason (read! state))))
     (run-store/release-run! owned)))
