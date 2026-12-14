@@ -22,8 +22,9 @@
    could remove or loosen the rules it is checked by.
 
    Layer 0: a rule path relative to the repo, a changed path that touches
-            it, the files the PR changes
-   Layer 1: the refusal when the PR changes its own rule source"
+            it, the files the PR changes, a link under the rule path
+   Layer 1: the refusal when the PR changes its own rule source or could
+            through a link"
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -47,40 +48,63 @@
 (defn ^{:stratum 0} touches?
   "True when `changed`, a path git lists as changed, is `rel`, lies under
    it, or is a directory above it, which the PR may have replaced, such as
-   with a link. Every path touches \"\", the repo root."
+   with a link. Every path touches \"\", the repo root. Case is ignored:
+   on a case-insensitive filesystem, such as macOS's default, a PR's
+   `Standards/x.mdc` is a file under `standards`."
   [rel changed]
-  (or (= "" rel)
-      (= rel changed)
-      (str/starts-with? changed (str rel "/"))
-      (str/starts-with? rel (str changed "/"))))
+  (let [rel     (str/lower-case rel)
+        changed (str/lower-case changed)]
+    (or (= "" rel)
+        (= rel changed)
+        (str/starts-with? changed (str rel "/"))
+        (str/starts-with? rel (str changed "/")))))
 
 (defn ^{:stratum 0} changed-files
   "The paths the PR's own commits change, `git diff --name-only
    <base-ref>...HEAD` in `repo-path`: changes on the base after the PR
-   branched are not the PR's. Nil when git fails."
+   branched are not the PR's. A rename lists its old path as well as its
+   new one, a submodule re-pin is listed even when `.gitmodules` marks it
+   `ignore = all`, and each path is read as git stores it, unquoted. Nil
+   when git fails."
   [repo-path base-ref]
   (let [{:keys [exit out]} (process/sh {:dir (str repo-path)}
-                                       "git" "diff" "--name-only" "--end-of-options"
+                                       "git" "diff" "--name-only" "--no-renames"
+                                       "--ignore-submodules=none" "-z" "--end-of-options"
                                        (str base-ref "...HEAD") "--")]
     (when (zero? exit)
-      (vec (remove str/blank? (str/split-lines out))))))
+      (vec (remove empty? (str/split out #"\x00"))))))
+
+(defn ^{:stratum 0} linked-descendant
+  "The first path under `path` that is a link, or nil. A rule file or
+   directory under the standards directory that links elsewhere lets the
+   PR change the rules the review reads without changing the directory."
+  [path]
+  (some #(when (fs/sym-link? %) (str %)) (rest (file-seq (fs/file path)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} pr-rules-refusal
-  "The `:invalid-input` anomaly when the PR under review changes `path`,
-   the rule source the review reads, or a directory above it. Only a path
-   inside `repo-path` is checked: rules read from elsewhere are not the
-   PR's. When git cannot list the PR's changes against `base-ref`, the
-   review cannot tell, so that is refused too. Nil otherwise."
+  "The `:invalid-input` anomaly when the rules the review reads at `path`
+   may be the PR's own. A link under `path` is refused wherever `path`
+   lies: it can point at a file the PR changes. When `path` lies inside
+   `repo-path`, a change the PR makes to `path` or a directory above it is
+   refused; rules read from elsewhere are not the PR's. When git cannot
+   list the PR's changes against `base-ref`, the review cannot tell, so
+   that is refused too. Nil otherwise, and for a nil `path`, as for a
+   bundled pack read from a jar."
   [repo-path base-ref path]
-  (let [rels (repo-relative repo-path path)]
-    (when (seq rels)
-      (if-let [changed (changed-files repo-path base-ref)]
-        (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
-          (anomaly/anomaly :invalid-input
-                           (messages/t :pr/review-rules-in-pr {:path path :file file})
-                           {:rules path :changed file}))
-        (anomaly/anomaly :invalid-input
-                         (messages/t :pr/review-changes-unknown {:path path :base base-ref})
-                         {:rules path :base-ref base-ref})))))
+  (when path
+    (if-let [link (linked-descendant path)]
+      (anomaly/anomaly :invalid-input
+                       (messages/t :pr/review-rules-linked {:path path :link link})
+                       {:rules path :link link})
+      (let [rels (repo-relative repo-path path)]
+        (when (seq rels)
+          (if-let [changed (changed-files repo-path base-ref)]
+            (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+              (anomaly/anomaly :invalid-input
+                               (messages/t :pr/review-rules-in-pr {:path path :file file})
+                               {:rules path :changed file}))
+            (anomaly/anomaly :invalid-input
+                             (messages/t :pr/review-changes-unknown {:path path :base base-ref})
+                             {:rules path :base-ref base-ref})))))))

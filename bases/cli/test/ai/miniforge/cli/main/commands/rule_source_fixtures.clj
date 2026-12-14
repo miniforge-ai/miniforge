@@ -56,15 +56,16 @@
 (defn ^{:stratum 0} write!
   "Write `files`, a map of relative path to content, under `root`. A
    `[:link <target>]` content makes a link to `target`, relative, in place
-   of the path."
+   of the path, and a nil content deletes the path."
   [root files]
   (doseq [[rel content] files
           :let [path (fs/path root rel)]]
     (fs/create-dirs (fs/parent path))
     (fs/delete-if-exists path)
-    (if (vector? content)
-      (Files/createSymbolicLink path (fs/path (second content)) (make-array FileAttribute 0))
-      (spit (str path) content))))
+    (cond
+      (nil? content)    nil
+      (vector? content) (Files/createSymbolicLink path (fs/path (second content)) (make-array FileAttribute 0))
+      :else             (spit (str path) content))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

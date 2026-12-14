@@ -21,17 +21,19 @@
    commit holds the rules, and the PR's commit changes them or not."
   (:require
    [babashka.fs :as fs]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.main.commands.pr-review.rule-source :as sut]
-   [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]))
+   [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]
+   [ai.miniforge.cli.main.commands.scan.options :as options]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} a-changed-path-touches-the-rule-path-test
   (doseq [[changed expected] [["standards/miniforge" true] ["standards/miniforge/x.mdc" true]
                               ["standards" true] ["standards/miniforge-old/x.mdc" false]
-                              ["src/a.clj" false]]]
+                              ["src/a.clj" false] ["Standards/Miniforge/x.mdc" true]]]
     (is (= expected (sut/touches? "standards/miniforge" changed)) changed))
   (is (sut/touches? "" "src/a.clj") "every path touches the repo root"))
 
@@ -43,13 +45,54 @@
            ["the target of a linked standards directory" {"standards" [:link "rules"]}
             {"rules/a.mdc" fx/loosened} {:standards "standards"}]
            ["a linked standards directory pointed elsewhere" {"standards" [:link "rules"]}
-            {"standards" [:link "other"]} {:standards "standards"}]]]
+            {"standards" [:link "other"]} {:standards "standards"}]
+           ["a rule moved out of the standards directory" {"rules/c.mdc" fx/rule-mdc}
+            {"rules/a.mdc" nil "other/a.mdc" fx/rule-mdc} {:standards "rules"}]
+           ["a rule file whose name git quotes" {"rules/q\"a.mdc" fx/rule-mdc}
+            {"rules/q\"a.mdc" fx/loosened} {:standards "rules"}]
+           ["a bundled pack read from a file in the repo" {"packs/b.pack.edn" (pr-str {:pack/rules []})}
+            {"packs/b.pack.edn" (pr-str {:pack/rules [] :pack/id "loosened"})} {:pack "b"}]
+           ["a file the PR adds that shadows the bundled pack of its name"
+            {"packs/b.pack.edn" (pr-str {:pack/rules []})}
+            {"kubernetes-1.0.0" (pr-str {:pack/rules [] :pack/id "loosened"})} {:pack "kubernetes-1.0.0"}]]]
     (testing label
       (fx/with-pr base-extra pr-files
         (fn [root base]
-          (let [{:keys [output scans]} (fx/review root base rules)]
-            (is (str/includes? output "come from the PR under review"))
-            (is (zero? scans) "nothing is scanned")))))))
+          (with-redefs [options/bundled-pack-url (fn [_] (io/as-url (fs/file root "packs/b.pack.edn")))]
+            (let [{:keys [output scans]} (fx/review root base rules)]
+              (is (str/includes? output "come from the PR under review"))
+              (is (zero? scans) "nothing is scanned"))))))))
+
+(deftest ^{:stratum 0} a-review-of-a-pr-that-re-pins-an-ignored-submodule-is-refused-test
+  (fx/with-pr {".gitmodules" "[submodule \"std\"]\n\tpath = std\n\turl = ./std\n\tignore = all\n"
+               "std/a.mdc"   fx/rule-mdc}
+    {}
+    (fn [root _]
+      (let [pin! (fn [sha]
+                   (fx/git! root "update-index" "--add" "--cacheinfo" (str "160000," sha ",std"))
+                   (fx/git! root "commit" "-q" "-m" "pin")
+                   (fx/git! root "rev-parse" "HEAD"))
+            _    (fx/git! root "rm" "-r" "-q" "--cached" "std")
+            base (pin! (apply str (repeat 40 "a")))
+            _    (pin! (apply str (repeat 40 "b")))
+            {:keys [output scans]} (fx/review root base {:standards "std"})]
+        (is (str/includes? output "which changes std;"))
+        (is (zero? scans))))))
+
+(deftest ^{:stratum 0} a-review-of-rules-holding-a-link-is-refused-test
+  (doseq [[label base-extra link] [["a linked rule file" {"rules/l.mdc" [:link "../other/b.mdc"]} "rules/l.mdc"]
+                                   ["a linked directory" {"rules/sub" [:link "../other"]} "rules/sub"]]]
+    (testing label
+      (fx/with-pr base-extra {"other/b.mdc" fx/loosened}
+        (fn [root base]
+          (let [{:keys [output scans]} (fx/review root base {:standards "rules"})]
+            (is (str/includes? output (str root "/" link " under the rules at")))
+            (is (zero? scans))))))))
+
+(deftest ^{:stratum 0} a-bundled-pack-in-a-jar-is-not-checked-test
+  (with-redefs [options/bundled-pack-url (constantly (io/as-url "jar:file:/x.jar!/policy_pack/packs/b.pack.edn"))]
+    (is (nil? (options/pack-source "no-such-pack"))))
+  (is (nil? (sut/pr-rules-refusal "/no-such-repo" "origin/main" nil)) "no path, no check"))
 
 (deftest ^{:stratum 0} a-review-of-a-pr-that-leaves-its-rules-runs-test
   (testing "a PR that changes other files, or only the standards a named pack replaces"

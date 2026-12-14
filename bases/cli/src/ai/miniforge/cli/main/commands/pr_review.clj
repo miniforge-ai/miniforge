@@ -228,9 +228,11 @@
    the standards path, the default included, is not a directory or defines
    no rule (`no-pack-standards-refusal`): a review that ran no rule
    would otherwise report no findings as a pass. The review is refused,
-   too, when its rule source, the pack if named, else the standards path,
-   lies in `repo-path` and the PR changes it against `base-ref`
-   (`rule-source/pr-rules-refusal`): those rules are the PR's own."
+   too, when its rule source lies in `repo-path` and the PR changes it
+   against `base-ref`, or holds a link (`rule-source/pr-rules-refusal`):
+   those rules are the PR's own. The rule source is the file
+   `resolve-pack` reads for a named pack (`options/pack-source`), which
+   for a bare name may be a file of that name, else the standards path."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
@@ -242,7 +244,8 @@
                      (when (anomaly/anomaly? pack-map) pack-map)
                      (out-refusal out)
                      (no-pack-standards-refusal opts)
-                     (rule-source/pr-rules-refusal repo-path base-ref (or pack standards)))]
+                     (rule-source/pr-rules-refusal repo-path base-ref
+                                                   (if pack (options/pack-source pack) standards)))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))
           refusal)
