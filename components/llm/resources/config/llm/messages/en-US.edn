@@ -36,6 +36,9 @@
   :rate-limit-test.system/claude-limit-utc
   "You've hit your limit - resets 3am (UTC)"
 
+  :rate-limit-test.system/claude-weekly-limit
+  "You've hit your weekly limit · resets Dec 13, 3pm (UTC)"
+
   :rate-limit-test.system/generic-exceeded
   "rate limit exceeded"
 
