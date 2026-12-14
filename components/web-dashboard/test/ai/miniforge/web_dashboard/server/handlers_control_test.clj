@@ -23,6 +23,7 @@
   (:require
    [cheshire.core :as json]
    [ai.miniforge.event-stream.interface :as event-stream]
+   [ai.miniforge.pr-train.interface :as pr-train]
    [ai.miniforge.web-dashboard.control-identity :as control-identity]
    [ai.miniforge.web-dashboard.server.handlers :as sut]
    [ai.miniforge.web-dashboard.server.handlers.support :as support]
@@ -66,6 +67,41 @@
                 (event-stream/list-listeners stream))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} train-action-reports-whether-the-train-changed
+  (let [params {:train-id (str (random-uuid)) :action "pause"}]
+    (testing "given no train manager → the response reports failure"
+      (is (false? (:success (response-body
+                             (sut/handle-api-train-action (atom {}) params))))))
+    (testing "given a manager that has no such train → the response reports failure"
+      (with-redefs [pr-train/pause-train (fn [& _] nil)]
+        (is (false? (:success (response-body
+                               (sut/handle-api-train-action
+                                (atom {:pr-train-manager :mgr}) params)))))))
+    (testing "given a manager that pauses the train → the response reports success"
+      (with-redefs [pr-train/pause-train (fn [& _] {:train/paused? true})]
+        (is (true? (:success (response-body
+                              (sut/handle-api-train-action
+                               (atom {:pr-train-manager :mgr}) params)))))))))
+
+(deftest ^{:stratum 1} merge-next-reads-the-confirmed-pr-number
+  (let [seen (atom ::not-called)]
+    (with-redefs [pr-train/merge-next (fn [_ _ expected-pr]
+                                        (reset! seen [:merged expected-pr])
+                                        {:pr-number expected-pr})]
+      (testing "given the page's pr-number → it reaches pr-train and the response reports success"
+        (is (true? (:success (response-body
+                              (sut/handle-api-train-action
+                               (atom {:pr-train-manager :mgr})
+                               {"train-id" (str (random-uuid)) "action" "merge-next" "pr-number" "12"})))))
+        (is (= [:merged 12] @seen)))
+      (testing "given no pr-number → the response reports failure"
+        (reset! seen ::not-called)
+        (is (false? (:success (response-body
+                               (sut/handle-api-train-action
+                                (atom {:pr-train-manager :mgr})
+                                {:train-id (str (random-uuid)) :action "merge-next"})))))
+        (is (= ::not-called @seen))))))
 
 (deftest ^{:stratum 1} each-command-writes-its-intervention
   (doseq [[command expected-type] support/control-intervention-by-command]

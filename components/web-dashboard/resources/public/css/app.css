@@ -33,13 +33,11 @@
   --color-status-success: light-dark(#246128, #4ade80);
   --color-status-warning: light-dark(#784a05, #facc15);
   --color-status-error: light-dark(#a12020, #fa9595);
-  --color-status-info: light-dark(#175792, #60a5fa);
+  --color-status-info: light-dark(#175792, #6cb0fb);
   --color-status-running: light-dark(#0e6a83, #22d3ee);
 
   --color-risk-critical: var(--color-status-error);
   --color-pr-ready: var(--color-status-info);
-  --color-pr-blocked: var(--color-status-warning);
-  --color-train-active: var(--color-status-running);
 
   --color-kanban-blocked: var(--color-status-warning);
   --color-kanban-ready: var(--color-status-info);
@@ -50,7 +48,6 @@
   --border-active: var(--color-brand-secondary);
 
   /* Light mode lifts with faint shadows; dark mode layers surfaces instead. */
-  --shadow-sm: 0 1px 2px light-dark(rgb(27 29 32 / 0.06), transparent);
   --shadow-md: 0 2px 6px light-dark(rgb(27 29 32 / 0.08), transparent);
   --shadow-lg: 0 8px 24px light-dark(rgb(27 29 32 / 0.12), transparent);
 }
@@ -78,23 +75,18 @@
 
   --color-brand-secondary: #ff8a50;
 
-  --color-risk-critical: #ff1744;
   --color-pr-ready: #00e676;
-  --color-train-active: #2979ff;
 
   --color-status-success: #00e676;
   --color-status-warning: #ffd600;
-  --color-status-error: #ff1744;
-  --color-status-info: #2979ff;
+  --color-status-error: #ff8a80;
+  --color-status-info: #82b1ff;
 
-  --color-kanban-ready: #2979ff;
   --color-kanban-running: #00e5ff;
-  --color-kanban-done: #00e676;
 
   --border-color: #4a4a4a;
   --border-active: #ffffff;
 
-  --shadow-sm: none;
   --shadow-md: none;
   --shadow-lg: none;
 }
@@ -418,6 +410,8 @@ body {
 }
 
 .stat-card {
+  color: inherit;
+  text-decoration: none;
   background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -526,19 +520,19 @@ tbody td {
 }
 
 .risk-badge.risk-high {
-  background: color-mix(in srgb, var(--color-risk-critical) 20%, transparent);
+  background: color-mix(in srgb, var(--color-risk-critical) 20%, var(--bg-secondary));
   color: var(--color-risk-critical);
   border: 1px solid var(--color-risk-critical);
 }
 
 .risk-badge.risk-medium {
-  background: color-mix(in srgb, var(--color-status-warning) 20%, transparent);
+  background: color-mix(in srgb, var(--color-status-warning) 20%, var(--bg-secondary));
   color: var(--color-status-warning);
   border: 1px solid var(--color-status-warning);
 }
 
 .risk-badge.risk-low {
-  background: color-mix(in srgb, var(--color-status-success) 20%, transparent);
+  background: color-mix(in srgb, var(--color-status-success) 20%, var(--bg-secondary));
   color: var(--color-status-success);
   border: 1px solid var(--color-status-success);
 }
@@ -675,63 +669,6 @@ tbody td {
   color: var(--text-muted);
 }
 
-/* Train cards */
-.train-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-md);
-}
-
-.train-card {
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  padding: var(--space-md);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.train-card:hover {
-  border-color: var(--color-brand-secondary);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-}
-
-.train-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--space-md);
-}
-
-.train-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.train-stats {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-md);
-  margin-bottom: var(--space-md);
-}
-
-.stat {
-  text-align: center;
-}
-
-.train-stats .stat-label {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.train-stats .stat-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--color-status-info);
-}
-
 /* Progress bar */
 .progress {
   height: 6px;
@@ -772,6 +709,25 @@ tbody td {
   border-color: var(--color-brand-secondary);
 }
 
+/* A control waiting on its request (JS-006). app.js disables it and shows
+   the catalog's working label until the request settles. */
+.btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* Says why a train shows no Merge Next: no PR is ready. */
+.train-action-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* A link styled as a button (navigation) keeps the button's box. */
+a.btn {
+  display: inline-block;
+  line-height: normal;
+  text-decoration: none;
+}
+
 .btn-primary {
   background: var(--color-brand-primary);
   border-color: var(--color-brand-primary);
@@ -809,22 +765,22 @@ tbody td {
 }
 
 .badge-success {
-  background: color-mix(in srgb, var(--color-status-success) 20%, transparent);
+  background: color-mix(in srgb, var(--color-status-success) 20%, var(--bg-secondary));
   color: var(--color-status-success);
 }
 
 .badge-warning {
-  background: color-mix(in srgb, var(--color-status-warning) 20%, transparent);
+  background: color-mix(in srgb, var(--color-status-warning) 20%, var(--bg-secondary));
   color: var(--color-status-warning);
 }
 
 .badge-error {
-  background: color-mix(in srgb, var(--color-status-error) 20%, transparent);
+  background: color-mix(in srgb, var(--color-status-error) 20%, var(--bg-secondary));
   color: var(--color-status-error);
 }
 
 .badge-info {
-  background: color-mix(in srgb, var(--color-status-info) 20%, transparent);
+  background: color-mix(in srgb, var(--color-status-info) 20%, var(--bg-secondary));
   color: var(--color-status-info);
 }
 
@@ -860,12 +816,6 @@ tbody td {
 }
 
 /* Filter bar with chips */
-.kanban-filter-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-}
-
 .filter-chips {
   display: flex;
   align-items: center;
@@ -1011,20 +961,6 @@ tbody td {
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-secondary);
-}
-
-/* Pane filter section */
-.pane-filter-section {
-  margin-bottom: var(--space-md);
-  padding: var(--space-sm) 0;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.pane-filter-label {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin-bottom: var(--space-sm);
 }
 
 /* Filter modal */
@@ -1306,7 +1242,7 @@ tbody td {
 /* Empty states */
 .empty-state {
   text-align: center;
-  padding: var(--space-xxl) var(--space-xl);
+  padding: var(--space-xl);
   color: var(--text-secondary);
 }
 
@@ -1333,7 +1269,7 @@ tbody td {
 
 .empty-hint {
   font-size: 0.85rem;
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
 .empty-actions {
@@ -1383,7 +1319,7 @@ tbody td {
 }
 
 .summary-divider {
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
 .train-count,
@@ -1407,8 +1343,19 @@ tbody td {
 }
 
 .fleet-table .train-name {
+  font-size: 14px;
   font-weight: 500;
   color: var(--text-primary);
+}
+
+/* A click anywhere on a train row follows its name link (app.js). */
+.train-row {
+  cursor: pointer;
+}
+
+.train-row-link {
+  color: inherit;
+  text-decoration: none;
 }
 
 .fleet-table .train-stat {
@@ -1688,8 +1635,7 @@ tbody td {
   gap: var(--space-sm);
 }
 
-.workflow-panel-events .section-title,
-.workflow-timeline .section-title {
+.workflow-panel-events .section-title {
   margin: 0;
   font-size: 0.9rem;
   color: var(--text-secondary);
@@ -1792,12 +1738,6 @@ tbody td {
   color: var(--color-brand-secondary);
 }
 
-.workflow-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
 /* Workflows view */
 .workflows-section {
   margin-top: 0;
@@ -1898,7 +1838,7 @@ tbody td {
 
 .evidence-pending {
   font-size: 0.78rem;
-  color: var(--text-tertiary);
+  color: var(--text-muted);
   font-style: italic;
 }
 
@@ -2059,7 +1999,7 @@ tbody td {
 }
 
 .filter-option:hover {
-  background-color: var(--hover-bg);
+  background-color: var(--bg-hover);
 }
 
 .filter-option input[type="checkbox"] {
@@ -2127,7 +2067,13 @@ tbody td {
   margin-bottom: var(--space-sm);
 }
 
+/* A button that reads as the column heading; focus uses :focus-visible. */
 .column-filter-label {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 
@@ -2154,7 +2100,7 @@ tbody td {
 /* Checked state visual feedback */
 .filter-checkbox:checked + span {
   font-weight: 600;
-  color: var(--primary-color);
+  color: var(--color-brand-secondary);
 }
 
 /* Filter actions */
@@ -2162,39 +2108,6 @@ tbody td {
   display: flex;
   gap: var(--space-sm);
   align-items: center;
-}
-
-/* Pane label in chips */
-.pane-label {
-  font-size: 0.7rem;
-  opacity: 0.8;
-  font-weight: 400;
-  margin-left: 4px;
-  padding: 2px 6px;
-  background: rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-}
-
-/* Filter count badges */
-.filter-count {
-  display: inline-block;
-  background: var(--accent-color);
-  color: white;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  margin-left: 0.5rem;
-}
-
-/* Clear all button */
-.clear-filters-btn {
-  color: var(--error-color);
-  transition: all 0.2s;
-}
-
-.clear-filters-btn:hover {
-  background-color: rgba(244, 67, 54, 0.1);
 }
 
 /* Filter UX consistency overrides */
@@ -2484,7 +2397,7 @@ tbody td {
   background: var(--bg-tertiary);
 }
 .cp-status-badge.status-running   { color: var(--color-status-info); }
-.cp-status-badge.status-blocked   { color: var(--color-status-warning); background: color-mix(in srgb, var(--color-status-warning) 15%, transparent); }
+.cp-status-badge.status-blocked   { color: var(--color-status-warning); background: color-mix(in srgb, var(--color-status-warning) 15%, var(--bg-secondary)); }
 .cp-status-badge.status-failed    { color: var(--color-status-error); }
 .cp-status-badge.status-unreachable { color: var(--color-status-error); }
 
@@ -2537,8 +2450,8 @@ tbody td {
   padding: 1px 5px;
   border-radius: var(--radius-sm);
 }
-.cp-priority-badge.priority-critical { color: var(--color-status-error); background: color-mix(in srgb, var(--color-status-error) 15%, transparent); }
-.cp-priority-badge.priority-high     { color: var(--color-status-warning); background: color-mix(in srgb, var(--color-status-warning) 15%, transparent); }
+.cp-priority-badge.priority-critical { color: var(--color-status-error); background: color-mix(in srgb, var(--color-status-error) 15%, var(--bg-secondary)); }
+.cp-priority-badge.priority-high     { color: var(--color-status-warning); background: color-mix(in srgb, var(--color-status-warning) 15%, var(--bg-secondary)); }
 .cp-priority-badge.priority-medium   { color: var(--color-status-info); }
 .cp-priority-badge.priority-low      { color: var(--text-muted); }
 

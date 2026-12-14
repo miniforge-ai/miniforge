@@ -8,7 +8,8 @@
 # waited on and deleted; preflight reads /readyz, the RuntimeClass and the
 # eligible nodes, and the readiness judge the nodes' architectures. Pods are
 # created, read, waited on and exec'd into, a readiness check's own pod is
-# deleted once it ends, and the readiness judge lists
+# deleted once it ends, a cancel deletes every check pod, and the readiness
+# judge lists
 # the namespace's workloads, Services, endpoints, Jobs and events, only
 # through a second ClusterRole, which the provider binds to its own account
 # in each namespace it creates, before it makes a pod there, so its token
@@ -240,7 +241,8 @@ spec:
 # provider creates against the shape the provider builds: no host namespace,
 # emptyDir volumes plus a bounded projection only on a keyed workload,
 # no init containers, a non-root pod under the
-# runtime's default seccomp profile at priority 0 or below, and
+# runtime's default seccomp profile at priority 0 or below that takes at
+# most 30 seconds to stop, and
 # containers that drop every capability, add none, cannot escalate, bind no
 # host port and set no security option of their own. The kubelet sends
 # probes and hooks from the node, so a probe or hook host could reach
@@ -423,6 +425,13 @@ spec:
     - expression: >-
         !has(object.spec.priority) || object.spec.priority <= 0
       message: "the provider may create only pods at priority 0 or below"
+    # A pod runs on through its grace period once its namespace's deletion
+    # begins: before Kubernetes 1.33, or with OrderedNamespaceDeletion off,
+    # past the namespace's NetworkPolicies, and from 1.33 holding the deletion
+    # open. The provider sets none, so its pods take the default, 30.
+    - expression: >-
+        !has(object.spec.terminationGracePeriodSeconds) || object.spec.terminationGracePeriodSeconds <= 30
+      message: "the provider may create only pods that take at most 30 seconds to stop"
     - expression: >-
         !has(object.spec.initContainers) &&
         object.spec.containers.all(c,
@@ -640,7 +649,8 @@ rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["get", "delete"]
-  # Delete removes a readiness check's own pod once the check ends.
+  # Delete removes a readiness check's own pod once the check ends, and
+  # every check pod in the namespace when the environment's work is cancelled.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "create", "delete"]
@@ -740,6 +750,19 @@ spec:
           has(t.key) && t.key in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&
           t.operator == 'Exists' && t.effect == 'NoExecute' && has(t.tolerationSeconds) && t.tolerationSeconds <= 300))
       message: "room pods must use default placement"
+    # A pod runs on through its grace period once its namespace's deletion
+    # begins: before Kubernetes 1.33, or with OrderedNamespaceDeletion off,
+    # past the room's NetworkPolicies, and from 1.33 holding the deletion
+    # open. 30 is the Kubernetes default. A liveness or startup probe's own
+    # grace period applies when the kubelet kills a container that fails it.
+    - expression: >-
+        (!has(object.spec.terminationGracePeriodSeconds) || object.spec.terminationGracePeriodSeconds <= 30) &&
+        object.spec.containers.all(c,
+          (!has(c.livenessProbe) || !has(c.livenessProbe.terminationGracePeriodSeconds) ||
+           c.livenessProbe.terminationGracePeriodSeconds <= 30) &&
+          (!has(c.startupProbe) || !has(c.startupProbe.terminationGracePeriodSeconds) ||
+           c.startupProbe.terminationGracePeriodSeconds <= 30))
+      message: "room pods may take at most 30 seconds to stop"
     # Controller identities may be exempt from Pod Security Admission.
     - expression: >-
         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&

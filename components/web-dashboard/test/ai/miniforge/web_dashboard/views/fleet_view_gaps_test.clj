@@ -18,7 +18,7 @@
 (ns ai.miniforge.web-dashboard.views.fleet-view-gaps-test
   "Additional tests for fleet view functions not covered in fleet-view-test:
    - format-sync-time
-   - fleet-action-onclick for all actions
+   - fleet-data-action for all actions
    - error-category-variant for all categories
    - sync-failure-entry rendering
    - train-detail-view error case
@@ -60,21 +60,21 @@
     (is (nil? (sut/format-sync-time "not-a-date")))))
 
 ;; ============================================================================
-;; fleet-action-onclick
+;; fleet-data-action
 ;; ============================================================================
-(deftest ^{:stratum 0} fleet-action-onclick-all-actions-test
-  (testing "All known actions produce non-empty onclick strings"
-    (are [action expected-substr]
-      (str/includes? (sut/fleet-action-onclick action) expected-substr)
-      :add-repo "addRepo"
-      :discover-repos "discoverRepos"
-      :sync-prs "syncPrs"
-      :discover-sync "discoverAndSync")))
+(deftest ^{:stratum 0} fleet-data-action-all-actions-test
+  (testing "All known actions name a data-action"
+    (are [action expected]
+      (= expected (sut/fleet-data-action action))
+      :add-repo "fleet-add-repo"
+      :discover-repos "fleet-discover-repos"
+      :sync-prs "fleet-sync-prs"
+      :discover-sync "fleet-discover-and-sync")))
 
-(deftest ^{:stratum 0} fleet-action-onclick-unknown-action-test
-  (testing "Unknown action returns empty string"
-    (is (= "" (sut/fleet-action-onclick :unknown-action)))
-    (is (= "" (sut/fleet-action-onclick nil)))))
+(deftest ^{:stratum 0} fleet-data-action-unknown-action-test
+  (testing "Unknown action names no data-action"
+    (is (nil? (sut/fleet-data-action :unknown-action)))
+    (is (nil? (sut/fleet-data-action nil)))))
 
 ;; ============================================================================
 ;; error-category-variant
