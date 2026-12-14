@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.cli.main.commands.plan-executor :as plan-executor]
    [ai.miniforge.cli.main.commands.run :as sut]
+   [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
    [ai.miniforge.cli.workflow-runner.repo-worktree-support :as support]
    [babashka.fs :as fs]
@@ -50,11 +51,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run-file! [path]
-  (with-redefs [plan-executor/build-execution-workflow probe-workflow
-                execution-mode/allowed-mode! (constantly :local)]
-    (with-out-str
-      (sut/run-cmd {:spec path :quiet true}))))
+(defn ^{:stratum 1} run-file!
+  "`mf run` the file at `path`. Returns the exit codes the command asked the
+   process to end with, in order; a successful run asks for none."
+  [path]
+  (let [exits (atom [])]
+    (with-redefs [plan-executor/build-execution-workflow probe-workflow
+                  execution-mode/allowed-mode! (constantly :local)
+                  shared/exit! (fn [code] (swap! exits conj code) nil)]
+      (with-out-str
+        (sut/run-cmd {:spec path :quiet true})))
+    @exits))
 
 (def ^{:stratum 1} plan
   {:plan/id "repo-worktree-probe"
@@ -71,8 +78,9 @@
           cwd-repo (support/init-repo! (fs/path root "cwd-repo") "seed.edn" "{}")
           home (str (fs/create-dirs (fs/path root "home")))]
       (reset! support/observed [])
-      (support/with-throwaway-host home cwd-repo
-        #(run-file! (str (fs/path plan-repo support/source-file))))
+      (is (empty? (support/with-throwaway-host home cwd-repo
+                    #(run-file! (str (fs/path plan-repo support/source-file)))))
+          "the run succeeded: it asked for no exit code")
       (is (= #{first-parent second-parent child} (set (map :task-id @support/observed)))
           "every task of the plan ran the probe phase")
       (doseq [{:keys [common-dir branch source-present?]} @support/observed]

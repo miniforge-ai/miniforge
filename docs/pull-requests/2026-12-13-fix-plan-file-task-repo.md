@@ -39,8 +39,7 @@ process's working directory.
 ## Testing Plan
 
 1. `plan-file-repo-worktree-integration-test` runs a plan file through `run-cmd`, the DAG executor and the worktree
-   executor, in temp repositories. On main 9 of its 11 assertions fail. With the change, all 15 pass.
-   Some assertions run only for a task that started, and on main one task never did.
+   executor, in temp repositories. It fails with main's `plan_executor.clj` and passes with the change.
 2. The plan executor, normalization and run exit code unit tests pass: 9 tests, 43 assertions.
 
 Not tested: a real `mf run plan.edn` with an LLM.
