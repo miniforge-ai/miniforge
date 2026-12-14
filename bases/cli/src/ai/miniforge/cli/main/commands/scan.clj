@@ -89,12 +89,6 @@
         (display/print-error (:anomaly/message refused)))
       exec-result)))
 
-(defn- ^{:stratum 0} return-failed?
-  "True when `refusal`, one of an `execute!` result's `:files-refused`,
-   says the repo could not be switched back to where the run started."
-  [refusal]
-  (= :return-failed (get-in refusal [:anomaly/data :reason])))
-
 (defn- ^{:stratum 0} run-linters
   "Run language-specific linters for detected technologies.
    Returns vector of linter violations."
@@ -251,7 +245,7 @@
                 ;; linter fixes, left there uncommitted as `--fix` leaves them
                 (when execute?
                   (let [exec-result (execute-if-requested plan-result repo-path true)
-                        stranded    (some #(when (return-failed? %) %) (:files-refused exec-result))]
+                        stranded    (some #(when (scanner/return-failed? %) %) (:files-refused exec-result))]
                     (when (and repo-config (not no-lint?))
                       (if stranded
                         (display/print-error (messages/t :scan/linter-fix-skipped))
@@ -291,7 +285,7 @@
             (case (:anomaly/subtype result)
               (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found
                :anomalies.scan/standards-empty) nil
-              (when-not (return-failed? result)
+              (when-not (scanner/return-failed? result)
                 (display/print-error (options/refusal-message result))))
             (shared/exit! 1)))
         (catch Exception e
