@@ -16,8 +16,8 @@ stickers, passes) across repos; the tenancy/routing stories live in
    event stream), the porch (operator console). Grown-up translation
    table at the end.
 2. [The Moon That Nearly Had Two Noses](the-moon-with-two-noses.html) —
-   Pip and Dot take turns painting a prop for the fort. A stamped card
-   keeps the rules in place when the lights go out.
+   Pip and Dot take turns painting a prop for the fort. Their teacher
+   signs one job card, but each robot needs its own pass and a turn in the paint booth.
    See the [workflow identity diagrams](../diagrams/README.md#attested-workflow-identity).
 
 These files are CANONICAL here and projected to
