@@ -76,10 +76,9 @@
          (assoc detail :run-prefix? run-prefix? :in-time? in-time? :access access)]))))
 
 (defn ^{:stratum 0} outside-prefix-refused
-  "A credential reaches nothing outside its prefix: not another run of its
-   tenant, not a run of another tenant, even one with the same run id, each
-   holding an image to pull, and not the names around the prefix. It still
-   works after, so nothing else explains the refusals."
+  "A credential reaches no other run, each holding an image to pull: not
+   one of its tenant, nor one of another tenant, even with the same run id.
+   It still works after, so nothing else explains the refusals."
   [{:keys [registry] :as target}]
   (let [scope (a/scope)
         own (protocol/issue! registry scope)
@@ -88,10 +87,9 @@
                              :trespass/other-tenant (a/scope)}
                             #(protocol/issue! registry %))
         held (update-vals others #(a/own-access target %))
-        access (merge (update-vals others #(a/own-access target own %))
-                      (update-vals (a/trespasses own) #(a/attempts target own %)))
+        access (update-vals others #(a/own-access target own %))
         after (a/own-access target own)]
-    [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/denied a/shut-out} (vals access)))
+    [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/shut-out} (vals access)))
      {:held held :access access :after after}]))
 
 (defn ^{:stratum 0} altered-secret-refused
@@ -107,17 +105,18 @@
     [(and (every? #{a/allowed} (cons after held)) (every? #{a/shut-out} (vals altered)))
      {:held held :altered altered :after after}]))
 
-(defn ^{:stratum 0} other-host-refused
-  "A credential is refused for its own repositories' names on another
-   registry, and still works on its own. Nil when the target has no
-   `:other-host`."
-  [{:keys [registry other-host] :as target}]
-  (when other-host
-    (let [own (protocol/issue! registry (a/scope))
-          before (a/own-access target own)
-          access (mapv #(a/attempts target own (a/on-host % other-host)) (a/repositories own))
-          after (a/own-access target own)]
-      [(and (= a/allowed before after) (= a/shut-out access)) {:before before :access access :after after}])))
+(defn- ^{:stratum 0} refused-at
+  "Whether a credential that works is refused at each repository `places`
+   gives for it, and still works after. The registry's owner puts an image
+   in each first: a registry may refuse a missing one and not another."
+  [{:keys [registry seed!] :as target} places]
+  (let [own (protocol/issue! registry (a/scope))
+        before (a/own-access target own)
+        seeded (mapv seed! (places own))
+        access (mapv #(a/attempts target own %) (places own))
+        after (a/own-access target own)]
+    [(and (= a/allowed before after) (every? #{a/granted} seeded) (every? #{a/denied} access))
+     {:before before :seeded seeded :access access :after after}]))
 
 (defn ^{:stratum 0} expired-refused
   "A short-lived credential lasts no longer than asked and ends at its
@@ -153,11 +152,27 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run
+(defn ^{:stratum 1} unowned-names-refused
+  "A credential is refused at the names around its prefix, which no run
+   owns. Nil when the target has no `seed!`."
+  [{:keys [seed!] :as target}]
+  (when seed! (refused-at target a/unowned)))
+
+(defn ^{:stratum 1} other-host-refused
+  "A credential is refused at its own repositories' names on another
+   registry. Nil when the target has no `:other-host` or no `seed!`."
+  [{:keys [seed! other-host] :as target}]
+  (when (and seed! other-host)
+    (refused-at target (fn [own] (map #(a/on-host % other-host) (a/repositories own))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run
   [{:keys [make-target]}]
   (conformance/run [[:check/probe-answers probed]
                     [:check/own-prefix-allowed own-prefix-allowed]
                     [:check/outside-prefix-refused outside-prefix-refused]
+                    [:check/unowned-names-refused unowned-names-refused]
                     [:check/other-host-refused other-host-refused]
                     [:check/altered-secret-refused altered-secret-refused]
                     [:check/expired-credential-refused expired-refused]
