@@ -71,17 +71,6 @@
    {:pane :workflows     :href "/workflows"     :label-key :layout/nav-workflows}
    {:pane :control-plane :href "/control-plane" :label-key :layout/nav-control-plane}])
 
-(defn ^{:stratum 0} title->pane
-  "Convert page title to pane keyword for filter context."
-  [title]
-  (case title
-    "Task Status" :task-status
-    "PR Fleet" :fleet
-    "Evidence" :evidence
-    "Workflows" :workflows
-    "Dashboard" :dashboard
-    :task-status))
-
 (defn- ^{:stratum 0} banner-left
   []
   [:div.banner-left
@@ -188,6 +177,16 @@
 (def ^{:stratum 0} decision-queue-fragment control-plane/decision-queue-fragment)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} title->pane
+  "The pane whose sidebar label is the page title `title`, for the filter
+   context and the active nav item; :task-status for any other title. The
+   labels come from the catalog, so a copy change cannot break the match."
+  [title]
+  (or (some (fn [{:keys [pane label-key]}]
+              (when (= title (messages/t label-key)) pane))
+            sidebar-nav-items)
+      :task-status))
 
 (defn- ^{:stratum 1} page-head
   [title]
@@ -306,5 +305,5 @@
   (workflows/workflow-detail-view layout workflow events))
 
 (defn ^{:stratum 6} control-plane-view [agents decisions stats]
-  (layout "Control Plane"
+  (layout (messages/t :layout/nav-control-plane)
           (control-plane/control-plane-content agents decisions stats)))
