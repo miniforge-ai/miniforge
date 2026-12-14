@@ -112,8 +112,9 @@
    selector -> strict`, a PR that repoints `selector` changes the rules
    without changing `rules` or a file the rules resolve to. Each name of
    `path` is resolved in turn, as the filesystem does; a link above the
-   worktree, such as macOS's `/var`, is followed. Nil after 40 links, as
-   in a loop, which the filesystem cannot read either."
+   worktree, such as macOS's `/var`, is followed. A link's directory is
+   compared by its real path, in the filesystem's own case. Nil after 40
+   links, as in a loop, which the filesystem cannot read either."
   [root path]
   (let [path (fs/absolutize path)]
     (loop [dir (.getRoot path) names (map str (fs/components path)) hops 0]
@@ -123,7 +124,7 @@
             (= "." name)               (recur dir more hops)
             (= ".." name)              (recur (or (fs/parent dir) dir) more hops)
             (not (fs/sym-link? next))  (recur next more hops)
-            (fs/starts-with? next root) (str next)
+            (fs/starts-with? (fs/path (fs/canonicalize dir) name) root) (str next)
             :else (let [target (fs/read-link next)]
                     (recur (if (fs/absolute? target) (.getRoot target) dir)
                            (concat (map str (fs/components target)) more)

@@ -191,6 +191,16 @@
                              "come from the PR under review"))
           (finally (fs/delete-tree links)))))))
 
+(deftest ^{:stratum 0} a-link-named-in-another-case-is-in-the-worktree-test
+  (let [dir (str (fs/create-temp-dir {:prefix "rule-source-case-"}))]
+    (try
+      (fx/write! dir {"outside.edn" "{}" "Repo/p.edn" [:link (str dir "/outside.edn")]})
+      (when (fs/exists? (str dir "/rEPO")) ; a case-insensitive filesystem, such as macOS's default
+        (testing "a path spelled in another case reaches the link in the worktree, not past it"
+          (is (str/ends-with? (str (sut/linked-ancestor (str (fs/canonicalize (str dir "/Repo"))) (str dir "/rEPO/p.edn")))
+                              "/rEPO/p.edn"))))
+      (finally (fs/delete-tree dir)))))
+
 (deftest ^{:stratum 0} a-review-of-rules-reached-through-a-link-in-the-worktree-is-refused-test
   (fx/with-pr {"strict/a.mdc" fx/rule-mdc "loose/a.mdc" fx/rule-mdc
                "selector" [:link "strict"] "std" [:link "selector"]}
