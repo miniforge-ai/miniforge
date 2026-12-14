@@ -110,8 +110,9 @@
         criteria (:task/acceptance-criteria input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
-               ;; and acceptance criteria (`dag-sub-workflow/task-sub-input`);
-               ;; review scopes to the same files. A non-empty collection
+               ;; (its spec's scope when the task lists none) and acceptance
+               ;; criteria (`dag-sub-workflow/task-sub-input`); review scopes
+               ;; to the same files. A non-empty collection
                ;; (or, for criteria, a lone string) is passed as given: the
                ;; implementer prompt cleans both before rendering them. A
                ;; hand-written plan's scalar, such as a keyword, is not
