@@ -20,11 +20,9 @@
    Babashka CLI because the concrete source connectors depend on hato
    and Apache POI, which aren't BB-compatible.
 
-   Strata, bottom-up: exit codes, result printing and serialization
-   (0); `exit!` (1); the subcommand handlers (2); `-main`, which
-   dispatches to them (3). Four, one over the budget — `-main` sits
-   genuinely above the handlers it dispatches to, so closing SL003
-   here means splitting the namespace, not relabelling it.
+   Strata, bottom-up: serialization and `exit!` (0); the subcommand
+   handlers (1); `-main`, which dispatches to them (2). What a run's
+   summary says and the exit codes live in `etl.report`.
 
    Value-normalization is no longer local: instants go through
    `coerce/stringify-instants`, shared with cursor-store and the
@@ -34,6 +32,7 @@
    [ai.miniforge.coerce.interface :as coerce]
    [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.registry :as registry]
+   [ai.miniforge.etl.report :as report]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.etl.workbench :as workbench]
    [ai.miniforge.schema.interface :as schema]
@@ -45,32 +44,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; No in-namespace dependencies.
-(def ^{:stratum 0} ^:private successful-exit-code
-  "POSIX status returned after a command completes successfully."
-  0)
-
-(def ^{:stratum 0} ^:private failed-exit-code
-  "POSIX status returned when a command cannot complete."
-  1)
-
-(def ^{:stratum 0} ^:private usage-exit-code
-  "POSIX status reserved for help/usage text output."
-  2)
-
-(defn- ^{:stratum 0} print-run-summary!
-  "Human-readable line summary of a pipeline-runner result."
-  [result]
-  (let [run (:pipeline-run result)]
-    (if (schema/succeeded? result)
-      (do (println (msg/t :run/complete))
-          (println (msg/t :run/run-id {:value (:pipeline-run/id run)}))
-          (println (msg/t :run/status  {:value (:pipeline-run/status run)}))
-          (when-let [stages (:pipeline-run/stage-runs run)]
-            (println (msg/t :run/stages {:value (count stages)}))))
-      (do (println (msg/t :run/failed))
-          (when-let [error (:error result)]
-            (println (msg/t :run/error {:value error})))))))
-
 (defn- ^{:stratum 0} get-opts [m] (if (contains? m :opts) (:opts m) m))
 
 (defn- ^{:stratum 0} projectable-run?
@@ -96,29 +69,27 @@
     (spit out-path body)
     (println (msg/t :run/wrote {:path out-path}))))
 
+(defn- ^{:stratum 0} exit! [code] (System/exit code))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exit! [code] (System/exit (or code successful-exit-code)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-;; Subcommand handlers — compose Layer 1.
-(defn- ^{:stratum 2} run-cmd
+;; Subcommand handlers — compose Layer 0.
+(defn- ^{:stratum 1} run-cmd
   [m]
   (let [{:keys [pipeline env out workbench-out source-hash]
          :as opts} (get-opts m)
         workbench-option (when workbench-out
                            (workbench/missing-option opts))]
     (cond
-      (nil? pipeline) (do (println (msg/t :run/usage)) (exit! failed-exit-code))
-      (nil? env)      (do (println (msg/t :run/missing-env)) (exit! failed-exit-code))
+      (nil? pipeline) (do (println (msg/t :run/usage)) (exit! report/failed-exit-code))
+      (nil? env)      (do (println (msg/t :run/missing-env)) (exit! report/failed-exit-code))
       workbench-option
       (do (println (msg/t :workbench/missing-option {:option workbench-option}))
           (println (msg/t :workbench/usage))
-          (exit! failed-exit-code))
+          (exit! report/failed-exit-code))
       (and workbench-out (not (workbench/valid-source-hash? source-hash)))
       (do (println (msg/t :workbench/invalid-source-hash))
-          (exit! failed-exit-code))
+          (exit! report/failed-exit-code))
       :else
       (let [config-result (when workbench-out
                             (runner/load-run-configuration pipeline env))
@@ -139,25 +110,23 @@
 
                 :else
                 (workbench/project result (:run-configuration config-result) opts)))]
-        (print-run-summary! result)
+        (run! println (report/run-lines result))
         (when out (emit-result! result out))
         (when snapshot-result
           (if (schema/succeeded? snapshot-result)
             (emit-result! (:snapshot snapshot-result) workbench-out)
             (println (msg/t :workbench/failed {:error (:error snapshot-result)}))))
-        (exit! (if (and (schema/succeeded? result)
-                        (or (nil? snapshot-result)
-                            (schema/succeeded? snapshot-result)))
-                 successful-exit-code
-                 failed-exit-code))))))
+        (exit! (if (and snapshot-result (schema/failed? snapshot-result))
+                 report/failed-exit-code
+                 (report/exit-code result)))))))
 
-(defn- ^{:stratum 2} list-cmd
+(defn- ^{:stratum 1} list-cmd
   [m]
   (let [path   (:path (get-opts m) ".")
         result (runner/list-pipelines [path])]
     (if (schema/failed? result)
       (do (println (msg/t :list/discovery-failed {:error (:error result)}))
-          (exit! failed-exit-code))
+          (exit! report/failed-exit-code))
       (let [pipelines (filter :name (:pipelines result))]
         (println (msg/t :list/header {:count (count pipelines) :path path}))
         (doseq [p pipelines]
@@ -165,41 +134,41 @@
                           {:path    (:path p)
                            :name    (or (some->> (:name p)    (#(msg/t :list/entry-name    {:value %}))) "")
                            :version (or (some->> (:version p) (#(msg/t :list/entry-version {:value %}))) "")})))
-        (exit! successful-exit-code)))))
+        (exit! report/successful-exit-code)))))
 
-(defn- ^{:stratum 2} validate-cmd
+(defn- ^{:stratum 1} validate-cmd
   [m]
   (let [{:keys [pipeline env]} (get-opts m)]
     (cond
-      (nil? pipeline) (do (println (msg/t :validate/usage)) (exit! failed-exit-code))
+      (nil? pipeline) (do (println (msg/t :validate/usage)) (exit! report/failed-exit-code))
       (nil? env)      (do (println (msg/t :validate/missing-env))
-                          (exit! failed-exit-code))
+                          (exit! report/failed-exit-code))
       :else
       (let [result (runner/validate-pack pipeline env)]
         (if (schema/succeeded? result)
           (do (println (msg/t :validate/ok))
               (println (msg/t :validate/stages
                               {:value (count (:pipeline/stages (:pipeline result)))}))
-              (exit! successful-exit-code))
+              (exit! report/successful-exit-code))
           (do (println (msg/t :validate/failed))
               (when-let [e (:error result)] (println (msg/t :validate/error {:value e})))
-              (exit! failed-exit-code)))))))
+              (exit! report/failed-exit-code)))))))
 
-(defn- ^{:stratum 2} registry-cmd
+(defn- ^{:stratum 1} registry-cmd
   [m]
   (let [{:keys [out]} (get-opts m)]
     (cond
       (nil? out)
-      (do (println (msg/t :registry/usage)) (exit! failed-exit-code))
+      (do (println (msg/t :registry/usage)) (exit! report/failed-exit-code))
 
       (not (workbench/valid-registry?))
-      (do (println (msg/t :registry/invalid)) (exit! failed-exit-code))
+      (do (println (msg/t :registry/invalid)) (exit! report/failed-exit-code))
 
       :else
       (do (emit-result! (workbench/state-var-registry) out)
-          (exit! successful-exit-code)))))
+          (exit! report/successful-exit-code)))))
 
-(defn- ^{:stratum 2} help-cmd
+(defn- ^{:stratum 1} help-cmd
   [_m]
   (println (msg/t :help/usage))
   (println)
@@ -211,11 +180,13 @@
   (println (msg/t :help/connector-types))
   (doseq [t (registry/supported-types)]
     (println (msg/t :help/connector-entry {:value t})))
-  (exit! usage-exit-code))
+  (println)
+  (println (msg/t :help/exit-codes))
+  (exit! report/usage-exit-code))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 3} -main
+(defn ^{:stratum 2} -main
   [& args]
   (cli/dispatch
    [{:cmds ["run"]      :fn run-cmd      :args->opts [:pipeline]}
@@ -224,3 +195,6 @@
     {:cmds ["registry"] :fn registry-cmd}
     {:cmds []           :fn help-cmd}]
    args))
+
+(comment
+  (-main "validate" "pipeline.edn" "--env" "env.edn"))
