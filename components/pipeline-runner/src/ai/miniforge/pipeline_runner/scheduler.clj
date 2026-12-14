@@ -21,6 +21,7 @@
    in the run atom."
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
+            [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
             [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
@@ -34,14 +35,16 @@
     (dag/transition-task! run-atom task-id :skipped nil)))
 
 (defn- ^{:stratum 0} collect-inputs
-  "Collect input datasets and flattened records produced by upstream stages."
-  [stage-def stage-map stage-outputs]
+  "Collect input datasets and flattened records produced by upstream stages,
+   and the records that rules of upstream stages rejected."
+  [stage-def stage-map stage-outputs stage-runs]
   (let [dep->dataset (fn [dep-id]
                        (when-let [recs (get stage-outputs dep-id)]
                          [(get-in stage-map [dep-id :stage/name]) recs]))
         datasets    (into {} (keep dep->dataset) (:stage/dependencies stage-def))]
-    {:datasets datasets
-     :records  (vec (mapcat val datasets))}))
+    {:datasets           datasets
+     :records            (vec (mapcat val datasets))
+     :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -66,7 +69,7 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (collect-inputs stage-def stage-map stage-outputs)
+        inputs    (collect-inputs stage-def stage-map stage-outputs stage-runs)
         result    (execute-stage stage-def connectors context inputs)
 
         ;; Inject the children the stage decided on before marking parent
@@ -85,4 +88,4 @@
      new-stage-map]))
 
 (comment
-  (collect-inputs {:stage/dependencies []} {} {}))
+  (collect-inputs {:stage/dependencies []} {} {} []))

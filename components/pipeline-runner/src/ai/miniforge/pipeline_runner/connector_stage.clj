@@ -139,7 +139,8 @@
 
 (defn ^{:stratum 2} execute-publish-stage
   "Execute a publish stage using the connector's publish method. The stage
-   completes only when the sink acknowledges every record; its result lists
+   completes when the sink acknowledges every record, or some of them when
+   the context's :pipeline/publication is :allow-partial; its result lists
    each record's delivery under :publish/deliveries. A stage whose connector
    is missing or does not connect has no deliveries: no record was sent."
   [{:stage/keys [id name connector-ref config]} connectors context input-records]
@@ -160,8 +161,9 @@
                                                         (:publish/default-mode default-config))
                                :publish/datasets   (:publish/datasets context)
                                :publish/record-ids ids}
+                      policy  (:pipeline/publication context)
                       outcome (delivery/publish-outcome
-                               name ids #(conn/publish connector @handle name input-records opts))]
+                               name policy ids #(conn/publish connector @handle name input-records opts))]
                   (stage-result id name (:status outcome)
                                 (assoc outcome :completed-at (Instant/now)))))))
           (catch Exception e
