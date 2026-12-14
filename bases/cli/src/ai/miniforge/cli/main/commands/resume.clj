@@ -105,8 +105,8 @@
 
 (defn- ^{:stratum 0} resumed-from-state
   "The FSM state a resume continues from: the machine snapshot's state
-   keyword, else :checkpointed (no snapshot, as after a rewind: the run
-   continues from checkpointed phase results)."
+   keyword, else :checkpointed (no snapshot to continue, as after a rewind
+   or a failed run: the run continues from checkpointed phase results)."
   [machine-snapshot]
   (or (some-> machine-snapshot :execution/fsm-state fsm/current-state)
       :checkpointed))
@@ -362,13 +362,13 @@
 
 (defn- ^{:stratum 1} resume-facts
   "The `:resume-from` facts the runner publishes as the resume's
-   :workflow/resumed: the `from-state` and phase it continues from and the
+   :workflow/resumed: the state and phase it continues from and the
    `pipeline` phases before that phase. `live-snapshot` is the snapshot the
    run continues, nil when it starts a fresh machine. With no phase left to
    run, the run continues from the pipeline's last phase."
-  [from-state live-snapshot pipeline resumed-at]
+  [live-snapshot pipeline resumed-at]
   (let [phase (or resumed-at (:phase (last pipeline)))]
-    {:from-state from-state
+    {:from-state (resumed-from-state live-snapshot)
      :from-phase phase
      :skipping (skipped-phases live-snapshot pipeline phase)}))
 
@@ -541,15 +541,19 @@
                                           (when (workflow/cancelled? machine-snapshot) true)))
             ;; The snapshot whose machine the run continues. A new attempt
             ;; from a terminal one starts a fresh machine on the trimmed
-            ;; pipeline, so the phase that snapshot recorded is not its start.
+            ;; pipeline, not at the state and phase that snapshot recorded.
             live-snapshot (when-not terminal-checkpoint? machine-snapshot)
             resume-workflow (if live-snapshot
                               workflow
                               (wr/trim-pipeline workflow completed-phases))
             _ (resume-anomaly/throw-resume-anomaly! resume-workflow)
             remaining-pipeline (:workflow/pipeline resume-workflow)
-            resumed-at (resume-phase live-snapshot remaining-pipeline)
-            skipped (skipped-phases live-snapshot remaining-pipeline resumed-at)
+            ;; Skipped phases come from the full pipeline: the trimmed one
+            ;; no longer holds them.
+            full-pipeline (:workflow/pipeline workflow)
+            facts (resume-facts live-snapshot full-pipeline
+                                (resume-phase live-snapshot remaining-pipeline))
+            start-phase (:from-phase facts)
             _ (when-not quiet
                 (if (= (str resume-run-id) (str (:execution/id restored-snapshot)))
                   (display/print-info
@@ -561,10 +565,8 @@
                 (if (seq remaining-pipeline)
                   (display/print-info
                     (messages/t :resume/resuming-from-phase
-                                {:phase (phase-label resumed-at)
-                                 ;; A restored snapshot keeps the full pipeline:
-                                 ;; the phases before its own are not remaining.
-                                 :count (- (count remaining-pipeline) (count skipped))}))
+                                {:phase (phase-label start-phase)
+                                 :count (- (count full-pipeline) (count (:skipping facts)))}))
                   (display/print-info (messages/t :resume/all-phases-completed))))
 
             ;; Runtime wiring (CLI concern — stays here)
@@ -611,12 +613,8 @@
                                       :workflow-id resume-run-id
                                       :on-run-owned publish-as-owner!
                                       ;; Published as the run's :workflow/resumed, in place of
-                                      ;; :workflow/started (N3 §3.21). Skipped phases come from the
-                                      ;; full pipeline: the trimmed one no longer holds them.
-                                      :resume-from (resume-facts (resumed-from-state machine-snapshot)
-                                                                 live-snapshot
-                                                                 (:workflow/pipeline workflow)
-                                                                 resumed-at)
+                                      ;; :workflow/started (N3 §3.21).
+                                      :resume-from facts
                                       :origin-id origin-id
                                       :workflow-run/correlation-id correlation-id
                                       :event-stream event-stream
@@ -641,10 +639,6 @@
                                                                        {:phase (get-in interceptor [:config :phase])}))))
                                       :on-phase-complete (fn [_ctx _interceptor _result] nil)})
                 final-status (:execution/status result)]
-            (when-not quiet
-              (display/print-info
-                (messages/t :resume/completed-status
-                            {:status final-status})))
             (when-not (terminal-status? final-status)
               ;; Non-terminal status means run-pipeline returned without
               ;; advancing the FSM to a terminal state; throw so callers
@@ -652,15 +646,19 @@
               (response/throw-anomaly!
                 :anomalies.workflow/resume-non-terminal
                 (messages/t :resume/non-terminal-status
-                            {:status final-status
-                             :phase (phase-label resumed-at)
+                            {:status (or final-status (messages/t :resume/status-missing))
+                             :phase (phase-label start-phase)
                              ;; Where this attempt's events are: not the
                              ;; resumed run's id when it is a new attempt.
                              :run-id resume-run-id})
                 {:workflow-id workflow-id
                  :run-id resume-run-id
-                 :phase resumed-at
+                 :phase start-phase
                  :status final-status}))
+            (when-not quiet
+              (display/print-info
+                (messages/t :resume/completed-status
+                            {:status final-status})))
             result)
           (finally
             (control/release-workflow-control! resume-run-id)))))))

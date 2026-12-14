@@ -20,17 +20,22 @@ at. The message gave only the status and the workflow id, and `--quiet` hides
 the separate `Resuming from phase` line, so a quiet resume never said where it
 started.
 
-What the command did print was wrong in five cases:
+What the command did report was wrong in seven cases:
 
 1. The count of remaining phases included the ones before the snapshot's phase.
 2. A retry of a failed run starts at the first phase that has to run again, but
    the phase its snapshot had recorded was printed, and published in the
-   `:workflow/resumed` event.
+   `:workflow/resumed` event. The event also gave the snapshot's state, such as
+   `:failed`, though a terminal run never becomes active again (N2 §8.1).
 3. In a pipeline that names a phase twice, the first entry was always assumed.
 4. `:opsv/verify` was printed as `verify`.
 5. The failure said the FSM "did not advance from the snapshot", which the
    command does not check, and gave the id of the resumed run even when a new
    attempt's events are under another id.
+6. A run that stopped at `:running` printed `Resumed workflow completed` and
+   then failed.
+7. A run that returned no status at all left a blank where the failure names the
+   status.
 
 The rest of the spec was already on main. Agents read `work/` as the list of
 open work, so a `blocker` spec left there could be picked up and implemented
@@ -38,16 +43,18 @@ again.
 
 ## Changes in Detail
 
-1. `resume.clj`: the phase comes from the snapshot only when the run continues
-   that snapshot. A retry of a failed or cancelled run uses the first phase of
-   the trimmed pipeline.
+1. `resume.clj`: the state and phase come from the snapshot only when the run
+   continues that snapshot. A retry of a failed or cancelled run reports
+   `:checkpointed` and the first phase of the trimmed pipeline. The printed
+   line, the `:workflow/resumed` event and the failure all read the same
+   `resume-facts`.
 2. `skipped-phases` uses the phase index the snapshot recorded when that entry
-   is the resume phase, else the first entry of that phase. The printed count
-   and the `:workflow/resumed` event both use it.
+   is the resume phase, else the first entry of that phase.
 3. `phase-label` prints a phase with its namespace. The command's messages that
    dropped the namespace now use it.
 4. The non-terminal failure's message and data carry the phase and the attempt's
-   run id. The message no longer states a cause.
+   run id. The message no longer states a cause, and it says `(none)` when there
+   is no status. The completion line is printed only for a run that finished.
 5. The spec moves to `work/done/`, the `terminal-statuses` docstring points at
    its new path, and `work/QUEUE.md` is regenerated. The criteria that were
    already met:
@@ -64,11 +71,15 @@ snapshot, has its own spec in `work/`:
 
 ## Testing Plan
 
-1. The five resume test namespaces pass: 44 tests, 182 assertions.
+1. The five resume test namespaces pass: 45 tests, 185 assertions.
 2. `a-resume-reports-the-phase-it-starts-at-test` runs the resume command and
    checks the printed line and the event's facts for a snapshot past the first
    phase, a namespaced phase, a failed run, a repeated phase, and an index that
    does not match.
 3. `a-non-terminal-resume-names-its-phase-and-run-test` checks the failure of a
    quiet new attempt.
-4. Undoing each change on its own fails at least one of the two.
+4. `a-resume-prints-one-outcome-test` checks that a resume prints the completion
+   line or fails, never both, and the failure of a run with no status.
+5. `a-new-attempt-carries-the-runs-workspaces-test` now has a workspace from a
+   phase that never completed, which a plain retry must keep.
+6. Undoing each change on its own fails at least one of these tests.
