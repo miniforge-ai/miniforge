@@ -36,11 +36,11 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
 2. `cursor-permission-role-deny` maps a role's `disallowed-tools` through that mapping. `write-cursor-permissions!`
    writes `deny` as the project's denies, then the role's, then `cursor-permission-deny`. Roles that call
    `cursor-allowlist-refusal` get: reviewer `Read(**)`, `Shell(*)` and `Write(**)`; planner `Shell(*)`;
-   implementer and tester none; releaser `Shell(*)`. `Read(**)` goes only to a role that is also denied `Write(**)`:
-   Cursor's edit tool reads the file it edits under the read rules (Known Limit 4.4), so the deny would stop the
-   implementer's, tester's and planner's edits, and it hides nothing from a role that can write the file. Calls
-   with no session, such as the
-   reviewer's retries and the curator's, install no file, and the refusal turns Cursor away. A rewrite keeps the
+   implementer and tester none; releaser `Shell(*)`. `Read(**)` goes only to a role that is also denied `Write(**)`.
+   Cursor's edit tool can fail on a read denial (Known Limit 4.4), so the deny would likely stop the implementer's,
+   tester's and planner's edits. And a role that can write a file can already read it: a delete sends the file's
+   content to Cursor's server, and Cursor's grep returns its lines. Calls with no session, such as the reviewer's
+   retries and the curator's, install no file, and the refusal turns Cursor away. A rewrite keeps the
    denies already in the file, so they only grow within a session.
 3. `permissions.allow` is `cursor-permission-allow` of the role's tools and disallowed tools, and nothing else.
 4. The session file holds `permissions`, with only `allow` and `deny`, and no other key. The Cursor CLI accepts no
@@ -56,8 +56,9 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
    `Write(**)` rule the releaser needs for its PR drafts; the hook refuses them under Claude. The pre-commit stratum
    fix then moved `release-summary` above `invoke-releaser-session`, now stratum 1, and gave the releaser tests
    stratum metadata in place of their Layer headings. Both files read back as the same top-level forms.
-7. Main is merged in, bringing PR #2837's launch-directory refusal and its releaser call. The two conflicts were
-   the tester's and planner's comments; the merge keeps main's code with this PR's comment text.
+7. Main is merged in, bringing PR #2837's launch-directory refusal and its releaser call, and again after PR #2932,
+   which starts the tester in its worktree and refuses a Cursor call with no `:workdir`. The conflicts were the
+   tester's and planner's comments; each merge keeps main's code with this PR's comment text.
 8. The backup and restore are unchanged.
 
 ## Other backends
@@ -86,7 +87,9 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
    and a role that drops only tools with no Cursor rule (`Grep`, `Glob`, `LS`, `Agent`, `WebSearch`, `WebFetch`)
    get the managed denies only. Implementer-shaped and tester-shaped roles, which keep `Write(**)`, get no
    `Read(**)`; a planner-shaped role gets only `Shell(*)`; a role that drops `Read` and `Edit` gets `Read(**)` and
-   `Write(**)`.
+   `Write(**)`. `cursor-role-deny-from-each-roles-own-list-test` takes each role's own `disallowed-tools` var
+   (reviewer, planner, implementer, tester, releaser), so a change to a role's list that changes its Cursor denies
+   fails a test.
 2. `artifact-session-test/session-allow-list-is-the-roles-only-test` runs a real session on a directory whose
    `.cursor/cli.json` allows `Shell(*)`, `Write(**)` and `Read(**)`, denies `Shell(rm)`, has a `comment` key in
    `permissions` and sets `approvalMode` to `unrestricted`. The session's first write, which applies no role's
@@ -97,14 +100,16 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
 3. `releaser-test/releaser-cursor-session-denies-shell-test` runs the releaser's session body on a real host
    session with the LLM call stubbed: the LLM call gets `:disallowed-tools ["Bash"]`, the session file's deny list
    is the managed denies and `Shell(*)`, and `Write(**)` stays in `allow`.
-4. Every agent test namespace, with main merged in, and the `cli-args` tests: 704 tests, 3439 assertions, 0 failures.
-5. Mutation check: 10 mutants, all killed. The role's deny rules dropped (R1), derived from the allowed set (R2) or
+4. Every agent test namespace, with main merged in after PR #2932, and the `cli-args` tests: 707 tests, 3484
+   assertions, 0 failures.
+5. Mutation check: 11 mutants, all killed. The role's deny rules dropped (R1), derived from the allowed set (R2) or
    from the allowed set's native tools (R2b); the project's allow rules carried into the session file again (U1)
    or kept only on a write with no disallowed tools (U2); the project's other keys kept in the session file (U3) or
    inside `permissions` (U4). R2 fails the test by throwing, since the deny mapping takes tool names and
    `mcp-tools` holds MCP maps; R2b fails its assertions. RL1 empties `releaser-disallowed-tools`. R2b and RL1
    ran after main was merged, each against its own test. RD1 emits `Read(**)` for every role that drops `Read`,
-   and RD2 for none; each ran against the role-deny test.
+   and RD2 for none; each ran against the role-deny test. RV1 drops `Write`, `Edit` and `MultiEdit` from
+   `reviewer-disallowed-tools` and ran against the role-list test.
 
 ## Deployment Plan
 
@@ -112,7 +117,7 @@ No migration. Cursor roles now lose the native tools their role drops that Curso
 already do with `--disallowedTools`. The reviewer can no longer run shell commands, write files or use Cursor's read
 tool natively (Known Limits 2 and 4 cover what remains), and the planner and releaser can no longer run shell
 commands. Cursor's grep still returns file lines. The implementer, tester and planner keep the read tool, because
-Cursor's edit tool reads the file it edits under the read rules; the implementer and tester keep shell. A Cursor
+Cursor's edit tool can fail on a read denial; the implementer and tester keep shell. A Cursor
 run that relied on what a role now denies will behave differently. A project that relied on its own
 `.cursor/cli.json` allow rules inside a miniforge session no longer gets them there; it keeps them outside sessions.
 
