@@ -72,11 +72,13 @@
 
 (defn ^{:stratum 0} running-attempt
   "What names stage `stage-id`'s running attempt when its end is recorded,
-   or nil when no attempt at it is running."
-  [state stage-id]
+   or nil when no attempt at it is running. It names the execution too: one
+   that replaced another numbers its attempts and its owners from 1 again."
+  [{:run/keys [execution-id] :as state} stage-id]
   (let [{:stage/keys [status attempts]} (get-in state [:run/stages stage-id])]
     (when (= :running status)
       (assoc (select-keys (peek attempts) [:attempt/number :attempt/epoch])
+             :run/execution-id execution-id
              :stage/id stage-id))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -190,12 +192,17 @@
                                   (= :completed status) (with-children stage-id children))))))))
 
 (defn ^{:stratum 2} end-run
-  "`state` ended with `status`. Refused while a stage is pending or running."
+  "`state` ended with `status`. Refused while a stage is pending or running,
+   and as :completed or :partial unless every stage completed."
   [state {:keys [status at]}]
-  (let [[stage-id stage] (first (filter (comp #{:pending :running} :stage/status val) (:run/stages state)))]
+  (let [prevents?        (if (#{:completed :partial} status)
+                           (complement #{:completed})
+                           #{:pending :running})
+        [stage-id stage] (first (filter (comp prevents? :stage/status val) (:run/stages state)))]
     (or (ended-refusal state)
         (if stage
           (refusal :state/run-unfinished {:run    (:run/execution-id state)
+                                          :end    status
                                           :stage  stage-id
                                           :status (:stage/status stage)})
           (assoc state :run/status status :run/ended-at at)))))

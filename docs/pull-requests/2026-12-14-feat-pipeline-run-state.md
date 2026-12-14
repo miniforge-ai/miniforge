@@ -29,13 +29,14 @@ store this state, hold one owner per run, and resume from it.
 2. `transition`:
    1. `start-attempt` records an attempt before the stage starts. It says whether the stage may run again when nobody
       knows how the attempt ended. Refused unless every stage it depends on has completed.
-   2. `end-attempt` takes the attempt's number and its owner's epoch, and refuses any attempt but the running one. The
-      children of a stage that succeeded join the run, as `pipeline-runner` wires them.
+   2. `end-attempt` takes the attempt's number, its owner's epoch and the run's execution id. It refuses any attempt but
+      the running one. The children of a stage that succeeded join the run, as `pipeline-runner` wires them.
    3. `take-over` gives the run its next owner and epoch. A stage with a running attempt goes back to pending when the
       attempt is repeatable. Otherwise it becomes `:unknown`.
    4. Once some stage has failed, was cancelled or is unknown, both skip every pending stage. That includes a stage
       which would run again, and children of a stage that was still running.
-   5. `end-run` is refused while a stage is pending or running.
+   5. `end-run` is refused while a stage is pending or running. It ends a run as completed or partial only when every
+      stage completed.
 3. `data-foundry` lists the component, and `workspace.edn` marks it as necessary until `pipeline-runner` uses it.
 
 ## Design Notes
@@ -61,6 +62,7 @@ Part of #2424 (tracker #2421). It uses the admitted plan from #2744.
 
 ## Checklist
 
-- [x] An earlier owner's attempt cannot end a stage or add children.
+- [x] An earlier owner's attempt, or one of another execution, cannot end a stage or add children.
 - [x] An interrupted attempt that must not be repeated ends as unknown.
 - [x] A stage that does not complete ends every stage that waits for it.
+- [x] A run with such a stage cannot end as completed.
