@@ -14,7 +14,8 @@ it. Cursor runs with `--force` (`cli-args/cursor-args`), and under `--force` the
 `deny` rule blocks, so leaving a tool out restricted nothing. On main, no Cursor role has been restricted by the
 allowlist: the reviewer could run shell commands and write files, and every role could use native reads. The
 session file now denies each native tool the role drops that Cursor has a rule for: `Write(**)` for `Write`, `Edit`
-or `MultiEdit`, `Shell(*)` for `Bash` and `Read(**)` for `Read`. The managed denies and the project's denies stay.
+or `MultiEdit`, `Shell(*)` for `Bash`, and `Read(**)` for `Read` when the role also drops writes. The managed denies
+and the project's denies stay.
 
 The PR also fixes two gaps in the same file. The writer kept every `allow` rule the project's file held, so a
 repository allowing `Shell(*)` or `Write(**)` passed them on; the allow list is now the role's set only. And the
@@ -34,8 +35,11 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
    `:Read` to `Read(**)`. `mcp-tools` holds neither, so the allow list does not change.
 2. `cursor-permission-role-deny` maps a role's `disallowed-tools` through that mapping. `write-cursor-permissions!`
    writes `deny` as the project's denies, then the role's, then `cursor-permission-deny`. Roles that call
-   `cursor-allowlist-refusal` get: reviewer `Read(**)`, `Shell(*)` and `Write(**)`; planner `Read(**)` and
-   `Shell(*)`; implementer and tester `Read(**)`; releaser `Shell(*)`. Calls with no session, such as the
+   `cursor-allowlist-refusal` get: reviewer `Read(**)`, `Shell(*)` and `Write(**)`; planner `Shell(*)`;
+   implementer and tester none; releaser `Shell(*)`. `Read(**)` goes only to a role that is also denied `Write(**)`:
+   Cursor's edit tool reads the file it edits under the read rules (Known Limit 4.4), so the deny would stop the
+   implementer's, tester's and planner's edits, and it hides nothing from a role that can write the file. Calls
+   with no session, such as the
    reviewer's retries and the curator's, install no file, and the refusal turns Cursor away. A rewrite keeps the
    denies already in the file, so they only grow within a session.
 3. `permissions.allow` is `cursor-permission-allow` of the role's tools and disallowed tools, and nothing else.
@@ -80,7 +84,9 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
 1. `artifact-session-test/write-cursor-permissions-role-deny-test`: a reviewer-shaped role's file denies
    `Shell(*)`, `Read(**)` and `Write(**)` beside the managed denies. A role with no disallowed tools (`nil` or `[]`)
    and a role that drops only tools with no Cursor rule (`Grep`, `Glob`, `LS`, `Agent`, `WebSearch`, `WebFetch`)
-   get the managed denies only.
+   get the managed denies only. Implementer-shaped and tester-shaped roles, which keep `Write(**)`, get no
+   `Read(**)`; a planner-shaped role gets only `Shell(*)`; a role that drops `Read` and `Edit` gets `Read(**)` and
+   `Write(**)`.
 2. `artifact-session-test/session-allow-list-is-the-roles-only-test` runs a real session on a directory whose
    `.cursor/cli.json` allows `Shell(*)`, `Write(**)` and `Read(**)`, denies `Shell(rm)`, has a `comment` key in
    `permissions` and sets `approvalMode` to `unrestricted`. The session's first write, which applies no role's
@@ -91,22 +97,23 @@ this PR found that the allowlist restricts nothing under `--force`; the Cursor C
 3. `releaser-test/releaser-cursor-session-denies-shell-test` runs the releaser's session body on a real host
    session with the LLM call stubbed: the LLM call gets `:disallowed-tools ["Bash"]`, the session file's deny list
    is the managed denies and `Shell(*)`, and `Write(**)` stays in `allow`.
-4. Every agent test namespace, with main merged in, and the `cli-args` tests: 704 tests, 3435 assertions, 0 failures.
-5. Mutation check: 8 mutants, all killed. The role's deny rules dropped (R1), derived from the allowed set (R2) or
+4. Every agent test namespace, with main merged in, and the `cli-args` tests: 704 tests, 3439 assertions, 0 failures.
+5. Mutation check: 10 mutants, all killed. The role's deny rules dropped (R1), derived from the allowed set (R2) or
    from the allowed set's native tools (R2b); the project's allow rules carried into the session file again (U1)
    or kept only on a write with no disallowed tools (U2); the project's other keys kept in the session file (U3) or
    inside `permissions` (U4). R2 fails the test by throwing, since the deny mapping takes tool names and
    `mcp-tools` holds MCP maps; R2b fails its assertions. RL1 empties `releaser-disallowed-tools`. R2b and RL1
-   ran after main was merged, each against its own test.
+   ran after main was merged, each against its own test. RD1 emits `Read(**)` for every role that drops `Read`,
+   and RD2 for none; each ran against the role-deny test.
 
 ## Deployment Plan
 
 No migration. Cursor roles now lose the native tools their role drops that Cursor has a rule for, as Claude roles
-already do with `--disallowedTools`: the reviewer can no longer run shell commands or write files natively (Known
-Limits 2 and 4 cover what remains), and no role that drops `Read` can use Cursor's read tool. Cursor's grep still
-returns file lines, and the implementer and tester keep shell. A Cursor run that relied on the read tool or on
-shell under one of those roles will behave differently. Whether Cursor's edit tool needs its read tool, which
-`Read(**)` would then break for the implementer and tester, was not checked. A project that relied on its own
+already do with `--disallowedTools`. The reviewer can no longer run shell commands, write files or use Cursor's read
+tool natively (Known Limits 2 and 4 cover what remains), and the planner and releaser can no longer run shell
+commands. Cursor's grep still returns file lines. The implementer, tester and planner keep the read tool, because
+Cursor's edit tool reads the file it edits under the read rules; the implementer and tester keep shell. A Cursor
+run that relied on what a role now denies will behave differently. A project that relied on its own
 `.cursor/cli.json` allow rules inside a miniforge session no longer gets them there; it keeps them outside sessions.
 
 ## Security Considerations
@@ -147,7 +154,11 @@ can no longer use a native tool its role drops when Cursor has a rule for it, wh
       `Mcp(server:tool)`, either part `*`. A path holding a line break (`\n`, `\r`, U+2028 or U+2029) matches
       neither `Read(**)` nor `Write(**)`. No other rule form exists in this version, and no other executor calls
       the permission service, so Cursor's grep, glob, ls, semantic search, web search and web fetch tools cannot be
-      denied, and `Read(**)` covers only the read tool.
+      denied. In the client, `Read(**)` covers only the read tool: the write and delete executors read the old file
+      with no read check. Cursor's edit tool runs on its server, and `agent.v1.EditResult` has a
+      `read_permission_denied` case next to `write_permission_denied`, with `EditSuccess` carrying the file's prior
+      content, so the server reads the file through the read executor before an edit. That last step is inferred;
+      the server's code is not in the bundle.
    5. In `shouldBlockShellCommand`, a command the parser cannot parse, or in which it finds no command, asks for
       approval before `hasHardDeny` runs; under `--force` it is approved, so `Shell(*)` does not stop it.
    6. `LocalReadMcpResourceExecutor`, given a download path, joins it to the project directory with only its leading
@@ -179,8 +190,9 @@ can no longer use a native tool its role drops when Cursor has a rule for it, wh
    `write-capsule-mcp-config!` skip it); the governed-mode capsule work refuses Cursor in the capsule's exec
    functions, not yet open.
 8. `:disallowed-tools` reaches only `cli-args/claude-args` (`--disallowedTools`). `codex-args` does not read it, so
-   under Codex a role's disallowed tools, the releaser's `Bash` included, are not passed to the CLI. OpenCode's
-   permissions come from the tool policy.
+   under Codex a role's disallowed tools, the releaser's `Bash` included, are not passed to the CLI. Codex runs
+   with `--sandbox=workspace-write`, so a reviewer or planner on Codex can run shell commands and write workspace
+   files, the gap Cursor had. Issue #2969 tracks it. OpenCode's permissions come from the tool policy.
 
 ## Related Issues/PRs
 
@@ -190,3 +202,4 @@ can no longer use a native tool its role drops when Cursor has a rule for it, wh
    session.
 4. PR #2824 (merged): the in-memory restore of the project's config files.
 5. Issue #2962: MCP resource downloads write files without a permission check.
+6. Issue #2969: Codex sessions ignore each role's disallowed tools.
