@@ -794,7 +794,7 @@
   :resume/checkpoint-unreadable "Warning: a checkpoint file was not restored, so phases it recorded may run again. {error}"
   :resume/rewinding-to-unreadable "Rewinding to phase {phase}: a checkpointed result the run needs from there on did not read, so {phase} and the phases after it run again."
   :resume/resuming-from-phase "Resuming from phase: {phase} ({count} phases remaining)"
-  :resume/non-terminal-status "Resume from phase {phase} returned non-terminal status {status}; treating as failure. The FSM did not advance from the snapshot — check the events log for restore-failed warnings or unhandled exceptions. Workflow id: {workflow-id}"
+  :resume/non-terminal-status "Resume from phase {phase} returned non-terminal status {status}; treating as failure. The events log of run {run-id} shows how far it got."
   :resume/all-phases-completed "All phases already completed."
   :resume/new-workflow-id "New workflow ID: {workflow-id}"
   :resume/restored-workflow-id "Restored workflow ID: {workflow-id}"

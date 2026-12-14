@@ -181,10 +181,8 @@
   ;; Regression for the silent fast-fail blocker from the 2026-05-16
   ;; event-log-tool-visibility dogfood. Resume used to print
   ;; "Resumed workflow completed with status: :running" and exit 0,
-  ;; losing the prior session's plan/explore/verify token spend. It also
-  ;; printed the pipeline's first phase as the one it resumed from.
+  ;; losing the prior session's plan/explore/verify token spend.
   (let [workflow-id (random-uuid)
-        printed (atom [])
         reconstructed {:completed-phases [:plan]
                        :event-count 0
                        :machine-snapshot {:execution/id workflow-id
@@ -199,24 +197,18 @@
                   correlator/attach! (fn [_] nil)
                   control/register-workflow-control! (fn [_ _ _] nil)
                   control/release-workflow-control! (fn [_] nil)
-                  main-display/print-info (fn [line] (swap! printed conj line))
+                  main-display/print-info (fn [& _] nil)
                   main-display/print-error (fn [& _] nil)
                   sut/load-workflow (fn [& _]
                                       {:workflow {:workflow/id :canonical-sdlc
                                                   :workflow/version "1.0.0"
-                                                  :workflow/pipeline [{:phase :plan} {:phase :implement}
-                                                                      {:phase :verify} {:phase :release}]}})
+                                                  :workflow/pipeline [{:phase :verify}]}})
                   sut/run-pipeline (fn [& _] {:execution/status :running})]
-      (testing "given run-pipeline returns :running → a quiet resume throws, naming the snapshot's phase"
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"Resume from phase verify returned non-terminal status :running"
-             (sut/resume-workflow workflow-id {:quiet true})))
-        (is (not-any? #(str/starts-with? % "Resuming from phase") @printed)))
-      (testing "given a snapshot past the pipeline's first phase → the printed phase and count are the snapshot's"
-        (is (thrown? clojure.lang.ExceptionInfo
-                     (sut/resume-workflow workflow-id {:quiet false})))
-        (is (some #{"Resuming from phase: verify (2 phases remaining)"} @printed))))))
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"non-terminal status :running"
+           (sut/resume-workflow workflow-id {:quiet true}))
+          "Resume must throw, not silently return, when run-pipeline returns :running"))))
 
 (deftest ^{:stratum 0} resume-phase-prefers-fsm-snapshot-test
   (testing "machine snapshot's :execution/current-phase wins over pipeline head"
@@ -285,12 +277,14 @@
 
 (defn- ^{:stratum 0} resume-with
   "Run `resume-workflow` over `reconstructed` with every runtime seam
-   stubbed; returns what reached `run-pipeline`, the event stream and the
-   control registration. Like the runner, the stub calls `:on-run-owned` with the
+   stubbed; returns what reached `run-pipeline`, the event stream, the
+   control registration and the printed info lines. Like the runner, the stub calls `:on-run-owned` with the
    run id; with `::owner-busy` it refuses the run first, as the owner lock
    does for a live run, and the result has `:refused? true`. The workflow
    id is `::workflow-id` in `opts`, else fresh; the workflow's pipeline is
-   `::pipeline`, else plan, implement, verify."
+   `::pipeline`, else plan, implement, verify. The run ends with `::status`,
+   else :completed; when `::status` makes the resume throw, the result has the
+   exception as `:thrown`. Quiet unless `opts` has `:quiet false`."
   [reconstructed opts]
   (let [captured (atom {})
         create-stream es/create-event-stream]
@@ -302,7 +296,7 @@
                   correlator/attach! (fn [_] nil)
                   control/register-workflow-control! (fn [id _ _] (swap! captured assoc :registered id))
                   control/release-workflow-control! (fn [_] nil)
-                  main-display/print-info (fn [& _] nil)
+                  main-display/print-info (fn [line] (swap! captured update :printed (fnil conj []) line))
                   main-display/print-error (fn [& _] nil)
                   sut/load-workflow (fn [workflow-type workflow-version _]
                                       (swap! captured assoc :loaded [workflow-type workflow-version])
@@ -317,10 +311,12 @@
                                        (throw (ex-info "run is live" {::refused true})))
                                      ((:on-run-owned run-opts) (:workflow-id run-opts))
                                      (swap! captured assoc :workflow workflow :input input :opts run-opts)
-                                     {:execution/status :completed})]
-      (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (assoc opts :quiet true))
+                                     {:execution/status (get opts ::status :completed)})]
+      (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (merge {:quiet true} opts))
            (catch clojure.lang.ExceptionInfo e
-             (if (::refused (ex-data e)) (swap! captured assoc :refused? true) (throw e))))
+             (cond (::refused (ex-data e)) (swap! captured assoc :refused? true)
+                   (::status opts) (swap! captured assoc :thrown e)
+                   :else (throw e))))
       @captured)))
 
 (defn- ^{:stratum 0} resumed-events
@@ -817,3 +813,57 @@
                               {::pipeline [{:phase :plan} {:phase :opsv/verify} {:phase :release}]}))]
       (is (= {:from-state :running :from-phase :opsv/verify :skipping [:plan]} facts))
       (is (valid-resume-facts? facts)))))
+
+(deftest ^{:stratum 1} a-resume-reports-the-phase-it-starts-at-test
+  (let [pipeline (fn [& phases] (mapv #(hash-map :phase %) phases))
+        report (fn [reconstructed pipeline]
+                 (let [captured (resume-with (merge {:completed-phases [:plan] :phase-results {:plan {}}} reconstructed)
+                                             {::pipeline pipeline :quiet false})]
+                   [(first (filter #(str/starts-with? % "Resuming from phase") (:printed captured)))
+                    (select-keys (resume-facts captured) [:from-phase :skipping])]))
+        snapshot (fn [phase index]
+                   {:execution/id (random-uuid)
+                    :execution/current-phase phase
+                    :execution/phase-index index
+                    :execution/fsm-state {:_state :running}})]
+    (testing "given a snapshot past the pipeline's first phase → its phase, and only the phases from there on remain"
+      (is (= ["Resuming from phase: verify (2 phases remaining)"
+              {:from-phase :verify :skipping [:plan :implement]}]
+             (report {:machine-snapshot (snapshot :verify 2)} (pipeline :plan :implement :verify :release)))))
+    (testing "given a namespaced phase → its namespace is printed, as the resume event names it"
+      (is (= ["Resuming from phase: opsv/verify (2 phases remaining)"
+              {:from-phase :opsv/verify :skipping [:plan]}]
+             (report {:machine-snapshot (snapshot :opsv/verify 1)} (pipeline :plan :opsv/verify :release)))))
+    (testing "given a failed run whose snapshot recorded a later phase → the first phase that runs again"
+      (is (= ["Resuming from phase: implement (3 phases remaining)"
+              {:from-phase :implement :skipping [:plan]}]
+             (report {:failed? true :machine-snapshot (snapshot :verify 2)}
+                     (pipeline :plan :implement :verify :release)))))
+    (testing "given a pipeline naming a phase twice → the entry the snapshot recorded"
+      (is (= ["Resuming from phase: verify (2 phases remaining)"
+              {:from-phase :verify :skipping [:plan :verify]}]
+             (report {:machine-snapshot (snapshot :verify 2)} (pipeline :plan :verify :verify :release)))))
+    (testing "given a recorded index that is another phase's, or none → the phase's first entry"
+      (doseq [index [0 9 nil]]
+        (is (= ["Resuming from phase: verify (2 phases remaining)"
+                {:from-phase :verify :skipping [:plan :implement]}]
+               (report {:machine-snapshot (snapshot :verify index)}
+                       (pipeline :plan :implement :verify :release))))))))
+
+(deftest ^{:stratum 1} a-non-terminal-resume-names-its-phase-and-run-test
+  (testing "given a quiet new attempt that stops at :running → the failure names the phase it
+            started from and the attempt's run id, where its events are, not the resumed run's"
+    (let [source (random-uuid)
+          attempt (random-uuid)
+          {:keys [thrown]} (resume-with {:completed-phases [:plan]
+                                         :phase-results {:plan {}}
+                                         :machine-snapshot {:execution/id source
+                                                            :execution/current-phase :opsv/verify
+                                                            :execution/fsm-state {:_state :running}}}
+                                        {::pipeline [{:phase :plan} {:phase :opsv/verify}]
+                                         ::workflow-id source ::status :running :run-id (str attempt)})]
+      (is (= (str "Resume from phase opsv/verify returned non-terminal status :running; treating as failure."
+                  " The events log of run " attempt " shows how far it got.")
+             (:anomaly/message (ex-data thrown))))
+      (is (= {:workflow-id source :run-id (str attempt) :phase :opsv/verify :status :running}
+             (update (select-keys (ex-data thrown) [:workflow-id :run-id :phase :status]) :run-id str))))))
