@@ -51,8 +51,7 @@ config.
    `a-committed-role-link-is-put-back-test`. Nine `with-session` tests in `artifact-session-test` and
    `artifact-session-error-test` wrote their role file before the session as a shortcut for an agent writing it;
    this PR and #2939 both changed them to write it in the session body, and the merge keeps this PR's `writing-plan`
-   helper. `artifact_session_error_test.clj` had no stratum metadata, so a separate mechanical commit first adds
-   what `stratum-lint --fix` gives it.
+    helper.
 3. Host session cleanup puts the `.miniforge/<role>.edn` files back as they were before the session
    (`readers/restore-role-files!`, from the bytes `readers/role-file-bytes` takes in `create-session!`): a role file
    the session created is deleted, and one it rewrote gets its old bytes back. In a repo that does not ignore
@@ -60,7 +59,9 @@ config.
    the guard then refused every later fix as `:worktree-dirty`. `run-session` calls `cleanup-session!` in its
    `finally`, after #2939's second read (`read-roles`), so a restored file never reads as written. Only host
    sessions restore: `create-capsule-session!` records no role files, and `role-file-bytes` reads the host's file
-   system.
+   system. A role file the snapshot cannot read is recorded as `::unread`, logged (`:warn/role-file-unread`) and left
+   alone at cleanup; the read's exception had made `create-session!` fail, so the turn failed before its session ran
+   (pre-push review).
 4. Session cleanup no longer follows a link when it puts a role file back. A session could replace `implement.edn`,
    or `.miniforge/`, with a link, so the restore wrote the saved bytes, or deleted a file, outside the worktree.
    `readers/restore-role-files!` now leaves a role file alone when any entry on its path below the worktree is a
@@ -97,24 +98,30 @@ config.
    outside directory and replaced by a directory, and a role file linked to a file in the repository and replaced by
    a file or by another link, and a role file linked to an outside file with all of `.miniforge/` deleted. In each
    case the snapshot holds exactly the link and its target, the link and its target are the same after cleanup, the
-   linked files keep their bytes, and `git status --porcelain` exits 0 with no output.
+   linked files keep their bytes, and `git status --porcelain`, with the host's global excludes off, exits 0 with no
+   output; the setup's git commands must exit 0.
    `a-linked-role-directory-is-left-alone-test` adds a role file recorded as a link while `.miniforge/` is now a
    link to an outside directory: nothing is deleted or linked through it.
    `a-moved-worktree-gets-no-role-restore-test`: the worktree, with and without a role file of its own, swapped for
    a link to a directory with its own role file: that file keeps its bytes and cleanup returns the refusal.
+   `an-unreadable-role-file-is-left-alone-test`: a role file with mode 000 is recorded as unread, and after cleanup
+   it has its mode and bytes (skipped when the test runs as a user that reads every file).
+   `a-session-without-a-worktree-records-no-role-files-test`: a session with no worktree records no role files.
 3. `artifact-session-restore-test/a-session-role-file-is-read-before-it-is-put-back-test`: a session that rewrites
    an earlier `implement.edn` gets the new file in `:worktree-artifacts`, and cleanup then puts the old bytes back.
 4. `implementer-session-check-test`: a stopped turn collects nothing, starts no recovery session, and fails with the
-   check's result.
+   check's result. `the-check-is-called-after-the-session-test`: a check that stops only once the session's LLM call
+   has run still stops the turn, with nothing collected and no recovery.
 5. `artifact-session-test` and `artifact-session-error-test`: the `with-session` tests write their role file in the
    session body. `artifact-session-error-test/with-session-warn-when-both-absent-test` starts with a `plan.edn` from
-   before the session: it is not collected, and the no-artifact warning still prints.
+   before the session: it is not in `:worktree-artifacts`, and the no-artifact warning still prints.
 6. `cursor-refusal-terminal-test/a-refused-role-returns-the-refusal-test` (PR 1b) writes its role files once the
    session has started, inside the refusal check, so they read as written (`session-written-roles`) and only the
    refusal keeps them unread.
 7. Every agent test namespace, with PR 1's review fixes merged in: 664 tests, 3228 assertions, 0 failures. With PR
    1b, PR 1c and the role-link fix: 677 tests, 3355 assertions, 0 failures, with main merged in. With main merged in
-   (through e1f4133cb) and #2939's check taken: 694 tests, 3483 assertions, 0 failures.
+   (through e1f4133cb) and #2939's check taken: 694 tests, 3483 assertions, 0 failures. After the pre-push review's
+   fixes: 697 tests, 3496 assertions, 0 failures.
 8. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), rerun after
    the merges of main, 17 mutants, all killed: collection after a stopping check (S1); a stopped turn that is not an
    error (S2) or gets a recovery session (S3); a role-file restore that ignores links on the path (N7b) or writes
@@ -124,14 +131,25 @@ config.
    empty role snapshot (R9); the recorded link not put back (R4); a link the session put at the recorded path left
    in place (R5); a directory the session put at the link's path not removed (R6); the recorded link not put back
    when the session deleted `.miniforge/` (R7); a recorded link restored through another link on its path (R8). Run
-   in PR 12, whose tests reach them: cleanup that does not put role files back (XR17), and collection after a
-   stopping check through the CLI's generate-fn (S1b). Dropped with `stale-roles`: F3, XS13, R10, XS14 and XS15.
+   in PR 12, whose tests reach it: collection after a stopping check through the CLI's generate-fn (S1b). Dropped
+   with `stale-roles`: F3, XS13, R10, XS14 and XS15. Pre-push review fixes, 7 mutants, all killed: an
+   unreadable role file failing the session (U1); role files recorded with no worktree (W1); the check called before
+   the session (T1); cleanup that puts no role file back (XR17b, which
+   `a-session-role-file-is-read-before-it-is-put-back-test` now reaches, so it no longer waits for PR 12);
+   `run-session` reading the session and the worktree after a refusal (N1), or the worktree alone (N1d), against
+   item 6's test; and R1 again, as `role-file-bytes` changed. `restore-role-file!`'s explicit skip of an unread
+   record was not mutated: without it, the failed read inside the same `try+` leaves the file alone too. The review
+   also reported no test of the failed-call branch's checkpoint removal; that branch calls the same `written` thunk
+   that XC10b covers, so no test was added. It reported the restore's write (`replace-file!`) untested;
+   `role-files-are-put-back-test` rewrites a role file and gets the saved bytes back through it. Three docstrings that
+   said a role file outlives its session, or named the PR monitor's check, were corrected.
 
 ## Deployment Plan
 
 No migration. A host session with an explicit worktree now deletes a role file it created and puts back one it
-rewrote, after `run-session` has read them. A role file a session left behind before this change stays until a
-session rewrites it.
+rewrote, after `run-session` has read them. A role file a session left behind before this change is
+now kept: cleanup puts back what was there when each session started. In a repository that does not ignore
+`.miniforge/`, such a file has to be removed by hand once.
 
 ## Security Considerations
 
@@ -155,7 +173,10 @@ implementer's session checkpoint from being written through one. Capsule session
 `create-capsule-session!` records none, and `role-file-bytes` reads the host's file system. #2939's check of which
 role files a session wrote covers capsule sessions too. This PR's review found four ways the session check could be
 bypassed or ignored: a `false` result, a second call, a recovery session it stopped, and the phase's curator. PR 2b
-(`fix/pr-fix-session-check-once`) fixes them. Main has no session check at all.
+(`fix/pr-fix-session-check-once`) fixes them. Main has no session check at all. A role file or `.miniforge/` that
+the session replaced with a link is left in place, and `restore-role-files!` returns those links, but
+`cleanup-session!` reports nothing: in a repository that does not ignore `.miniforge/`, the worktree stays dirty and
+PR 10's guard refuses the next fix.
 
 ## Related Issues/PRs
 
