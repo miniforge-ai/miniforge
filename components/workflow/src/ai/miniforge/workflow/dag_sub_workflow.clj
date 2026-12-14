@@ -241,6 +241,7 @@
          ;; callers) — leave :release/base-branch unset there so the release
          ;; phase keeps its default-branch behavior (no forced override/fetch).
          pr-base-branch (when task-def (resolve-task-pr-base-branch context task-def))
+         repo-path (get-in context [:execution/opts :repo-path])
          merge-anomaly (when (merge-anomaly/merge-error? base-result) base-result)
          base-opts {:disable-dag-execution true
                     :skip-lifecycle-events true
@@ -259,6 +260,8 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
+       ;; Without it the task's worktree is cut from the process's working directory.
+       repo-path       (assoc :repo-path repo-path)
        resolved-branch (assoc :branch resolved-branch)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))
