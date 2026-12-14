@@ -911,6 +911,7 @@
   :scan/linter-findings      "  {tech}: {count} finding(s) ({duration-ms}ms)"
   :scan/linter-clean         "  {tech}: clean ({duration-ms}ms)"
   :scan/linter-fix-banner    "Running linter fixes..."
+  :scan/linter-fix-skipped   "Linter fixes not run: the repo is not back where the scan started"
   :scan/linter-fix-result    "  {tech}: fix {result}"
   :scan/linter-fix-applied   "applied"
   :scan/linter-fix-failed    "failed"

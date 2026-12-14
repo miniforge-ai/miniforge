@@ -75,7 +75,8 @@
 
 (defn- ^{:stratum 0} execute-if-requested
   "Apply auto-fixes if --execute flag is set, then print each file the run
-   refused to patch."
+   refused to patch. Returns the `execute!` result, or nil when it did not
+   run."
   [plan-result repo-path execute?]
   (when (and execute? (seq (filter :auto-fixable? (mapcat :task/violations (:dag-tasks plan-result)))))
     (display/print-info (messages/t :scan/exec-banner))
@@ -85,7 +86,14 @@
                    {:fixed (get exec-result :violations-fixed 0)
                     :files (get exec-result :files-changed 0)}))
       (doseq [refused (:files-refused exec-result)]
-        (display/print-error (:anomaly/message refused))))))
+        (display/print-error (:anomaly/message refused)))
+      exec-result)))
+
+(defn- ^{:stratum 0} back-at-start?
+  "False when `exec-result`, an `execute!` result or nil, says the repo
+   could not be switched back to where the run started."
+  [exec-result]
+  (not-any? #(= :return-failed (get-in % [:anomaly/data :reason])) (:files-refused exec-result)))
 
 (defn- ^{:stratum 0} run-linters
   "Run language-specific linters for detected technologies.
@@ -221,12 +229,16 @@
         (let [classified  (classify-and-report all-violations)
               plan-result (plan-and-print classified repo-path report?)]
 
-          ;; Execute: run both linter fixes and policy auto-fixes
+          ;; Execute: policy auto-fixes first, each committed on its own
+          ;; branch, which returns the repo to where it started; then the
+          ;; linter fixes, left there uncommitted as `--fix` leaves them
           (when execute?
-            (when (and repo-config (not no-lint?))
-              (display/print-info (messages/t :scan/linter-fix-banner))
-              (run-linter-fixes! repo-path repo-config))
-            (execute-if-requested plan-result repo-path true))))
+            (let [exec-result (execute-if-requested plan-result repo-path true)]
+              (when (and repo-config (not no-lint?))
+                (if (back-at-start? exec-result)
+                  (do (display/print-info (messages/t :scan/linter-fix-banner))
+                      (run-linter-fixes! repo-path repo-config))
+                  (display/print-error (messages/t :scan/linter-fix-skipped))))))))
 
       ;; A refused rule was not run: the scan is incomplete, however clean
       (refusals/report-incomplete-scan!
