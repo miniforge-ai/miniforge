@@ -86,14 +86,15 @@
 
 (deftest ^{:stratum 1} merge-next-reads-the-confirmed-pr-number
   (let [seen (atom ::not-called)]
-    (with-redefs [pr-train/get-ready-to-merge (fn [_ _] [12])
-                  pr-train/merge-next (fn [_ _] (reset! seen :merged) {:pr-number 12})]
-      (testing "given the page's pr-number is the next ready PR → the response reports success"
+    (with-redefs [pr-train/merge-next (fn [_ _ expected-pr]
+                                        (reset! seen [:merged expected-pr])
+                                        {:pr-number expected-pr})]
+      (testing "given the page's pr-number → it reaches pr-train and the response reports success"
         (is (true? (:success (response-body
                               (sut/handle-api-train-action
                                (atom {:pr-train-manager :mgr})
                                {"train-id" (str (random-uuid)) "action" "merge-next" "pr-number" "12"})))))
-        (is (= :merged @seen)))
+        (is (= [:merged 12] @seen)))
       (testing "given no pr-number → the response reports failure"
         (reset! seen ::not-called)
         (is (false? (:success (response-body

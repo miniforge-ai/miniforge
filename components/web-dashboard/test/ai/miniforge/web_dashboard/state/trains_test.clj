@@ -41,6 +41,37 @@
    :fault anomaly with no domain subtype."
   "aggregate failure anomaly is generic :fault, no subtype")
 
+(defn ^{:stratum 0} train-with-two-ready-prs
+  "[state train-id] for a real pr-train manager whose train holds PRs 12
+   and 13, both approved with CI passed, 12 first in merge order."
+  []
+  (let [mgr      (pr-train/create-manager)
+        train-id (pr-train/create-train mgr "Test" (random-uuid) nil)]
+    (doseq [n [12 13]]
+      (pr-train/add-pr mgr train-id "acme/app" n (str "url" n) "branch" (str "PR " n))
+      (doseq [status [:open :reviewing :approved]]
+        (pr-train/update-pr-status mgr train-id n status))
+      (pr-train/update-pr-ci-status mgr train-id n :passed))
+    [(atom {:pr-train-manager mgr}) (str train-id)]))
+
+(defn ^{:stratum 0} merging-prs
+  "The numbers of the PRs marked merging in train `train-id`."
+  [state train-id]
+  (->> (pr-train/get-train (:pr-train-manager @state) (parse-uuid train-id))
+       :train/prs
+       (filter #(= :merging (:pr/status %)))
+       (into #{} (map :pr/number))))
+
+(defn ^{:stratum 0} merge-next-at-once
+  "The results of `callers` Merge Next requests for `pr-number`, all
+   released at the same moment."
+  [state train-id pr-number callers]
+  (let [gate    (promise)
+        futures (mapv (fn [_] (future @gate (sut/train-action! state train-id "merge-next" pr-number)))
+                      (range callers))]
+    (deliver gate :go)
+    (mapv deref futures)))
+
 (defn ^{:stratum 0} temp-config-path
   []
   (let [dir (.toFile (java.nio.file.Files/createTempDirectory
@@ -672,22 +703,6 @@
         (fn []
           (is (= :resumed (sut/train-action! state (str train-id) :resume nil)))
           (is (= [:mgr train-id] @captured)))))))
-
-(deftest ^{:stratum 0} merge-next-acts-only-on-the-confirmed-pr-test
-  (let [state    (atom {:pr-train-manager :mgr})
-        train-id (str (random-uuid))
-        merged   (atom 0)]
-    (with-redefs-fn {#'pr-train/get-ready-to-merge (fn [_ _] [12 13])
-                     #'pr-train/merge-next (fn [_ _] (swap! merged inc) {:pr-number 12})}
-      (fn []
-        (testing "given the confirmed PR is still next → it is marked merging"
-          (is (= {:pr-number 12} (sut/train-action! state train-id "merge-next" 12))))
-        (testing "given another PR is now next → nothing changes"
-          (is (nil? (sut/train-action! state train-id "merge-next" 13))))
-        (testing "given no confirmed PR → nothing changes"
-          (is (nil? (sut/train-action! state train-id "merge-next" nil))))
-        (testing "only the confirmed call reached the manager"
-          (is (= 1 @merged)))))))
 
 (deftest ^{:stratum 0} train-action-unknown-action-test
   (testing "Unknown action returns nil"
@@ -1362,3 +1377,25 @@
           (let [result (sut/discover-configured-repos! state {:limit 5})]
             (is (true? (:success? result)))
             (is (= 5 (:discovered result)))))))))
+
+(deftest ^{:stratum 1} merge-next-marks-only-the-confirmed-pr-test
+  (testing "given another PR is next → nothing is marked"
+    (let [[state train-id] (train-with-two-ready-prs)]
+      (is (nil? (sut/train-action! state train-id "merge-next" 13)))
+      (is (= #{} (merging-prs state train-id)))))
+  (testing "given no confirmed PR → nothing is marked"
+    (let [[state train-id] (train-with-two-ready-prs)]
+      (is (nil? (sut/train-action! state train-id "merge-next" nil)))
+      (is (= #{} (merging-prs state train-id)))))
+  (testing "given the confirmed PR is next → only it is marked"
+    (let [[state train-id] (train-with-two-ready-prs)]
+      (is (= 12 (:pr-number (sut/train-action! state train-id "merge-next" 12))))
+      (is (= #{12} (merging-prs state train-id))))))
+
+(deftest ^{:stratum 1} concurrent-merge-next-marks-the-confirmed-pr-once-test
+  (testing "given eight requests confirm PR 12 at once → one marks it and PR 13 stays unmarked"
+    (dotimes [_ 50]
+      (let [[state train-id] (train-with-two-ready-prs)
+            results          (merge-next-at-once state train-id 12 8)]
+        (is (= 1 (count (filter some? results))))
+        (is (= #{12} (merging-prs state train-id)))))))
