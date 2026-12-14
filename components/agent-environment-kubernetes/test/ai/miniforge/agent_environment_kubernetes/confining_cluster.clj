@@ -34,6 +34,18 @@
 
 (def ^{:stratum 0} not-permitted (fx/result 1 "no"))
 
+(def ^{:stratum 0} own-grants
+  "The grants the API server lists for the provider."
+  [{:verbs ["create" "get" "list" "watch"] :apiGroups [""] :resources ["pods"]}
+   {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames [manifests/pod-access-role]}])
+
+(defn ^{:stratum 0} granting
+  "The API server's answer that `grants` are all it can list."
+  ([grants] (granting grants false))
+  ([grants incomplete?] (fx/result 0 (json/generate-string {:status {:resourceRules grants :incomplete incomplete?}}))))
+
+(defn ^{:stratum 0} listing? [{:keys [args manifest]}] (and (= "--raw" (second args)) (= "SelfSubjectRulesReview" (:kind manifest))))
+
 (def ^{:stratum 0} missing
   "What the API server says of a pod that does not exist."
   (fx/refusal "NotFound"))
@@ -75,7 +87,7 @@
 
 (defn ^{:stratum 2} runner
   "A runner for the provider account. Each answer to a dry run, an exec or
-   a question about permissions goes through `change`, a function of the call
+   a question about permissions or grants goes through `change`, a function of the call
    `{:args :manifest :server}` and that answer. Records every call in `calls`."
   [calls change]
   (let [made (atom nil)]
@@ -88,6 +100,7 @@
         (cond
           (permission? call) (change call (if (own-verb? (drop 2 args)) permitted not-permitted))
           (and (dry-run? call) (= "RoleBinding" kind) (:bound? @made)) (fx/refusal "AlreadyExists")
+          (listing? call) (change call (granting (if (= namespace (get-in manifest [:spec :namespace])) own-grants [])))
           (dry-run? call) (change call (if (and manifest (providers-own? namespace manifest)) admitted refused))
           (exec? call) (change call (if (str/includes? (nth args 2) (str "/" namespace "/")) missing refused))
           (= "config" (first args)) (fx/result 0 fx/server)

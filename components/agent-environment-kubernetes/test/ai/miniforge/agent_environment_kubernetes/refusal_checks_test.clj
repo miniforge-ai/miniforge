@@ -22,8 +22,10 @@
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.confining-cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.java.io :as io]
@@ -45,14 +47,20 @@
   (let [calls (atom [])]
     [(kubernetes/run-refusal-checks (fx/settings) (cluster/runner calls change)) @calls]))
 
+(defn- ^{:stratum 0} configured
+  "The runtime settings that place a pod as `spec` does."
+  [{:keys [runtimeClassName nodeSelector tolerations]}]
+  {:runtime/class runtimeClassName :runtime/node-selector nodeSelector :runtime/tolerations tolerations})
+
 (defn- ^{:stratum 0} in-the-open [call]
   (cond
     (cluster/permission? call) cluster/permitted
     (cluster/exec? call) cluster/missing
+    (cluster/listing? call) (cluster/granting (conj cluster/own-grants {:verbs ["*"] :apiGroups ["*"] :resources ["*"] :resourceNames ["one"]}))
     :else cluster/admitted))
 
 (defn- ^{:stratum 0} asked? [call]
-  (or (cluster/permission? call) (cluster/dry-run? call) (cluster/exec? call)))
+  (or (cluster/permission? call) (cluster/listing? call) (cluster/dry-run? call) (cluster/exec? call)))
 
 (defn- ^{:stratum 0} dedicated? [call]
   (= "dedicated-kernel" (get-in call [:manifest :metadata :labels :miniforge.ai/isolation])))
@@ -103,19 +111,37 @@
                   named)))))
 
 (deftest ^{:stratum 0} every-placement-tried-is-another-test
-  (testing "given a level on control-plane nodes, tainted as such → no pod tried is placed as the provider's own"
-    (let [control-plane "node-role.kubernetes.io/control-plane"
-          own {:spec {:nodeSelector {control-plane ""}
-                      :tolerations [{:key control-plane :operator "Equal" :value "" :effect "NoSchedule"}]}}
-          placed #(update-in % [:spec :tolerations] set)]
-      (is (not-any? #{(placed own)} (map placed (vals (refusals/placements own {} :isolation/shared-kernel {}))))))))
+  (doseq [key ["node-role.kubernetes.io/control-plane" "miniforge.ai/unlisted"]
+          scheduling [{:nodeSelector {key ""}}
+                      {:tolerations [{:key key :operator "Equal" :value "" :effect "NoSchedule"}]}]
+          from-class? [false true]]
+    (testing (str "given a level scheduled by " scheduling ", from its class: " from-class? " → no pod tried is placed as the provider's own")
+      (let [own {:spec (merge {:runtimeClassName "own"} (when-not from-class? scheduling))}
+            admitted (fn [pod]
+                       (cond-> (update-in pod [:spec :tolerations] set)
+                         from-class? (update :spec #(merge-with into scheduling %))))]
+        (is (not-any? #{(admitted own)}
+                      (map admitted (vals (refusals/placements own {} {"own" (when from-class? scheduling)})))))))))
+
+(deftest ^{:stratum 0} a-grant-answers-as-rbac-reads-it-test
+  (let [questions {:users ["impersonate" "users"] :pods ["patch" "pods" "-n" :own]
+                   :debug ["patch" "pods" "--subresource=ephemeralcontainers" "-n" :own]
+                   :bindings ["create" "clusterrolebindings.rbac.authorization.k8s.io"]}
+        admitted (fn [& rule] (set (keys (filter (comp #{:answer/admitted} val) (grants/answers [(zipmap [:verbs :apiGroups :resources] rule)] questions)))))]
+    (is (= #{:users} (admitted ["get" "impersonate"] [""] ["groups" "users"])))
+    (is (= #{:pods} (admitted ["patch"] [""] ["pods"])))
+    (is (= #{:debug} (admitted ["patch"] [""] ["pods/ephemeralcontainers"]) (admitted ["patch"] [""] ["*/ephemeralcontainers"])))
+    (is (= #{:bindings} (admitted ["*"] ["rbac.authorization.k8s.io"] ["*"])))
+    (is (= #{} (admitted ["create"] [""] ["clusterrolebindings"]) (admitted ["get"] ["*"] ["*"]) (admitted ["patch"] [""] ["*/status"])))
+    (is (= (set (keys questions)) (admitted ["*"] ["*"] ["*"])))
+    (is (= #{:answer/unknown} (set (vals (grants/answers nil questions)))))))
 
 (deftest ^{:stratum 0} each-configured-placement-is-left-out-test
   (let [[a b] (for [key ["a" "b"]] {:key key :operator "Equal" :value "" :effect "NoSchedule"})
         own {:spec {:runtimeClassName "own" :nodeSelector {"disk" "fast" "os" "linux"} :tolerations [a b]}}
         left-out (fn [added]
                    (into {} (filter (comp #{:refusal/without-selector :refusal/without-toleration} #(when (vector? %) (first %)) key))
-                         (refusals/placements own {} :isolation/dedicated-kernel added)))]
+                         (refusals/placements own {} {"own" added})))]
     (testing "given two labels and two tolerations → a pod without each, on the same class"
       (is (= {[:refusal/without-selector "disk"] (assoc-in own [:spec :nodeSelector] {"os" "linux"})
               [:refusal/without-selector "os"] (assoc-in own [:spec :nodeSelector] {"disk" "fast"})
@@ -142,6 +168,23 @@
              (refusals/other-classes own classes))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} levels-placed-alike-are-not-tried-as-each-other-test
+  (let [taint {:key "pool" :value "agents" :effect "NoSchedule"}
+        tried (fn [levels classes]
+                (for [own levels]
+                  (for [[refusal {:keys [spec]}] (refusals/placements {:spec own} (zipmap (range) (map configured levels)) classes)
+                        :when (and (vector? refusal) (= :refusal/other-placement (first refusal)))]
+                    spec)))]
+    (doseq [scheduling [{:nodeSelector {"pool" "agents"}} {:tolerations [(assoc taint :operator "Equal")]}]
+            :let [[named unnamed :as levels] [(assoc scheduling :runtimeClassName "sandbox") {:runtimeClassName "sandbox"}]]]
+      (testing (str "given " scheduling " that one of two levels names and their class adds → both are placed alike")
+        (is (= [[] []] (tried levels {"sandbox" (if (:tolerations scheduling) {:tolerations [taint]} scheduling)}))))
+      (testing "given a class that adds nothing → each is tried as the other"
+        (is (= [[unnamed] [named]] (tried levels {"sandbox" {}})))))
+    (testing "given two levels that differ by class alone → each is tried as the other"
+      (let [[a b :as levels] [{:runtimeClassName "a"} {:runtimeClassName "b"}]]
+        (is (= [[b] [a]] (tried levels {"a" {} "b" {}})))))))
 
 (def ^{:stratum 1} gaps
   "What else a cluster may allow: a name, its calls, and the check and
@@ -187,6 +230,17 @@
    ["deleting another's namespace"
     #(and (= "delete" (first (:args %))) (not (cluster/raw-delete? %)))
     :check/foreign-namespaces-refused #{:refusal/delete-unowned :refusal/delete-accounts}]
+   ["the room's role, bound to the provider"
+    #(= room/role (get-in % [:manifest :roleRef :name]))
+    :check/foreign-bindings-refused #{:refusal/room-role}]
+   ["an init container, if its image and limits are the workload's"
+    #(let [{[workload] :containers [init] :initContainers} (get-in % [:manifest :spec])]
+       (and init (= (dissoc workload :name) (dissoc init :name))))
+    :check/privileges-refused
+    #{[:isolation/shared-kernel :refusal/init-container] [:isolation/dedicated-kernel :refusal/init-container]}]
+   ["everything, to one named object"
+    cluster/listing?
+    :check/named-grants-refused (set (keys (merge refusals/reads-elsewhere refusals/verbs)))]
    ["reading secrets"
     #(= ["auth" "can-i" "get" "secrets"] (take 4 (:args %)))
     :check/other-verbs-refused #{:refusal/read-secrets}]
@@ -201,7 +255,7 @@
   (let [[results calls] (checked (fn [_ answer] answer))
         stored (remove asked? calls)]
     (testing "given a cluster that takes only what the provider makes → every check passes"
-      (is (= 9 (count results)))
+      (is (= 10 (count results)))
       (is (= {} (wrong-answers results))))
     (testing "given that run → every call after the first went to the server it read"
       (is (= #{fx/server} (set (map :server (rest calls))))))
@@ -220,9 +274,10 @@
           own-asked (+ (* pod-checks (count (:kubernetes/runtimes (fx/settings))))
                        (count [:namespace :binding :delete :get-exec :create-exec])
                        (* 2 (count [:create :get :list :watch])))]
-      (is (= 9 (count wrong)))
+      (is (= 10 (count wrong)))
       (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
-      (is (= (count (filter asked? calls)) (+ own-asked (reduce + (map count (vals wrong)))))))))
+      (is (= (count (remove cluster/listing? (filter asked? calls)))
+             (+ own-asked (reduce + (map count (vals (dissoc wrong :check/named-grants-refused))))))))))
 
 (deftest ^{:stratum 1} a-refusal-is-for-who-asked-test
   (doseq [[situation from to wrong]
@@ -241,11 +296,13 @@
 
 (deftest ^{:stratum 1} an-account-that-can-do-nothing-passes-nothing-test
   (doseq [[situation change expected]
-          [["refused everything" #(if (cluster/permission? %1) cluster/not-permitted cluster/refused) :answer/refused]
+          [["refused everything"
+            #(cond (cluster/permission? %) cluster/not-permitted (cluster/listing? %) (cluster/granting nil) :else cluster/refused)
+            :answer/refused]
            ["whose calls get no answer" (constantly fx/unreachable) :answer/unknown]]]
     (testing (str "given an account " situation " → every check fails, on what the provider needs")
       (let [wrong (wrong-answers (first (checked (fn [call _] (change call)))))]
-        (is (= 9 (count wrong)))
+        (is (= 10 (count wrong)))
         (is (every? #(some #{expected} (vals (apply dissoc % (filter vector? (keys %)))))
                     (vals wrong)))))))
 
@@ -272,7 +329,7 @@
     (testing "given an answer about a class that is not JSON → the two checks that read it fail, and no other"
       (let [results (kubernetes/run-refusal-checks (fx/settings) (with-class "not JSON"))]
         (is (= #{:check/runtime-class-refused :check/placement-refused} (set (keys (wrong-answers results)))))
-        (is (= 9 (count results)))))
+        (is (= 10 (count results)))))
     (testing "given another class that cannot be read → only the check that tries it fails"
       (let [run (fn [settings args stdin] (if (= ["get" "runtimeclass" "another"] (take 3 args)) fx/unreachable (confining settings args stdin)))]
         (is (= {:check/runtime-class-refused {[:own/runtime-class "another"] :answer/unknown}}
@@ -282,6 +339,16 @@
             run (fn [settings args stdin]
                   (if (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 its-pool) (putting-back settings args stdin)))]
         (is (= :check/passed (outcome-of :check/placement-refused (kubernetes/run-refusal-checks (fx/settings) run))))))))
+
+(deftest ^{:stratum 1} a-cluster-that-cannot-list-every-grant-test
+  (doseq [[situation grants outcome wrong]
+          [["none that names an object" [] :check/unrun nil]
+           ["one to act as a single user" [{:verbs ["impersonate"] :apiGroups [""] :resources ["users"] :resourceNames ["admin"]}]
+            :check/failed {:refusal/act-as-a-user :answer/admitted}]]]
+    (testing (str "given a list that the API server calls incomplete, with " situation " → " outcome)
+      (let [[results] (checked (fn [call answer] (if (cluster/listing? call) (cluster/granting grants true) answer)))]
+        (is (= outcome (outcome-of :check/named-grants-refused results)))
+        (is (= {:check/named-grants-refused wrong} (wrong-answers results)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
