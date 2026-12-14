@@ -30,11 +30,12 @@ store this state, hold one owner per run, and resume from it.
    1. `start-attempt` records an attempt before the stage starts. It says whether the stage may run again when nobody
       knows how the attempt ended. Refused unless every stage it depends on has completed.
    2. `end-attempt` takes the attempt's number and its owner's epoch, and refuses any attempt but the running one. The
-      children of a stage that succeeded join the run, as `pipeline-runner` wires them. After any other outcome, the
-      pending stages are skipped.
+      children of a stage that succeeded join the run, as `pipeline-runner` wires them.
    3. `take-over` gives the run its next owner and epoch. A stage with a running attempt goes back to pending when the
-      attempt is repeatable. Otherwise it becomes `:unknown`, and the pending stages are skipped.
-   4. `end-run` is refused while a stage is pending or running.
+      attempt is repeatable. Otherwise it becomes `:unknown`.
+   4. Once some stage has failed, was cancelled or is unknown, both skip every pending stage. That includes a stage
+      which would run again, and children of a stage that was still running.
+   5. `end-run` is refused while a stage is pending or running.
 3. `data-foundry` lists the component, and `workspace.edn` marks it as necessary until `pipeline-runner` uses it.
 
 ## Design Notes
@@ -47,7 +48,8 @@ store this state, hold one owner per run, and resume from it.
 ## Testing Plan
 
 `transition-test` takes a three-stage plan through each change. It covers children, a stage that does not complete, a
-new owner, a stale attempt and every refusal. The states it builds match the schema.
+new owner, a stale attempt and every refusal. Two stages that run at once show that nothing starts after one of them
+fails. The states it builds match the schema.
 
 ## Deployment Plan
 

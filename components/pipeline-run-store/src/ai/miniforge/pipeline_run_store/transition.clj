@@ -47,12 +47,14 @@
     (and (= :pending status)
          (every? #(= :completed (get-in stages [% :stage/status])) dependencies))))
 
-(defn- ^{:stratum 0} skip-pending
-  "`state` with every pending stage skipped: a run stops at the first stage
-   that does not complete."
-  [state]
-  (update state :run/stages update-vals
-          #(cond-> % (= :pending (:stage/status %)) (assoc :stage/status :skipped))))
+(defn- ^{:stratum 0} stop-if-incomplete
+  "`state` with every pending stage skipped once some stage has ended without
+   completing: such a run finishes what is running and starts nothing more."
+  [{:run/keys [stages] :as state}]
+  (let [incomplete? (some (comp #{:failed :cancelled :unknown} :stage/status) (vals stages))
+        skipped     #(cond-> % (= :pending (:stage/status %)) (assoc :stage/status :skipped))]
+    (cond-> state
+      incomplete? (update :run/stages update-vals skipped))))
 
 (defn- ^{:stratum 0} close-attempt
   "`state` with stage `stage-id`'s last attempt ended with `outcome`, and
@@ -132,17 +134,15 @@
 
 (defn ^{:stratum 2} take-over
   "`state` owned by process `pid`, with the next epoch, after its earlier
-   owner died. No attempt is running in it any more; see `interrupted`. When
-   that leaves a stage `:unknown`, the stages still pending are skipped."
+   owner died. No attempt is running in it any more; see `interrupted`.
+   When some stage did not complete, the pending ones are skipped, those that
+   wait to run again included."
   [state {:keys [pid at]}]
   (or (ended-refusal state)
-      (let [epoch    (inc (get-in state [:run/owner :owner/epoch]))
-            owned    (assoc state :run/owner {:owner/epoch epoch :owner/pid pid :owner/claimed-at at})
-            running  (filter (partial running-attempt state) (keys (:run/stages state)))
-            settled  (reduce (partial interrupted at) owned running)
-            unknown? (some (comp #{:unknown} :stage/status) (vals (:run/stages settled)))]
-        (cond-> settled
-          unknown? skip-pending))))
+      (let [epoch   (inc (get-in state [:run/owner :owner/epoch]))
+            owned   (assoc state :run/owner {:owner/epoch epoch :owner/pid pid :owner/claimed-at at})
+            running (filter (partial running-attempt state) (keys (:run/stages state)))]
+        (stop-if-incomplete (reduce (partial interrupted at) owned running)))))
 
 (defn ^{:stratum 2} start-attempt
   "`state` with the next attempt at stage `stage-id` running. `repeatable?`
@@ -170,15 +170,15 @@
 (defn ^{:stratum 2} end-attempt
   "`state` after `attempt`, as `running-attempt` named it, ended with
    `outcome`. `children` are the definitions of the stages it spawned.
-   Unless it succeeded, the stages still pending are skipped. Refused when
-   `attempt` is not the one running, because its owner was replaced or its
-   stage has ended."
+   Once some stage did not complete, the pending ones are skipped, new
+   children included. Refused when `attempt` is not the one running, because
+   its owner was replaced or its stage has ended, and when it is nil."
   [state {stage-id :stage/id :as attempt} {:keys [outcome children at]}]
   (let [status (get stage/attempt-outcome->stage-status outcome)
         child  (known-child state children)]
     (or (ended-refusal state)
         (cond
-          (not= attempt (running-attempt state stage-id))
+          (or (nil? attempt) (not= attempt (running-attempt state stage-id)))
           (refusal :state/attempt-stale {:stage stage-id :attempt (:attempt/number attempt)})
 
           child
@@ -188,9 +188,8 @@
           (let [ended (-> state
                           (close-attempt stage-id outcome status at)
                           (update :run/ended-stages conj stage-id))]
-            (if (= :completed status)
-              (with-children ended stage-id children)
-              (skip-pending ended)))))))
+            (stop-if-incomplete (cond-> ended
+                                  (= :completed status) (with-children stage-id children))))))))
 
 (defn ^{:stratum 2} end-run
   "`state` ended with `status`. Refused while a stage is pending or running."

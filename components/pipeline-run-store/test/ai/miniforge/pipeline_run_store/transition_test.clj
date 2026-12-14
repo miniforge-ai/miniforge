@@ -123,5 +123,28 @@
                          (start (stage-id "Extract"))
                          (finish (stage-id "Extract") outcome [(child-of-extract "Notes #1")])))))))
 
+(deftest ^{:stratum 1} test-a-run-with-a-failed-stage-starts-nothing-more
+  (let [children    [(child-of-extract "Notes #1") (child-of-extract "Notes #2")]
+        [one other] (map :stage/id children)
+        failed      (-> (new-run)
+                        (start (stage-id "Extract"))
+                        (finish (stage-id "Extract") :succeeded children)
+                        (start one)
+                        (start other)
+                        (finish one :permanent-failure))]
+    (testing "a stage that was running beside it, and whose owner then died, does not run again"
+      (is (= {"Extract" :completed "Notes #1" :failed "Notes #2" :skipped "Check" :skipped "Publish" :skipped}
+             (statuses (run-store/take-over failed {:pid 200 :at later})))))
+    (testing "what that stage spawns when it succeeds is recorded, and skipped"
+      (let [late     {:stage/id (random-uuid) :stage/name "Late" :stage/dependencies [other]}
+            finished (finish failed other :succeeded [late])]
+        (is (= [:completed :skipped] (map (statuses finished) ["Notes #2" "Late"])))
+        (is (= late (get-in finished [:run/stages (:stage/id late) :stage/definition])))))))
+
+(deftest ^{:stratum 1} test-a-stage-that-is-not-running-cannot-end
+  (let [extract (stage-id "Extract")]
+    (doseq [state [(new-run) (-> (new-run) (start extract) (finish extract :succeeded))]]
+      (is (= [:conflict :state/attempt-stale] (reason (finish state extract :succeeded)))))))
+
 (comment
   (statuses (new-run)))
