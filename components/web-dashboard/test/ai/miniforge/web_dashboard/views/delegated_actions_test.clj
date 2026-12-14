@@ -156,6 +156,13 @@
     (testing "given the blocked column → it adds the global entity-status filter"
       (is (str/includes? tag "data-filter-id=\"entity-status\"")))))
 
+(deftest ^{:stratum 2} kanban-columns-read-in-sentence-case
+  (testing "given each column → its name comes from the catalog in sentence case (UI-013)"
+    (let [dag (:dag (rendered-surfaces))]
+      (are [label-key] (str/includes? dag (str ">" (msg/t label-key) "</button>"))
+        :dag/column-blocked :dag/column-ready :dag/column-running :dag/column-done)
+      (is (not (re-find #">[A-Z]{3,}</button>" dag))))))
+
 (deftest ^{:stratum 2} train-detail-refreshes-after-an-action
   (testing "given a train action succeeds → app.js fires refresh, and the detail reloads from its page"
     (let [html (:train-detail (rendered-surfaces))]
