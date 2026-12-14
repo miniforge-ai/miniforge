@@ -385,6 +385,20 @@
     (testing "given a negative or fractional count → that count unknown"
       (is (nil? (:usage/output-tokens (usage (result "\"input_tokens\":1,\"output_tokens\":-5")))))
       (is (nil? (:usage/input-tokens (usage (result "\"input_tokens\":1.5,\"output_tokens\":2"))))))
+    (testing "given malformed present input or cache fields → the final aggregate is unknown"
+      (doseq [fields ["\"input_tokens\":\"bad\",\"cache_read_input_tokens\":1000"
+                      "\"input_tokens\":10,\"cache_creation_input_tokens\":null"
+                      "\"input_tokens\":10,\"cache_read_input_tokens\":false"]]
+        (let [u (usage (result (str fields ",\"output_tokens\":2")))]
+          (is (nil? (:usage/input-tokens u)))
+          (is (= 2 (:usage/output-tokens u))))))
+    (testing "given a cut turn with one malformed per-message count → no partial input sum"
+      (let [valid (claude-message "msg-x" 3 1)
+            broken (str/replace (claude-message "msg-y" 4 2) "\"input_tokens\":4"
+                                "\"input_tokens\":\"bad\",\"cache_read_input_tokens\":1000")
+            u (usage (str/join "\n" [claude-init valid broken]))]
+        (is (nil? (:usage/input-tokens u)))
+        (is (= 3 (:usage/output-tokens u)))))
     (testing "given a cut turn whose per-message input sums past a long → input unknown, output summed"
       (let [u (usage (str/join "\n" [claude-init (claude-message "msg-x" 9223372036854775807 1) (claude-message "msg-y" 1 1)]))]
         (is (nil? (:usage/input-tokens u)))

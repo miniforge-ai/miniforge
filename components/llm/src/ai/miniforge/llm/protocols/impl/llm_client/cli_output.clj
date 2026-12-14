@@ -37,19 +37,18 @@
 ;; Stream parser functions
 (defn ^{:stratum 0} parsed-usage
   [usage]
-  ;; Capture cache fields: a large prompt lands mostly under cache-creation.
-  ;; Assoc only numeric fields — a present-but-nil key defeats downstream
-  ;; `(get usage :input-tokens 0)` defaulting (NPEs llm-success's :tokens sum).
-  (let [input-tokens (:input_tokens usage)
-        output-tokens (:output_tokens usage)
-        cache-creation (:cache_creation_input_tokens usage)
-        cache-read (:cache_read_input_tokens usage)]
-    (when (some number? [input-tokens output-tokens cache-creation cache-read])
-      (cond-> {}
-        (number? input-tokens)   (assoc :input-tokens input-tokens)
-        (number? output-tokens)  (assoc :output-tokens output-tokens)
-        (number? cache-creation) (assoc :cache-creation-input-tokens cache-creation)
-        (number? cache-read)     (assoc :cache-read-input-tokens cache-read)))))
+  ;; Keep the numeric map shape for existing accumulators. A stricter
+  ;; consumer can distinguish absent fields from malformed present ones.
+  (when (map? usage)
+    (let [fields {:input_tokens :input-tokens :output_tokens :output-tokens
+                  :cache_creation_input_tokens :cache-creation-input-tokens
+                  :cache_read_input_tokens :cache-read-input-tokens}
+          present (reduce-kv (fn [acc raw normalized]
+                               (if (contains? usage raw) (assoc acc normalized (get usage raw)) acc))
+                             {} fields)
+          bad-fields (set (keep (fn [[k value]] (when-not (number? value) k)) present))]
+      (when (seq present)
+        (with-meta (apply dissoc present bad-fields) {:llm/invalid-usage-fields bad-fields})))))
 
 (defn ^{:stratum 0} fold-message-usage
   "Fold one assistant message's usage into the running usage map.

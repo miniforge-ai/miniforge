@@ -59,31 +59,30 @@
   (when (seq counts)
     (reduce (fn [a b] (if (and (nat-int? a) (nat-int? b) (<= a (- Long/MAX_VALUE b))) (+ a b) ::invalid)) 0 counts)))
 
-(defn- ^{:stratum 0} billed-input
-  "Every billed input count `usage` reports. Claude reports cache writes and
-   reads apart from :input-tokens; Codex's :cached-input-tokens is inside its
-   :input-tokens, so it is not counted again."
-  [usage]
-  (keep #(get usage %) [:input-tokens :cache-creation-input-tokens :cache-read-input-tokens]))
+(defn- ^{:stratum 0} token-counts [usage fields]
+  (if (some (:llm/invalid-usage-fields (meta usage) #{}) fields)
+    [::invalid]
+    (keep #(get usage %) fields)))
+
+(def ^{:private true :stratum 0} billed-input-fields
+  "Claude reports cache writes and reads apart from input. Codex includes its cache in input."
+  [:input-tokens :cache-creation-input-tokens :cache-read-input-tokens])
 
 (defn- ^{:stratum 0} add-message
-  "Collect one assistant frame's counts, once per message (frames of one
-   message repeat its id and its usage); its billed input counts are
-   `::input`. Only reported counts are collected, so a quantity nobody
-   reported stays absent."
-  [acc {:keys [message-id message-usage] ::keys [input]}]
+  "Collect the supplied counts once per assistant message."
+  [acc {:keys [message-id] ::keys [input output]}]
   (if (and message-id (= message-id (::message-id acc)))
     acc
     (-> (assoc acc ::message-id message-id)
         (update :input-tokens into input)
-        (update :output-tokens into (keep :output-tokens [message-usage])))))
+        (update :output-tokens into output))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reported-usage
   "The final usage, else (a cancelled or crashed turn) the tokens its calls
    billed, once per message; and the reported cost. Input counts every
-   billed input token, cache included (`billed-input`). A quantity nobody
+   billed input token, cache included. A quantity nobody
    reported is absent, and so is a token total that is unknown (`total`)
    and a cost that is not a `schema/Cost`: the stream is written inside the
    environment, where a negative or NaN cost could raise the budget a
@@ -91,9 +90,12 @@
   [chunks]
   (let [final (last (keep :usage chunks))
         counts (if final
-                 {:input-tokens (billed-input final) :output-tokens (keep :output-tokens [final])}
+                 {:input-tokens (token-counts final billed-input-fields) :output-tokens (token-counts final [:output-tokens])}
                  (reduce add-message {:input-tokens [] :output-tokens []}
-                         (map #(assoc % ::input (billed-input (:message-usage %))) (filter :message-usage chunks))))
+                         (for [{:keys [message-usage] :as chunk} chunks :when message-usage]
+                           (assoc chunk
+                                  ::input (token-counts message-usage billed-input-fields)
+                                  ::output (token-counts message-usage [:output-tokens])))))
         input (total (:input-tokens counts))
         output (total (:output-tokens counts))
         cost (last (keep :cost-usd chunks))]
