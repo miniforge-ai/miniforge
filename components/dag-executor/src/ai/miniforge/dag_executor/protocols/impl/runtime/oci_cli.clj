@@ -46,8 +46,8 @@
     :refer [bootstrap-workspace! recorded-remote remote-credential-env with-git-credentials
             workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-    :refer [container-name-prefix container-name-uuid-slice copy-from-container copy-to-container
-            create-container exec-in-container inspect-container remove-container stop-container]]
+    :refer [container-name-for copy-from-container copy-to-container create-container
+            exec-in-container inspect-container remove-container stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
@@ -57,8 +57,10 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
-   [ai.miniforge.dag-executor.workspace :as workspace]))
+   [ai.miniforge.dag-executor.workspace :as workspace]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -78,7 +80,11 @@
 ;; ============================================================================
 ;; OciCliExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes]
+(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root]
+  ;; `session-root` is a delay of the host directory that holds each
+  ;; container's session files (`session-files`); nil (as in tests that
+  ;; build the record directly) mounts none.
+  ;;
   ;; `git-remotes` is an atom of environment-id -> `git-remote`, recorded at
   ;; bootstrap so persist/restore can authenticate push and fetch per
   ;; command; nil (as in tests that build the record directly) disables it.
@@ -117,12 +123,16 @@
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        (let [gate-result (security-gate-check descriptor image env-config
+        (let [session-config (session-files/with-session-mount
+                              env-config (some-> session-root deref) (container-name-for task-id))
+              gate-result (security-gate-check descriptor image session-config
                                                resolve-image-digest! image-env)]
           (if (result/err? gate-result)
             gate-result
-            (let [container-name (str container-name-prefix
-                                      (subs (str task-id) 0 container-name-uuid-slice))
+            (let [container-name (container-name-for task-id)
+                  ;; Throws, so acquire fails before create, when a capsule
+                  ;; of this name already holds the directory.
+                  session-dir (some-> (:session-host-dir session-config) session-files/claim-dir! str)
                   workdir (get env-config :workdir default-workdir)
                   ;; Launch FROM the gate-checked plan: its digest as the
                   ;; immutable image reference, the plan itself as the
@@ -141,7 +151,8 @@
                 ;; release, so a bootstrap or record step that fails or
                 ;; throws removes the container that started.
                 (removing-unless-ok
-                 #(remove-container descriptor container-name)
+                 #(do (remove-container descriptor container-name)
+                      (some-> session-dir session-files/delete-tree!))
                  (fn []
                    ;; Bootstrap workspace: clone repo into container if repo-url provided (N11 §4.2)
                    (let [bootstrap-result (bootstrap-workspace! descriptor container-name workdir env-config)]
@@ -169,7 +180,8 @@
                                      (cond-> (assoc env-config :metadata metadata)
                                        remote (assoc :repo-url (:repo-url remote))))))
                        bootstrap-result))))
-                create-result)))))
+                (do (some-> session-dir session-files/delete-tree!)
+                    create-result))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it.
       #(when (result/ok? %)
@@ -209,6 +221,18 @@
       (catch Exception e
         (result/err :copy-failed (.getMessage e)))))
 
+  (write-session-files! [_this environment-id session-id files]
+    (try+
+      (session-files/write-files! (some-> session-root deref) environment-id session-id files)
+      (catch java.io.IOException e
+        (result/err :session-files-failed (.getMessage e)))))
+
+  (remove-session-files! [_this environment-id session-id]
+    (try+
+      (session-files/remove-files! (some-> session-root deref) environment-id session-id)
+      (catch java.io.IOException e
+        (result/err :session-files-failed (.getMessage e)))))
+
   (release-environment! [_this environment-id]
     (try
       (stop-container descriptor environment-id default-stop-timeout)
@@ -216,7 +240,9 @@
         ;; Keep the recorded remote until the container is really gone: a
         ;; capsule that is still there may still have work to persist.
         (when (get-in removed [:data :released?])
-          (some-> git-remotes (swap! dissoc environment-id)))
+          (some-> git-remotes (swap! dissoc environment-id))
+          (when (and session-root (realized? session-root))
+            (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
         removed)
       (catch Exception e
         (result/err :release-failed (.getMessage e)))))
@@ -264,7 +290,8 @@
       :descriptor  descriptor
       :image       (get config :image (images/default-image))
       :network     (:network config)
-      :git-remotes (atom {})})))
+      :git-remotes (atom {})
+      :session-root (delay (session-files/root!))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

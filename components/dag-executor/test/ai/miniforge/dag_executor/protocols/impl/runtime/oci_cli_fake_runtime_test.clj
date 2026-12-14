@@ -171,8 +171,10 @@
                                   :execution-plan {:trust-level :trusted
                                                    :env {"HTTPS_PROXY" "http://u:pw@proxy:3128"}})
         (let [[untrusted trusted] (calls)]
-          (is (= ["-e" "HTTPS_PROXY=http://proxy:3128" "-e" "http_proxy="]
-                 (take 4 (drop-while #(not= "-e" %) (:argv untrusted)))))
+          ;; Every capsule also gets HOME as -e (`build-runtime-fs-args`).
+          (is (= ["HOME=/home/agent" "HTTPS_PROXY=http://proxy:3128" "http_proxy="]
+                 (keep (fn [[flag value]] (when (= "-e" flag) value))
+                       (partition 2 1 (:argv untrusted)))))
           (is (= {"LANG" "C"} (:env-file untrusted)))
           (is (= {"HTTPS_PROXY" "http://u:pw@proxy:3128"} (:env-file trusted)))
           (is (not-any? #(clojure.string/includes? % "pw@") (:argv trusted))))))))
