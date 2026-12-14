@@ -20,11 +20,11 @@
    through the qualification harness, and each criterion fails when the
    evidence it judges is wrong."
   (:require
+   [ai.miniforge.etl.qualification.files :as files]
    [ai.miniforge.etl.qualification.preflight :as preflight]
    [ai.miniforge.etl.qualification.preflight-criteria :as criteria]
    [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
    [ai.miniforge.etl.qualification.preflight-observe :as observe]
-   [ai.miniforge.etl.qualification.preflight-runs :as runs]
    [ai.miniforge.qualification.interface :as qualification]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -63,11 +63,11 @@
 (defn- ^{:stratum 0} rejected-nothing [stage-run]
   (update stage-run :quality assoc :passed (count fx/input-records) :failed 0 :violations []))
 
-(def ^{:stratum 0} ^:private observed (delay (observe/observe (runs/workspace-root))))
+(def ^{:stratum 0} ^:private observed (delay (observe/observe (files/workspace-root))))
 
 (deftest ^{:stratum 0} test-gate-is-registered
   (testing "the gate is valid, and bb qualify launches this namespace for its id"
-    (let [registry (edn/read-string (slurp (io/file (runs/workspace-root) "resources/qualification/gates.edn")))
+    (let [registry (edn/read-string (slurp (io/file (files/workspace-root) "resources/qualification/gates.edn")))
           entry    (get registry (:gate/id preflight/gate))]
       (is (m/validate qualification/Gate preflight/gate))
       (is (= 'ai.miniforge.etl.qualification.preflight (:ns entry)))
@@ -82,9 +82,9 @@
 
 (deftest ^{:stratum 1} test-gate-passes-through-the-harness
   (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
-    (runs/with-temp-dir
+    (files/with-temp-dir
       (fn [dir]
-        (let [scenario #(preflight/scenario (runs/workspace-root))
+        (let [scenario #(preflight/scenario (files/workspace-root))
               opts     {:out-dir  (str dir)
                         :build-fn (constantly pinned-build)
                         :command  ["bb" "qualify" "pipeline/preflight"]}
