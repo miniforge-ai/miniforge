@@ -170,7 +170,6 @@
   :toast/discover-done         "Discovered {discovered} repos, added {added}."
   :toast/sync-done             "Synced repos: {synced}, tracked PRs: {tracked}"
   :toast/discover-and-sync-done "Discovery and PR sync completed."
-  :toast/link-copied           "Link copied to clipboard"
   :toast/workflow-started      "Workflow started: {name}"
   :toast/workflow-completed    "Workflow completed"
   :toast/workflow-failed       "Workflow failed: {reason}"
@@ -198,15 +197,12 @@
 
   ;; filter chip — labels + menu
   :filter/remove-title         "Remove filter"
-  :filter/cloud-only-label     "Cloud only"
   :filter/menu-pin-global      "Pin to global"
   :filter/menu-make-local      "Make pane-local"
   :filter/menu-copy            "Copy to pane"
   :filter/menu-remove          "Remove"
   :filter/copied-to-pane       "Filter copied to {pane}"
-  :filter/chip-label-op        "{field} {op} {value}"
   :filter/chip-label-value     "{field}: {value}"
-  :filter/chip-label-text      "{field}: \"{value}\""
 
 ;; === fleet.clj ===
  :fleet/last-sync-label         "Last Sync"

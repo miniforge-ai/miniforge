@@ -36,38 +36,32 @@
 (def ^{:stratum 0} ^:private stylesheet-path
   "/css/app.css")
 
+(def ^{:stratum 0} ^:private theme-boot-script-path
+  "/js/theme-boot.js")
+
 (def ^{:stratum 0} ^:private htmx-script-path
   "/js/htmx.min.js")
 
 (def ^{:stratum 0} ^:private htmx-ws-script-path
   "/js/htmx-ws.js")
 
-(def ^{:stratum 0} ^:private i18n-script-path
-  "/js/i18n.js")
-
 (def ^{:stratum 0} ^:private app-script-path
   "/js/app.js")
 
-(def ^{:stratum 0} ^:private filter-script-paths
-  ["/js/filters/runtime.js"
-   "/js/filters/state.js"
-   "/js/filters/persistence.js"
-   "/js/filters/apply.js"
-   "/js/filters/ui.js"
-   "/js/filters/init.js"])
-
-(defn- ^{:stratum 0} messages-hydration-script
-  "Serialize the loaded message catalog into an inline <script> block so
-   the browser-side translator has the same strings the server uses.
+(defn- ^{:stratum 0} messages-data-block
+  "Serialize the loaded message catalog into a JSON data block, so the
+   browser-side translator (i18n.js) has the same strings the server uses.
+   A script of type application/json is data: the browser does not run it.
 
    Locale today is en-US only. When a second locale lands, this is the
    place to negotiate Accept-Language → catalog → emit."
   []
   (let [payload (json/generate-string (messages/all-as-json-map))
-        ;; Standard JSON-in-HTML escape: prevent the JSON from terminating
-        ;; the <script> early if a string value ever contains `</`.
-        safe (str/replace payload "</" "<\\/")]
-    [:script (hutil/raw-string (str "window.MINIFORGE_MESSAGES = " safe ";"))]))
+        ;; `<` appears in JSON only inside strings, where \u003c is the same
+        ;; character. With no `<` left, no value can close the block (`</`)
+        ;; or open an HTML comment (`<!--`) that changes where it ends.
+        safe (str/replace payload "<" "\\u003c")]
+    [:script#miniforge-messages {:type "application/json"} (hutil/raw-string safe)]))
 
 (def ^{:stratum 0} ^:private sidebar-nav-items
   [{:pane :dashboard     :href "/"              :label-key :layout/nav-dashboard}
@@ -201,9 +195,9 @@
    [:meta {:charset "utf-8"}]
    [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
    [:title (messages/t :layout/page-title {:title title})]
+   [:script {:type "module" :async true :blocking "render" :src theme-boot-script-path}]
    [:link {:rel "stylesheet" :href stylesheet-path}]
-   (messages-hydration-script)
-   [:script {:src i18n-script-path}]
+   (messages-data-block)
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
 
@@ -234,9 +228,9 @@
          (mapv #(nav-item current-pane %) sidebar-nav-items))])
 
 (defn- ^{:stratum 1} footer-scripts
+  "app.js is the one ES module entry; it imports i18n.js and the filter modules."
   []
-  (into [[:script {:src app-script-path}]]
-        (mapv (fn [path] [:script {:src path}]) filter-script-paths)))
+  [[:script {:type "module" :src app-script-path}]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

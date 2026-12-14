@@ -1,11 +1,6 @@
 /* Miniforge Web Dashboard - Filter Initialization */
 
-(function registerFilterInit(global) {
-  const runtime = global.miniforgeFilterRuntime;
-  if (!runtime) {
-    return;
-  }
-
+export function registerFilterInit(runtime) {
   function init() {
     runtime.callApi('loadState');
     runtime.callApi('syncPaneFromDOM');
@@ -38,11 +33,10 @@
     });
   });
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  // Module scripts run once parsing ends, before DOMContentLoaded. htmx
+  // wires its refresh triggers on that event, and its listener was added
+  // first, so init's first refresh reaches them.
+  document.addEventListener('DOMContentLoaded', init);
 
   document.addEventListener('DOMContentLoaded', () => {
     const modalContainer = document.getElementById('filter-modal-container');
@@ -53,7 +47,4 @@
       });
     }
   });
-
-  global.miniforge = global.miniforge || {};
-  global.miniforge.filters = runtime.api;
-})(window);
+}
