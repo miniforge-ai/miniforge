@@ -18,7 +18,8 @@ The cache should have made those downloads unnecessary, but every job shared
 one key:
 
 1. A saved cache is never replaced, so the first job to finish decides what it
-   holds. Every other job waits for Structure, which resolves the least.
+   holds. In `ci.yml` every other Linux job waits for Structure, which
+   resolves the least.
 2. Every later job counts the 50 MB cache as a hit, downloads what it lacks,
    and does not save it.
 3. The Babashka minimum job had no cache step at all.
@@ -46,8 +47,8 @@ Three main runs logged the same download counts each time:
 3. The Babashka minimum job in `ci.yml` uses it too.
 4. Pull requests and release tags only restore. They read main's caches, so they
    download only what they change.
-   1. Pull requests held 8.2 of the 10.2 GB in use. GitHub's limit is 10 GB,
-      and it drops the least recently used caches past that.
+   1. Pull requests held about 8 GB of caches, and main about 2 GB. GitHub's
+      limit is 10 GB, and it drops the least recently used caches past that.
    2. Larger caches saved by every pull request would push main's out.
 5. The action pins `actions/cache` by commit, as `release.yml` already did.
 
@@ -66,17 +67,18 @@ Three main runs logged the same download counts each time:
 
 ## Testing Plan
 
-1. `development/test/cache_clojure_deps_test.clj`: 4 tests, 11 assertions, all
+1. `development/test/cache_clojure_deps_test.clj`: 4 tests, 12 assertions, all
    passing.
    1. Only main saves.
    2. Both steps of the action name the same paths and keys.
    3. The key names the job, and the fallbacks are in order.
    4. No workflow caches Maven dependencies under its own key. Every `ci.yml`
       job that installs Clojure or Babashka uses the action.
-2. Eleven file mutations, all caught. They cover the key, the hash, each
-   fallback, both conditions, the save on pull requests, and both workflow
-   checks.
-3. This PR's own CI runs the restore half.
+2. Twelve mutations, all caught. They cover the key, the hash, each
+   fallback, both conditions, the save on pull requests, both workflow
+   checks, and a test that reads no workflow.
+3. This PR's own CI ran the restore half: only the restore step ran, and each
+   job fell back to main's newest cache.
 4. Not run before merge: the save half, which only main does. After the merge:
    1. The first main run saves one cache per job.
    2. The next run's logs should show no downloads in Lint, Test or Build.

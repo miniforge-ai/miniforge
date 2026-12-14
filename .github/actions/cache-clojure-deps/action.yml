@@ -3,15 +3,9 @@ description: >-
   Restore the calling job's Maven and git dependencies, and on main save them
   for later runs.
 
-# Each job has its own cache, named by its id. Jobs resolve different
-# dependencies, and a cache is never replaced once saved. Under one shared key
-# the first job to finish saves its few, and every other job downloads the rest
-# on every run.
-#
-# Only main saves. A pull request reads main's caches, so it downloads only the
-# dependencies it changes. Saving a copy for each pull request would fill the
-# repository's cache limit, and GitHub would drop main's.
-#
+# The key names the job: a saved cache is never replaced, so a shared one holds
+# only what the first job to finish resolved.
+# Only main saves: copies for each pull request would fill the cache limit.
 # Both steps name the same paths and keys: cache-clojure-deps-test checks it.
 runs:
   using: composite

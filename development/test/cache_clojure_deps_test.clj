@@ -90,7 +90,9 @@
 
 (deftest ^{:stratum 2} workflows-cache-through-the-action-test
   (testing "given every workflow → none caches Maven dependencies under a key of its own"
-    (is (empty? (filter caches-maven? (workflow-steps)))))
+    (let [steps (workflow-steps)]
+      (is (some #(uses? action-dir %) steps) "the workflows were read")
+      (is (empty? (filter caches-maven? steps)))))
   (testing "given each CI job that installs Clojure or Babashka → it uses the action"
     (let [jobs (clojure-jobs)]
       (is (contains? jobs :babashka-minimum))
