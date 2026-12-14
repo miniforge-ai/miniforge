@@ -68,6 +68,11 @@
   "Sink connector protocol for data publication. Provides publish."
   protocol/SinkConnector)
 
+(def ^{:stratum 0} WholeOutputSink
+  "Protocol for a sink whose every publish writes an output complete in
+   itself. Provides whole-output?."
+  protocol/WholeOutputSink)
+
 ;; -- Protocol Method Delegates --
 (defn ^{:stratum 0} connect
   "Establish connection to external system."
@@ -93,6 +98,13 @@
   "Persist cursor state for source connector."
   [connector handle connector-id cursor-state]
   (protocol/checkpoint connector handle connector-id cursor-state))
+
+(defn ^{:stratum 0} whole-output?
+  "Whether `connector` says that its every publish writes an output complete
+   in itself."
+  [connector]
+  (and (satisfies? protocol/WholeOutputSink connector)
+       (true? (protocol/whole-output? connector))))
 
 (defn ^{:stratum 0} publish
   "Write records to sink connector. `opts` must hold :publish/record-ids, one
