@@ -24,7 +24,8 @@
   (:require
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.messages :as msg]
-   [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]))
+   [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
+   [ai.miniforge.pipeline-runner.record-outcomes :refer [outcomes?]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -79,7 +80,8 @@
       (nil? record-id)                                       (msg/t :run/recovery-needs-record-id params)
       (not= [id version]
             [pipeline-id (:pipeline-run/version earlier)]) (msg/t :run/recovery-of-another-pipeline params)
-      (empty? record-outcomes)                               (msg/t :run/recovery-without-outcomes params))))
+      (empty? record-outcomes)                               (msg/t :run/recovery-without-outcomes params)
+      (not (outcomes? record-outcomes))                      (msg/t :run/recovery-outcomes-malformed params))))
 
 (defn ^{:stratum 0} due-records
   "Those of `records` whose ids are in the set `ids`."
@@ -87,7 +89,31 @@
   (into [] (comp (filter (comp ids first)) (map second))
         (map vector (record-ids record-id records) records)))
 
+(defn ^{:stratum 0} rejections-not-lifted
+  "The rejections, {:record/id id :rule/ids [...]}, that still hold when
+   stage `stage-def` starts: those of the earlier run whose records no stage
+   in `stage-outputs`, {stage-id records}, has produced in this one. For a
+   publish stage only. A record it was given then is not among them, as the
+   rule that rejected it is on another branch."
+  [{:pipeline/keys [record-id] :pipeline-run/keys [recovers]} {:stage/keys [name family]} stage-outputs]
+  (when (and recovers (= :publish family))
+    (let [read-now (into #{} (mapcat (partial record-ids record-id)) (vals stage-outputs))]
+      (into []
+            (comp (filter (comp #{:rejected} :record/verdict))
+                  (remove (comp read-now :record/id))
+                  (remove (comp #(contains? % name) :record/deliveries))
+                  (map #(select-keys % [:record/id :rule/ids])))
+            (:pipeline-run/record-outcomes recovers)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} rewrote?
+  "Whether publish stage `stage` wrote its whole target again in this run.
+   Only a stage in `published`, the ids of those that called their sink,
+   can have touched it."
+  [connectors published {:stage/keys [id connector-ref] :as stage}]
+  (and (contains? published id)
+       (rewrites? (get connectors connector-ref) stage)))
 
 (defn- ^{:stratum 1} standing
   "What of the earlier `outcome` still holds when the publish stages
@@ -120,13 +146,12 @@
   "The outcomes of a run that went on from one with the outcomes `earlier`:
    this run's own, `outcomes`, each with the earlier deliveries that stand.
    After them, the earlier outcome of each record that this run did not
-   read, so none goes missing. `stages` are all the run's stages, and
-   `connectors` what they are bound to."
-  [earlier connectors stages outcomes]
-  (let [rewritten (into #{}
-                        (comp (filter #(rewrites? (get connectors (:stage/connector-ref %)) %))
-                              (map :stage/name))
-                        stages)
+   read, so none goes missing. `stages` are all the run's stages,
+   `stage-runs` those that started, and `connectors` what they are bound
+   to."
+  [earlier connectors {:keys [stages stage-runs]} outcomes]
+  (let [published (into #{} (comp (filter :publish/deliveries) (map :stage/id)) stage-runs)
+        rewritten (into #{} (comp (filter (partial rewrote? connectors published)) (map :stage/name)) stages)
         before    (into [] (keep (partial standing rewritten)) earlier)
         by-id     (into {} (map (juxt :record/id identity)) before)
         read-now  (into #{} (map :record/id) outcomes)]

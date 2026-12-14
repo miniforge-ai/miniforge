@@ -45,7 +45,8 @@ records as failed still gave a completed run. Counts also cannot say which recor
    2. `connector-stage` uses it. `stage-exec` treats a failure with deliveries as permanent.
    3. A connector's anomaly fails its stage in either shape the repository has: with a category, or with a type.
       Before, one with only a type counted as a connection or as extracted data.
-   4. `spawn`: a stage whose spawn function fails keeps its deliveries, so the records are not sent again.
+   4. `spawn`: a stage whose spawn function fails keeps its deliveries, so the records are not sent again. Its rejected
+      records are counted before the spawn, since a failed stage has no records left to count.
 4. `docs/user-guide/pipeline-stages.md` describes the contract.
 
 ## Testing Plan

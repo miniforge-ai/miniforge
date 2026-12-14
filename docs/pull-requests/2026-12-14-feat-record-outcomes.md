@@ -8,7 +8,8 @@
 
 ## Layer
 
-`pipeline-runner`: the finished run's data.
+1. `pipeline-runner`: the finished run's data.
+2. `pipeline`: one check on the definition.
 
 ## Overview
 
@@ -22,14 +23,19 @@ from the result.
 
 ## Behavior changes
 
-Such a run gains `:pipeline-run/record-outcomes`. Nothing else changes.
+A pipeline that declares a record id gains `:pipeline-run/record-outcomes`. Its publish stages need different names.
+Other pipelines run as before.
 
 ## Changes in Detail
 
 1. `record-outcomes`: a pure function over what a finished run holds. The inputs are its stages, the ids each one
    produced and the stage runs.
 2. `run` adds the outcomes to the run, whether it completed, failed or was cancelled.
-3. `docs/user-guide/pipeline-stages.md` describes them.
+3. Deliveries are listed by stage name, so a name stands for one publish stage. `validate-pipeline` refuses a pipeline
+   with a record id in which two share a name. A stage that spawns a publish stage with a taken name fails.
+4. A stage whose spawn function fails keeps the ids of the records it read, under `:stage/read-ids`. Its records are
+   gone from the result, and the outcomes would have missed them.
+5. `docs/user-guide/pipeline-stages.md` describes all this.
 
 ## Testing Plan
 
@@ -39,7 +45,9 @@ Such a run gains `:pipeline-run/record-outcomes`. Nothing else changes.
 2. A failed transform, a sink that cannot be reached and a publish stage that never started are told apart.
 3. Records an aggregate adds up are consumed, unless they were also published themselves.
 4. A pipeline with no declaration reports no outcomes.
-5. Two publish stages that share a name report the worse of their two deliveries.
+5. A spawned publish stage with a taken name fails the stage that spawns it. `record-id-test` covers the definition.
+6. An ingest stage that waits for another neither consumes nor fails that one's records.
+7. Records read before a spawn function failed are listed as failed.
 
 ## Deployment Plan
 

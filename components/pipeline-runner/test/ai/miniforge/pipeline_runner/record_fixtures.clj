@@ -36,7 +36,8 @@
   {:pipeline/record-id :id :pipeline/publication :allow-partial})
 
 (defn- ^{:stratum 0} source
-  "A source connector that extracts `records`."
+  "A source connector that extracts `records`, or the value of the stage's
+   name in them when they are a map."
   [records]
   (reify
     conn/Connector
@@ -44,7 +45,7 @@
     (close [_ _handle] {:connector/status :closed})
     conn/SourceConnector
     (discover [_ _handle _opts] {:schemas []})
-    (extract [_ _handle _schema-name _opts] {:records records})
+    (extract [_ _handle schema-name _opts] {:records (if (map? records) (get records schema-name) records)})
     (checkpoint [_ _handle _connector-id _cursor-state] {})))
 
 (defn ^{:stratum 0} sink
@@ -76,6 +77,13 @@
 
 (defn- ^{:stratum 0} failing [_records _config]
   (throw (ex-info "transform failed" {})))
+
+(defn- ^{:stratum 0} one-publish
+  "A spawn fn's request for one publish stage, with the config's :child/name."
+  [_records config]
+  [{:spawn/name          (:child/name config)
+    :spawn/family        :publish
+    :spawn/connector-ref :sink}])
 
 (defn ^{:stratum 0} stage
   "The stage `stage-name`, whose id is its name's, after the stages named
@@ -109,7 +117,8 @@
            :pipeline/output-datasets []}
           declared)
    {:source (source records) :sink sink-connector}
-   (cond-> {:transforms {:summed summed :failing failing}}
+   (cond-> {:transforms {:summed summed :failing failing}
+            :spawn-fns  {:failing failing :one-publish one-publish}}
      earlier (assoc :pipeline-run/recovers earlier))))
 
 (def ^{:stratum 1} checked-stages
