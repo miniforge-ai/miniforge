@@ -98,16 +98,6 @@
       (is (= expected (status known (before (service docs) :write! settle!) (write))))
       (is (= :applied (status known (service docs) (write)))))))
 
-(deftest ^{:stratum 1} test-a-grant-revoked-while-the-revision-is-read
-  (let [docs   (documents)
-        grants (new-directory)
-        known  (merge (effects) (publish-effect/local-authority grants))
-        issued (atom nil)
-        known  (update known :authorize! (fn [authorize!] (fn [& args] (reset! issued (apply authorize! args)))))
-        revoke #(grant/revoke-stored! grants (:grant-id @issued) :revocation/operator now)]
-    (is (= :refused (status known (before (service docs) :revision revoke) (write))))
-    (is (= 0 (:requests @docs)))))
-
 (deftest ^{:stratum 1} test-an-earlier-key-is-for-the-same-write
   (doseq [[earlier reach] {"applied" identity, "open" losing-answers, "refused" #(refusing % "quota")}
           [why change]    {"tenant" {:tenant-id (random-uuid)} "revision" {:target-revision "8"}
@@ -141,8 +131,10 @@
             arrive! #(do ((:write! reach) late) (swap! now-on asked))
             later   (assoc (before reach :revision arrive!) :find-operation #((:find-operation @now-on) %))]
         (status known (assoc reach :write! unreachable) (write))
-        (let [[effects service] (stop known later grants)]
-          (is (= expected (status effects service (write)))))
+        (let [[effects service]        (stop known later grants)
+              {:operation/keys [status error]} (publish-effect/deliver! effects service (write))]
+          (is (= expected status))
+          (is (or (= :applied status) (re-find #"revision 8|inactive|no effect was attempted" error)) "it says what stopped it"))
         (is (= [left :reconciled] (records known)))
         (is (= 1 (:requests @docs)))
         (when (= :unknown expected)

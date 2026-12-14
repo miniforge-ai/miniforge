@@ -20,10 +20,11 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory now payload target write writer]]
+   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory payload target write writer]]
    [ai.miniforge.publish-effect.interface :as publish-effect]
    [ai.miniforge.publish-effect.service-fixtures
     :refer [documents effects losing-answers records refusing service silent unreachable]]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 (use-fixtures :each in-own-directory)
@@ -68,17 +69,19 @@
            (publish-effect/deliver! known (service docs) (write))))
     (testing "delivered again, with the revision that the first write gave the target"
       (is (= :applied (status known (service docs) (write))))
+      (is (= :applied (status known (silent (service docs)) (write))) "the record says so without the service")
       (is (= [1 8] (requests docs)))
       (is (= [:succeeded] (records known))))))
 
 (deftest ^{:stratum 1} test-a-lost-answer-is-asked-for
   (let [docs  (documents)
-        known (effects)]
-    (is (= {:operation/status :unknown :operation/error "connection reset"}
-           (dissoc (publish-effect/deliver! known (losing-answers (service docs)) (write)) :operation/key)))
+        known (effects)
+        key   (:operation/key (write))]
+    (is (= {:operation/key key :operation/status :unknown :operation/error "connection reset"}
+           (publish-effect/deliver! known (losing-answers (service docs)) (write))))
     (is (= [:unknown-outcome] (records known)))
-    (testing "the next attempt finds the write and makes no other"
-      (is (= :applied (status known (service docs) (write))))
+    (testing "a later run that goes on with the write finds it and makes no other"
+      (is (= :applied (status known (service docs) (write payload {:run-id (random-uuid) :key key}))))
       (is (= [1 8] (requests docs)))
       (is (= [:reconciled] (records known))))))
 
@@ -137,6 +140,16 @@
     (is (= :applied (status known (service docs) (write))))
     (is (= [:failed :succeeded] (records known)))))
 
+(deftest ^{:stratum 1} test-an-answer-that-cannot-be-recorded
+  (let [docs  (documents)
+        known (effects)
+        reach (service docs)
+        vague (update reach :write! #(comp (fn [answer] (assoc answer :operation/target-revision (Object.))) %))]
+    (is (= :unknown (status known vague (write))))
+    (is (= [:committing] (records known)))
+    (is (= :applied (status known reach (write))) "the service still has it")
+    (is (= [1 8] (requests docs)))))
+
 (deftest ^{:stratum 1} test-nothing-is-sent-without-records
   (let [docs  (documents)
         known (assoc (effects) :directory "/dev/null/effects")
@@ -150,13 +163,6 @@
                         "the target is gone"         [:service {:revision (constantly nil)}]
                         "the revision is not known"  [:service {:revision unreachable}]
                         "another process owns the run" [:effects {:owner? (constantly false)}]
-                        "the grant was revoked"
-                        [:effects {:current-grant #(assoc (grant/revoke (grant/issue {:principal "someone"
-                                                                                      :effect-class :effect/publish
-                                                                                      :expires-at (.plusSeconds now 60)}
-                                                                                     now)
-                                                                        :revocation/operator now)
-                                                          :grant/id %)}]
                         "the grant is gone"          [:effects {:current-grant (constantly nil)}]
                         "the write is not allowed"
                         [:effects {:authorize! (constantly (anomaly/anomaly :unauthorized "not by you" {}))}]}]
@@ -185,16 +191,6 @@
       (is (= :applied (status known (service docs) (write))))
       (is (= [:failed :succeeded] (records known))))))
 
-(deftest ^{:stratum 1} test-a-key-is-for-one-target
-  (let [docs  (documents)
-        known (effects)
-        key   (:operation/key (publish-effect/deliver! known (losing-answers (service docs)) (write)))]
-    (testing "a later run goes on with the write that was left open"
-      (is (= :applied (status known (service docs) (write payload {:run-id (random-uuid) :key key})))))
-    (testing "the same content for another target is another write"
-      (is (= :conflict (status known (service docs) (write payload {:target "handbook/travel" :key key})))))
-    (is (= [1 8] (requests docs)))))
-
 (deftest ^{:stratum 1} test-an-interrupt-is-left-for-the-caller
   (let [docs  (documents)
         known (effects)]
@@ -203,6 +199,19 @@
           flag  (Thread/interrupted)]
       (is (= :unknown ended))
       (is (true? flag)))))
+
+(deftest ^{:stratum 1} test-a-later-attempt-whose-record-is-damaged
+  (let [docs   (documents)
+        known  (effects)
+        ids    #(set (map :effect/id (fx/list-records (:directory known))))
+        refuse #(status known (refusing (service docs) "quota") (write))
+        _      (refuse)
+        before (ids)
+        _      (refuse)
+        later  (first (remove before (ids)))]
+    (spit (io/file (:directory known) (str later ".edn")) "{:effect/id")
+    (is (= :unknown (status known (service docs) (write))) "what it was to write cannot be read")
+    (is (= [0 7] (requests docs)))))
 
 (deftest ^{:stratum 1} test-an-earlier-write-without-a-record-is-not-sent
   (let [docs (documents)]

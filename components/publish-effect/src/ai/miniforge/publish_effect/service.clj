@@ -93,25 +93,6 @@
        :effect/matched? (and (= :applied status) (= payload-hash applied))}
       (no-outcome target answer))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} late-report
-  "Report an attempt at `operation` that was not sent because of `stopped`,
-   as an effect. The one before it may have reached the service since that
-   was last asked, and then the operation is applied."
-  [service operation stopped]
-  (let [{:effect/keys [matched?] :as seen} (observation service operation)]
-    (cond
-      (anomaly/anomaly? seen)
-      {:effect/outcome :unknown-outcome
-       :effect/failure (msg/t :write/earlier-unknown {:stopped stopped :error (:anomaly/message seen)})}
-
-      matched?
-      {:effect/outcome :succeeded :effect/observed (:effect/observed seen)}
-
-      :else
-      {:effect/outcome :failed :effect/failure stopped})))
-
 (comment
   (observation {:find-operation (constantly {:operation/status :absent})}
                {:operation/key (random-uuid) :operation/target "handbook/leave"}))
