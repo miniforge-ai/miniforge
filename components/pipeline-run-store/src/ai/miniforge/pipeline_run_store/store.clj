@@ -29,6 +29,7 @@
    [ai.miniforge.pipeline-run-store.owner-lock :as owner-lock]
    [ai.miniforge.pipeline-run-store.record :as record]
    [ai.miniforge.pipeline-run-store.refusal :refer [refusal]]
+   [ai.miniforge.pipeline-run-store.result :as result]
    [ai.miniforge.pipeline-run-store.transition :as transition]
    [clojure.java.io :as io])
   (:import
@@ -40,8 +41,9 @@
 (defn ^{:stratum 0} open
   "The store in directory `dir`. Nothing is created before the first claim."
   [dir]
-  {:store/owners (io/file dir "owners")
-   :store/runs   (ledger-store/file-ledger (io/file dir "runs"))})
+  {:store/owners  (io/file dir "owners")
+   :store/results (io/file dir "results")
+   :store/runs    (ledger-store/file-ledger (io/file dir "runs"))})
 
 (defn- ^{:stratum 0} claimant
   "This process, as a new owner of a run."
@@ -76,7 +78,7 @@
 (defn- ^{:stratum 0} claimed
   "Run `run-id` as this process owns it, once `(next-state state)` is
    stored; or the anomaly that stopped it, with the claim given up."
-  [{:store/keys [owners runs]} run-id next-state]
+  [{:store/keys [owners results runs]} run-id next-state]
   (anomaly/let-ok [lock (owner-lock/claim! owners run-id)]
     (let [current (try
                     (anomaly/let-ok [found (record/stored runs run-id)
@@ -88,7 +90,8 @@
       (if (anomaly/anomaly? current)
         (do (owner-lock/release! lock)
             current)
-        {:owned/runs    runs
+        {:owned/results results
+         :owned/runs    runs
          :owned/run-id  run-id
          :owned/lock    lock
          :owned/current (atom current)}))))
@@ -114,7 +117,9 @@
 
 (defn ^{:stratum 1} start!
   "Begin a run of `plan` and own it. Refused while the store has an
-   unfinished run of the same id, unless `replace?` says to give that up."
+   unfinished run of the same id, unless `replace?` says to give that up.
+   The results of the run it replaces are deleted, once its own state is on
+   disk."
   [store {:keys [plan implementation replace?]}]
   (let [run-id  (:plan/run-id plan)
         started (fn [{:run/keys [status execution-id]}]
@@ -124,7 +129,9 @@
                                              :plan           plan
                                              :execution-id   (random-uuid)
                                              :implementation implementation))))]
-    (uninterrupted #(claimed store run-id started))))
+    (uninterrupted #(anomaly/let-ok [owned (claimed store run-id started)]
+                      (result/delete-replaced! (:store/results store) (current-state owned))
+                      owned))))
 
 (defn ^{:stratum 1} resume!
   "Own the unfinished run of `plan` whose owner died, to go on with it.
@@ -152,6 +159,24 @@
                          written    (record/write! runs run-id revision next-state)]
           (reset! current written)
           next-state)))))
+
+(defn ^{:stratum 1} stage-result
+  "What stage `stage-id` of the run in `state` produced; see
+   `result/stored`."
+  [{:store/keys [results]} state stage-id]
+  (uninterrupted #(result/stored results state stage-id)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} end-attempt!
+  "Store the `:result` of `attempt`, and only then record that it ended.
+   Nothing is stored for an attempt that is no longer the one running."
+  [{:owned/keys [results] :as owned} attempt {:keys [result] :as end}]
+  (update! owned
+           (fn [state]
+             (anomaly/let-ok [_           (transition/end-attempt state attempt end)
+                              result-hash (result/write! results state attempt result)]
+               (transition/end-attempt state attempt (assoc end :result-hash result-hash))))))
 
 (comment
   (run-state (open "/tmp/runs") (random-uuid)))
