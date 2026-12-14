@@ -155,6 +155,29 @@
                                                                (str (fs/temp-dir) "/rules")))
                        "cannot find the git worktree that holds /no-such-repo"))))
 
+(deftest ^{:stratum 0} a-review-run-through-a-link-finds-the-worktree-it-names-test
+  (fx/with-pr {"app/x.clj" "(ns x)\n"} {"rules/a.mdc" fx/loosened}
+    (fn [root base]
+      (let [links (str (fs/create-temp-dir {:prefix "rule-source-link-"}))
+            link  (str links "/app")]
+        (try
+          (fx/write! links {"app" [:link (str root "/app")]})
+          (testing "the physical top, and the written one only where it names the same directory"
+            (is (= [(str (fs/canonicalize root)) nil] (sut/worktree-roots link)))
+            (is (= [(str (fs/canonicalize root)) root] (sut/worktree-roots (str root "/app")))))
+          (is (str/includes? (:anomaly/message (sut/pr-rules-refusal link base (str root "/rules")))
+                             "come from the PR under review"))
+          (finally (fs/delete-tree links)))))))
+
+(deftest ^{:stratum 0} a-review-of-rules-reached-through-a-link-in-the-worktree-is-refused-test
+  (fx/with-pr {"strict/a.mdc" fx/rule-mdc "loose/a.mdc" fx/rule-mdc
+               "selector" [:link "strict"] "std" [:link "selector"]}
+    {"selector" [:link "loose"]}
+    (fn [root base]
+      (let [{:keys [output scans]} (fx/review root base {:standards "std"})]
+        (is (str/includes? output (str "goes through " (fs/canonicalize root) "/std, a link")))
+        (is (zero? scans))))))
+
 (deftest ^{:stratum 0} a-review-run-from-a-git-hook-reads-the-pr-repository-test
   (fx/with-pr {} {"packs/p.edn" (pr-str {:pack/rules [] :pack/id "loosened"})}
     (fn [root base]

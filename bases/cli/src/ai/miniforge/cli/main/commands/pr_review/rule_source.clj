@@ -28,7 +28,7 @@
 
    Layer 0: a path in git's form, the worktree that holds the repo path, a
             changed path that touches a rule path, the files the PR
-            changes, a link under the rule path
+            changes, a link under the rule path or on the way to it
    Layer 1: a rule path relative to the worktree, the refusal when the
             rules hold a link
    Layer 2: the refusal when the PR changes its own rule source or could
@@ -50,17 +50,24 @@
   [separator rel]
   (str/replace (str rel) separator "/"))
 
-(defn ^{:stratum 0} worktree-root
-  "The top of the git worktree that holds `repo-path`, spelled from
-   `repo-path`: the review may run in a subdirectory of its checkout, and
-   rules beside that subdirectory are still the PR's. Nil when
-   `repo-path` is not a directory or git finds no worktree there."
+(defn ^{:stratum 0} worktree-roots
+  "The top of the git worktree that holds `repo-path`, as `[physical
+   written]`: the review may run in a subdirectory of its checkout, and
+   rules beside that subdirectory are still the PR's. `physical` has
+   every link resolved. `written` is spelled from `repo-path`, and kept
+   only when it resolves to `physical`, as `/var/x` does to
+   `/private/var/x` on macOS: when `repo-path` is a link, `written` names
+   another directory. Nil when `repo-path` is not a directory or git
+   finds no worktree there."
   [repo-path]
   (when (fs/directory? repo-path)
     (let [{:keys [exit out]} (process/sh {:dir (str repo-path) :env (release/local-git-env)}
-                                         "git" "rev-parse" "--show-cdup")]
+                                         "git" "rev-parse" "--show-cdup")
+          up                 (str/trim out)]
       (when (zero? exit)
-        (str (fs/normalize (fs/absolutize (fs/path repo-path (str/trim out)))))))))
+        (let [physical (str (fs/normalize (fs/path (fs/canonicalize repo-path) up)))
+              written  (str (fs/normalize (fs/absolutize (fs/path repo-path up))))]
+          [physical (when (= physical (str (fs/canonicalize written))) written)])))))
 
 (defn ^{:stratum 0} touches?
   "True when `changed`, a path git lists as changed, is `rel`, lies under
@@ -99,19 +106,43 @@
   [path]
   (some #(when (fs/sym-link? %) (str %)) (rest (file-seq (fs/file path)))))
 
+(defn ^{:stratum 0} linked-ancestor
+  "The first link inside `root`, a worktree's physical top, that reading
+   `path` goes through, `path` itself included, or nil. With `rules ->
+   selector -> strict`, a PR that repoints `selector` changes the rules
+   without changing `rules` or a file the rules resolve to. Each name of
+   `path` is resolved in turn, as the filesystem does; a link above the
+   worktree, such as macOS's `/var`, is followed. Nil after 40 links, as
+   in a loop, which the filesystem cannot read either."
+  [root path]
+  (let [path (fs/absolutize path)]
+    (loop [dir (.getRoot path) names (map str (fs/components path)) hops 0]
+      (when-let [[name & more] (when (< hops 40) (seq names))]
+        (let [next (fs/path dir name)]
+          (cond
+            (= "." name)               (recur dir more hops)
+            (= ".." name)              (recur (or (fs/parent dir) dir) more hops)
+            (not (fs/sym-link? next))  (recur next more hops)
+            (fs/starts-with? next root) (str next)
+            :else (let [target (fs/read-link next)]
+                    (recur (if (fs/absolute? target) (.getRoot target) dir)
+                           (concat (map str (fs/components target)) more)
+                           (inc hops)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} repo-relative
   "The forms of `path`, resolved against the working directory as the
-   review reads it, relative to `root`, in git's form (`git-path`): as
-   written, and with links resolved, each kept when it lies in the
-   worktree. \"\" stands for the worktree root. Empty when `path` lies
-   outside it."
-  [root path]
-  (let [forms (fn [p] [(fs/normalize (fs/absolutize p)) (fs/canonicalize p)])]
-    (set (for [[top target] (map vector (forms root) (forms path))
-               :when (fs/starts-with? target top)]
-           (git-path java.io.File/separator (fs/relativize top target))))))
+   review reads it, relative to the worktree's `[physical written]` tops
+   (`worktree-roots`), in git's form (`git-path`): as written, against
+   `written`, and with links resolved, against `physical`, each kept when
+   it lies in the worktree. \"\" stands for the worktree root. Empty when
+   `path` lies outside it."
+  [[physical written] path]
+  (set (for [[top target] [[written (fs/normalize (fs/absolutize path))]
+                           [physical (fs/canonicalize path)]]
+             :when (and top (fs/starts-with? target top))]
+         (git-path java.io.File/separator (fs/relativize top target)))))
 
 (defn ^{:stratum 1} linked-refusal
   "The `:invalid-input` anomaly when a file or directory under `path`
@@ -129,27 +160,31 @@
 (defn ^{:stratum 2} pr-rules-refusal
   "The `:invalid-input` anomaly when the rules the review reads at `path`
    may be the PR's own. A link under `path` is refused wherever `path`
-   lies (`linked-refusal`). When `path` lies inside the git worktree that
-   holds `repo-path` (`worktree-root`), a change the PR makes to `path`
-   or a directory above it is refused; rules read from elsewhere are not
-   the PR's. When git cannot find that worktree, or cannot list the PR's
-   changes against `base-ref`, the review cannot tell, so that is refused
-   too. Nil otherwise, and for a nil `path`, as
-   for a bundled pack with no file."
+   lies (`linked-refusal`). In the git worktree that holds `repo-path`
+   (`worktree-roots`), a change the PR makes to `path` or a directory
+   above it is refused when `path` lies there, and so is a link that
+   reading `path` goes through (`linked-ancestor`): the PR can repoint
+   it. Rules read from elsewhere are not the PR's. When git cannot find
+   that worktree, or cannot list the PR's changes against `base-ref`, the
+   review cannot tell, so that is refused too. Nil otherwise, and for a
+   nil `path`, as for a bundled pack with no file."
   [repo-path base-ref path]
   (when path
     (or (linked-refusal path)
-        (if-let [root (worktree-root repo-path)]
-          (let [rels (repo-relative root path)]
-            (when (seq rels)
-              (if-let [changed (changed-files root base-ref)]
-                (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+        (if-let [roots (worktree-roots repo-path)]
+          (or (when-let [rels (not-empty (repo-relative roots path))]
+                (if-let [changed (changed-files (first roots) base-ref)]
+                  (when-let [file (first (for [f changed rel rels :when (touches? rel f)] f))]
+                    (anomaly/anomaly :invalid-input
+                                     (messages/t :pr/review-rules-in-pr {:path path :file file})
+                                     {:rules path :changed file}))
                   (anomaly/anomaly :invalid-input
-                                   (messages/t :pr/review-rules-in-pr {:path path :file file})
-                                   {:rules path :changed file}))
+                                   (messages/t :pr/review-changes-unknown {:path path :base base-ref})
+                                   {:rules path :base-ref base-ref})))
+              (when-let [link (linked-ancestor (first roots) path)]
                 (anomaly/anomaly :invalid-input
-                                 (messages/t :pr/review-changes-unknown {:path path :base base-ref})
-                                 {:rules path :base-ref base-ref}))))
+                                 (messages/t :pr/review-rules-through-link {:path path :link link})
+                                 {:rules path :link link})))
           (anomaly/anomaly :invalid-input
                            (messages/t :pr/review-repo-unknown {:repo repo-path :path path})
                            {:rules path :repo repo-path})))))
