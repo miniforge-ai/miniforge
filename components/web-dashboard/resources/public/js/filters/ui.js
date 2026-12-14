@@ -9,7 +9,7 @@
   const filterState = runtime.filterState;
 
   function syncCloudOptionButtons() {
-    document.querySelectorAll('.filter-option-cloud-btn').forEach((button) => {
+    document.querySelectorAll('[data-action="toggle-cloud-filter"]').forEach((button) => {
       const filterId = button.dataset.filterId;
       const filterValue = button.dataset.filterValue;
       const scope = button.dataset.scope || 'global';
@@ -19,7 +19,7 @@
   }
 
   function initializeFilterCheckboxes() {
-    document.querySelectorAll('.filter-checkbox').forEach((checkbox) => {
+    document.querySelectorAll('[data-action="toggle-filter"]').forEach((checkbox) => {
       const filterId = checkbox.dataset.filterId;
       const scope = checkbox.dataset.scope;
       const hasExplicitValue = checkbox.hasAttribute('value');
@@ -42,7 +42,7 @@
       checkbox.checked = hasFilter;
     });
 
-    document.querySelectorAll('.filter-text-input').forEach((input) => {
+    document.querySelectorAll('[data-action="set-text-filter"]').forEach((input) => {
       const filterId = input.dataset.filterId;
       const scope = input.dataset.scope;
 
@@ -166,7 +166,7 @@
     const localContainer = document.getElementById('filter-chips');
 
     if (globalContainer) {
-      globalContainer.innerHTML = '';
+      globalContainer.replaceChildren();
       filterState.global.clauses.forEach((clause) => {
         globalContainer.appendChild(createFilterChip(clause, 'global'));
       });
@@ -174,7 +174,7 @@
 
     if (localContainer) {
       runtime.ensurePaneState(runtime.currentPane);
-      localContainer.innerHTML = '';
+      localContainer.replaceChildren();
       filterState.panes[runtime.currentPane].clauses.forEach((clause) => {
         localContainer.appendChild(createFilterChip(clause, 'local'));
       });

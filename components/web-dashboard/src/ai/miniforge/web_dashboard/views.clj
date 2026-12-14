@@ -98,7 +98,7 @@
 (defn- ^{:stratum 0} share-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick "window.miniforge.filters && window.miniforge.filters.shareCurrentView()"
+   {:data-action "share-view"
     :title (messages/t :layout/share-title)}
    (messages/t :layout/share-label)])
 
@@ -113,13 +113,13 @@
 (defn- ^{:stratum 0} refresh-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick "location.reload()"}
+   {:data-action "reload-page"}
    (messages/t :layout/refresh-label)])
 
 (defn- ^{:stratum 0} clear-filters-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick "window.miniforge.filters && window.miniforge.filters.clearFilters('global')"
+   {:data-action "clear-filters"
     :title (messages/t :layout/clear-filters-title)}
    (messages/t :layout/clear-label)])
 
@@ -135,7 +135,7 @@
 (defn- ^{:stratum 0} save-view-button
   []
   [:button.btn.btn-sm.btn-ghost
-   {:onclick (messages/t :layout/save-view-onclick)
+   {:data-action "save-view"
     :title (messages/t :layout/save-view-title)}
    (messages/t :layout/save-view-label)])
 
@@ -212,7 +212,7 @@
   [:div.theme-picker
    [:label {:for "theme-select"} (messages/t :layout/theme-label)]
    [:select#theme-select.theme-select
-    {:onchange "window.miniforge.switchTheme(this.value)"
+    {:data-action "switch-theme"
      :title    (messages/t :layout/theme-title)}
     (for [[value label-key] theme-options]
       [:option {:value value} (messages/t label-key)])]])
