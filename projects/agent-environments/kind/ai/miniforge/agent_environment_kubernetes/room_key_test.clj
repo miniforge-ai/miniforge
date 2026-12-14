@@ -39,6 +39,12 @@
   "Test presence and namespace without reading the bearer token into a result."
   "cd /var/run/secrets/kubernetes.io/serviceaccount && test -r token && test -s token && test -s ca.crt && test -s \"$KUBECONFIG\" && test \"$(cat namespace)\" = \"$1\"")
 
+(def ^{:stratum 0} token-lifetime
+  "Print only the token's lifetime, its exp claim less its iat claim, never the token."
+  (str "p=$(cut -d. -f2 /var/run/secrets/kubernetes.io/serviceaccount/token | tr '_-' '/+'); "
+       "while [ $(( ${#p} % 4 )) -ne 0 ]; do p=\"$p=\"; done; c=$(echo \"$p\" | base64 -d); "
+       "echo $(( $(echo \"$c\" | sed 's/.*\"exp\":\\([0-9]*\\).*/\\1/') - $(echo \"$c\" | sed 's/.*\"iat\":\\([0-9]*\\).*/\\1/') ))"))
+
 (defn- ^{:stratum 0} request [lease-seconds]
   {:environment/isolation :isolation/shared-kernel :environment/namespace-key? true
    :environment/expires-at (.plusSeconds (Instant/now) lease-seconds)
@@ -124,6 +130,54 @@
           (is (= 1 (:kubectl/exit result)))
           (is (str/includes? (:kubectl/err result) "miniforge-agent-environment-provider-rolebindings")))))))
 
+(defn- ^{:stratum 1} check-deadline
+  "The live workload stops by its lease's end and each token lasts 600
+   seconds. Its own shape, resent, passes admission and meets only the
+   existing pod, as it does with the longest lease's deadline; without a
+   deadline, past the longest lease or with an hour token, provider
+   admission refuses it."
+  [admin settings provider leased]
+  (let [space (:target/namespace leased)
+        uid (last (str/split (:target/uid leased) #"/"))
+        runtime (get-in settings [:kubernetes/runtimes :isolation/shared-kernel])
+        longest (get-in settings [:kubernetes/room-limits :room/max-lease-seconds])
+        live (manifests/pod-manifest settings runtime (assoc leased :target/uid uid) (request 3600) (Instant/now))
+        submit #(:kubectl/err (as-provider admin settings ["create" "-f" "-" "--dry-run=server"] (json/generate-string %)))
+        set-deadline (admin settings ["get" "pod" (manifests/pod-name uid) "-n" space "-o" "jsonpath={.spec.activeDeadlineSeconds}"] nil)
+        lifetime (protocol/exec! provider leased {:exec/argv ["sh" "-c" token-lifetime] :exec/timeout-ms 10000})]
+    (testing "given a keyed workload → a deadline within the lease and a 600-second token"
+      (is (<= 1 (or (parse-long (str/trim (str (:kubectl/out set-deadline)))) 0) 3600))
+      (is (= "600" (str/trim (str (:exec/stdout lifetime))))))
+    (testing "given its own shape again, or a deadline of exactly the longest lease → past admission, refused only as a duplicate"
+      (is (str/includes? (submit live) "already exists"))
+      (is (str/includes? (submit (assoc-in live [:spec :activeDeadlineSeconds] longest)) "already exists")))
+    (testing "given no deadline, one past the longest lease, or an hour token → refused by provider admission"
+      (doseq [pod [(update live :spec dissoc :activeDeadlineSeconds)
+                   (assoc-in live [:spec :activeDeadlineSeconds] (inc longest))
+                   (update-in live [:spec :volumes] (fn [vs] (mapv #(cond-> % (:projected %)
+                                                                     (assoc-in [:projected :sources 0 :serviceAccountToken :expirationSeconds] 3600))
+                                                                   vs)))]]
+        (is (str/includes? (submit pod) "miniforge-agent-environment-provider-pods"))))))
+
+(defn- ^{:stratum 1} check-eviction
+  "A keyed workload whose lease ends in 40 seconds is stopped by the kubelet
+   with DeadlineExceeded, without the controller."
+  [admin settings provider]
+  (let [target {:target/namespace (str "mf-env-key-" (random-uuid)) :target/generation 1}
+        provisioned (protocol/provision! provider target (request 40))
+        leased (assoc target :target/uid (:provision/uid provisioned))
+        pod (manifests/pod-name (last (str/split (str (:target/uid leased)) #"/")))
+        reason #(str/trim (str (:kubectl/out (admin settings ["get" "pod" pod "-n" (:target/namespace target)
+                                                               "-o" "jsonpath={.status.phase}/{.status.reason}"] nil))))]
+    (try+
+      (when (is (= :outcome/applied (:step/outcome (peek (:provision/steps provisioned)))))
+        (is (= "Failed/DeadlineExceeded"
+               (loop [n 0]
+                 (let [seen (reason)]
+                   (if (or (= seen "Failed/DeadlineExceeded") (= n 60)) seen (do (Thread/sleep 2000) (recur (inc n)))))))))
+      (finally
+        (protocol/deprovision! provider leased)))))
+
 (defn- ^{:stratum 1} verify-key [provider leased]
   (let [space (:target/namespace leased)
         command {:exec/argv ["sh" "-c" check-files "sh" space] :exec/timeout-ms 10000}
@@ -162,10 +216,12 @@
                          ((juxt :step/name :step/outcome) (peek (:provision/steps provisioned)))))
               (allow-api run settings (:target/namespace leased))
               (stage-client provider run leased)
+              (check-deadline admin settings provider leased)
               (verify-key provider leased)
               (check-binding admin settings leased))
             (finally
-              (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased)))))))))))))
+              (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased))))))))
+          (check-eviction admin settings provider))))))
 
 (comment
   (request 3600)

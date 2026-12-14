@@ -27,8 +27,9 @@ account, an external kubeconfig or credentials in the environment request.
   Bind the local account only after quota, local traffic, DNS and API egress policies
   have been created. Stop on any failed step. Ordinary requests retain the old pod.
 - Match every bootstrap object's room UID label and the workload and binding names
-  against the live namespace UID at admission. Use a one-hour projection with the
-  service account's default audience, CA and namespace. Project a kubeconfig with
+  against the live namespace UID at admission. Use a projection with the service
+  account's default audience, CA and namespace. Its token lasted one hour here;
+  the lease-deadline change (#2912, item 2) cut it to 600 seconds. Project a kubeconfig with
   the local context, namespace and token file path. Never request token data
   from the controller. Readiness check pods have no projection.
 - Verify cluster and namespace identity on withdrawal. Confirm the binding is gone
