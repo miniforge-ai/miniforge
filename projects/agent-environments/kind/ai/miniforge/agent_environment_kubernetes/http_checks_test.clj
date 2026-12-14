@@ -40,6 +40,29 @@
   "What the fixture made: `:provider`, `:target`, `:image` and `:as-admin`, a runner of args and stdin."
   nil)
 
+(def ^{:stratum 0} check-timeout-ms
+  "A check's timeout where it should answer: long enough that a Service that answers is not read as timed out on a
+   loaded kind node."
+  10000)
+
+(def ^{:stratum 0} drop-timeout-ms
+  "The drop case's check timeout: short, so the case is quick, and long enough to be most of the time the check
+   takes."
+  6000)
+
+(def ^{:stratum 0} drop-latest-ms
+  "The longest the drop case's check may take: its timeout and the check pod's create, start and delete on kind.
+   It is below the pod's deadline, the timeout and the 15 s start allowance, so a watchdog that never fires fails."
+  18000)
+
+(def ^{:stratum 0} policy-attempts
+  "How many times the drop case runs its check until the network policy takes effect, which takes seconds on kind."
+  10)
+
+(def ^{:stratum 0} check-pod-polls
+  "How many one-second reads to wait for a check pod: its create and start on kind take a few seconds."
+  30)
+
 (defn- ^{:stratum 0} admitted? [result] (= 0 (:kubectl/exit result)))
 
 (defn- ^{:stratum 0} polled
@@ -75,16 +98,16 @@
     [answer (quot (- (System/nanoTime) start) 1000000)]))
 
 (defn- ^{:stratum 1} answer
-  "The answer to an HTTP check of `path` on the Service `service`, with a 10 s timeout."
+  "The answer to an HTTP check of `path` on the Service `service`, with `check-timeout-ms`."
   [service path]
   (let [{:keys [provider target]} *room*]
-    (protocol/run-check! provider target (room/http-check service path) 10000)))
+    (protocol/run-check! provider target (room/http-check service path) check-timeout-ms)))
 
 (defn- ^{:stratum 1} connected
-  "Whether a TCP check of port 80 on the Service `service`, with a 10 s timeout, connected."
+  "Whether a TCP check of port 80 on the Service `service`, with `check-timeout-ms`, connected."
   [service]
   (let [{:keys [provider target]} *room*]
-    (:result/connected? (protocol/run-check! provider target (room/tcp-check service) 10000))))
+    (:result/connected? (protocol/run-check! provider target (room/tcp-check service) check-timeout-ms))))
 
 (defn- ^{:stratum 1} room-read
   "kubectl's parsed JSON for `args` in the room's namespace, read as an administrator."
@@ -123,7 +146,8 @@
         (#{"Succeeded" "Failed"} ended)))))
 
 (defn- ^{:stratum 1} started-check-endpoints
-  "The `checks` Service's endpoints whose target is a check pod now in the room with its container running."
+  "The `checks` Service's endpoints whose target is a check pod now in the room with its container ready, which,
+   with no readiness probe on a check pod, means running."
   []
   (let [{:keys [as-admin target]} *room*
         listed #(:items (parsed (as-admin ["get" %1 "-n" (:target/namespace target) "-l" %2 "-o" "json"] nil)))
@@ -221,14 +245,16 @@
       (is (admitted? (in-room! [room/drop-policy])))
       (testing "given the network dropping every connection to it → a check pod made, then timed out, at the timeout"
         (let [timed-out? #(true? (:result/timed-out? (first %)))
-              running (future (polled 10 timed-out? #(checked (room/tcp-check "drop") 6000)))]
-          (is (seq (polled 30 seq check-pods)))
-          (let [[dropped ms] @running]
-            (is (true? (:result/timed-out? dropped)) (pr-str dropped))
-            (is (<= 6000 ms 18000) (str ms " ms")))))
+              running (future (polled policy-attempts timed-out? #(checked (room/tcp-check "drop") drop-timeout-ms)))
+              seen (future (polled check-pod-polls seq check-pods))
+              [dropped ms] @running]
+          (is (seq @seen))
+          (is (true? (:result/timed-out? dropped)) (pr-str dropped))
+          (is (<= drop-timeout-ms ms drop-latest-ms) (str ms " ms"))))
       (finally
-        (let [{:keys [as-admin target]} *room*]
-          (as-admin ["delete" "networkpolicy" "drop-ingress" "-n" (:target/namespace target)] nil))))
+        (let [{:keys [as-admin target]} *room*
+              policy (get-in room/drop-policy [:metadata :name])]
+          (as-admin ["delete" "networkpolicy" policy "-n" (:target/namespace target)] nil))))
     (testing "given each check ended → no check pod left"
       (is (= [] (check-pods))))))
 
@@ -256,7 +282,7 @@
   (when kind-cluster
     (let [{:keys [provider target]} *room*
           running (future (checked (room/http-check "hang" "/") 30000))]
-      (is (seq (polled 30 seq #(check-pods running?))) "a check pod's container running before the cancel")
+      (is (seq (polled check-pod-polls seq #(check-pods running?))) "a check pod's container running before the cancel")
       (testing "given a check pod running → both cancel steps applied, and the check pod gone"
         (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider target)))))
         (is (= [] (check-pods))))

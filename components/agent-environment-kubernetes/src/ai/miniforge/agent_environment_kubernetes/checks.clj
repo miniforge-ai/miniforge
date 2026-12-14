@@ -72,6 +72,23 @@
 
 (def ^{:stratum 0} connected-marker "What `tcp-script` writes once it connected." "miniforge-check-connected")
 
+(def ^{:stratum 0} termination-log
+  "Where `tcp-script` and `http-script` write their one marker or status: the kubelet's default termination message
+   path, which the check pod's status reports as its container's termination message."
+  "/dev/termination-log")
+
+(def ^{:stratum 0} expired-file
+  "The file `watchdog` makes just before it kills `nc`. Only this file means the check timed out: `nc`'s own end
+   cannot tell the watchdog's kill from a failure that comes as it fires."
+  "/tmp/expired")
+
+(def ^{:stratum 0} response-fifo "The FIFO `http-script`'s `nc` writes into and `head` reads from." "/tmp/response")
+
+(def ^{:stratum 0} watchdog
+  "The scripts' watchdog, started once `nc` runs in the background as $p: after $1 whole seconds it makes the file
+   $e, then kills `nc`. Its own process id is left in $w, so the script can stop it once `nc` ends."
+  "( sleep \"$1\"; : > \"$e\"; kill -KILL \"$p\" ) & w=$!; ")
+
 (def ^{:stratum 0} status-pattern "A status code as `http-script` writes it." #"[1-5][0-9]{2}")
 
 (def ^{:stratum 0} pod-kinds "The check kinds that run in a check pod of their own." #{:check/tcp :check/http})
@@ -210,9 +227,9 @@
    that file means timed out; a refusal that comes as the watchdog fires
    may read as timed out. Exits 0 once it has written. No argument is part
    of the script, and nothing follows a redirect."
-  (str "m=/dev/termination-log; for b in nc sleep; do command -v \"$b\" >/dev/null || "
+  (str "m=" termination-log "; for b in nc sleep; do command -v \"$b\" >/dev/null || "
        "{ printf %s " unsupported-marker " > $m; exit 0; }; done; "
-       "nc -z -n \"$2\" \"$3\" & p=$!; e=/tmp/expired; ( sleep \"$1\"; : > \"$e\"; kill -KILL \"$p\" ) & w=$!; "
+       "nc -z -n \"$2\" \"$3\" & p=$!; e=" expired-file "; " watchdog
        "wait \"$p\"; c=$?; kill -KILL \"$w\" 2>/dev/null; if [ \"$c\" = 0 ]; then printf %s " connected-marker " > $m; "
        "elif [ -e \"$e\" ]; then printf %s " timed-out-marker " > $m; else printf %s " unanswered-marker " > $m; fi"))
 
@@ -231,10 +248,10 @@
    whenever a background process exits. Exits 0 once it has written, 1
    when it cannot make the FIFO. No argument is part of the script, and
    nothing follows a redirect."
-  (str "m=/dev/termination-log; f=/tmp/response; for b in nc mkfifo sleep head; do command -v \"$b\" >/dev/null || "
+  (str "m=" termination-log "; f=" response-fifo "; for b in nc mkfifo sleep head; do command -v \"$b\" >/dev/null || "
        "{ printf %s " unsupported-marker " > $m; exit 0; }; done; mkfifo \"$f\" || exit 1; "
        "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n' \"$4\" \"$5\" | "
-       "nc \"$2\" \"$3\" > \"$f\" & p=$!; e=/tmp/expired; ( sleep \"$1\"; : > \"$e\"; kill -KILL \"$p\" ) & w=$!; "
+       "nc \"$2\" \"$3\" > \"$f\" & p=$!; e=" expired-file "; " watchdog
        "l=$(head -n 1 < \"$f\"; printf .); kill -KILL \"$w\" \"$p\" 2>/dev/null; t=$(printf '\\n.'); r=$(printf '\\r'); "
        "case $l in *\"$t\") l=${l%\"$t\"}; l=${l%\"$r\"};; *) l=;; esac; "
        "case $l in 'HTTP/1.'[01]' '[1-5][0-9][0-9]|'HTTP/1.'[01]' '[1-5][0-9][0-9]' '*) "
@@ -243,10 +260,11 @@
        "else printf %s " unanswered-marker " > $m; fi;; esac"))
 
 (defn ^{:stratum 1} pod-result
-  "A TCP or HTTP check's result from how its pod ended: the status
-   `http-script` wrote; connected, not connected, timed out or
-   `check-unsupported` as `tcp-script` or `http-script` wrote;
-   `check-probe-failed` for any other end; or the pod's anomaly as it is."
+  "A TCP or HTTP check's result from how its pod ended: timed out once the
+   pod's deadline or the wait for it passed; the status `http-script`
+   wrote; connected, not connected, timed out or `check-unsupported` as
+   `tcp-script` or `http-script` wrote; `check-probe-failed` for any other
+   end; or the pod's anomaly as it is."
   [check ended]
   (let [named {:result/check (:check/name check)}
         message (:pod/message ended)]
@@ -260,6 +278,16 @@
       (= timed-out-marker message) (assoc named :result/timed-out? true)
       (= unsupported-marker message) (unsupported check)
       :else (probe-failed ended))))
+
+(defn- ^{:stratum 1} probed
+  "How a check pod from the settings' pinned check image ended, running `script` under `sh -c` with the whole
+   seconds of `timeout-ms` as $1 and `args` after it."
+  [settings run placed timeout-ms script args]
+  (let [image (:kubernetes/check-image settings)
+        argv (into ["sh" "-c" script "sh" (whole-seconds timeout-ms)] args)
+        spec {:pod/image image
+              :pod/argv argv}]
+    (check-pod/ran run settings placed spec timeout-ms check-pod/system-clock)))
 
 (defn- ^{:stratum 1} reached
   "`(on-ip ip)` with `check`'s Service's cluster IP, read from the API. A Service that does not exist has not
@@ -284,13 +312,8 @@
   (let [bounded #(result check (cluster/exec run (:target/namespace placed) (manifests/pod-name (:target/uid placed))
                                              (into ["sh" "-c" bounded-script "sh" (seconds timeout-ms)] %) nil))
         port (str (:check/port check))
-        wait (whole-seconds timeout-ms)
         host (str (:check/service check) ":" port)
-        image (:kubernetes/check-image settings)
-        probe (fn [script & args]
-                (let [spec {:pod/image image
-                            :pod/argv (into ["sh" "-c" script "sh" wait] args)}]
-                  (pod-result check (check-pod/ran run settings placed spec timeout-ms check-pod/system-clock))))]
+        probe #(pod-result check (probed settings run placed timeout-ms %1 %&))]
     (case (:check/kind check)
       :check/command (bounded (:check/argv check))
       :check/tcp (reached run placed check #(probe tcp-script % port))
