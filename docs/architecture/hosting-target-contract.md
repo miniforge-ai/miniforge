@@ -189,14 +189,18 @@ Where miniforge sends the events it must keep outside its own process.
 1. One command runs every need's fixture against a target named by
    configuration: an EDN file naming the adapter and settings for each
    need.
-2. Results go through the `qualification` component (`run-gate!`), one
+2. Fixtures run their checks through the `conformance` component. The
+   cluster's older fixture does not yet. Each check gets a fresh target,
+   and one that throws is failed. Its result names the exception's class
+   only, since the text can quote a secret.
+3. Results go through the `qualification` component (`run-gate!`), one
    criterion per check. A check is `:status/pass`, `:status/fail`,
    `:status/unrun` or `:status/unsupported`. Only a pass counts; a missing
    adapter or an unrun check keeps the gate from passing.
-3. Each result records whether its adapter is a miniforge local adapter or
+4. Each result records whether its adapter is a miniforge local adapter or
    the target owner's. A run against local adapters qualifies the local
    target only.
-4. A target missing a required grant, or granting a forbidden one, fails
+5. A target missing a required grant, or granting a forbidden one, fails
    with that need and that check named.
 
 ## Delivery

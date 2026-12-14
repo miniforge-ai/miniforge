@@ -18,48 +18,47 @@
 (ns ai.miniforge.compliance-scanner.scan-content-rules
   "Per-rule content-scan orchestration across the repo index, split out
    of `scan` (rule 210: an eighth real layer there is the signal to split
-   it). Resolves detection configs (from a pre-compiled pack or by
-   compiling standards-path), then runs each rule across the repo index
-   (full scan or incremental via a changed-files set) and enriches the
-   resulting violations with remediation metadata.
+   it). Resolves detection configs from the pack in opts, then runs each
+   rule across the repo index (full scan or incremental via a
+   changed-files set) and enriches the resulting violations with
+   remediation metadata.
 
-   Layer 0: Per-rule-config file scan + detection-config loading from
-            standards-path
-   Layer 1: Full/incremental per-rule repo scan + rule-config resolution
+   Layer 0: Per-rule-config file scan + rule-config resolution
+   Layer 1: Full/incremental per-rule repo scan
    Layer 2: Scan + enrich a single rule config"
   (:require
    [ai.miniforge.compliance-scanner.scan-content      :as scan-content]
    [ai.miniforge.compliance-scanner.scan-pack-config   :as pack-config]
-   [ai.miniforge.policy-pack.interface                 :as policy-pack]
+   [ai.miniforge.compliance-scanner.symlink            :as symlink]
    [ai.miniforge.repo-index.interface                  :as repo-index]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} scan-file-record
   "Load and scan a single file record against a rule config.
-   Returns vector of raw Violation maps, or [] if the file cannot be read."
+   Returns vector of raw Violation maps, or [] if the file cannot be read.
+   A link is not read through: `scan-repo` has already dropped linked
+   paths, so one here, at the file or a directory above it, was put in
+   after that check, and `symlink/read-in-repo` gives `:linked`."
   [rule-cfg index file-record]
   (let [path    (:path file-record)
         content (try
-                  (slurp (str (:repo-root index) "/" path))
+                  (symlink/read-in-repo (:repo-root index) path)
                   (catch Exception _ nil))]
-    (if content
+    (if (string? content)
       (scan-content/scan-file rule-cfg path content)
       [])))
 
-(defn ^{:stratum 0} load-pack-detection-configs
-  "Load compiled pack from standards-path and convert rules to detection configs.
-   Returns vector of detection config maps, or nil if pack unavailable."
-  [standards-path opts]
-  (try
-    (let [result (policy-pack/compile-standards-pack standards-path)]
-      (when (:success? result)
-        (let [rules     (get-in result [:pack :pack/rules])
-              filtered  (pack-config/filter-pack-rules rules opts)
-              configs   (keep pack-config/pack-rule->detection-config filtered)]
-          (when (seq configs)
-            (vec configs)))))
-    (catch Exception _ nil)))
+(defn ^{:stratum 0} get-rule-configs
+  "Detection configs for the rules of opts :pack that pass the :rules
+   filter, with the anomaly of each rule
+   `pack-config/pack-rule->detection-config` refuses. The pack is the only
+   source: when none of its rules qualify the result is empty, and no
+   standards are compiled in its place, since their rules and refusals
+   would come from a source the caller did not choose. [] without a pack."
+  [opts]
+  (vec (keep pack-config/pack-rule->detection-config
+             (pack-config/filter-pack-rules (get-in opts [:pack :pack/rules]) opts))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -83,17 +82,6 @@
                                  (and (contains? changed-files (:path f))
                                       (file-pred (:path f))))))]
     (mapcat #(scan-file-record cfg index %) matching)))
-
-(defn ^{:stratum 1} get-rule-configs
-  "Resolve detection configs from opts :pack or by compiling from standards-path.
-   Returns vector of detection config maps, or nil if none found."
-  [opts standards-path]
-  (or (when-let [pack (get opts :pack)]
-        (let [rules    (get pack :pack/rules)
-              filtered (pack-config/filter-pack-rules rules opts)]
-          (when (seq filtered)
-            (vec (keep pack-config/pack-rule->detection-config filtered)))))
-      (load-pack-detection-configs standards-path opts)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
