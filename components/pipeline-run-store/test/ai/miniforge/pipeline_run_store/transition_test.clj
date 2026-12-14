@@ -166,7 +166,8 @@
       (is (= {"Extract" :pending "Check" :pending "Publish" :pending} (statuses waiting)))
       (is (= [] (:run/ended-stages waiting)))
       (is (= later (retry-at waiting) (retry-at (run-store/take-over waiting {:pid 200 :at later})))))
-    (testing "once it has started, it waits for nothing"
+    (testing "once it has started, which its owner may do before that time, it waits for nothing"
+      (is (.isBefore at later))
       (is (nil? (retry-at restarted)))
       (is (= [:transient-failure nil]
              (map :attempt/outcome (get-in restarted [:run/stages extract :stage/attempts])))))

@@ -8,7 +8,8 @@
 
 ## Layer
 
-`pipeline-run-store`: reading back, retry times and refusals. Nothing uses the store yet.
+1. `ledger-store`: its refusals also name the file of a record that is missing or does not fit.
+2. `pipeline-run-store`: reading back, retry times and refusals. Nothing uses the store yet.
 
 ## Overview
 
@@ -24,12 +25,15 @@ Fourth part of #2424. The pipeline runner is the store's first user, and these a
 1. `ended-results`: `[[stage-id result] ...]` for each stage that ended, in that order. A stage that ended `:unknown`
    has a nil result. One result that cannot be read makes the whole answer an anomaly.
 2. `end-attempt` takes a `:retry-at`. The stage is then pending again and keeps that time until it starts. Only a
-   transient failure may have one.
+   transient failure may have one. The store does not refuse an earlier start: the owner waits. It has to start a
+   waiting stage sooner when the run is cancelled, so that the stage ends.
 3. `start-run!` replaces an unfinished run in which no stage ever started. Nothing had happened in it, so nobody has
    to choose between resuming and replacing it.
 4. Four new reasons say which file the ledger could not read or write, and why: `:record/unreadable`,
    `:record/not-written`, `:result/unreadable` and `:result/not-written`. Before, the caller got the ledger's own
-   anomaly.
+   anomaly. For a result they also have the revision of the record that is missing or does not fit.
+5. The ledger gave only the revision for such a record, and only the key for a state file that holds another run. It
+   now gives the path too.
 
 ## Testing Plan
 
@@ -37,7 +41,9 @@ Fourth part of #2424. The pipeline runner is the store's first user, and these a
    the answer an anomaly.
 2. `transition-test`: a stage that waits is pending, keeps the stages after it pending, and survives a change of
    owner. A permanent failure with a retry time is refused.
-3. `store-test`: an untouched run is replaced and a started one is not. A cut state file is refused with its path and
+3. `result-test` and `journal-ledger-test`: one of several records is deleted or changed. The refusal has the path and
+   the revision of the one that does not fit.
+4. `store-test`: an untouched run is replaced and a started one is not. A cut state file is refused with its path and
    the reader's message.
 
 ## Deployment Plan
@@ -46,9 +52,9 @@ None.
 
 ## Related Issues/PRs
 
-Part of #2424 (tracker #2421), on top of the stage results PR. The runner's journal follows.
+Part of #2424 (tracker #2421), on top of #3005. The runner's journal follows.
 
 ## Checklist
 
 - [x] A result that cannot be read is never skipped.
-- [x] Every refusal about a file names it.
+- [x] A refusal about a file that cannot be read or written names the file.

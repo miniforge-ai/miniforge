@@ -151,7 +151,9 @@
 (defn ^{:stratum 2} start-attempt
   "`state` with the next attempt at stage `stage-id` running. `repeatable?`
    says whether the stage may run again when nobody knows how this attempt
-   ended. Refused when the stage is not ready."
+   ended. Refused when the stage is not ready. Its `:stage/retry-at` is for
+   the owner to wait for and refuses nothing: a cancelled run ends a stage
+   that waits by one more attempt, and a clock may be set back."
   [state stage-id {:keys [repeatable? at]}]
   (let [stage (get-in state [:run/stages stage-id])
         next-attempt {:attempt/number      (inc (count (:stage/attempts stage)))
@@ -177,7 +179,7 @@
    `:outcome`. `:children` are the definitions of the stages it spawned, and
    `:result-hash` is the hash of the file that holds its result, if it has
    one. With `:retry-at`, which only a transient failure may have, the stage
-   has not ended: it waits to start again then. Once some stage did not
+   has not ended: it waits to be started again. Once some stage did not
    complete, the pending ones are skipped, new children included. Refused
    when `attempt` is not the one running, because its owner was replaced or
    its stage has ended, and when it is nil."

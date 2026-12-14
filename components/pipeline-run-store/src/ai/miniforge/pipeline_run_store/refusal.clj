@@ -34,11 +34,13 @@
 (defn ^{:stratum 1} explained
   "`answer`, what the ledger gave for a file. When that is an anomaly, the
    refusal that `message-key` names instead, about `params`, the :file and
-   what is wrong with it under :detail."
+   what is wrong with it under :detail. The :file is the path, or the
+   ledger's key when no file is to blame. A refused :revision is kept."
   [message-key params {:anomaly/keys [type message data] :as answer}]
   (if (anomaly/anomaly? answer)
-    (let [{:ledger/keys [path key detail]} data]
-      (refusal type message-key (assoc params :file (or path key) :detail (or detail message))))
+    (let [{:ledger/keys [path key detail revision]} data]
+      (refusal type message-key (cond-> (assoc params :file (or path key) :detail (or detail message))
+                                  revision (assoc :revision revision))))
     answer))
 
 (comment

@@ -183,10 +183,14 @@
 
 (deftest ^{:stratum 1} test-a-refusal-names-the-file-and-the-problem
   (run-store/release-run! (run-store/start-run! (store) wanted))
-  (spit (record-file) "{:cut")
-  (let [message (:anomaly/message (run-store/run-state (store) run-id))]
-    (is (str/includes? message (.getPath (record-file))))
-    (is (str/includes? message "EOF while reading"))))
+  (let [written (slurp (record-file))
+        others  (.replace written (str ":ledger/key [#uuid \"" run-id) (str ":ledger/key [#uuid \"" (random-uuid)))]
+    (is (not= written others))
+    (doseq [[text problem] [["{:cut" "EOF while reading"] [others ":ledger/misplaced-record"]]]
+      (spit (record-file) text)
+      (let [message (:anomaly/message (run-store/run-state (store) run-id))]
+        (is (str/includes? message (.getPath (record-file))))
+        (is (str/includes? message problem))))))
 
 (deftest ^{:stratum 1} test-a-change-that-cannot-be-stored-does-not-happen
   (let [owner  (run-store/start-run! (store) wanted)

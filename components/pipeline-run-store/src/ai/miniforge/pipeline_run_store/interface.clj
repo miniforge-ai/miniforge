@@ -64,7 +64,9 @@
   "`state` with the next attempt at stage `stage-id` running, from
    {:repeatable? :at}. `:repeatable?` says whether the stage may run again
    when nobody knows how this attempt ended. Refused unless the stage is
-   pending and every stage it depends on has completed."
+   pending and every stage it depends on has completed. Waiting until a
+   stage's `:stage/retry-at` is up to the caller, who may have to start the
+   stage sooner to end a run that was cancelled."
   [state stage-id start]
   (transition/start-attempt state stage-id start))
 

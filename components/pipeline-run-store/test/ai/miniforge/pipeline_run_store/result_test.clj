@@ -75,6 +75,13 @@
 (defn- ^{:stratum 1} read! [state]
   (run-store/stage-result (store) state (extract state)))
 
+(defn- ^{:stratum 1} end-without-time!
+  "Try to end the attempt that `state` has running at Extract, but leave out
+   when. Its result is stored, and its end is refused."
+  [owned state]
+  (run-store/end-attempt! owned (run-store/running-attempt state (extract state))
+                          {:outcome :succeeded :children [] :result produced}))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-later-owner-reads-what-a-stage-produced
@@ -135,12 +142,9 @@
         unwritten (fn [owned state]
                     (allow! "r-x------")
                     (try (end! owned state produced)
-                         (finally (allow! "rwx------"))))
-        malformed (fn [owned state]
-                    (run-store/end-attempt! owned (run-store/running-attempt state (extract state))
-                                            {:outcome :succeeded :children [] :result produced}))]
+                         (finally (allow! "rwx------"))))]
     (doseq [[why failed-end refused] [["the state could not be written" unwritten :unavailable]
-                                      ["the end had no time" malformed :invalid-input]]]
+                                      ["the end had no time" end-without-time! :invalid-input]]]
       (testing (str "its result was stored, but " why)
         (let [owned  (extracting {:replace? true})
               before (run-store/current-state owned)]
@@ -183,6 +187,26 @@
     (io/delete-file file)
     (is (= [:unavailable :result/not-as-recorded] (reason (read! state))))
     (run-store/release-run! owned)))
+
+(deftest ^{:stratum 2} test-a-refusal-names-the-record-that-does-not-fit
+  (doseq [[why damage! problem revision] [["is missing" io/delete-file :history/missing-record 1]
+                                          ["was changed" #(spit % (.replace (slurp %) ":id 1" ":id 3"))
+                                           :history/broken-chain 2]]]
+    (testing (str "the first of an attempt's two records " why)
+      (let [owned  (extracting {:replace? true})
+            before (run-store/current-state owned)
+            _      (end-without-time! owned before)
+            state  (end! owned before produced)
+            files  (vec (sort (result-files state)))]
+        (damage! (first files))
+        (is (= {:refusal/reason :result/unreadable
+                :stage          (extract state)
+                :attempt        1
+                :file           (.getPath (nth files (dec revision)))
+                :detail         problem
+                :revision       revision}
+               (:anomaly/data (read! state))))
+        (run-store/release-run! owned)))))
 
 (deftest ^{:stratum 2} test-a-new-run-deletes-only-the-results-it-replaces
   (let [finished (fn [options]
