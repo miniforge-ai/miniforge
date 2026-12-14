@@ -45,6 +45,7 @@
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.commands.pr-review.render :as render]
+   [ai.miniforge.cli.main.commands.pr-review.rule-source :as rule-source]
    [ai.miniforge.cli.main.commands.scan.options :as options]
    [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.display :as display]
@@ -216,7 +217,10 @@
    and nothing is scanned or posted. With no `:pack`, the same is done when
    the standards path, the default included, is not a directory or defines
    no rule (`options/standards-dir-refusal`): a review that ran no rule
-   would otherwise report no findings as a pass."
+   would otherwise report no findings as a pass. The review is refused,
+   too, when its rule source, the pack if named, else the standards path,
+   lies in `repo-path` and the PR changes it against `base-ref`
+   (`rule-source/pr-rules-refusal`): those rules are the PR's own."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path
@@ -227,7 +231,8 @@
         refusal  (or (options/standards-refusal opts)
                      (when (anomaly/anomaly? pack-map) pack-map)
                      (out-refusal out)
-                     (when-not pack (options/standards-dir-refusal standards)))]
+                     (when-not pack (options/standards-dir-refusal standards))
+                     (rule-source/pr-rules-refusal repo-path base-ref (or pack standards)))]
     (if refusal
       (do (display/print-error (options/refusal-message refusal))
           refusal)

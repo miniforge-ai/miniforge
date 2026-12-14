@@ -568,6 +568,8 @@
   :pr/review-base-required "pr-review: --base <git-ref> is required (e.g., --base origin/main)"
   :pr/review-unknown-out "pr-review: unknown --out format: {fmt}"
   :pr/review-failed "pr-review failed: {message}"
+  :pr/review-rules-in-pr "pr-review: the rules at {path} come from the PR under review, which changes {file}; name rules the PR does not change with --standards or --pack"
+  :pr/review-changes-unknown "pr-review: cannot list the files the PR changes against {base}, so it cannot tell whether the PR changes its rules at {path}"
   :pr/review-summary "policy-review: {total} violations ({auto-fixable} auto-fixable, {needs-review} need review) across {files} files / {rules} rules"
   :pr/review-posted "Posted review with {count} inline comment(s): {url}"
   :pr/review-post-failed "pr-review post failed: [{code}] {message}"
