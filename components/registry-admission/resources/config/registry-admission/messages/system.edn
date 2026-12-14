@@ -1,0 +1,10 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:registry-admission/messages
+ {:refusal/denied "This credential does not cover that repository"
+  :refusal/unauthorized "A credential that works is needed"
+  :refusal/unreachable "The registry behind this gateway gave no answer"
+  :refusal/unsupported "Only the requests of a push or a pull are served here"
+  :scope/invalid "A registry credential needs a tenant id, a run id and an expiry still to come"}}
