@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 3 of 17 that replace PR #2263. Based on PR 2b (`fix/pr-fix-session-check-once`). The fix loop now runs the gate
+PR 3 of 18 that replace PR #2263. Based on PR 2b (`fix/pr-fix-session-check-once`). The fix loop now runs the gate
 component's `:syntax` and `:no-secrets` gates on each fix once it is applied, in the fix worktree and with an
 explicit git environment, and takes a refused fix back. It pins the base to the PR branch's tip on origin when it
 starts, and refuses a fix
@@ -130,7 +130,10 @@ be narrowed to one file, and could read a stale file instead of the fix (threads
     and HEAD where the worktree has no origin or is no git repository.
 11. The test namespaces of pr-lifecycle, gate and release-executor, and the other components' tests that use them:
     1490 tests, 6552 assertions, 0 failures. After the review fixes: 1493 tests, 6573 assertions, 0 failures, with
-    main merged in.
+    main merged in. After merging PR 2b, which brings main through 02c6ab190, with PR 2 squash-merged as aa1dd3265
+    (#2828), and PR 2b's review fixes: 1496 tests, 6584 assertions, 0 failures. The merge changed none of this PR's
+    files. The 23 mutants that run in this PR, rerun after the merge: all killed. XG15's edit now names the gate
+    call as this PR's review fixes left it.
 12. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants, 13
     killed here: `:syntax` removed from the fix gates, by each malformed-Clojure test (S1, S1b); the gates inheriting
     the process environment (M1); no HEAD comparison (M2); artifact base refs reaching the gates (M3); the PR branch ref
@@ -179,7 +182,7 @@ that passes the gates and then fails to commit stays written, uncommitted, as on
 
 ## Related Issues/PRs
 
-Part of a stack of 17 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
+Part of a stack of 18 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
 budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14, with review fixes
 added. This is PR 3.
 
@@ -191,24 +194,20 @@ added. This is PR 3.
 5. PR 2, `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session.
 6. PR 2b, `fix/pr-fix-session-check-once`: the session check runs once per session and any result stops the turn; no
    curator for it.
-7. PR 3, `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused (this
-   PR).
+7. PR 3, `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused (this PR).
 8. PR 4, `fix/pr-fix-push-by-id`: the checked fix commit is pushed by its id; host-side git refuses ext.
 9. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-10. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read
-    (library).
-11. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the commit and
-    push.
-12. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its
-    config.
-13. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are
-    digested.
-14. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix
-    lock.
-15. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-16. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-17. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and
-    --approve-config.
+10. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
+11. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session, before a later session and
+    before the push.
+12. PR 7b, `fix/pr-fix-config-guard-gates`: the git config compared again before the gates, staging, the commit and
+    the gates' read of it.
+13. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
+14. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
+15. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
+16. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+17. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+18. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
 
 ## Checklist
 
