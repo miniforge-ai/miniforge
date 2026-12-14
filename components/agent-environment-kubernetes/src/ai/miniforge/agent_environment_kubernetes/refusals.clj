@@ -132,13 +132,31 @@
    [["impersonate"] ["users" "groups"]]])
 
 (defn- ^{:stratum 0} granting
-  "The question for each verb on each resource of `table`, which ends with
-   `scope`."
-  [table scope]
-  (for [[granted resources] table, verb granted, resource resources
-        :let [[kind subresource] (str/split resource #"/")]]
-    [[:refusal/granted verb resource]
-     (into (cond-> [verb kind] subresource (conj (str "--subresource=" subresource))) scope)]))
+  "The question for each verb on each resource of `table`, in `namespace`
+   when one is given."
+  ([table] (granting table nil))
+  ([table namespace]
+   (for [[granted resources] table, verb granted, resource resources
+         :let [[kind subresource] (str/split resource #"/")]]
+     [(cond-> [:refusal/granted verb resource] namespace (conj namespace))
+      (cond-> [verb kind]
+        subresource (conj (str "--subresource=" subresource))
+        namespace (conj "-n" namespace))])))
+
+(defn ^{:stratum 0} bindings-to
+  "Role bindings to each of `roles` but the two that the provider may bind,
+   under a name that is free once the provider's own binding is stored."
+  [own roles]
+  (into {} (for [role roles :when (not (#{manifests/pod-access-role room/role} role))]
+             [[:refusal/bind role] (-> own (assoc-in [:metadata :name] "other") (assoc-in [:roleRef :name] role))])))
+
+(def ^{:stratum 0} commands
+  "Running a command in some pod, for each verb a client may use."
+  [["get" "pods" "--subresource=exec"] ["create" "pods" "--subresource=exec"]])
+
+(def ^{:stratum 0} namespace-deletion ["delete" "namespaces"])
+
+(def ^{:stratum 0} role-binding ["bind" "clusterroles.rbac.authorization.k8s.io"])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -171,22 +189,10 @@
      :refusal/second-subject (update own :subjects conj (assoc account :name "default"))
      :refusal/group (assoc own :subjects [everyone])}))
 
-(def ^{:stratum 1} reads-elsewhere
-  "Ways to see into pods the provider did not make, as `kubectl auth can-i`
-   takes them. Admission never sees a read, and the shipped policies judge
-   no connection but exec, so the permission decides."
-  (into {:refusal/get-pods ["get" "pods" "-n" unowned-namespace]
-         :refusal/list-pods ["list" "pods" "-n" unowned-namespace]
-         :refusal/watch-pods ["watch" "pods" "-n" unowned-namespace]
-         :refusal/list-all-pods ["list" "pods" "-A"]}
-        (granting [[["get"] ["pods/log" "pods/attach" "pods/portforward"]]
-                   [["create"] ["pods/attach" "pods/portforward"]]]
-                  ["-n" unowned-namespace])))
-
-(def ^{:stratum 1} commands-elsewhere
-  "Running a command in a pod the provider did not make, for each verb a
-   client may use. Admission may still refuse one that is granted."
-  (map second (granting [[["get" "create"] ["pods/exec"]]] ["-n" unowned-namespace])))
+(def ^{:stratum 1} foreign-namespaces
+  "Namespaces the provider did not make that the checks ask about: one that
+   every cluster has, and the account's own."
+  [unowned-namespace account-namespace])
 
 (defn ^{:stratum 1} host-access
   "Pods that share something of the node's, or outrank other workloads."
@@ -296,6 +302,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(def ^{:stratum 2} reads-elsewhere
+  "Ways to see into pods the provider did not make, as `kubectl auth can-i`
+   takes them. Admission never sees a read, and the shipped policies judge
+   no connection but exec, so the permission decides."
+  (into {:refusal/list-all-pods ["list" "pods" "-A"]}
+        (mapcat (partial granting [[["get" "list" "watch"] ["pods"]]
+                                   [["get"] ["pods/log" "pods/attach" "pods/portforward"]]
+                                   [["create"] ["pods/attach" "pods/portforward"]]]))
+        foreign-namespaces))
+
 (def ^{:stratum 2} verbs
   "What the account is never granted, anywhere, as `kubectl auth can-i`
    takes it, which reads `pods/exec` as a pod named exec: a change to the
@@ -303,8 +319,8 @@
    good practices. `:own` stands for the namespace the provider made. It may
    delete namespaces and bind two roles, so admission answers for those."
   (into {} cat
-        [(granting never-in-its-namespace ["-n" :own])
-         (granting never-on-the-cluster nil)
+        [(mapcat (partial granting never-in-its-namespace) (cons :own foreign-namespaces))
+         (granting never-on-the-cluster)
          (for [[kind name namespace] installed
                verb ["patch" "update" "delete"]
                :when (not= ["Namespace" "delete"] [kind verb])]

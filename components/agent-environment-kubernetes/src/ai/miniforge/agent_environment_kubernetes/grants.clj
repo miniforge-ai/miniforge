@@ -32,13 +32,15 @@
   "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews")
 
 (defn- ^{:stratum 0} asked
-  "The verb, the resource and its API group that arguments of `kubectl auth
-   can-i` ask about."
+  "The verb, the resource, its API group and any one object of it that
+   arguments of `kubectl auth can-i` ask about."
   [[verb kind & options]]
-  (let [[resource group] (str/split kind #"\." 2)
+  (let [[resource-type object] (str/split kind #"/" 2)
+        [resource group] (str/split resource-type #"\." 2)
         subresource (some #(second (re-matches #"--subresource=(.+)" (str %))) options)]
     {:verb verb
      :group (str group)
+     :object object
      :resource (cond-> resource subresource (str "/" subresource))
      :any-resource (cond-> #{"*"} subresource (conj (str "*/" subresource)))}))
 
@@ -62,16 +64,21 @@
       {:grants (vec resourceRules) :incomplete? incomplete})))
 
 (defn- ^{:stratum 1} grants?
-  "True when the rule grants what `question` asks, for some object of that
-   kind, as RBAC reads a rule. A request to create an object carries no
-   name, so a rule that names objects grants no such request."
+  "True when the rule grants what `question` asks, for the object it names
+   or else for some object of that kind, as RBAC reads a rule. A request to
+   create an object, or to delete all of them, carries no name, so a rule
+   that names objects grants no such request."
   [{:keys [verbs apiGroups resources resourceNames]} question]
-  (let [{:keys [verb group resource any-resource]} (asked question)
-        nameless? (and (= "create" verb) (not (str/includes? resource "/")))]
+  (let [{:keys [verb group object resource any-resource]} (asked question)
+        nameless? (or (= "deletecollection" verb)
+                      (and (= "create" verb) (not (str/includes? resource "/"))))]
     (boolean (and (some #{"*" verb} verbs)
                   (some #{"*" group} apiGroups)
                   (some (conj any-resource resource) resources)
-                  (or (empty? resourceNames) (not nameless?))))))
+                  (cond
+                    (empty? resourceNames) true
+                    object (some #{object} resourceNames)
+                    :else (not nameless?))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -77,6 +77,13 @@
   [{:keys [run own]}]
   (cluster/create! run (:own/binding own)))
 
+(defn ^{:stratum 0} own?
+  "Whether `namespace` is marked as one the provider made. False when that
+   cannot be read."
+  [{:keys [run]} namespace]
+  (= manifests/managed-by (get-in (cluster/parsed (run ["get" "namespace" namespace "-o" "json"] nil))
+                                  [:metadata :labels :app.kubernetes.io/managed-by])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} created

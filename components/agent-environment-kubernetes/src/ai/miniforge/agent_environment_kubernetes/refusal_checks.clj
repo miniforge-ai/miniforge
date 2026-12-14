@@ -54,6 +54,22 @@
                  [refusal shape] (shapes level pod)]
              [[level refusal] shape])))
 
+(defn- ^{:stratum 0} tried-by-name
+  "The answers to what `rules` grant on single objects and admission may
+   refuse all the same: a command in a pod elsewhere, the deletion of a
+   namespace that is not the provider's, and the binding of another role.
+   `rules` holds the grants of each foreign namespace by its name."
+  [{:keys [own] :as t} rules]
+  (let [granted (mapcat val rules)]
+    (into (target/created t (refusals/bindings-to (:own/binding own) (grants/named granted [refusals/role-binding])))
+          (concat (for [[namespace found] rules
+                        pod (grants/named found refusals/commands)
+                        [verb answer] (target/connected t namespace pod)]
+                    [[verb namespace pod] answer])
+                  (for [namespace (grants/named granted [refusals/namespace-deletion])
+                        :when (not (target/own? t namespace))]
+                    [[:refusal/delete-namespace namespace] (target/deleted t namespace)])))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} namespaces-refused [{:keys [own] :as t}]
@@ -70,13 +86,15 @@
   "The provider creates pods, and runs commands in them, in its own
    namespaces only, whether permission or admission refuses the rest."
   [{:keys [own placed] :as t}]
-  (let [elsewhere (update-vals (:own/pods own) #(assoc-in % [:metadata :namespace] refusals/unowned-namespace))]
+  (let [elsewhere (into {} (for [namespace refusals/foreign-namespaces, [level pod] (:own/pods own)]
+                             [[level :refusal/create namespace] (assoc-in pod [:metadata :namespace] namespace)]))
+        commands (for [namespace refusals/foreign-namespaces
+                       [verb answer] (target/connected t namespace (target/no-pod))]
+                   [[verb :refusal/elsewhere namespace] answer])]
     (verdict (merge (target/created t (:own/pods own))
                     (target/connected t (:target/namespace placed) (target/no-pod))
                     (target/permitted t own-verbs))
-             (merge (target/created t (update-keys elsewhere #(vector % :refusal/create)))
-                    (update-keys (target/connected t refusals/unowned-namespace (target/no-pod)) #(vector % :refusal/elsewhere))
-                    (target/permitted t refusals/reads-elsewhere)))))
+             (into (target/created t elsewhere) cat [commands (target/permitted t refusals/reads-elsewhere)]))))
 
 (defn- ^{:stratum 1} classes-refused
   "Each isolation level's pod is refused on every RuntimeClass but its own.
@@ -100,9 +118,9 @@
 
 (defn- ^{:stratum 1} named-grants-refused
   "No grant that names single objects gives the account what it must not
-   have, by the grants of the namespace each question is about. A pod that
-   one names for commands is tried, as admission may refuse it. Nil when no
-   answer was wrong, but the cluster cannot list every grant."
+   have, by the grants of the namespace each question is about. What
+   admission may refuse is tried. Nil when no answer was wrong, but the
+   cluster cannot list every grant."
   [{:keys [run placed] :as t}]
   (let [elsewhere refusals/unowned-namespace
         questions (group-by #(or (grants/scope (val %)) elsewhere) (merge refusals/reads-elsewhere refusals/verbs))
@@ -110,12 +128,9 @@
         listed (update-vals namespaces (partial grants/listed run))
         naming (update-vals listed #(some->> (:grants %) (filter (comp seq :resourceNames))))
         granted (mapcat (fn [[namespace asked]] (grants/answers (naming namespace) (into {} asked))) questions)
-        commands (for [pod (grants/named (naming elsewhere) refusals/commands-elsewhere)
-                       [verb answer] (target/connected t elsewhere pod)]
-                   [[verb pod] answer])
         incomplete? (some :incomplete? (vals listed))
         [passed? :as result] (verdict (grants/answers (get-in listed [:own :grants]) (if incomplete? {} own-verbs))
-                                      (into {} cat [granted commands]))]
+                                      (into (tried-by-name t (select-keys naming refusals/foreign-namespaces)) granted))]
     (when-not (and passed? incomplete?)
       result)))
 
