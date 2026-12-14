@@ -20,6 +20,7 @@
    what the quality rules said and what each publish stage did with it."
   (:require
    [ai.miniforge.pipeline-runner.record-fixtures :refer [checked-stages run sink stage unreachable-sink]]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,14 +47,36 @@
       (is (= [:failed :not-attempted]
              (sort (vals (:record/deliveries (first outcomes)))))))))
 
-(deftest ^{:stratum 1} test-publish-stages-that-share-a-name
-  (testing "two publish stages named Publish, one that fails and one that never starts → the record's delivery failed, in whatever order they are listed"
-    (doseq [ids [["First" "Second"] ["Second" "First"]]]
-      (let [publish  #(assoc (stage % :publish {} ["Ingest"]) :stage/name "Publish")
-            stages   (into [(stage "Ingest" :ingest {} [])] (map publish) ids)
-            outcomes (:pipeline-run/record-outcomes
-                      (run {:pipeline/record-id :id} stages [{:id "a"}] (sink-answering {"a" :failed})))]
-        (is (= [{"Publish" :failed}] (map :record/deliveries outcomes)))))))
+(deftest ^{:stratum 1} test-a-spawned-publish-stage-has-its-own-name
+  (let [spawning #(vector (stage "Ingest" :ingest {:stage/spawn-fn :one-publish :child/name %} [])
+                          (stage "Publish" :publish {} ["Ingest"]))
+        finished #(run {:pipeline/record-id :id} (spawning %) [{:id "a"}] (sink-answering {}))]
+    (testing "a stage spawns a publish stage named as another → it fails, since one name would stand for two deliveries"
+      (let [{:pipeline-run/keys [status stage-runs]} (finished "Publish")]
+        (is (= :failed status))
+        (is (= ["Ingest"] (map :stage/name stage-runs)))
+        (is (str/includes? (:error-message (first stage-runs)) "publish stage named Publish"))))
+    (testing "with a name of its own → both deliveries are listed"
+      (is (= [{"Publish" :delivered "Archive" :delivered}]
+             (map :record/deliveries (:pipeline-run/record-outcomes (finished "Archive"))))))))
+
+(deftest ^{:stratum 1} test-an-ingest-stage-uses-up-no-record
+  (testing "an ingest stage waits for another and reads other records → the first one's records are not consumed by it, nor failed with it"
+    (doseq [[more state] [[[{:id "b"}] :processed] [[{:other "no id"}] :failed]]]
+      (let [stages   [(stage "Ingest" :ingest {} []) (stage "More" :ingest {} ["Ingest"])]
+            finished (run {:pipeline/record-id :id} stages {"Ingest" [{:id "a"}] "More" more} (sink-answering {}))]
+        (is (= ({:processed :completed :failed :failed} state) (:pipeline-run/status finished)))
+        (is (= :processed (get (column :record/processing (:pipeline-run/record-outcomes finished)) "a")))))))
+
+(deftest ^{:stratum 1} test-records-read-before-spawning-failed-are-accounted-for
+  (testing "an ingest stage reads two records and its spawn function throws → both failed, and no publish was attempted"
+    (let [stages   [(stage "Ingest" :ingest {:stage/spawn-fn :failing} [])
+                    (stage "Publish" :publish {} ["Ingest"])]
+          finished (run {:pipeline/record-id :id} stages [{:id "a"} {:id "b"}] (sink-answering {}))
+          outcomes (:pipeline-run/record-outcomes finished)]
+      (is (= :failed (:pipeline-run/status finished)))
+      (is (= {"a" :failed "b" :failed} (column :record/processing outcomes)))
+      (is (= {"a" {"Publish" :not-attempted} "b" {"Publish" :not-attempted}} (column :record/deliveries outcomes))))))
 
 (deftest ^{:stratum 1} test-records-a-transform-adds-up
   (let [ingest  (stage "Ingest" :ingest {} [])
