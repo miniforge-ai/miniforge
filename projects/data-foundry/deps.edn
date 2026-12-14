@@ -69,4 +69,6 @@
                       ai.miniforge/metric-registry {:local/root "../../components/metric-registry"}
                       ai.miniforge/pipeline-pack   {:local/root "../../components/pipeline-pack"}
                       ai.miniforge/qualification   {:local/root "../../components/qualification"}}}
+  ;; Tests too slow for a brick, run by `bb test:integration`.
+  :integration {:extra-paths ["test"]}
   :uberjar {:main ai.miniforge.etl.main}}}

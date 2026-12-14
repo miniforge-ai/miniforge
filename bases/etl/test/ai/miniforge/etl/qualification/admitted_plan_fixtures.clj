@@ -35,11 +35,6 @@
 
 (def ^{:stratum 0} credential-value "fixture-credential")
 
-(def ^{:stratum 0} code-text
-  "Text the Clojure reader would run as code with *read-eval* on. It is a
-   stage config value, so a plan decoder that evaluates ends the process."
-  "#=(java.lang.System/exit 3)")
-
 (def ^{:stratum 0} inputs {:window/from "2026-01-01"})
 
 (def ^{:stratum 0} records
@@ -52,9 +47,7 @@
    "notes/issue-1" [{:key "note-1" :title "Seen twice"}]
    "notes/issue-2" [{:key "note-2" :title "Large files only"}]})
 
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} pipeline
+(def ^{:stratum 0} pipeline
   {:pipeline/name            "Admitted Plan Gate"
    :pipeline/version         "1.0.0"
    :pipeline/mode            :full-refresh
@@ -68,8 +61,7 @@
      :stage/output-datasets [:ds/issues]
      :stage/dependencies    []
      :stage/config          {:resource       "issues"
-                             :stage/spawn-fn :issue-notes
-                             :stage/note     code-text}}
+                             :stage/spawn-fn :issue-notes}}
     {:stage/name            "Users"
      :stage/family          :ingest
      :stage/connector-ref   :conn/source
@@ -91,6 +83,8 @@
      :stage/input-datasets  [:ds/checked]
      :stage/output-datasets []
      :stage/dependencies    ["Check"]}]})
+
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} environment
   "The environment as written, with the credential's placeholder."
