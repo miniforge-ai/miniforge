@@ -244,5 +244,25 @@
                (plan/child-stage-id child-a "A1")}
              (set first-run))))))
 
+(deftest ^{:stratum 2} test-stage-runs-list-the-stages-they-waited-for
+  (testing "given a stage declared after the parent only → its run lists the parent, both children and the grandchild; theirs list their parents"
+    (let [join-id  #uuid "6f1e2d3c-4b5a-4978-8c6d-5e4f3a2b1c0d"
+          join     (assoc (parent-stage join-id)
+                          :stage/name         "Join"
+                          :stage/dependencies [parent-id]
+                          :stage/config       {:stage/pass-through? true})
+          child    (partial plan/child-stage-id parent-id)
+          a1       (plan/child-stage-id (child "A") "A1")
+          result   (runner/execute-pipeline (update spawning-pipeline :pipeline/stages conj join) {} spawning-context)
+          waited   (into {}
+                         (map (juxt :stage/id (comp set :stage/dependencies)))
+                         (get-in result [:pipeline-run :pipeline-run/stage-runs]))]
+      (is (= {parent-id   #{}
+              (child "A") #{parent-id}
+              (child "B") #{parent-id}
+              a1          #{(child "A")}
+              join-id     #{parent-id (child "A") (child "B") a1}}
+             waited)))))
+
 (comment
   (run-parent parent-id {:spawn-fns {:notes notes-per-issue}}))
