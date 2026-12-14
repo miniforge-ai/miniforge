@@ -76,7 +76,7 @@
 ;; Subcommand handlers — compose Layer 0.
 (defn- ^{:stratum 1} run-cmd
   [m]
-  (let [{:keys [pipeline env out workbench-out source-hash]
+  (let [{:keys [pipeline env out recover workbench-out source-hash]
          :as opts} (get-opts m)
         workbench-option (when workbench-out
                            (workbench/missing-option opts))]
@@ -95,7 +95,7 @@
                             (runner/load-run-configuration pipeline env))
             result        (if (and config-result (schema/failed? config-result))
                             config-result
-                            (runner/run-pack pipeline env {}))
+                            (runner/run-pack pipeline env {:outcomes/recover recover}))
             snapshot-result
             (when workbench-out
               (cond

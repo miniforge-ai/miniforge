@@ -63,11 +63,18 @@
       (let [result (-> (finished status)
                        (assoc-in [:pipeline-run :pipeline-run/record-outcomes] record-outcomes)
                        (assoc :outcomes/path "/pack/.outcomes/run.edn"))
-            lines  (take-last 3 (report/run-lines result))]
+            lines  (take-last 4 (report/run-lines result))]
         (is (= ["  records: 4, 1 rejected by a quality rule"
                 "  Publish: 1 delivered, 1 failed, 1 unknown, 0 not attempted"
-                "  record outcomes: /pack/.outcomes/run.edn"]
+                "  record outcomes: /pack/.outcomes/run.edn"
+                "  to send only what is still undelivered, run again with --recover 00000000-0000-4000-8000-000000000001"]
                lines)))))
+  (testing "nothing left that may be sent again, as one delivery is unknown → no word about recovering the run"
+    (let [[rejected delivered _failed unknown] record-outcomes
+          result (-> (finished :partial)
+                     (assoc-in [:pipeline-run :pipeline-run/record-outcomes] [rejected delivered unknown])
+                     (assoc :outcomes/path "/pack/.outcomes/run.edn"))]
+      (is (not-any? #(str/includes? % "--recover") (report/run-lines result)))))
   (testing "a run without outcomes → no line about records"
     (is (not-any? #(str/includes? % "records:") (report/run-lines (finished :completed))))))
 
