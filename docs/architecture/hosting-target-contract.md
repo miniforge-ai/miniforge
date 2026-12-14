@@ -91,21 +91,24 @@ Where agent environments run: one namespace and one pod per environment.
 
 Where a run's built images are pushed and pulled.
 
-1. Port: `RegistryScope`. Planned.
+1. Port: `RegistryScope` (`registry-scope`, `interface/protocol.clj`),
+   with an in-memory fake. Exists.
 2. Operations:
    1. `issue!`: a push and pull credential for one run, scoped to
-      `<registry>/<tenant>/<run>/`, with an expiry.
+      `<registry>/<tenant>/<run>/`, with an expiry. The tenant and the run
+      are UUIDs, so one run's prefix never begins another's.
    2. `revoke!`: end a credential. Returns `:applied` when the registry
       confirmed it, or `:uncertain` when it could not be confirmed. An
       uncertain revocation is retried and reported, never assumed.
    3. `probe`: the registry is reachable and issues scoped credentials.
-3. Local adapter: a registry running in the local cluster, behind a token
-   service that miniforge runs.
+3. Local adapter, planned: a registry running in the local cluster, behind
+   a token service that miniforge runs.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Must refuse: any repository outside the prefix, any other run's or
-   tenant's prefix, an expired or revoked credential, and credential issue
-   to anything but trusted miniforge code.
+   tenant's prefix, an expired or revoked credential, a credential with
+   the wrong secret, and credential issue to anything but trusted miniforge
+   code.
 6. Today nothing issues registry credentials. The Kubernetes provider pulls
    digest-pinned images only (`PinnedImage` in its settings) and sets no
    pull secrets.
