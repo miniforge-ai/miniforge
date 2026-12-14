@@ -46,6 +46,15 @@
       (is (= [:failed :not-attempted]
              (sort (vals (:record/deliveries (first outcomes)))))))))
 
+(deftest ^{:stratum 1} test-publish-stages-that-share-a-name
+  (testing "two publish stages named Publish, one that fails and one that never starts → the record's delivery failed, in whatever order they are listed"
+    (doseq [ids [["First" "Second"] ["Second" "First"]]]
+      (let [publish  #(assoc (stage % :publish {} ["Ingest"]) :stage/name "Publish")
+            stages   (into [(stage "Ingest" :ingest {} [])] (map publish) ids)
+            outcomes (:pipeline-run/record-outcomes
+                      (run {:pipeline/record-id :id} stages [{:id "a"}] (sink-answering {"a" :failed})))]
+        (is (= [{"Publish" :failed}] (map :record/deliveries outcomes)))))))
+
 (deftest ^{:stratum 1} test-records-a-transform-adds-up
   (let [ingest  (stage "Ingest" :ingest {} [])
         sum     (stage "Sum" :aggregate {:stage/transform {:transform/type :summed}} ["Ingest"])
