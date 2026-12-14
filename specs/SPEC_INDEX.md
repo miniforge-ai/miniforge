@@ -6,7 +6,7 @@
 
 # miniforge Specification Index
 
-**Version:** 0.30.0-draft
+**Version:** 0.31.0-draft
 **Date:** 2026-12-09
 **Status:** Living specification during OSS development
 
@@ -64,7 +64,7 @@ They use RFC 2119 terminology (MUST, SHALL, SHOULD, MAY).
 | N2 checkpoint/resume delta | Implementations that persist workflow state |
 | N5 supervisory deltas | Miniforge SDLC control-plane producers and consumers |
 | N7-N10 | Miniforge Fleet/SDLC capabilities |
-| N11 + runtime-adapter delta | Governed task runtimes in Core and consuming products |
+| N11 + runtime-adapter and egress-control deltas | Governed task runtimes in Core and consuming products |
 | N12-N13 + rule-graph delta | Miniforge agent context and policy-guidance runtime |
 | N14 | Experimental Miniforge deliberation runs, scoped by N14 §0.4 |
 | N15 | minibench/workbench evaluation protocol and N14 promotion gates |
@@ -254,6 +254,7 @@ and their N5/N7/N10 references):
 | [N5-delta-3-observational-entities.md](normative/N5-delta-3-observational-entities.md) | N5 supervisory | Miniforge entity projections |
 | [N5-delta-4-automation-edge-correlator.md](normative/N5-delta-4-automation-edge-correlator.md) | N5 supervisory | Miniforge automation causality |
 | [N11-delta-runtime-adapter.md](normative/N11-delta-runtime-adapter.md) | N11 | Governed task runtimes |
+| [N11-delta-2-egress-control.md](normative/N11-delta-2-egress-control.md) | N11, N11 runtime-adapter | Governed task runtimes |
 | [N13-delta-rule-graph-delivery.md](normative/N13-delta-rule-graph-delivery.md) | N13 | Miniforge policy delivery |
 
 ### N7 — Operational Policy Synthesis With Verification ✅
@@ -384,6 +385,8 @@ Defines:
 - Runtime specification, network, secret, resource, and evidence boundaries
 - TaskExecutor workspace persistence and phase continuity
 - OCI runtime abstraction through the indexed N11 runtime-adapter delta
+- Capsule egress control in the indexed N11 egress-control delta: per-capsule proxy, allowlist, destination
+  guard, credential tokens
 - **§11 renumbered** — its five subsections were numbered §10.1–§10.5, colliding with the
   TaskExecutor protocol's own subsections
 - **§11 marked informative** — it maps requirements to file/line coordinates that rot; the
@@ -570,6 +573,12 @@ Documents superseded by normative specs. Retained for reference during migration
 
 ### Approved contract decisions
 
+On 2026-12-13 the product owner approved tagging stable commits as Polylith's tagging
+guide describes. CI tags each `main` commit whose run passes. Dogfooding and the P0/P1
+check stay required, before a release tag rather than a stable tag. This is the decision
+source for N1 §4.2.2. The associated PR record is
+`docs/pull-requests/2026-12-10-ci-auto-stable-tag.md`.
+
 On 2026-11-04 the product owner approved separate temporary staging experiment
 authority in N7/N10. Execution defaults off; recommend-only alone remains read-only.
 Trial/load effects require exact attempt/target/payload grants, dedicated load-test
@@ -682,6 +691,10 @@ Normative specs are enforced by:
 ---
 
 ## Version History
+
+- **0.31.0-draft** (2026-12-09) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
+  per-capsule egress proxy, exact-host allowlist, destination guard, credential tokens, per-capsule CA, and
+  Kubernetes fail-closed rule. Its events and evidence keys are proposed only, pending N3 and N6 registration.
 
 - **0.30.0-draft** (2026-12-09) - Added the N13 rule-graph delivery delta as a draft proposal, not approved.
   Under it, agents get rules from a deterministic query keyed by phase, task type and changeset, and

@@ -116,15 +116,22 @@
   [workflow-id]
   [:div.workflow-panel-controls
    [:button.btn.btn-sm
-    {:onclick (str "window.miniforge.postWorkflowCommand('" workflow-id "','pause')")
+    {:data-action "workflow-command"
+     :data-workflow-id workflow-id
+     :data-command "pause"
      :title (msg/t :cp/btn-pause)}
     (msg/t :cp/btn-pause)]
    [:button.btn.btn-sm
-    {:onclick (str "window.miniforge.postWorkflowCommand('" workflow-id "','resume')")
+    {:data-action "workflow-command"
+     :data-workflow-id workflow-id
+     :data-command "resume"
      :title (msg/t :cp/btn-resume)}
     (msg/t :cp/btn-resume)]
    [:button.btn.btn-sm.btn-danger
-    {:onclick (str "window.miniforge.postWorkflowCommand('" workflow-id "','cancel')")
+    {:data-action "workflow-command"
+     :data-workflow-id workflow-id
+     :data-command "cancel"
+     :data-confirm (msg/t :workflow/cancel-confirm)
      :title (msg/t :workflow/btn-cancel)}
     (msg/t :workflow/btn-cancel)]])
 

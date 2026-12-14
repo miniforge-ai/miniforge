@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.access
   "Who is asking and what they may do: the acting context a request
-   authenticates to, the runs it owns, and the Authorizer's decision."
+   authenticates to, the run an action is on, and the Authorizer's
+   decision."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller-identity]
@@ -39,26 +40,61 @@
   [{:acting/keys [tenant-id principal-id]}]
   [(str tenant-id) (str principal-id)])
 
-(defn ^{:stratum 0} own-run
-  [{:acting/keys [tenant-id principal-id]}]
-  {:resource/tenant-id tenant-id :resource/owner-id principal-id})
+(defn ^{:stratum 0} workflow-ref
+  "caller-identity's form of the job-contract WorkflowRef or descriptor
+   `workflow`."
+  [{:keys [id version]}]
+  {:workflow/id id :workflow/version version})
 
-(defn ^{:stratum 0} run-in
-  [[tenant-id owner-id]]
-  {:resource/tenant-id (parse-uuid tenant-id) :resource/owner-id (parse-uuid owner-id)})
-
-(defn ^{:stratum 0} allowed
-  "The Authorizer's decision when it lets `acting` take `action` on
-   `resource`; else `forbidden`, carrying only the decision's reason."
+(defn- ^{:stratum 0} asked
   [{:keys [authorizer]} acting action resource]
-  (let [decision (caller-identity/authorize authorizer acting action resource)]
-    (cond
-      (anomaly/anomaly? decision) decision
-      (:decision/allowed? decision) decision
-      :else (refusal/error :unauthorized :anomalies.job-service/forbidden :forbidden
-                           {:decision/reason (:decision/reason decision)}))))
+  (caller-identity/authorize authorizer acting action resource))
+
+(defn- ^{:stratum 0} verdict
+  "`decision` when it allows; else `forbidden`, which carries nothing; else
+   the Authorizer's fault."
+  [decision]
+  (if (or (anomaly/anomaly? decision) (:decision/allowed? decision))
+    decision
+    (refusal/error :unauthorized :anomalies.job-service/forbidden :forbidden {})))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} permitted
+  "The Authorizer's decision when it lets `acting` take `action` on
+   `resource`; else `forbidden`, which carries nothing; else its fault.
+   Logs nothing: for a check the caller did not ask for, such as
+   discovery's filter."
+  [svc acting action resource]
+  (verdict (asked svc acting action resource)))
+
+(defn ^{:stratum 1} allowed
+  "As `permitted`, for an action the caller asked for. A refusal's reason
+   stays on the server: the `:refusal-log` port is called with the action,
+   `acting`, `resource` and the decision. The log's answer, or an
+   exception it throws, changes nothing; an Error propagates, as from
+   every port."
+  [{:keys [refusal-log] :as svc} acting action resource]
+  (let [decided (asked svc acting action resource)
+        answer (verdict decided)]
+    (when (= :anomalies.job-service/forbidden (anomaly/subtype answer))
+      (injected/called :refusal-log refusal-log {:refusal/action action :refusal/acting acting
+                                                 :refusal/resource resource :refusal/decision decided}))
+    answer))
+
+(defn ^{:stratum 1} own-run
+  "A run of `workflow` that `acting` would own: what a submit, and a
+   discovery entry, is decided on."
+  [{:acting/keys [tenant-id principal-id]} workflow]
+  {:resource/tenant-id tenant-id :resource/owner-id principal-id :resource/workflow (workflow-ref workflow)})
+
+(defn ^{:stratum 1} run-in
+  "The stored run `stored` as the Authorizer sees it: the tenant and owner
+   of its scope, and the workflow it was admitted for."
+  [{[tenant-id owner-id] :job-store/scope run :job-store/run}]
+  {:resource/tenant-id (parse-uuid tenant-id)
+   :resource/owner-id (parse-uuid owner-id)
+   :resource/workflow (workflow-ref (:run/workflow run))})
 
 (defn ^{:stratum 1} acting
   "The acting context `material` authenticates to, or `not-authenticated`
@@ -73,5 +109,7 @@
       :else identity)))
 
 (comment
-  (let [acting {:acting/tenant-id (random-uuid) :acting/principal-id (random-uuid)}]
-    [(scope acting) (own-run acting) (run-in (scope acting))]))
+  (let [acting {:acting/tenant-id (random-uuid) :acting/principal-id (random-uuid)}
+        workflow {:id "implement" :version "1.0.0"}]
+    [(scope acting) (own-run acting workflow)
+     (run-in {:job-store/scope (scope acting) :job-store/run {:run/workflow workflow}})]))

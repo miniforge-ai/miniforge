@@ -39,8 +39,8 @@
 
 (def ^{:stratum 0} reads-before-dispatch
   "Clock reads an acquire makes before its dispatch check: one for
-   admission, one for its claim."
-  2)
+   admission, one for the grant record once read, one for its claim."
+  3)
 
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
