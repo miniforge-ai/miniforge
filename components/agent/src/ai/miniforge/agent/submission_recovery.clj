@@ -63,15 +63,20 @@
                        so the retry enforces the identical compiled policy pack
      :on-chunk         optional streaming callback (pings the watchdog)
      :mcp-opts-fn      (fn [session] -> mcp-opts) — builds the per-role session
-                       opts (model, disallowed-tools, budget, turn cap, workdir)"
+                       opts (model, disallowed-tools, budget, turn cap, workdir),
+                       whose disallowed-tools also go into Cursor's allowlist
+                       (`artifact-session/cursor-allowlist-refusal`)"
   [{:keys [context llm-client retry-prompt effective-system on-chunk mcp-opts-fn]}]
   (artifact-session/with-session context
     (fn [session]
       (let [mcp-opts (mcp-opts-fn session)
-            opts     (merge {:system effective-system} mcp-opts)]
-        (if on-chunk
-          (llm/chat-stream llm-client retry-prompt on-chunk opts)
-          (llm/chat llm-client retry-prompt opts))))))
+            opts     (merge {:system effective-system} mcp-opts)
+            refusal  (artifact-session/cursor-allowlist-refusal
+                      session llm-client (:disallowed-tools mcp-opts))]
+        (cond
+          refusal  refusal
+          on-chunk (llm/chat-stream llm-client retry-prompt on-chunk opts)
+          :else    (llm/chat llm-client retry-prompt opts))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

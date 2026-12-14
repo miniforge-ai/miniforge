@@ -69,16 +69,18 @@
                        "components/ledger-store/resources"
                        "components/agent-worker/src"
                        "components/agent-worker/resources"
+                       "components/worker-model/src"
+                       "components/worker-model/resources"
                        "components/job-contract/src"
                        "components/job-contract/resources"
                        "components/job-run/src"
                        "components/job-run/resources"
+                       "components/job-runner/src"
+                       "components/job-runner/resources"
                        "components/job-store/src"
                        "components/job-store/resources"
                        "components/job-service/src"
                        "components/job-service/resources"
-                       "bases/job-service-http/src"
-                       "bases/job-service-http/resources"
                        "components/qualification/src"
                        "components/qualification/resources"
                        "components/caller-identity/src"
@@ -292,7 +294,8 @@
                        "components/bb-qualify/src"
                        "components/bb-qualify/resources"
                        "components/bb-task-classpath/src"]
-         :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
+         :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/lsp-mcp-bridge {:local/root "bases/lsp-mcp-bridge"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
@@ -545,8 +548,10 @@
                        "components/audit-sink/test"
                        "components/ledger-store/test"
                        "components/agent-worker/test"
+                       "components/worker-model/test"
                        "components/job-contract/test"
                        "components/job-run/test"
+                       "components/job-runner/test"
                        "components/job-store/test"
                        "components/job-service/test"
                        "bases/job-service-http/test"
@@ -616,7 +621,8 @@
                        "components/bb-etl-runner/test"
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
-         :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
+         :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}

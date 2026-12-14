@@ -26,9 +26,18 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
+   [ai.miniforge.job-service.acceptance-reconciliation :as acceptance]
+   [ai.miniforge.job-service.artifact-content :as artifact-content]
+   [ai.miniforge.job-service.cancel-reconciliation :as cancel]
    [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.control :as control]
+   [ai.miniforge.job-service.evidence :as evidence]
+   [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
+   [ai.miniforge.job-service.provider-control :as provider-control]
+   [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
    [ai.miniforge.job-store.interface.protocol :as store]
@@ -43,7 +52,9 @@
 
 (defn- ^{:stratum 0} job-store? [x] (satisfies? store/JobStore x))
 
-(defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
+(defn- ^{:stratum 0} job-runner? [value] (satisfies? runner/JobRunner value))
+
+(defn- ^{:stratum 0} empty-input-document? [descriptor] (empty? (:input-schema descriptor)))
 
 (defn ^{:stratum 0} describe
   "The `ServiceDescriptor` `GET /v1` answers, for any principal `material`
@@ -81,8 +92,9 @@
    workflow the Authorizer refuses answers `unknown-workflow` exactly as an
    unpublished one does, so no caller learns that a workflow it may not
    run exists. The tenant and principal come from the authenticated
-   answer; the contract refuses a body naming either. The answer comes
-   only once the store holds the run.
+   answer; the contract refuses a body naming either. Once the store holds
+   the run, the winning submission asks the runner to queue it. A runner
+   refusal leaves the job admitted for recovery.
 
    A retry with the same key and body replays: `created?` is false, and
    the Job is the run as it is now when the Authorizer lets the principal
@@ -102,7 +114,8 @@
    run in another tenant and a run the Authorizer does not let the
    principal read, its workflow considered, all answer the same
    `not-found`, carrying only the id asked for. Reads go to the store
-   whether or not it takes writes."
+   whether or not it takes writes. A configured approval authority can
+   supplement the inspected Job with verified pending gates."
   [svc material run-id]
   (ops/inspect svc material run-id))
 
@@ -120,20 +133,91 @@
   (ops/events svc material run-id cursor))
 
 (defn ^{:stratum 0} readiness
-  "`{:readiness/write? b}`: true when the store answers a probe read. The
-   store port has no write probe, so a store that answers reads but refuses
-   writes shows ready until a write fails, and that write answers
-   `not-write-ready`."
+  "`{:readiness/write? b}`: true when the configured probes both confirm
+   durable writes and resolved worker ownership. Read operations remain
+   available when the store can still answer them."
   [svc]
   (ops/readiness svc))
+
+(defn ^{:stratum 0} queue-control!
+  "Store a control acknowledged as queued. A trusted target check must
+   confirm the current ownership, approval and target before recording it.
+   Reconciliation advances effects separately."
+  [svc material run-id body]
+  (control/queue! svc material run-id body))
+
+(defn ^{:stratum 0} reconcile-acceptance!
+  "Reconcile one recorded acceptance control within a trusted supervisor's
+   stored scope. The application adapter rechecks live authority and records
+   its decision idempotently against the same control and candidate."
+  [svc scope run-id control-id]
+  (acceptance/advance! svc scope run-id control-id))
+
+(defn ^{:stratum 0} inspect-control
+  "Read the status of a control when the caller can read its run."
+  [svc material run-id control-id]
+  (control/inspect svc material run-id control-id))
+
+(defn ^{:stratum 0} artifacts
+  "Artifact references for a readable run, from the trusted evidence reader."
+  [svc material run-id]
+  (evidence/read-record svc material run-id {:evidence/operation :artifacts} contract/Artifacts))
+
+(defn ^{:stratum 0} artifact
+  "One reference from a readable run's artifact collection."
+  [svc material run-id artifact-id]
+  (if (uuid? artifact-id)
+    (evidence/read-record svc material run-id {:evidence/operation :artifact :evidence/artifact-id artifact-id}
+                          contract/ArtifactRef)
+    (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request {})))
+
+(defn ^{:stratum 0} receipts
+  "Receipt references for a readable run, from the trusted evidence reader."
+  [svc material run-id]
+  (evidence/read-record svc material run-id {:evidence/operation :receipts} contract/Receipts))
+
+(defn ^{:stratum 0} reconcile-provider-control!
+  "Reconcile a queued input, active cancellation or approval through a
+   trusted supervisor. The supplied scope must equal the full stored scope."
+  [svc scope run-id control-id]
+  (provider-control/advance! svc scope run-id control-id))
+
+(defn ^{:stratum 0} reconcile-prestart-cancel!
+  "Advance one pre-start cancellation from a trusted supervisor. Apply or
+   verify one durable transition at a time within the given stored scope."
+  [svc scope run-id control-id]
+  (cancel/advance! svc scope run-id control-id))
+
+(defn ^{:stratum 0} recover-admitted!
+  "Retry durable admissions in the trusted supervisor's `scope`, oldest
+   first. `authorize!` must affirm the stored scope, workflow, run ID and
+   policy revision before any enqueue. Returns individual results or an
+   anomaly when the scope cannot be listed. A live or lost running attempt
+   is outside this operation."
+  [svc scope authorize!]
+  (recovery/admitted! svc scope authorize!))
+
+(defn ^{:stratum 0} recover-admitted-run!
+  "Try a supervisor's candidate using its full scope and run ID. Re-read
+   the stored admission and obtain current authority before enqueue."
+  [svc scope run-id authorize!]
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recovery/admitted-run! svc scope run-id authorize!)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema
   "What `service` takes, for a catalog of at most `max-workflows`
-   workflows. `:workflows` is the catalog of published workflows, each
-   with an empty `:input-schema`: workflows cannot declare inputs yet, so
-   `inputs` is checked only as a JSON object. `:ceilings` caps each
+   workflows. `:workflows` is the catalog of published workflows. Supply
+   an empty `:input-schema` on each entry and declare supported inputs
+   with `:input-shapes`, a map from workflow references to Malli object
+   schemas with string property keys. Discovery uses the generated JSON
+   Schema. A workflow without a declared shape accepts a JSON object.
+   `:ceilings` caps each
    resource limit a submit asks for, and `:paging` sizes a page of
    events. `:now` returns the current `Instant` and `:run-id` a new run
    id. `:refusal-log` is called with the record of each request the
@@ -143,18 +227,85 @@
    filter and a replay's read check log nothing, since neither refuses
    what the caller asked for. Left out,
    they are the shipped ceilings and paging, the system clock, a random
-   UUID and a log that keeps nothing."
+   UUID and a log that keeps nothing. `:runner` queues newly admitted runs.
+   `:store-write-ready?` and `:ownership-ready?` are required zero-argument
+   probes. Each returns literal true only with current evidence of durable
+   write availability or resolved worker ownership, respectively. They
+   gate submissions and execution claims. A probe must be bounded.
+   Optional :confirm-control-target! receives (acting job request), where
+   job is the public Job projection and request is the decoded ControlRequest.
+   It must check the current target, ownership and any applicable approval
+   binding against trusted application state. Return literal true to confirm,
+   false for a stale or denied binding, or an anomaly for an unknown outcome.
+   Without this callback new controls fail with not-write-ready.
+   Optional :read-control-proof! and :apply-provider-control! are a
+   trusted pair. Supply both or neither. Both receive the full stored scope, run ID, attempt and
+   immutable control intent and its digest. The effect call also supplies
+   the confirmed current revision, which can include subsequent queued
+   controls. Return a matching ControlProof,
+   nil for confirmed absence, or an anomaly for an unknown outcome.
+   Apply must verify the current authority, policy, run and target
+   (including lease, approval and target revisions when applicable) at
+   effect time, and deduplicate by scope, run and control ID. Both calls
+   must be bounded.
+   The optional :write-fence! receives an admission or claim thunk and a
+   typed refusal. It synchronously returns one result, committing the thunk
+   only while the deployment admits new work.
+   The optional `:execution-log` receives enqueue, claim and outcome failures
+   as run ID, stage and failure subtype. The optional `:evidence-reader`
+   receives the authorized run ID, stored scope, operation and an artifact
+   ID when requested. It returns the same run ID, scope and operation with
+   `:evidence/body` containing the projected record, or an anomaly.
+   A deployment enabling `:artifact-content-limit` also handles the
+   `:artifact-content` operation. It receives the authorized artifact size
+   and returns `{:artifact-id id :bytes byte-array}` in `:evidence/body`.
+   :read-acceptance-proof! and :apply-acceptance! are a trusted pair.
+   Both receive the stored scope, run id, and immutable control intent.
+   Reading returns a correlated receipt, nil for confirmed absence, or an
+   anomaly for unknown. Applying must recheck current authority, deduplicate
+   by scope/run/control, and apply only to the bound target and policy
+   revision. It returns the recorded receipt or an anomaly.
+   Optional :read-pending-approvals! reads current gates for a binding
+   containing the authorized principal, stored scope, run ID, run revision,
+   and policy revision. Return exactly :approval/binding and
+   :approval/pending, with the unchanged binding and up to 256 gates.
+   Return an anomaly on an unknown outcome."
   [max-workflows]
-  [:map {:closed true}
-   [:authenticator [:fn authenticator?]]
-   [:authorizer [:fn authorizer?]]
-   [:store [:fn job-store?]]
-   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
-   [:ceilings {:optional true} ceiling/Ceilings]
-   [:paging {:optional true} paging/Paging]
-   [:now {:optional true} fn?]
-   [:run-id {:optional true} fn?]
-   [:refusal-log {:optional true} fn?]])
+  [:and
+   [:map {:closed true}
+    [:authenticator [:fn authenticator?]]
+    [:authorizer [:fn authorizer?]]
+    [:store [:fn job-store?]]
+    [:store-write-ready? fn?]
+    [:ownership-ready? fn?]
+    [:confirm-control-target! {:optional true} fn?]
+    [:read-control-proof! {:optional true} fn?]
+    [:apply-provider-control! {:optional true} fn?]
+    [:read-pending-approvals! {:optional true} fn?]
+    [:read-acceptance-proof! {:optional true} fn?]
+    [:apply-acceptance! {:optional true} fn?]
+    [:write-fence! {:optional true} fn?]
+    [:runner [:fn job-runner?]]
+    [:evidence-reader {:optional true} fn?]
+    [:artifact-content-limit {:optional true} [:int {:min 1 :max Integer/MAX_VALUE}]]
+    [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn empty-input-document?]]]]
+    [:input-shapes {:optional true} [:map-of contract/WorkflowRef :any]]
+    [:ceilings {:optional true} ceiling/Ceilings]
+    [:paging {:optional true} paging/Paging]
+    [:now {:optional true} fn?]
+    [:run-id {:optional true} fn?]
+    [:refusal-log {:optional true} fn?]
+    [:execution-log {:optional true} fn?]]
+   [:fn {:error/message (refusal/t :schema/provider-control-pair)}
+    (fn [ports]
+      (= (contains? ports :read-control-proof!)
+         (contains? ports :apply-provider-control!)))]])
+
+(defn ^{:stratum 1} artifact-content
+  "Read the bytes of a run's artifact after confirming its scope and digest."
+  [svc material run-id artifact-id]
+  (anomaly/let-ok [reference (artifact svc material run-id artifact-id)]
+    (artifact-content/read-bytes svc material run-id reference)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -166,7 +317,8 @@
   (anomaly/let-ok [settings catalog/shipped]
     (let [schema (ports-schema (:max-workflows settings))]
       (if (m/validate schema ports)
-        (ops/configured ports)
+        (anomaly/let-ok [configured (inputs/configure ports)]
+          (ops/configured configured))
         (let [explain (me/humanize (m/explain schema ports))]
           (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))))
 

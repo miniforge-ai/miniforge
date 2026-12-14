@@ -5,6 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.event-stream.commit-test-support :as support]
             [ai.miniforge.event-stream.commit-model :as model]
+            [ai.miniforge.event-stream.interface.retained-scope :as retained]
             [ai.miniforge.event-stream.scope-policy :as policy]
             [clojure.test :refer [deftest is]]))
 
@@ -82,6 +83,26 @@
         draft (dissoc (chain-event :listener/attached run-id (random-uuid)) :scope/type)]
     (is (anomaly/anomaly? (policy/scope draft)))
     (is (= [:chain run-id] (policy/scope (assoc draft :scope/type :chain))))))
+
+(deftest ^{:stratum 1} retained-edge-profile-does-not-change-the-write-registry
+  (let [workflow-id (random-uuid)]
+    (doseq [type [:chain.edge/started :chain.edge/completed :chain.edge/failed]]
+      (let [edge (event type {:workflow/id workflow-id :event/sequence-number 0})]
+        (is (= workflow-id (retained/workflow-id edge)))
+        (is (= workflow-id (retained/workflow-id (assoc edge :scope/type :workflow))))
+        (is (anomaly/anomaly? (policy/scope edge)))
+        (is (nil? (retained/workflow-id (assoc edge :scope/type :chain))))
+        (is (nil? (retained/workflow-id (assoc edge :event/version "2.0.0"))))
+        (is (nil? (retained/workflow-id (dissoc edge :event/timestamp))))))))
+
+(deftest ^{:stratum 1} retained-optional-envelope-fields-accept-nil-without-making-identity-optional
+  (let [workflow-id (random-uuid)
+        edge (event :chain.edge/completed {:workflow/id workflow-id :event/sequence-number 0})]
+    (doseq [field [:workflow/phase :agent/id :agent/instance-id :event/parent-id
+                   :org/id :workspace/id :repo/id :auth/context]]
+      (is (= workflow-id (retained/workflow-id (assoc edge field nil)))))
+    (is (nil? (retained/workflow-id (assoc edge :workflow/id nil))))
+    (is (nil? (retained/workflow-id (assoc edge :agent/id "not-an-archetype"))))))
 
 (deftest ^{:stratum 1} repeated-definitions-have-independent-sequence-counters
   (let [workflow-id (random-uuid)

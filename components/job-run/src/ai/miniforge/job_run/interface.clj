@@ -40,6 +40,10 @@
    fields a control or a candidate carries."
   schema/Event)
 
+(def ^{:stratum 0} ControlProof
+  "The private, receipt-backed binding of a provider control."
+  schema/ControlProof)
+
 (defn ^{:stratum 0} next-history-hash
   "The `:run/history-hash` a run has after `event`, from `history-hash`, its
    hash before it: the step `transition` chains. A store that keeps events
@@ -59,7 +63,8 @@
   "`run` after `event`, which enters `:event/to` in `:event/dimension` at
    `:event/at`. A control event names `:event/control-id`; the one that
    queues it carries `:event/kind` and, for a decision kind,
-   `:event/decision`. Entering `:candidate` carries `:event/candidate-hash`.
+   `:event/decision`. It may carry a private `:event/control-intent` from
+   the service. Entering `:candidate` carries `:event/candidate-hash`.
    A recorded event raises `:run/revision` by one and chains
    `:run/history-hash`.
 

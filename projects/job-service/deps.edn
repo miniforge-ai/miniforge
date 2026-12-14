@@ -12,10 +12,14 @@
         ai.miniforge/fsm {:local/root "../../components/fsm"}
         ai.miniforge/job-contract {:local/root "../../components/job-contract"}
         ai.miniforge/job-run {:local/root "../../components/job-run"}
+        ai.miniforge/job-runner {:local/root "../../components/job-runner"}
         ai.miniforge/job-service {:local/root "../../components/job-service"}
         ai.miniforge/job-service-http {:local/root "../../bases/job-service-http"}
         ai.miniforge/job-store {:local/root "../../components/job-store"}
         ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
-        ai.miniforge/tenancy {:local/root "../../components/tenancy"}}}
+        ai.miniforge/tenancy {:local/root "../../components/tenancy"}}
+
+ :aliases {:serve {:main-opts ["-m" "ai.miniforge.job-service-http.main"]}
+           :integration {:extra-paths ["test"]}}}

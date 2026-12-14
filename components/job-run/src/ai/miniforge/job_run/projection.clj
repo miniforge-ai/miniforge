@@ -45,9 +45,11 @@
   (sort-by (juxt (comp :queued :entered-at val) key) controls))
 
 (defn ^{:stratum 0} event
-  "`event` as an `Event` record: the same fields without their namespace."
+  "`event` as an `Event` record, omitting private reconciliation data."
   [event]
-  (update-keys event (comp keyword name)))
+  (update-keys (dissoc event :event/control-intent :event/cancel-before-start? :event/provider-control? :event/control-proof
+                       :event/acceptance-protocol :event/acceptance-proof)
+               (comp keyword name)))
 
 (defn- ^{:stratum 0} dimension-state
   [run dimension]

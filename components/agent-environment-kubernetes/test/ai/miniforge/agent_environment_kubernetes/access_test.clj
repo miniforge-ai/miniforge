@@ -71,7 +71,7 @@
                                     documents)))]
     (testing "each ValidatingAdmissionPolicy in provider-rbac.yaml is in `policies`, with a binding of its name"
       (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
-      (is (= 4 (count access/policies))))))
+      (is (= 6 (count access/policies))))))
 
 (defn- ^{:stratum 0} class-admitted
   "`run`, with a server-side dry run of a pod naming `fx/kata` refused as
@@ -88,6 +88,11 @@
   [calls]
   (let [sent (keep #(when (some #{"--dry-run=server"} (:args %)) (json/parse-string (:stdin %) true)) calls)]
     (distinct (map #(get-in % [:spec :runtimeClassName]) (filter #(get-in % [:metadata :labels :miniforge.ai/readiness-check]) sent)))))
+
+(deftest ^{:stratum 0} test-a-namespace-list-with-no-json-is-never-an-empty-list
+  (testing "given the managed namespaces listed with no JSON → output-unparseable, never none"
+    (is (= :anomalies.agent-environment-kubernetes/output-unparseable
+           (anomaly/subtype (access/managed-namespaces (fx/scripted (atom []) [[["get" "namespaces"] (fx/result 0 "namespace/x")]])))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

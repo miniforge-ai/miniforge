@@ -67,15 +67,15 @@
 (deftest ^{:stratum 0} store-outage-test
   (let [store (job-store/memory-store)
         job (:job-service/job (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a")))
-        read-only (f/service-on (f/failing store false))]
+        read-only (job-service/service (f/ports {:store (f/failing store false)
+                                                :store-write-ready? (constantly false)}))]
     (testing "a store that takes no write refuses the submit as not write-ready, and persisted runs still read"
       (is (= :anomalies.job-service/not-write-ready
              (anomaly/subtype (job-service/submit! read-only (f/as "alice") "key-2" (f/body "b")))))
       (is (= job (job-service/inspect read-only (f/as "alice") (:run-id job)))))
-    (testing "readiness: ready while the store answers reads, not once it stops"
-      (is (= [true true false]
-             (map (comp :readiness/write? job-service/readiness)
-                  [(f/service-on store) read-only (f/service-on (f/failing store true))]))))))
+    (testing "readiness requires current evidence the store can write"
+      (is (= [true false] (map (comp :readiness/write? job-service/readiness)
+                              [(f/service-on store) read-only]))))))
 
 (deftest ^{:stratum 0} workflows-test
   (let [svc (f/service-on (job-store/memory-store))]
@@ -185,6 +185,10 @@
                    {:refusal-log "log"}
                    {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}
                    {:workflows (vec (repeat (inc cap) (first f/catalog)))}]))))
+    (testing "both readiness probes are required functions"
+      (doseq [probe [:store-write-ready? :ownership-ready?]
+              ports [(dissoc (f/ports {}) probe) (f/ports {probe true})]]
+        (is (= :anomalies.job-service/invalid-ports (anomaly/subtype (job-service/service ports))))))
     (testing "a catalog of the loaded max-workflows entries is taken"
       (is (not (anomaly/anomaly? (job-service/service (f/ports {:workflows (vec (repeat cap (first f/catalog)))})))))))
   (testing "the cap is the loaded value: loaded as 3, a catalog of 4 is refused and one of 3 taken"
@@ -243,14 +247,80 @@
               [:run/submit deploy] [:run/read deploy] [:run/read deploy]]
              @asked)))))
 
+(deftest ^{:stratum 0} test-workflow-discovery-uses-json-input-semantics
+  (let [workflow {:id "implement" :version "1.0.0"}
+        shape [:map ["task" [:re #"^[a-z]+$"]] ["pair" [:tuple :int :double]]]
+        options {:input-shapes {workflow shape}}
+        svc (job-service/service (f/ports options))
+        owner (f/as "alice")
+        pattern (get-in (first (job-service/workflows svc owner)) [:input-schema "properties"])
+        body (fn [task pair]
+               (contract/write-value contract/SubmitRequest
+                                     {:api-version "1.0" :workflow workflow :inputs {"task" task "pair" pair}}))
+        initial (job-service/submit! svc owner "typed" (body "valid" [2 0.125M]))
+        replay (job-service/submit! svc owner "typed" (body "valid" [2.0M 0.125M]))]
+    (is (= "^[a-z]+$" (get-in pattern ["task" "pattern"])))
+    (is (= 2 (get-in pattern ["pair" "minItems"])))
+    (is (= false (get-in pattern ["pair" "additionalItems"])))
+    (is (:job-service/created? initial))
+    (is (uuid? (get-in initial [:job-service/job :run-id])))
+    (is (= (get-in initial [:job-service/job :run-id]) (get-in replay [:job-service/job :run-id])))
+    (is (false? (:job-service/created? replay)))
+    (doseq [[task pair] [["invalid1" [2 0.125M]] ["valid\n" [2 0.125M]] ["valid" []] ["valid" [2]] ["valid" [2.1M 0.125M]]]]
+      (is (= :anomalies.job-service/invalid-workflow-inputs
+             (anomaly/subtype (job-service/submit! svc owner "invalid" (body task pair))))))
+    (doseq [bad [(m/schema [:map ["value" :double]])
+                 [:map ["value" (m/schema :double)]]
+                 [:map ["value" [:enum "ready" "ready"]]]
+                 [:map ["value" [:re #"^[a-z&&[^aeiou]]$"]]]
+                 [:map ["value" [:re #"^\s$"]]]
+                 [:map ["value" [:re #"^a|b$"]]]
+                 [:map ["value" [:re #"^(a?)+$"]]]
+                 [:map ["value" [:re #"^([a-z]?)+$"]]]
+                 [:map ["value" [:re #"^a*a*b$"]]]
+                 [:map ["value" [:re #"^{2}a$"]]]
+                 [:map ["value" :uuid]]
+                 [:map {:registry {"inner" [:map [:task {:optional true} :string]]}}
+                  ["value" [:ref "inner"]]]
+                 [:map ["value" [:string {:json-schema {:type "boolean"}}]]]]]
+      (is (= :anomalies.job-service/invalid-input-schema
+             (anomaly/subtype (job-service/service (f/ports {:input-shapes {workflow bad}}))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-published-input-shape-is-enforced-before-admission
+  (let [store (job-store/memory-store)
+        workflow {:id "implement" :version "1.0.0"}
+        launches (atom [])
+        options {:store store :input-shapes {workflow [:map {:closed true} ["task" [:string {:min 2}]]]}
+                 :runner (f/recording-runner (fn [request] (swap! launches conj request)
+                                             {:job-runner/run-id (:launch/run-id request)}))}
+        svc (job-service/service (f/ports options))
+        owner (f/as "alice")
+        doc (:input-schema (first (job-service/workflows svc owner)))]
+    (is (= {:type "object" :required ["task"] :additional false :min-length 2}
+           {:type (get doc "type") :required (get doc "required")
+            :additional (get doc "additionalProperties")
+            :min-length (get-in doc ["properties" "task" "minLength"])}))
+    (is (= :anomalies.job-service/invalid-workflow-inputs
+           (anomaly/subtype (job-service/submit! svc owner "ready" (f/body "x")))))
+    (is (empty? (tenant-runs store)))
+    (is (empty? @launches))
+    (is (uuid? (get-in (job-service/submit! svc owner "ready" (f/body "valid")) [:job-service/job :run-id])))
+    (is (= [{"task" "valid"}] (mapv :launch/inputs @launches)))
+    (doseq [input-shapes [{workflow [:map [:task :string]]}
+                          {workflow :string}
+                          {(assoc workflow :version "2.0.0") [:map ["task" :string]]}]]
+      (is (= :anomalies.job-service/invalid-input-schema
+             (anomaly/subtype (job-service/service (f/ports (assoc options :input-shapes input-shapes)))))))))
 
 (deftest ^{:stratum 1} store-fault-test
   (let [store (job-store/memory-store)
         job (job-service/submit! (job-service/service (f/ports {:store store})) (f/as "alice") "key-1" (f/body "a"))
         run-id (get-in job [:job-service/job :run-id])
         creates-throw (job-service/service (f/ports {:store (f/raising store :create-run!)}))
-        reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)}))]
+        reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)
+                                                  :store-write-ready? f/throwing}))]
     (testing "a store whose create throws is a fault from submit!, not a throw"
       (is (= [:fault :anomalies.job-service/port-failed]
              (failure (job-service/submit! creates-throw (f/as "alice") "key-2" (f/body "a"))))))
@@ -329,9 +399,30 @@
       (is (empty? (tenant-runs store))))))
 
 (deftest ^{:stratum 1} ceiling-test
-  (let [svc (f/service-on (job-store/memory-store))]
-    (testing "a request at each ceiling is admitted"
-      (is (:job-service/created? (job-service/submit! svc (f/as "alice") "key-1" (f/body "a" (f/asking f/ceilings))))))
+  (let [ledger (job-store/memory-store)
+        launch (atom nil)
+        limits-runner (f/recording-runner (fn [request]
+                                           (reset! launch request)
+                                           {:job-runner/run-id (:launch/run-id request)}) true)
+        svc (job-service/service (f/ports {:store ledger :runner limits-runner}))
+        ordinary (f/service-on ledger)
+        body (f/body "a" (f/asking f/ceilings))]
+    (testing "a runner without limit support refuses before writing admission"
+      (is (= :anomalies.job-service/unsupported-resource-limits
+             (anomaly/subtype (job-service/submit! ordinary (f/as "alice") "key-1" body))))
+      (is (empty? (tenant-runs ledger))))
+    (testing "a request at each ceiling is admitted and those limits reach a resource-aware runner"
+      (let [initial (job-service/submit! svc (f/as "alice") "key-1" body)]
+        (is (:job-service/created? initial))
+        (is (= f/ceilings (:launch/resources @launch)))
+        (testing "a replacement service with an incapable runner can read the existing exact claim"
+          (let [replay (job-service/submit! ordinary (f/as "alice") "key-1" body)
+                different (f/body "changed" (f/asking f/ceilings))]
+            (is (false? (:job-service/created? replay)))
+            (is (= (get-in initial [:job-service/job :run-id]) (get-in replay [:job-service/job :run-id])))
+            (is (= :anomalies.job-service/key-conflict
+                   (anomaly/subtype (job-service/submit! ordinary (f/as "alice") "key-1" different))))
+            (is (= 1 (count (tenant-runs ledger))))))))
     (testing "a limit above its ceiling is refused, naming only that limit and its ceiling"
       (let [asked (f/above :memory-mib)]
         (is (= {:resources (select-keys asked [:memory-mib])
