@@ -38,8 +38,8 @@
   "Where, relative to its working directory, the implementer keeps its
    Claude session id between sessions. Not task work: a repository that
    does not ignore `.miniforge/` shows it to git as a changed file, so
-   file collection (`implementer.collect`) and the PR monitor's dirty
-   check skip this path."
+   file collection (`implementer.collect`) skips this path, and so must
+   any check of the worktree for changes."
   ".miniforge/session-id")
 
 (def ^{:stratum 0} implementer-disallowed-tools

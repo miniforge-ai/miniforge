@@ -51,8 +51,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;------------------------------------------------------------------------------ Layer 0
-
 ;; ---------------------------------------------------------------------------
 ;; Helpers
 (defn- ^{:stratum 0} make-temp-workdir
@@ -234,7 +232,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Case 5 — with-session: WARN only when both channels empty
 (deftest ^{:stratum 1} with-session-warn-when-both-absent-test
-  (testing "with-session emits WARN when both MCP artifact and all worktree paths are absent"
+  (testing "with-session emits WARN when the MCP artifact is absent and the session wrote no role file"
     ;; Isolated temp dir so we never accidentally pick up real .miniforge/*.edn
     ;; files from the repo root.
     ;; A role file from before the session is not this session's artifact:
@@ -244,8 +242,9 @@
           context       {:execution/worktree-path workdir}
           stderr-output (java.io.StringWriter.)]
       (try
-        (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] :noop)))
+        (let [result (binding [*err* stderr-output]
+                       (session/with-session context (fn [_session] :noop)))]
+          (is (= {} (:worktree-artifacts result)) "the plan.edn from before the session is not collected"))
         (let [output (str stderr-output)]
           (is (re-find #"WARN: no artifact found after session" output)
               "Should emit the :warn/no-artifact-found diagnostic when neither artifact source produced a result")

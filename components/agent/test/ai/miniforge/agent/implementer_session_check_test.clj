@@ -67,6 +67,34 @@
          {:execution/session-check-fn check} nil logger [] {})
        @steps])))
 
+(deftest ^{:stratum 1} the-check-is-called-after-the-session-test
+  (testing "a check that stops the turn only once the session has run: the turn stops, nothing collected, no recovery"
+    (let [ran? (atom false)
+          steps (atom [])
+          step (fn [k] (fn [& _] (swap! steps conj k) nil))
+          [logger _] (log/collecting-logger {:min-level :trace})
+          result (with-redefs [artifact-session/create-session! (constantly session)
+                               artifact-session/write-mcp-config! identity
+                               artifact-session/read-artifact (constantly nil)
+                               artifact-session/read-context-misses (constantly nil)
+                               artifact-session/cleanup-session! (constantly nil)
+                               budget/resolve-cost-budget-usd (constantly 1.0)
+                               llm/chat (fn [& _]
+                                          (reset! ran? true)
+                                          {:success true :content "I would rename foo." :tokens 1
+                                           :cost-usd 0.0 :tools-called []})
+                               llm/success? :success
+                               llm/get-content :content
+                               file-artifacts/collect-worktree-files (step :collect-worktree)
+                               file-artifacts/collect-written-files (step :collect-written)
+                               submission-recovery/run-recovery-session (step :recovery)]
+                   (@#'implementer/invoke-with-llm nil "prompt" "system" {}
+                     {:execution/session-check-fn #(when @ran? {:changed ["core.fsmonitor"]})}
+                     nil logger [] {}))]
+      (is (true? @ran?))
+      (is (= [] @steps))
+      (is (= {:changed ["core.fsmonitor"]} (get-in result [:error :data :session-check]))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} stopped-turn-reads-nothing-test
