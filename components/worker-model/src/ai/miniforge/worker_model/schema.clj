@@ -38,6 +38,7 @@
   [:map {:closed true}
    [:model/audience [:= :worker/codex-model]]
    [:model/acting tenancy/ActingContext]
+   [:model/invocation-grant-id :uuid]
    [:model/binding worker/Binding]])
 
 (defn- ^{:stratum 0} utf8-text? [x]

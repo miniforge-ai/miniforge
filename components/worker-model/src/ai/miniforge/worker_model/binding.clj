@@ -42,6 +42,7 @@
 (defn ^{:stratum 0} proposal [profile authenticated input]
   {:model/profile profile
    :model/audience (:model/audience authenticated)
+   :model/invocation-grant-id (:model/invocation-grant-id authenticated)
    :model/binding (:model/binding authenticated)
    :model/input-sha256 (hash/content-hash input)})
 

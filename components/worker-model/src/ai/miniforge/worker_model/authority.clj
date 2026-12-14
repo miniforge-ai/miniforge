@@ -19,6 +19,7 @@
   "Read and recheck the trusted authority for one model effect."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.worker-model.binding :as binding]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,9 +47,21 @@
       (binding/refused :unauthorized :anomalies.worker-model/model-refused)
       g)))
 
-(defn ^{:stratum 1} allowed? [{:keys [current-lease! clock authorize!]} auth proposal input id]
-  (let [current (port-call current-lease! (:model/binding auth))]
-    (and (binding/live? auth current (port-call clock))
-         (true? (port-call authorize! (assoc proposal :effect/id id) input)))))
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} allowed?
+  [{:keys [current-lease! current-grant! clock authorize!]} auth proposal input id]
+  (let [scope (assoc proposal :effect/id id)]
+    (when (true? (port-call authorize! scope input))
+      (let [current (port-call current-lease! (:model/binding auth))
+            principal (get-in auth [:model/acting :acting/principal-id])
+            grant-id (:model/invocation-grant-id auth)
+            current-grant (resolve-grant current-grant! principal id grant-id)
+            now (port-call clock)]
+        (and (binding/live? auth current now)
+             (= grant-id (:grant/id current-grant))
+             (= :effect/spend (:grant/effect-class current-grant))
+             (grant/signed? current-grant)
+             (grant/authorized? (grant/authorize current-grant {:effect/scope scope :usage/count 1} now)))))))
 
 (comment ::trusted-model-authority)

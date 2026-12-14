@@ -21,10 +21,10 @@ effect transaction and execution grant components.
 - Authenticate transport credentials for the worker model audience. Match
   the pinned profile, worker binding and input digest against a signed
   durable spend effect. Require a live grant scoped to its exact effect ID.
-- Read the current lease and recheck destination, policy and context through
-  the trusted policy callback immediately before the provider call.
+- Check destination, policy and context through the trusted policy callback,
+  then recheck the current lease and invocation grant before dispatch.
 - Keep provider credentials in the trusted adapter. Persist the provider
-  receipt ID on success and retain unknown outcomes after an uncertain
+  receipt ID when reported and retain unknown outcomes after an uncertain
   provider response. The effect store prevents a repeated dispatch.
 - Refuse caller-supplied authority fields and grants with token or cost
   ceilings that this slice cannot enforce.

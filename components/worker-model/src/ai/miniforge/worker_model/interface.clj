@@ -31,7 +31,9 @@
 
 (def ^{:stratum 0} invoke!
   "Invoke an existing signed spend effect using the runtime's pinned profile.
-   authenticate! establishes an audience-bound worker from transport credentials.
+   authenticate! receives credentials and effect ID. It establishes the audience-bound
+   worker and loads the invocation grant ID independently from trusted state.
+   That grant is separate from the one used to admit the worker session.
    current-lease! returns the live lease and expiry from the trusted controller.
    authorize! must affirm live policy, data eligibility and destination for the
    exact proposal and input at dispatch. generate! is the trusted provider adapter.

@@ -21,6 +21,7 @@
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.worker-model.interface :as model]
+   [ai.miniforge.worker-model.worker-fixture :as worker]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -62,24 +63,20 @@
                                           :delegable? false :expires-at (.plusSeconds now 120)}
                                          grant-options)
                                   now)
-        auth {:model/audience :worker/codex-model
-              :model/acting {:acting/tenant-id tenant :acting/principal-id principal
-                             :acting/established-at (str now)}
-              :model/binding {:worker/contract-version "agent-worker/v1"
-                              :worker/tenant-id tenant :worker/principal-id principal
-                              :worker/run-id run-id :worker/task-id task-id :worker/environment-uid "fixture-uid"
-                              :worker/lease-generation 2 :worker/grant-id (:grant/id grant-record)
-                              :worker/config-digest (apply str (repeat 64 "a")) :worker/attempt 1}}
-        lease {:model/lease {:lease/tenant-id tenant :lease/run-id run-id :lease/task-id task-id
-                             :lease/generation 2 :lease/environment-uid "fixture-uid"}
-               :model/expires-at (.plusSeconds now 60)}
+        acting {:acting/tenant-id tenant :acting/principal-id principal :acting/established-at (str now)}
+        admitted (worker/admitted acting run-id task-id now)
+        auth {:model/audience :worker/codex-model :model/acting acting
+              :model/binding (:binding admitted)
+              :model/invocation-grant-id (:grant/id grant-record)}
+        lease {:model/lease (:lease admitted) :model/expires-at (.plusSeconds now 60)}
         request {:model/effect-id effect-id :model/input "Fictional test context"}
         proposal (model/proposal profile auth (:model/input request))
         allowed (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow})
         tx (effect/propose! dir {:effect-id effect-id :effect-class :effect/spend
                                  :grant-id (:grant/id grant-record) :envelope-id (:envelope/id allowed)
                                  :envelope allowed :proposal proposal} now)
-        ports {:effect-directory dir :authenticate! #(when (= :fixture-credential %) auth)
+        ports {:effect-directory dir :authenticate! (fn [credential id]
+                                                        (when (= [:fixture-credential effect-id] [credential id]) auth))
                :clock (constantly now) :current-lease! (constantly lease)
                :current-grant! (constantly grant-record)
                :authorize! (fn [effect-scope input]
@@ -95,7 +92,7 @@
 (deftest ^{:stratum 2} test-only-the-authorized-exact-call-dispatches
   (with-directory
     (fn [dir]
-      (let [{:keys [ports calls request]} (fixture dir)
+      (let [{:keys [ports calls request grant auth]} (fixture dir)
             id (:model/effect-id request)
             result (model/invoke! ports profile :fixture-credential request)
             [[claimed dispatched]] @calls
@@ -103,6 +100,8 @@
         (is (= {:model/provider-id "fictional-receipt" :model/output "fictional response"
                 :model/effect-id id} result))
         (is (= :committing (:effect/state claimed)))
+        (is (not= (:grant/id grant) (get-in auth [:model/binding :worker/grant-id])))
+        (is (= (:grant/id grant) (:effect/grant-id claimed)))
         (is (= {:model/destination :openai/responses :model/id (:model/id profile)
                 :model/input (:model/input request)} dispatched))
         (is (= :succeeded (:effect/state stable)))
@@ -127,6 +126,10 @@
         (is (= :unauthorized (:anomaly/type (invoke ports (assoc profile :model/policy-revision "later")
                                                     :fixture-credential request))))
         (is (= :unauthorized (:anomaly/type (invoke ports profile :copied-credential request))))
+        (let [bad (constantly (anomaly/anomaly :unauthorized "Private credential details" {}))
+              refused (invoke (assoc ports :authenticate! bad) profile :fixture-credential request)]
+          (is (= :unauthorized (:anomaly/type refused)))
+          (is (not (re-find #"Private credential" (pr-str refused)))))
         (doseq [wrong [(assoc auth :model/audience :job/submit)
                        (assoc-in auth [:model/binding :worker/principal-id] (random-uuid))
                        (assoc-in auth [:model/binding :worker/run-id] (random-uuid))]]
@@ -142,7 +145,7 @@
         (fn [dir]
           (let [{:keys [ports auth lease grant calls request]} (fixture dir)
                 changed (case scenario
-                          :stale (assoc ports :current-lease! (constantly (assoc-in lease [:model/lease :lease/generation] 3)))
+                          :stale (assoc ports :current-lease! (constantly (update-in lease [:model/lease :lease/generation] inc)))
                           :expired (assoc ports :current-lease! (constantly (assoc lease :model/expires-at now)))
                           :principal (assoc ports :authenticate!
                                             (constantly (assoc-in auth [:model/acting :acting/principal-id] (random-uuid))))
@@ -163,6 +166,40 @@
           (is (= :unauthorized (:anomaly/type (model/invoke! ports profile :fixture-credential request))))
           (is (= :proposed (:effect/state (effect/read-record dir (:model/effect-id request)))))
           (is (empty? @calls)))))))
+
+(deftest ^{:stratum 2} test-authority-changes-during-policy-prevent-dispatch
+  (doseq [change [:revoke :expire :replace-lease]]
+    (with-directory
+      (fn [dir]
+        (let [{:keys [ports request calls lease grant]} (fixture dir)
+              entered (promise)
+              release (promise)
+              current (atom grant)
+              current-lease (atom (assoc lease :model/expires-at (.plusSeconds now 240)))
+              time (atom now)
+              changed (assoc ports :authorize! (fn [_ _] (deliver entered true) (deref release 5000 false))
+                                   :current-grant! (fn [_] @current) :current-lease! (fn [_] @current-lease)
+                                   :clock (fn [] @time))
+              outcome (future (model/invoke! changed profile :fixture-credential request))]
+          (try
+            (is (true? (deref entered 5000 false)))
+            (case change
+              :revoke (reset! current (grant/revoke grant :revocation/operator now))
+              :expire (reset! time (.plusSeconds now 121))
+              :replace-lease (swap! current-lease update-in [:model/lease :lease/generation] inc))
+            (finally (deliver release true)))
+          (is (= :failed (:effect/state (deref outcome 5000 nil))))
+          (is (empty? @calls)))))))
+
+(deftest ^{:stratum 2} test-incomplete-provider-result-keeps-a-known-receipt
+  (with-directory
+    (fn [dir]
+      (let [{:keys [ports request]} (fixture dir)
+            changed (assoc ports :generate! (constantly {:model/provider-id "fixture-known-id"}))
+            answer (model/invoke! changed profile :fixture-credential request)]
+        (is (= :unknown-outcome (:effect/state answer)))
+        (is (= {:model/provider-id "fixture-known-id"} (:effect/observed answer)))
+        (is (= answer (effect/read-record dir (:model/effect-id request))))))))
 
 (deftest ^{:stratum 2} test-provider-loss-retains-the-effect-without-repeating-it
   (with-directory

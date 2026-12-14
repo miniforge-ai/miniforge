@@ -43,15 +43,16 @@
 
 (defn- ^{:stratum 1} execute-claimed!
   [ports profile auth proposal input id output record]
-  (if (and (exact? (get-in auth [:model/binding :worker/grant-id]) proposal record)
+  (if (and (exact? (:model/invocation-grant-id auth) proposal record)
            (authority/allowed? ports auth proposal input id))
     (let [call (assoc (select-keys profile [:model/destination :model/id]) :model/input input)
-          result (authority/port-call (:generate! ports) call)]
-      (if (m/validate schema/result result)
-        (do (vreset! output result)
-            {:effect/outcome :succeeded
-             :effect/observed (select-keys result [:model/provider-id])})
-        {:effect/outcome :unknown-outcome}))
+          result (authority/port-call (:generate! ports) call)
+          provider-id (:model/provider-id result)
+          confirmed? (m/validate schema/result result)]
+      (when confirmed? (vreset! output result))
+      (cond-> {:effect/outcome (if confirmed? :succeeded :unknown-outcome)}
+        (m/validate schema/nonblank provider-id)
+        (assoc :effect/observed {:model/provider-id provider-id})))
     {:effect/outcome :failed
      :effect/failure (binding/t :anomalies.worker-model/model-refused)}))
 
@@ -62,14 +63,15 @@
    profile credential {:model/keys [effect-id input] :as request}]
   (if-not (input-valid? ports profile request)
     (binding/refused :invalid-input :anomalies.worker-model/invalid-request)
-    (let [auth (authority/port-call authenticate! credential)]
+    (let [auth (authority/port-call authenticate! credential effect-id)]
       (cond
-        (anomaly/anomaly? auth) (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
+        (and (anomaly/anomaly? auth) (not= :unauthorized (:anomaly/type auth)))
+        (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
         (not (m/validate schema/authenticated auth))
         (binding/refused :unauthorized :anomalies.worker-model/model-refused)
         :else
         (let [proposal (binding/proposal profile auth input)
-              grant-id (get-in auth [:model/binding :worker/grant-id])
+              grant-id (:model/invocation-grant-id auth)
               record (effect/read-record effect-directory effect-id)]
           (cond
             (anomaly/anomaly? record) record
