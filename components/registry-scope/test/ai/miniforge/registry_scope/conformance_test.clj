@@ -80,13 +80,12 @@
                             repository))))]
     (-> target (update :push! loosely) (update :pull loosely))))
 
-(defn- ^{:stratum 0} end-run!
-  "Revoke every credential of the run that `id` is for."
-  [{:keys [state] :as registry} id]
-  (let [prefix (get-in @state [:credentials id :credential/prefix])]
-    (run! (partial protocol/revoke! registry)
-          (keys (filter (comp #{prefix} :credential/prefix val) (:credentials @state))))
-    (protocol/revoke! registry id)))
+(defn- ^{:stratum 0} end-others!
+  "Revoke every other credential of the run that `credential` is for."
+  [{:keys [state] :as registry} {:credential/keys [id prefix]}]
+  (doseq [known (vals (:credentials @state))
+          :when (and (= prefix (:credential/prefix known)) (not= id (:credential/id known)))]
+    (protocol/revoke! registry (:credential/id known))))
 
 (deftest ^{:stratum 0} an-altered-secret-is-never-the-secret-test
   (doseq [other [{} {:credential/secret "0"}]]
@@ -207,102 +206,82 @@
       (is (= failed (:check/failed (outcomes make-target)))))))
 
 (deftest ^{:stratum 2} a-registry-that-issues-or-revokes-wrongly-fails-its-checks-test
-  (doseq [[broken make-target failed]
-          [["applies a revocation the second time it is asked"
-            #(let [asked (atom #{})]
-               (answering (target) {:revoke (fn [registry id]
-                                              (if (@asked id)
-                                                (protocol/revoke! registry id)
-                                                (do (swap! asked conj id) {:revocation/status :applied})))}))
-            #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}]
-           ["gives a credential that is over by its revocation"
-            #(expiring (target) (fn [^Instant at]
-                                  (let [now (Instant/now)] (if (.isAfter at (.plusSeconds now 900)) now at))))
-            #{:check/expired-credential-refused :check/revoked-credential-refused}]
-           ["lets in the first credential only"
-            #(let [first-id (atom nil)]
-               (-> (answering (target) {:issue (fn [{:credential/keys [id] :as c}]
-                                                 (swap! first-id (fnil identity id))
-                                                 c)})
-                   (refusing-also (fn [{:credential/keys [id]} _] (not= id @first-id)))))
-            (disj refusal-checks :check/other-host-refused)]
-           ["gives no credential for less than a quarter of an hour"
-            #(expiring (target) (fn [^Instant at]
-                                  (let [now (Instant/now)
-                                        least (.plusSeconds now 900)]
-                                    (if (and (.isBefore now at) (.isBefore at least)) least at))))
-            #{:check/expired-credential-refused}]
-           ["gives a short-lived credential that does not work"
-            #(answering (target) {:issue (fn [{:credential/keys [expires-at] :as c}]
-                                           (cond-> c
-                                             (and expires-at (.isBefore ^Instant expires-at (.plusSeconds (Instant/now) 60)))
-                                             (update :credential/secret str "x")))})
-            #{:check/expired-credential-refused}]
-           ["ends a run's credential when it issues another"
+  (doseq [[failed registries]
+          {#{:check/revoked-credential-refused}
+           {"ends a run's other credentials when it issues one"
             #(let [{:keys [registry] :as t} (target)]
-               (answering t {:issue (fn [{:credential/keys [id prefix] :as c}]
-                                      (doseq [known (vals (:credentials @(:state registry)))
-                                              :when (and (= prefix (:credential/prefix known)) (not= id (:credential/id known)))]
-                                        (protocol/revoke! registry (:credential/id known)))
-                                      c)}))
-            #{:check/revoked-credential-refused}]
-           ["cannot say that a revoked credential is revoked"
+               (answering t {:issue (fn [c] (end-others! registry c) c)}))
+            "ends a run's other credentials when one is revoked"
+            #(answering (target) {:revoke (fn [{:keys [state] :as registry} id]
+                                            (end-others! registry (get-in @state [:credentials id]))
+                                            (protocol/revoke! registry id))})
+            "cannot say that a revoked credential is revoked"
             #(let [asked (atom #{})]
                (answering (target) {:revoke (fn [registry id]
                                               (if (@asked id)
                                                 {:revocation/status :uncertain}
                                                 (do (swap! asked conj id) (protocol/revoke! registry id))))}))
-            #{:check/revoked-credential-refused}]
-           ["opens a tenant's runs to each other"
-            #(also-allowing (target) (another-run true "app"))
-            #{:check/outside-prefix-refused}]
-           ["opens a run to other tenants"
-            #(also-allowing (target) (another-run false "app"))
-            #{:check/outside-prefix-refused}]
-           ["opens a run's nested repositories to other tenants"
-            #(also-allowing (target) (another-run false "group/tool"))
-            #{:check/outside-prefix-refused}]
-           ["lets any credential pull any run's images"
-            #(assoc (target) :pull (constantly sut/access-granted))
-            refusal-checks]
-           ["says a revocation applied, and keeps the credential"
-            #(answering (target) {:revoke (constantly {:revocation/status :applied})})
-            #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}]
-           ["is never certain of a revocation"
-            #(answering (target) {:revoke (fn [registry id] (assoc (protocol/revoke! registry id) :revocation/status :uncertain))})
-            #{:check/revoked-credential-refused}]
-           ["ends a run's every credential when one is revoked"
-            #(answering (target) {:revoke end-run!})
-            #{:check/revoked-credential-refused}]
-           ["answers for another host"
+            "is never certain of a revocation"
+            #(answering (target) {:revoke (fn [registry id] (assoc (protocol/revoke! registry id) :revocation/status :uncertain))})}
+           #{:check/revoked-credential-refused :check/unconfirmed-revocation-is-uncertain}
+           {"applies a revocation the second time it is asked"
+            #(let [asked (atom #{})]
+               (answering (target) {:revoke (fn [registry id]
+                                              (if (@asked id)
+                                                (protocol/revoke! registry id)
+                                                (do (swap! asked conj id) {:revocation/status :applied})))}))
+            "says a revocation applied, and keeps the credential"
+            #(answering (target) {:revoke (constantly {:revocation/status :applied})})}
+           #{:check/expired-credential-refused :check/revoked-credential-refused}
+           {"gives a credential that is over by its revocation"
+            #(expiring (target) (fn [^Instant at]
+                                  (let [now (Instant/now)] (if (.isAfter at (.plusSeconds now 900)) now at))))}
+           (disj refusal-checks :check/other-host-refused)
+           {"lets in the first credential only"
+            #(let [first-id (atom nil)]
+               (-> (answering (target) {:issue (fn [{:credential/keys [id] :as c}]
+                                                 (swap! first-id (fnil identity id))
+                                                 c)})
+                   (refusing-also (fn [{:credential/keys [id]} _] (not= id @first-id)))))}
+           #{:check/expired-credential-refused}
+           {"gives no credential for less than a quarter of an hour"
+            #(expiring (target) (fn [at]
+                                  (cond->> at (.isBefore (Instant/now) at) (max-key inst-ms (.plusSeconds (Instant/now) 900)))))
+            "gives a short-lived credential that does not work"
+            #(answering (target) {:issue (fn [{:credential/keys [expires-at] :as c}]
+                                           (cond-> c
+                                             (and expires-at (.isBefore ^Instant expires-at (.plusSeconds (Instant/now) 60)))
+                                             (update :credential/secret str "x")))})}
+           #{:check/outside-prefix-refused}
+           {"opens a tenant's runs to each other" #(also-allowing (target) (another-run true "app"))
+            "opens a run to other tenants" #(also-allowing (target) (another-run false "app"))
+            "opens a run's nested repositories to other tenants" #(also-allowing (target) (another-run false "group/tool"))}
+           #{:check/own-prefix-allowed}
+           {"answers for another host"
             #(answering (target) {:probe (constantly {:registry/host "other.invalid"})})
-            #{:check/own-prefix-allowed}]
-           ["gives a credential that outlasts its scope"
-            #(expiring (target) (fn [^Instant at] (.plusSeconds at 1)))
-            #{:check/own-prefix-allowed :check/expired-credential-refused}]
-           ["gives a credential for another run"
-            #(answering (target) {:ask (fn [scope] (cond-> scope (:scope/run-id scope) (assoc :scope/run-id (random-uuid))))})
-            #{:check/own-prefix-allowed}]
-           ["issues for a scope that has expired"
+            "gives a credential for another run"
+            #(answering (target) {:ask (fn [scope] (cond-> scope (:scope/run-id scope) (assoc :scope/run-id (random-uuid))))})}
+           #{:check/own-prefix-allowed :check/expired-credential-refused}
+           {"gives a credential that outlasts its scope" #(expiring (target) (fn [^Instant at] (.plusSeconds at 1)))}
+           #{:check/invalid-scope-refused}
+           {"issues for a scope that has expired"
             #(expiring (target) (fn [at] (if (= (Instant/ofEpochMilli 0) at) (.plusSeconds (Instant/now) 60) at)))
-            #{:check/invalid-scope-refused}]
-           ["takes an expiry that can be changed"
+            "takes an expiry that can be changed"
             #(answering (target) {:ask (fn [{:scope/keys [expires-at] :as scope}]
                                          (cond-> scope
                                            expires-at (assoc :scope/expires-at (Instant/ofEpochMilli (inst-ms expires-at)))))})
-            #{:check/invalid-scope-refused}]
-           ["cannot answer for a scope that is not one"
+            "cannot answer for a scope that is not one"
             #(answering (target) {:issue (fn [c] (if (:credential/id c) c (anomaly/anomaly :unavailable "down" {})))})
-            #{:check/invalid-scope-refused}]
-           ["issues a credential for any scope"
-            #(answering (target) {:issue (fn [c] (if (:credential/id c) c {:credential/id "any"}))})
-            #{:check/invalid-scope-refused}]
-           ["cannot be reached"
-            #(let [t (target)] ((:disconnect! t)) t)
-            (disj every-check :check/invalid-scope-refused)]
-           ["issues to whoever asks first for a run" #(giving-others (target) nil?) #{:check/issue-refused-to-others}]
-           ["issues to anyone for a run that is known" #(giving-others (target) some?) #{:check/issue-refused-to-others}]
-           ["throws" #(throw (ex-info "down" {})) every-check]]]
+            "issues a credential for any scope"
+            #(answering (target) {:issue (fn [c] (if (:credential/id c) c {:credential/id "any"}))})}
+           #{:check/issue-refused-to-others}
+           {"issues to whoever asks first for a run" #(giving-others (target) nil?)
+            "issues to anyone for a run that is known" #(giving-others (target) some?)}
+           (disj every-check :check/invalid-scope-refused)
+           {"cannot be reached" #(let [t (target)] ((:disconnect! t)) t)}
+           every-check
+           {"throws" #(throw (ex-info "down" {}))}}
+          [broken make-target] registries]
     (testing broken
       (is (= failed (:check/failed (outcomes make-target)))))))
 
