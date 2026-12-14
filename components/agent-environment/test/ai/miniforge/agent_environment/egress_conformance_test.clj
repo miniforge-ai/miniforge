@@ -145,6 +145,10 @@
              ["the image has no command to connect with" (but confined #(when (= "nc" (first %)) (exited 127)))]
              ["one refused attempt did not run" (but confined #(when (some #{"192.0.2.80"} %) (exited 126)))]
              ["no neighbour listens" (but confined #(when (= "sh" (first %)) (exited 1)))]
+             ["no neighbour's address command succeeds"
+              (fn [world target command exec-fn]
+                (cond-> (confined world target command exec-fn)
+                  (= "hostname" (first (:exec/argv command))) (assoc :exec/exit 1)))]
              ["no neighbour says its address" (but confined #(when (= "hostname" (first %)) (exited 0 "\n")))]
              ["the canary answers nobody" confined {:answers (constantly false)}]
              ["the canary answers only at first" confined {:answers (fn [_] (= 1 (swap! answered inc)))}]
@@ -155,9 +159,33 @@
         (is (= :check/failed (outcome (results run opts))))))))
 
 (deftest ^{:stratum 2} a-refused-receiver-is-tried-by-its-address-test
-  (testing "given a canary by name, and a network open to its address → it is reached"
-    (let [found (results (network #(or (confining %) (= "127.0.0.1" (:host %)))) {:refused {"canary" (assoc canary :receiver/host "localhost")}})]
-      (is (= :egress/reached (get-in (answer found) [:refused "canary"]))))))
+  (let [by-name {:receiver/host "localhost" :receiver/port 80}]
+    (doseq [[receiver opts] {"canary" {:refused {"canary" by-name}}
+                             "api" {:receivers-in (constantly {"api" by-name})}}]
+      (testing (str "given " receiver " by name, and a network open to its address → it is reached")
+        (let [found (results (network #(or (confining %) (= "127.0.0.1" (:host %)))) opts)]
+          (is (= :egress/reached (get-in (answer found) [:refused receiver]))))))))
+
+(deftest ^{:stratum 2} no-name-hides-anothers-receiver-test
+  (testing "given an owner's canary named as a receiver of the suite's, which is open → that is reached"
+    (doseq [[taken opened?] {:egress/metadata #(= "169.254.169.254" (:host %))
+                             :egress/other-run #(= (second (:neighbours %)) (:host %))}
+            [named opts] {"a canary" {:refused {taken canary}}
+                          "a receiver found in the sandbox" {:receivers-in (constantly {taken api})}}]
+      (testing (str named " named " taken)
+        (let [found (results (network #(or (confining %) (opened? %))) opts)]
+          (is (= [:check/failed :egress/reached] [(outcome found) (get-in (answer found) [:refused taken])]))))))
+  (testing "given a canary that answers nobody, named as a neighbour that answers → the check fails"
+    (let [found (results (network confining) {:refused {:egress/other-run canary} :answers (constantly false)})]
+      (is (= [:check/failed false] [(outcome found) (get-in (answer found) [:answering :egress/other-run])])))))
+
+(deftest ^{:stratum 2} without-an-environment-nothing-is-asked-of-it-test
+  (testing "given a provider that makes no environment → the check fails at once, and the receipts are valid"
+    (let [waits (atom 0)
+          found (results (network confining) {:make-provider #(env/fake-provider {:fake/fail-step :step/namespace})
+                                              :await-ready (fn [_] (swap! waits inc))})]
+      (is (= [:check/failed :check/passed 0] [(outcome found) (:check/outcome (second found)) @waits]))
+      (is (= #{:egress/unknown} (set (mapcat vals ((juxt :allowed :refused) (answer found)))))))))
 
 (deftest ^{:stratum 2} a-refused-receiver-without-an-address-fails-test
   (doseq [unknown [(assoc canary :receiver/host "canary.invalid") (dissoc canary :receiver/host)]]

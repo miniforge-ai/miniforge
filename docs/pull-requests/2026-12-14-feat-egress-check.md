@@ -49,13 +49,14 @@ function in `agent-environment-kubernetes`. Only tests call them.
 2. A refused receiver is tried by the address the suite finds for its name. A sandbox that
    may look up no name would seem to be kept from it.
 3. A command that did not run, or was killed, is an unknown answer. It fails the check.
-4. Results name receivers as the owner did. They hold no address.
+4. Results name receivers as the owner did. They hold no address. Where two receivers have
+   one name, the answer that fails the check is the one shown.
 5. The cleanup has no time limit of its own, as in `run-conformance`. With the readiness
    suite's 61 seconds, two live runs each left one of the three environments behind.
 
 ## Testing Plan
 
-1. Ten unit tests run the check over a stand-in network. Each kind of opening is the only
+1. Twelve unit tests run the check over a stand-in network. Each kind of opening is the only
    one reported. Each way that silence can mislead fails the check.
 2. Two live runs were made on a throwaway kind cluster, as the provider account. A public
    address was the refused receiver.
@@ -64,7 +65,11 @@ function in `agent-environment-kubernetes`. Only tests call them.
    2. With none it reached the public address, the API server and both environments beside
       it. The check failed and named those four.
 3. The cluster test passed alone on that cluster. The rest of `bb test:kind` was not run.
-4. 42 deliberate changes to the code, one at a time, were each caught by a test.
+4. On that cluster a policy takes hold only some seconds after a pod is ready: 1 to 2 in ten
+   trials. In a third live run, with other work on the cluster, the sandbox reached the API
+   server in that window, and the check failed. The cluster test waits 20 seconds, as it
+   tests the check and not kind's network.
+5. 56 deliberate changes to the code, one at a time, were each caught by a test.
 
 ## Not shown
 
@@ -73,7 +78,8 @@ function in `agent-environment-kubernetes`. Only tests call them.
    The API server is known to be up, but not shown to answer at that address.
 3. An environment beside the sandbox is tried at the first address it gives. On a cluster
    with two address families, the second is not tried.
-4. A network that is open only until the sandbox is ready is not caught.
+4. A network that is open until the sandbox is ready, or for a few seconds after, is caught
+   only if the attempts fall in that time.
 5. The check needs busybox's `nc` in the image, as the default image has, or two commands
    from the owner.
 

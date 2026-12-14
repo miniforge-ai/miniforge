@@ -366,7 +366,8 @@
    two other environments, one of its own tenant, nor the cloud metadata
    address. `:receivers-in`, optional, names more that it must not reach:
    given a function that runs an argv in the sandbox and returns its
-   `exec!` result, it returns a map like `:refused`.
+   `exec!` result, nil when there is no sandbox, it returns a map like
+   `:refused`.
    `:answers`, optional, says whether a refused receiver answers; unless
    given, the suite's own process connects to it. `:connect` and `:listen`,
    optional, are for an image without busybox's `nc`: an argv that exits 0

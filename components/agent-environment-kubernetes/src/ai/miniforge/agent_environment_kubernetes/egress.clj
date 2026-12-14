@@ -18,8 +18,9 @@
 (defn ^{:stratum 1} api-server
   "See `interface/api-server`."
   [run]
-  (let [[host port] (str/split (str/trim (str (:exec/stdout (run api-argv)))) #"\s+")]
+  (let [{:exec/keys [exit stdout]} (run api-argv)
+        [host port] (when (= 0 exit) (str/split (str/trim stdout) #"\s+"))]
     {:egress/kubernetes-api (when port {:receiver/host host :receiver/port port})}))
 
 (comment
-  (api-server (constantly {:exec/stdout "10.96.0.1 443\n"})))
+  (api-server (constantly {:exec/exit 0 :exec/stdout "10.96.0.1 443\n"})))

@@ -21,6 +21,11 @@
 
 (def ^{:stratum 0} ready-attempts "Readiness polls, a second apart, before giving up." 180)
 
+(def ^{:stratum 0} settle-ms
+  "How long kind's network gets to apply a new pod's policy. It lets the
+   pod's connections through for some seconds after the pod is ready."
+  20000)
+
 (defn- ^{:stratum 0} enveloping
   "`run`, which also puts the room's rules in each namespace it makes."
   [run as-admin]
@@ -31,14 +36,16 @@
         (as-admin ["create" "-n" (:name metadata) "-f" "-"] (json/generate-string room/stand-in-policy)))
       answer)))
 
+(defn- ^{:stratum 0} outcomes [results] (mapv :check/outcome results))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} await-ready [poll]
   (loop [left ready-attempts]
-    (let [answer (poll)]
-      (if (or (:readiness/ready? answer) (zero? left))
-        answer
-        (do (Thread/sleep 1000) (recur (dec left)))))))
+    (when-not (or (:readiness/ready? (poll)) (zero? left))
+      (Thread/sleep 1000)
+      (recur (dec left))))
+  (Thread/sleep (long settle-ms)))
 
 (def ^{:stratum 1} admin (partial cluster-target/pinned-run kubernetes/kubectl-run kind-cluster))
 
@@ -61,20 +68,20 @@
         (is (= 0 (:kubectl/exit (as-admin ["wait" "-n" outside "--for=condition=Ready" "--timeout=180s" "pod/outside"] nil))))
         (let [address (said ["get" "pod" "outside" "-n" outside "-o" "jsonpath={.status.podIP}"])
               checked (fn [run]
-                        (first (env/run-egress-conformance
+                        (env/run-egress-conformance
                                 {:make-provider #(kubernetes/create-provider settings run)
                                  :await-ready await-ready
                                  :allowed {"cluster DNS" {:receiver/host (said ["get" "service" "kube-dns" "-n" "kube-system" "-o" "jsonpath={.spec.clusterIP}"])
                                                           :receiver/port 53}}
                                  :refused {"outside" {:receiver/host address :receiver/port 8080}}
                                  :answers (fn [_] (= 0 (:kubectl/exit (as-admin ["exec" "outside" "-n" outside "--" "nc" "-z" "-w" "5" address "8080"] nil))))
-                                 :receivers-in kubernetes/api-server})))]
+                                 :receivers-in kubernetes/api-server}))]
           (testing "given the stand-in envelope → the sandbox reaches cluster DNS and nothing else"
-            (let [{:check/keys [outcome detail]} (checked (enveloping as-provider as-admin))]
-              (is (= :check/passed outcome) (str detail))))
+            (let [results (checked (enveloping as-provider as-admin))]
+              (is (= [:check/passed :check/passed :check/passed] (outcomes results)) (str results))))
           (testing "given no envelope → it reaches the receiver outside, the API server and both environments beside it"
-            (let [{:check/keys [outcome detail]} (checked as-provider)]
-              (is (= :check/failed outcome))
+            (let [[{:check/keys [detail]} :as results] (checked as-provider)]
+              (is (= [:check/failed :check/passed :check/passed] (outcomes results)) (str results))
               (is (= #{"outside" :egress/kubernetes-api :egress/other-tenant :egress/other-run}
                      (set (keep (fn [[k v]] (when (= :egress/reached v) k)) (:refused detail))))))))
         (finally

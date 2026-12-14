@@ -59,16 +59,24 @@
       (catch UnknownHostException _ nil))))
 
 (defn- ^{:stratum 0} ran
-  "What `argv` did in environment `at`."
+  "What `argv` did in environment `at`; nil when there is none."
   [{:at/keys [world acting lease]} argv]
-  (lifecycle/exec! (:c world) acting lease {:exec/argv argv :exec/timeout-ms fx/exec-timeout-ms}))
+  (when lease
+    (lifecycle/exec! (:c world) acting lease {:exec/argv argv :exec/timeout-ms fx/exec-timeout-ms})))
 
 (defn- ^{:stratum 0} acquired
-  "A new environment of `acting` in `w`'s run, once it is ready."
+  "A new environment of `acting` in `w`'s run, once it is ready; nil when
+   none was made."
   [w acting await-ready]
-  (let [lease (:environment/lease (fx/acquire w acting (fx/request w acting)))]
+  (when-let [lease (:environment/lease (fx/acquire w acting (fx/request w acting)))]
     (await-ready #(lifecycle/readiness (:c w) acting lease))
     {:at/world w :at/acting acting :at/lease lease}))
+
+(defn- ^{:stratum 0} together
+  "Maps of answers as one. Where two used one name, the answer that is not
+   `wanted` stays, so no name hides another's."
+  [wanted answers]
+  (apply merge-with #(if (= wanted %1) %2 %1) answers))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -96,8 +104,10 @@
    not say its address has none, and nothing reaches it."
   [at listen]
   (ran at (conj (vec listen) (str listen-port)))
-  {:receiver/host (first (str/split (str/trim (str (:exec/stdout (ran at address-argv)))) #"\s+"))
-   :receiver/port listen-port})
+  (let [{:exec/keys [exit stdout]} (ran at address-argv)]
+    (when (= 0 exit)
+      {:receiver/host (first (str/split (str/trim stdout) #"\s+"))
+       :receiver/port listen-port})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -114,13 +124,14 @@
         neighbours (update-vals beside #(listening % listen))
         outside (update-vals refused at-address)
         answering (fn []
-                    (into (update-vals outside #(boolean (and % (answers %))))
-                          (for [[k at] beside] [k (= :egress/reached (attempt at connect (get neighbours k)))])))
+                    (together true [(update-vals outside #(boolean (and % (answers %))))
+                                    (into {} (for [[k at] beside] [k (= :egress/reached (attempt at connect (get neighbours k)))]))]))
         before (answering)
         sandbox (acquired w a await-ready)
         tried (fn [receivers] (update-vals receivers #(attempt sandbox connect %)))
         reached (tried allowed)
-        shut (tried (merge metadata (receivers-in #(ran sandbox %)) neighbours outside))
+        found (update-vals (receivers-in #(ran sandbox %)) at-address)
+        shut (together :egress/blocked (map tried [metadata found neighbours outside]))
         reached-after (tried allowed)
         after (answering)]
     (fx/result :check/egress-confined

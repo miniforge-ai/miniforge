@@ -15,5 +15,5 @@
            (kubernetes/api-server (constantly {:exec/exit 0 :exec/stdout "10.96.0.1 443\n"})))))
   (testing "given one that names no address or no port, or a command that did not run → a receiver that is not known"
     (doseq [answer [{:exec/exit 0 :exec/stdout " \n"} {:exec/exit 0 :exec/stdout "10.96.0.1 \n"} {:exec/exit 0 :exec/stdout " 443\n"}
-                    (anomaly/anomaly :unavailable "down" {})]]
+                    {:exec/exit 1 :exec/stdout "10.96.0.1 443\n"} (anomaly/anomaly :unavailable "down" {})]]
       (is (= {:egress/kubernetes-api nil} (kubernetes/api-server (constantly answer)))))))
