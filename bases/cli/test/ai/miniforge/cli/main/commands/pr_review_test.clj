@@ -160,6 +160,8 @@
       (is (= 1 @scanned)))))
 
 (deftest ^{:stratum 0} pr-review-exits-1-on-a-refusal-from-the-review-test
+  ;; The repo is a git worktree: the rule-source check runs before the
+  ;; pack is read, and refuses a repo git cannot place.
   (testing "by path, a pack file that does not parse exits 1, and nothing is scanned"
     (let [f       (doto (java.io.File/createTempFile "path-pack" ".edn") (.deleteOnExit))
           scanned (atom 0)
@@ -169,7 +171,7 @@
                      (binding [*err* *out*]
                        (with-redefs [shared/exit!      #(swap! exits conj %)
                                      scanner/pr-review (fn [& _] (swap! scanned inc) {})]
-                         (pr/pr-review-cmd {:repo (System/getProperty "java.io.tmpdir")
+                         (pr/pr-review-cmd {:repo fx/*repo*
                                             :base "origin/main"
                                             :pack (.getPath f)}))))]
         (is (= [1] @exits))
