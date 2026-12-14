@@ -58,8 +58,9 @@
   #{:rejected :changes-requested})
 
 (def ^{:stratum 0} terminal-review-verdicts
-  "Verdicts that end the repair loop without redirecting. Only these emit a
-   :review/cause in the phase-completed payload."
+  "Verdicts that end the repair loop without redirecting. Only these put a
+   :review/cause in the review's phase map, the phase result the workflow
+   runner records."
   #{:accept-with-warnings :needs-decomposition :stagnated :exhausted})
 
 (def ^{:stratum 0} verdicts
