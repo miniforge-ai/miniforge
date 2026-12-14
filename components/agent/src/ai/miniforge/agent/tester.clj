@@ -138,16 +138,21 @@
     (artifact-session/write-context-cache-for-session! session files-map))
   (let [budget-usd (budget/resolve-cost-budget-usd :tester config context)
         max-turns (get @tester-prompt-data :prompt/max-turns 10)
+        ;; Start the CLI in the task worktree, as the planner, implementer
+        ;; and reviewer do: the tester writes test files by relative path,
+        ;; and Cursor reads its allowlist where it starts.
         mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
-                        :disallowed-tools tester-disallowed-tools)]
+                        :disallowed-tools tester-disallowed-tools
+                        :workdir (:workdir session))]
     ;; Carry the role disallow-list into the Cursor backend's permission
-    ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation).
-    (artifact-session/write-cursor-permissions-for-session! session tester-disallowed-tools)
-    (if on-chunk
-      (llm/chat-stream llm-client user-prompt on-chunk
-                       (merge {:system @tester-system-prompt} mcp-opts))
-      (llm/chat llm-client user-prompt
-                (merge {:system @tester-system-prompt} mcp-opts)))))
+    ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation), or
+    ;; return the refusal when it cannot be installed.
+    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
+        (if on-chunk
+          (llm/chat-stream llm-client user-prompt on-chunk
+                           (merge {:system @tester-system-prompt} mcp-opts))
+          (llm/chat llm-client user-prompt
+                    (merge {:system @tester-system-prompt} mcp-opts))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

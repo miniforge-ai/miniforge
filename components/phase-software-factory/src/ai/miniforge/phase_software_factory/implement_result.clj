@@ -41,7 +41,7 @@
    failure) that the prior narrow regex missed. Added: HTTP 503, 'too
    many requests', 'overloaded', 'try again', 'capacity', 'throttled',
    and a broader apostrophe class for 'you've'."
-  #"(?i)you['\u2019]ve hit your (usage |)limit|rate.?limit|\b429\b|\b503\b|quota.?exceeded|resets? \d+[ap]m|too many requests|overloaded|try again (?:later|in)|at capacity|throttled")
+  #"(?i)you['\u2019]ve hit your (?:\w+ )?limit|rate.?limit|\b429\b|\b503\b|quota.?exceeded|resets? \d+[ap]m|too many requests|overloaded|try again (?:later|in)|at capacity|throttled")
 
 (def ^{:stratum 0} ^:private suspicious-short-duration-ms
   "Threshold below which an implement phase is too fast to have done real
@@ -121,12 +121,23 @@
                (re-find #"(?i)type:\s*(stream-idle|stagnation|hard-limit)" msg))))))
 
 (defn ^{:stratum 0} turn-cut-in-result?
-  "True when the implementer refused a turn that was cut before the agent
-   finished: the CLI's --max-turns budget or the client's `:max-total`
-   ceiling (`:implementer/cut-by`). The files on disk are the cut turn's
-   partial work, so the curator must not promote them."
+  "True when the implementer's turn stopped before the agent finished: cut
+   by the CLI's --max-turns budget or the client's `:max-total` ceiling
+   (`:implementer/cut-by`), or ended by an exception, in the primary turn
+   or the submission-recovery turn (`:exception/class`, which the response
+   builder records on an error built from a throwable). The files on disk
+   are the turn's partial work, so the curator must not promote them."
   [result]
-  (some? (get-in result [:error :data :implementer/cut-by])))
+  (let [data (get-in result [:error :data])]
+    (or (some? (:implementer/cut-by data))
+        (some? (:exception/class data)))))
+
+(defn ^{:stratum 0} wrote-nothing-in-result?
+  "True when the implementer's call failed and its session wrote nothing
+   (`:implementer/wrote-nothing?`). The task's tree then holds only
+   earlier rounds' files, so the curator must not promote them."
+  [result]
+  (true? (get-in result [:error :data :implementer/wrote-nothing?])))
 
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."

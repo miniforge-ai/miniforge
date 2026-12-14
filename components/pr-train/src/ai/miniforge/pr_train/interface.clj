@@ -210,11 +210,15 @@
 
 ;; Merge actions
 (defn ^{:stratum 0} merge-next
-  "Mark the next ready PR as merging.
+  "Mark the next ready PR as merging; with `expected-pr`, only when that PR
+   is the next ready one. Reading the next PR and marking it are one atomic
+   update, so concurrent calls never mark the same PR.
 
-   Returns {:pr-number :train} or nil if none ready."
-  [manager train-id]
-  (core/merge-next manager train-id))
+   Returns {:pr-number :train} or nil if no PR was marked."
+  ([manager train-id]
+   (core/merge-next manager train-id))
+  ([manager train-id expected-pr]
+   (core/merge-next manager train-id expected-pr)))
 
 (defn ^{:stratum 0} complete-merge
   "Mark a PR merge as complete.

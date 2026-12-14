@@ -134,7 +134,6 @@
     (let [files-map (into {} (map (fn [f] [(:path f) (:content f)])
                                   existing-files))]
       (artifact-session/write-context-cache-for-session! session files-map)))
-  (artifact-session/write-cursor-permissions-for-session! session implementer-disallowed-tools)
   (let [budget-usd (budget/resolve-cost-budget-usd :implementer config context)
         max-turns (get @impl-prompt/implementer-prompt-data :prompt/max-turns 10)
         resume-id (read-session-checkpoint working-dir)
@@ -144,11 +143,13 @@
                    working-dir (assoc :workdir working-dir)
                    resume-id   (assoc :resume resume-id)
                    monitor     (assoc :progress-monitor monitor))
-        result (if on-chunk
-                 (llm/chat-stream llm-client user-prompt on-chunk
-                                  (merge {:system effective-system-prompt} mcp-opts))
-                 (llm/chat llm-client user-prompt
-                           (merge {:system effective-system-prompt} mcp-opts)))]
+        refusal (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
+        result (cond
+                 refusal  refusal
+                 on-chunk (llm/chat-stream llm-client user-prompt on-chunk
+                                           (merge {:system effective-system-prompt} mcp-opts))
+                 :else    (llm/chat llm-client user-prompt
+                                    (merge {:system effective-system-prompt} mcp-opts)))]
     (when-let [new-session-id (:session-id result)]
       (write-session-checkpoint! working-dir new-session-id))
     result))

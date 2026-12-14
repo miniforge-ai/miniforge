@@ -21,8 +21,9 @@
    All functions are pure — they take metrics data and return SLI values.
    No side effects, no event emission.
 
-   Layer 0: Individual SLI computors
-   Layer 1: Aggregate computation")
+   Layer 0: Shared helpers
+   Layer 1: Individual SLI computors
+   Layer 2: Aggregate computation")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -33,13 +34,13 @@
   (if (zero? denominator) 0.0 (double (/ numerator denominator))))
 
 (defn- ^{:stratum 0} filter-by-window
-  "Filter metrics to those within the time window from now."
-  [metrics window]
+  "Filter metrics to those within the time window that ends at `now-ms`."
+  [metrics window now-ms]
   (let [window-ms (case window
                     :1h  3600000
                     :7d  (* 7 86400000)
                     :30d (* 30 86400000))
-        cutoff (java.util.Date. (- (System/currentTimeMillis) window-ms))]
+        cutoff (java.util.Date. (- now-ms window-ms))]
     (filter (fn [m]
               (when-let [ts (:timestamp m)]
                 (.after ^java.util.Date ts cutoff)))
@@ -74,54 +75,64 @@
 
 ;; SLI-1: Workflow Success Rate
 (defn ^{:stratum 1} compute-workflow-success-rate
-  [workflow-metrics window]
-  (let [windowed (filter-by-window workflow-metrics window)
-        terminal (filter terminal-workflow? windowed)
-        total (count terminal)
-        successful (count (filter successful-workflow? terminal))]
-    (safe-ratio successful total)))
+  ([workflow-metrics window]
+   (compute-workflow-success-rate workflow-metrics window (System/currentTimeMillis)))
+  ([workflow-metrics window now-ms]
+   (let [windowed (filter-by-window workflow-metrics window now-ms)
+         terminal (filter terminal-workflow? windowed)
+         total (count terminal)
+         successful (count (filter successful-workflow? terminal))]
+     (safe-ratio successful total))))
 
 (defn ^{:stratum 1} compute-phase-latency
-  [phase-metrics window]
-  (let [windowed (filter-by-window phase-metrics window)
-        durations (->> windowed
-                       (map has-duration?)
-                       (filter some?)
-                       sort
-                       vec)]
-    {:p50 (percentile durations 0.50)
-     :p95 (percentile durations 0.95)
-     :p99 (percentile durations 0.99)}))
+  ([phase-metrics window]
+   (compute-phase-latency phase-metrics window (System/currentTimeMillis)))
+  ([phase-metrics window now-ms]
+   (let [windowed (filter-by-window phase-metrics window now-ms)
+         durations (->> windowed
+                        (map has-duration?)
+                        (filter some?)
+                        sort
+                        vec)]
+     {:p50 (percentile durations 0.50)
+      :p95 (percentile durations 0.95)
+      :p99 (percentile durations 0.99)})))
 
 ;; SLI-3: Inner Loop Convergence Rate
 (defn ^{:stratum 1} compute-inner-loop-convergence
-  [phase-metrics window]
-  (let [windowed (filter-by-window phase-metrics window)
-        with-loops (filter :iterations windowed)
-        total (count with-loops)
-        converged (count (filter :success? with-loops))]
-    (safe-ratio converged total)))
+  ([phase-metrics window]
+   (compute-inner-loop-convergence phase-metrics window (System/currentTimeMillis)))
+  ([phase-metrics window now-ms]
+   (let [windowed (filter-by-window phase-metrics window now-ms)
+         with-loops (filter :iterations windowed)
+         total (count with-loops)
+         converged (count (filter :success? with-loops))]
+     (safe-ratio converged total))))
 
 ;; SLI-4: Gate Pass Rate
 (defn ^{:stratum 1} compute-gate-pass-rate
-  [gate-metrics window]
-  (let [windowed (filter-by-window gate-metrics window)
-        total (count windowed)
-        passed (count (filter :passed? windowed))]
-    (safe-ratio passed total)))
+  ([gate-metrics window]
+   (compute-gate-pass-rate gate-metrics window (System/currentTimeMillis)))
+  ([gate-metrics window now-ms]
+   (let [windowed (filter-by-window gate-metrics window now-ms)
+         total (count windowed)
+         passed (count (filter :passed? windowed))]
+     (safe-ratio passed total))))
 
 ;; SLI-5: Tool Invocation Success Rate
 (defn ^{:stratum 1} compute-tool-success-rate
-  [tool-metrics window]
-  (let [windowed (filter-by-window tool-metrics window)
-        total (count windowed)
-        successful (count (filter :success? windowed))]
-    (safe-ratio successful total)))
+  ([tool-metrics window]
+   (compute-tool-success-rate tool-metrics window (System/currentTimeMillis)))
+  ([tool-metrics window now-ms]
+   (let [windowed (filter-by-window tool-metrics window now-ms)
+         total (count windowed)
+         successful (count (filter :success? windowed))]
+     (safe-ratio successful total))))
 
 ;; SLI-6: Failure Class Distribution
 (defn ^{:stratum 1} compute-failure-distribution
   [failure-events window]
-  (let [windowed (filter-by-window failure-events window)
+  (let [windowed (filter-by-window failure-events window (System/currentTimeMillis))
         total (count windowed)]
     (if (zero? total)
       {}
@@ -134,48 +145,60 @@
 
 ;; SLI-7: Context Staleness Rate
 (defn ^{:stratum 1} compute-context-staleness-rate
-  [context-metrics window]
-  (let [windowed (filter-by-window context-metrics window)
-        total (count windowed)
-        stale (count (filter :stale? windowed))]
-    (safe-ratio stale total)))
+  ([context-metrics window]
+   (compute-context-staleness-rate context-metrics window (System/currentTimeMillis)))
+  ([context-metrics window now-ms]
+   (let [windowed (filter-by-window context-metrics window now-ms)
+         total (count windowed)
+         stale (count (filter :stale? windowed))]
+     (safe-ratio stale total))))
+
+;; SLI-6 as a single value: the fraction of failures the runtime could not
+;; classify.
+(defn ^{:stratum 1} compute-unknown-failure-rate
+  ([failure-events window]
+   (compute-unknown-failure-rate failure-events window (System/currentTimeMillis)))
+  ([failure-events window now-ms]
+   (let [windowed (filter-by-window failure-events window now-ms)
+         unknown (count (filter #(= :failure.class/unknown (:failure/class %)) windowed))]
+     (safe-ratio unknown (count windowed)))))
+
+(defn- ^{:stratum 1} observed-sli
+  "The SLI `sli-name` computed by `compute` over `entries` in `window` as of
+   `now-ms`, or nil when no entry in the window is one the SLI counts
+   (`counted?`). The check and the value share one cutoff, so an entry that
+   leaves the window between them cannot make the value an empty window's
+   0.0."
+  [window now-ms sli-name entries counted? compute]
+  (when (some counted? (filter-by-window entries window now-ms))
+    (let [value (compute entries window now-ms)]
+      {:sli/name sli-name
+       :sli/value value
+       :sli/window window})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} compute-unknown-failure-rate
-  [failure-events window]
-  (get (compute-failure-distribution failure-events window)
-       :failure.class/unknown
-       0.0))
-
-;------------------------------------------------------------------------------ Layer 3
-
 ;; Aggregate SLI computation
-(defn ^{:stratum 3} compute-all-slis
-  [metrics window]
-  (let [{:keys [workflow-metrics phase-metrics gate-metrics
-                tool-metrics failure-events context-metrics]} metrics]
-    [{:sli/name :SLI-1
-      :sli/value (compute-workflow-success-rate (or workflow-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-2
-      :sli/value (get (compute-phase-latency (or phase-metrics []) window) :p95 0.0)
-      :sli/window window}
-     {:sli/name :SLI-3
-      :sli/value (compute-inner-loop-convergence (or phase-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-4
-      :sli/value (compute-gate-pass-rate (or gate-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-5
-      :sli/value (compute-tool-success-rate (or tool-metrics []) window)
-      :sli/window window}
-     {:sli/name :SLI-6
-      :sli/value (compute-unknown-failure-rate (or failure-events []) window)
-      :sli/window window}
-     {:sli/name :SLI-7
-      :sli/value (compute-context-staleness-rate (or context-metrics []) window)
-      :sli/window window}]))
+(defn ^{:stratum 2} compute-all-slis
+  "The SLIs that have at least one observation in `window`. An SLI with
+   none is left out: it has no value, and its ratio would read 0.0, a total
+   failure, and breach its SLO. The window ends at `now-ms`, read once for
+   every SLI; it defaults to the current time."
+  ([metrics window]
+   (compute-all-slis metrics window (System/currentTimeMillis)))
+  ([metrics window now-ms]
+   (let [{:keys [workflow-metrics phase-metrics gate-metrics
+                 tool-metrics failure-events context-metrics]} metrics
+         sli (partial observed-sli window now-ms)
+         latency-p95 #(get (compute-phase-latency %1 %2 %3) :p95 0.0)]
+     (filterv some?
+              [(sli :SLI-1 workflow-metrics terminal-workflow? compute-workflow-success-rate)
+               (sli :SLI-2 phase-metrics has-duration? latency-p95)
+               (sli :SLI-3 phase-metrics :iterations compute-inner-loop-convergence)
+               (sli :SLI-4 gate-metrics some? compute-gate-pass-rate)
+               (sli :SLI-5 tool-metrics some? compute-tool-success-rate)
+               (sli :SLI-6 failure-events some? compute-unknown-failure-rate)
+               (sli :SLI-7 context-metrics some? compute-context-staleness-rate)]))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -189,5 +212,7 @@
   ;; => 0.6666...
 
   (compute-all-slis {:workflow-metrics sample-workflows} :7d)
+  ;; => [{:sli/name :SLI-1 :sli/value 0.6666... :sli/window :7d}]
+  ;;    The other SLIs have no observations, so they are left out.
 
   :leave-this-here)

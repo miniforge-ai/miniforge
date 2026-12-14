@@ -58,6 +58,18 @@
                 {:code/files [{:path "p" :content "c"}]})]
       (is (re-find #"\(unknown\)" out))))
 
+  (testing "a CodeArtifact that changed no files shows implement's summary and asks for the task to be checked"
+    (let [out (reviewer-prompts/format-artifact-for-review
+                {:code/files [] :code/summary "parse-diff already handles renames"})]
+      (is (str/includes? out "No files changed."))
+      (is (str/includes? out "parse-diff already handles renames"))
+      (is (str/includes? out "find the code that meets it and the test that covers it"))
+      (is (not (str/includes? out "###")))))
+
+  (testing "an artifact without a summary says so"
+    (is (str/includes? (reviewer-prompts/format-artifact-for-review {:code/files []})
+                       "(Implement gave no summary.)")))
+
   (testing "plain string passes through unchanged"
     (is (= "literal artifact" (reviewer-prompts/format-artifact-for-review "literal artifact"))))
 
@@ -82,6 +94,10 @@
     (is (re-find #"\(unknown\)"
                  (reviewer-prompts/format-artifact-manifest
                    {:code/files [{:path "p" :content "c"}]}))))
+
+  (testing "a CodeArtifact that changed no files has nothing to shed → the no-change text"
+    (is (str/includes? (reviewer-prompts/format-artifact-manifest {:code/files []})
+                       "No files changed.")))
 
   (testing "non-CodeArtifact shapes have nothing to shed → full rendering"
     (is (= "literal" (reviewer-prompts/format-artifact-manifest "literal")))

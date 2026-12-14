@@ -23,6 +23,7 @@
   (:require
    [cheshire.core :as json]
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.web-dashboard.messages :as messages]
    [ai.miniforge.web-dashboard.server.handlers :as handlers]
    [ai.miniforge.web-dashboard.server.responses :as sut])
   (:import
@@ -33,6 +34,14 @@
 (defn ^{:stratum 0} parse-body
   [response]
   (json/parse-string (:body response) true))
+
+(deftest ^{:stratum 0} not-found-text-comes-from-the-catalog-test
+  (testing "an unknown route and a missing static file answer 404 with the catalog's text"
+    (doseq [response [(sut/not-found-response)
+                      (sut/serve-static-file "/js/no-such-file.js")]]
+      (is (= 404 (:status response)))
+      (is (= (messages/t :http/not-found) (:body response)))
+      (is (= "Not found" (:body response))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

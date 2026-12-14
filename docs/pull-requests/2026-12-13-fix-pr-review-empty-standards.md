@@ -138,6 +138,9 @@ ran git there and refused; they now use an empty temp directory of their own (`e
 `pr-review-test`, `default-standards-test`, `rule-source-test`, `scan-test`, `command-exit-code-test` and
 `messages-test`: 51 tests, 390 assertions, 0 failures, 0 errors.
 
+After the `pr review-monitor` fix, the full `cli` test suite (106 namespaces): 706 tests, 2757
+assertions, 0 failures, 0 errors.
+
 ### Mutants
 
 Each mutant was applied in memory and `default-standards-test`, `pr-review-test`, `scan-test` and
@@ -162,6 +165,8 @@ Each mutant was applied in memory and `default-standards-test`, `pr-review-test`
 17. P7, rules outside the repo checked too: 9 failures, 7 errors.
 18. P8, the review skipping the rule-source check: 10 failures.
 19. P9, the review checking the standards path even with a pack: 3 failures.
+20. T1, `pr review-monitor` skipping the no-pack standards check, run against `default-standards-test`
+    (baseline: 5 tests, 35 assertions): 9 failures.
 
 ## Deployment Plan
 
