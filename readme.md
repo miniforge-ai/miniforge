@@ -41,8 +41,9 @@ the pull request that added it, and lists the work in progress.
 
 1. By default an agent runs as your user, on your machine, with your files,
    network and credentials. Its file tools are held to the task's worktree, but
-   a shell command can reach outside it. If the worktree cannot be created, the
-   run logs a warning and works in your own checkout.
+   a shell command can reach outside it. When Git cannot create the worktree,
+   the run stops. After an unexpected error it logs a warning and works in your
+   own checkout instead.
 2. Do not rely on `--execution-mode governed` yet: the agent process still
    starts on the host. [#2847](https://github.com/miniforge-ai/miniforge/pull/2847)
    makes such a run refuse to start instead.
