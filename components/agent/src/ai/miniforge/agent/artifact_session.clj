@@ -330,7 +330,8 @@
 (def ^{:stratum 0} ^:private cursor-refusal-messages
   {:missing   :artifact-session/cursor-allowlist-missing
    :linked    :artifact-session/cursor-allowlist-linked
-   :elsewhere :artifact-session/cursor-allowlist-elsewhere})
+   :elsewhere :artifact-session/cursor-allowlist-elsewhere
+   :no-workdir :artifact-session/cursor-allowlist-no-workdir})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -668,10 +669,13 @@
    Cursor runs with `--force` and reads `.cursor/cli.json` where it starts
    (`launch-dir`), so it is refused unless the session installed that file
    there: with no session or config root (a call outside an artifact
-   session), when the file has a link on its path, or when `opts` start
-   Cursor outside the session's config root, as with a session that has
-   no explicit worktree. A capsule session is not checked: Cursor configs
-   are host-only."
+   session), when the file has a link on its path, when `opts` carry no
+   `:workdir`, or when they start Cursor outside the session's config
+   root, as with a session that has no explicit worktree. With no
+   `:workdir` the CLI inherits the JVM's working directory, which the
+   check cannot resolve by path: `user.dir` names where the JVM started,
+   and that directory may have been moved and replaced since. A capsule
+   session is not checked: Cursor configs are host-only."
   [session llm-client opts]
   (let [installed (write-cursor-permissions-for-session! session (:disallowed-tools opts))
         dir       (str (fs/canonicalize (launch-dir opts)))
@@ -680,6 +684,7 @@
                     (or (:capsule? session) (not= :cursor (llm/client-backend llm-client))) nil
                     (nil? root)      :missing
                     (nil? installed) :linked
+                    (nil? (:workdir opts)) :no-workdir
                     (not= dir root)  :elsewhere)]
     (when reason
       (let [path    (str (cli-config/cursor-permissions-file
