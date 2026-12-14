@@ -23,7 +23,8 @@
    `execute-semantic-repair`, and `execute-git` respectively (rule 210:
    a fifth real layer here is the signal to split it).
 
-   Layer 0: Patching a rule's files; committing them and opening the PR
+   Layer 0: Patching a rule's files; writing its PR doc; committing them
+            and opening the PR, or discarding the patches
    Layer 1: Per-rule fix, commit, and PR orchestration
    Layer 2: Top-level execute! entry point"
   (:require [ai.miniforge.anomaly.interface                  :as anomaly]
@@ -53,21 +54,31 @@
           {:patched [] :refused []}
           tasks))
 
-(defn- ^{:stratum 0} commit-and-open-pr!
+(defn- ^{:stratum 0} write-rule-pr-doc!
   "Write the PR doc for `patched`, one `{:file f :violations [...]}` per
-   patched file, commit the files with it on `branch`, push the branch and
-   open a PR. Returns
-   `{:pr-url :pr-doc :violations-fixed :files-changed}`."
+   patched file. Returns its path, or the anomaly `pr-doc/write-pr-doc!`
+   returns when it wrote nothing, such as for a path through a link."
   [repo-path branch category title patched]
+  (let [auto-violations (vec (mapcat :violations patched))
+        content         (pr-doc/build-pr-doc branch category title (mapv :file patched)
+                                             (count auto-violations) auto-violations)]
+    (pr-doc/write-pr-doc! repo-path (pr-doc/pr-doc-filename category title) content)))
+
+(defn- ^{:stratum 0} discard-patches!
+  "Check each file in `patched` out again from the index, so the fixes of
+   a rule that opens no PR are not carried, uncommitted, onto the next
+   rule's branch."
+  [repo-path patched]
+  (apply git/git! repo-path "checkout" "--" (mapv :file patched)))
+
+(defn- ^{:stratum 0} commit-and-open-pr!
+  "Commit `patched`, one `{:file f :violations [...]}` per patched file,
+   with the PR doc at `pr-doc-path` on `branch`, push the branch and open a
+   PR. Returns `{:pr-url :pr-doc :violations-fixed :files-changed}`."
+  [repo-path branch category title patched pr-doc-path]
   (let [pr-title         (str "fix: [" category "] " title " compliance pass")
         patched-files    (mapv :file patched)
-        auto-violations  (vec (mapcat :violations patched))
-        violations-fixed (count auto-violations)
-        ;; Write PR doc
-        pr-doc-path      (pr-doc/pr-doc-filename category title)
-        pr-doc-content   (pr-doc/build-pr-doc branch category title patched-files
-                                              violations-fixed auto-violations)
-        _                (pr-doc/write-pr-doc! repo-path pr-doc-path pr-doc-content)
+        violations-fixed (count (mapcat :violations patched))
         all-files        (conj patched-files pr-doc-path)]
     ;; Stage changed files + PR doc
     (apply git/git! repo-path "add" all-files)
@@ -104,20 +115,28 @@
    and :files-refused, the anomaly of each file not patched because it is, or
    sits under, a symbolic link, or could not be read or written. A refused
    file, or one none of whose fixes applied, is not staged or counted, and
-   when no file is patched no commit, push or PR is made."
+   when no file is patched no commit, push or PR is made. When the PR doc
+   is not written, its anomaly joins :files-refused, the patched files are
+   checked out again, and no commit, push or PR is made, so nothing is
+   counted as fixed."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
     (git/create-rule-branch! repo-path branch)
-    (let [auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) tasks)
-          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)]
+    (let [auto-tasks  (filter #(some :auto-fixable? (get % :task/violations)) tasks)
+          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)
+          pr-doc-path (when (seq patched) (write-rule-pr-doc! repo-path branch category title patched))
+          doc-refused (when (anomaly/anomaly? pr-doc-path) pr-doc-path)
+          refusals    (cond-> refused doc-refused (conj doc-refused))]
+      (when doc-refused
+        (discard-patches! repo-path patched))
       (merge {:rule/id          rule-id
               :branch           branch
               :violations-fixed 0
               :files-changed    0
-              :files-refused    refused}
-             (when (seq patched)
-               (commit-and-open-pr! repo-path branch category title patched))))))
+              :files-refused    refusals}
+             (when (string? pr-doc-path)
+               (commit-and-open-pr! repo-path branch category title patched pr-doc-path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -135,10 +154,12 @@
 
    Returns map with :prs (vector), :violations-fixed (int), :files-changed (int)
    and :files-refused, the anomaly of each file not patched because it is, or
-   sits under, a symbolic link, or could not be read or written. :prs holds
-   the result of each rule that opened
-   a PR; a rule with no file patched, because each was refused or none of its
-   fixes applied, opened none and is left out, though its refusals are counted."
+   sits under, a symbolic link, or could not be read or written, and of each
+   PR doc not written for the same reasons or because its path leaves the
+   repo. :prs holds the result of each rule that opened a PR; a rule with no
+   file patched, because each was refused or none of its fixes applied, or
+   whose PR doc was not written, opened none and is left out, though its
+   refusals are counted."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
