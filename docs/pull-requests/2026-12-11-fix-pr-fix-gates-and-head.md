@@ -141,12 +141,13 @@ be narrowed to one file, and could read a stale file instead of the fix (threads
    checks origin lists, fix/x has no tip; once fix/x is pushed, its commit is read.
 10. `fix-loop-stage-test`, `fix-loop-test`, `ci-fix-prompt-test` and `fix-session-worktree-test` stub origin's tip
     and HEAD where the worktree has no origin or is no git repository.
-11. The test namespaces of pr-lifecycle, gate and release-executor, and the other components' tests that use them:
-    1490 tests, 6552 assertions, 0 failures. After the review fixes: 1493 tests, 6573 assertions, 0 failures, with
-    main merged in. After merging PR 2b, which brings main through 02c6ab190, with PR 2 squash-merged as aa1dd3265
-    (#2828), and PR 2b's review fixes: 1496 tests, 6584 assertions, 0 failures. The merge changed none of this PR's
-    files. The 23 mutants that run in this PR, rerun after the merge: all killed. XG15's edit now names the gate
-    call as this PR's review fixes left it.
+11. The test namespaces of pr-lifecycle, gate and release-executor, and the other components' tests that use them: 1490
+    tests, 6552 assertions, 0 failures. After the review fixes: 1493 tests, 6573 assertions, 0 failures, with main
+    merged in. After merging PR 2b, which brings main through 02c6ab190, with PR 2 squash-merged as aa1dd3265 (#2828),
+    and PR 2b's review fixes: 1496 tests, 6584 assertions, 0 failures. The merge changed none of this PR's files. The 23
+    mutants that run in this PR, rerun after the merge: all killed. XG15's edit now names the gate call as this PR's
+    review fixes left it. After the pre-push review's fixes, with main merged in through 10cf56bce, which has PR 2b
+    squash-merged as 54d327391 (#2842): 1499 tests, 6602 assertions, 0 failures.
 12. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants, 13
     killed here: `:syntax` removed from the fix gates, by each malformed-Clojure test (S1, S1b); the gates inheriting
     the process environment (M1); no HEAD comparison (M2); artifact base refs reaching the gates (M3); the PR branch ref
@@ -161,7 +162,8 @@ be narrowed to one file, and could read a stale file instead of the fix (threads
     kept (S7); a deleted directory not made again (S8); the take-back outside a `finally` (S9); restores run before
     deletes (S10). Pre-push review fixes, 5 mutants: origin's tip read from any ref ls-remote prints (R1); an unreadable
     file thrown out of the loop (U1), or the fix applied anyway (U2); no branch on origin reported as an unreadable HEAD
-    (NR1); the gates given no checkout, which refuses for another reason than the credential (B1).
+    (NR1); the gates given no checkout, which refuses for another reason than the credential (B1). All 28 run after
+    those fixes, with main merged in: all killed. S3's edit now names the apply's `prior-files` check.
 13. Not changed after the pre-push review of 0d514feda:
     1. `a-refused-fix-is-taken-back-test`'s mode check is not vacuous where `core.fileMode` is false: its setup
        asserts that `run.sh` was committed as mode 100755, and fails there.
