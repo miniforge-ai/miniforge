@@ -75,3 +75,13 @@
               (str (:anomaly/message result)
                    " "
                    (pr-str (:anomaly/data result))))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; A partial override is accepted; the fallbacks fill the other key
+  (validate-convergence-config-result {:review/max-warning-only-cycles 3})
+
+  ;; An invalid value comes back as an invalid-input anomaly
+  (validate-convergence-config-result {:review/max-warning-only-cycles 0})
+
+  :leave-this-here)

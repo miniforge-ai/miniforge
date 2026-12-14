@@ -251,3 +251,10 @@
      :warning-only-count     warning-only-count
      :review-cycle-count     review-cycle-count
      :feedback               feedback}))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; Three reviews in a row with no fewer blocking issues
+  (no-progress-streak [3 3 3])
+
+  :leave-this-here)

@@ -20,6 +20,12 @@ Every moved form is unchanged apart from its stratum number and, in the config
 namespace, the `conv/` prefix on the two defaults it reads. No behavior
 changes.
 
+The last commit is not a move. It adds a `(comment …)` block of REPL samples
+to the two new namespaces and to `review_convergence.clj`, which rule 210 asks
+of a namespace that is created or edited, and corrects `build-planner-task`'s
+docstring: it named `:task` and `:rules-manifest` as the return keys and left
+out `:codex-outcome`, which `plan-from-agent` reads.
+
 ## Motivation
 
 The pre-commit stratum-lint fails a commit that stages a file using more than
@@ -100,8 +106,9 @@ Only the namespace each test calls changes:
 - `clj-kondo` on every changed `.clj` file: 0 errors, 0 warnings.
 - `bb lint:stratum-files` on every changed `.clj` file: clean, no rewrite.
 - The form comparison described above.
-- `clojure -M:dev:test` on the `phase-software-factory` plan, review and
-  review-convergence test namespaces.
+- `clojure -M:dev:test` on all 37 `phase-software-factory` test namespaces:
+  375 tests, 1421 assertions, 0 failures, 0 errors.
+- Each new REPL sample evaluated: it returns what its comment says.
 
 ## Deployment Plan
 
@@ -116,7 +123,8 @@ No runtime change. Merge when the gates pass.
 
 ## Checklist
 
-- [x] No behavior change: forms identical before and after
+- [x] No behavior change: moved forms identical before and after
+- [x] REPL samples evaluated
 - [x] Every reference to a moved name updated, specs included
 - [x] Stratum-lint clean on every changed file
 - [x] Commit and PR budgets checked

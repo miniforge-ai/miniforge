@@ -88,7 +88,8 @@
    planner generated plans without consulting the standards pack, without
    dumping the full pack into the prompt.
 
-   Returns {:task task-map :rules-manifest manifest-or-nil}."
+   Returns {:task task-map :rules-manifest manifest-or-nil
+            :codex-outcome codex-pin-outcome}."
   [input explore-result knowledge-store]
   (let [exploration-files (:exploration/files explore-result)
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
@@ -160,3 +161,14 @@
                                                    (:codex-answers invoked)
                                                    (:codex-answer-log invoked))))
      :rules-manifest rules-manifest}))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; The planner's task for a spec, with no exploration and no knowledge store
+  (build-planner-task {:title "Add retry" :description "Retry failed calls" :intent :feature}
+                      nil nil)
+
+  ;; A plan with no tasks fails DAG readiness
+  (validate-dag-readiness {:status :success :output {:plan/tasks []}})
+
+  :leave-this-here)
