@@ -27,7 +27,9 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,8 +39,9 @@
   "Test presence and namespace without reading the bearer token into a result."
   "cd /var/run/secrets/kubernetes.io/serviceaccount && test -r token && test -s token && test -s ca.crt && test -s \"$KUBECONFIG\" && test \"$(cat namespace)\" = \"$1\"")
 
-(defn- ^{:stratum 0} request []
+(defn- ^{:stratum 0} request [lease-seconds]
   {:environment/isolation :isolation/shared-kernel :environment/namespace-key? true
+   :environment/expires-at (.plusSeconds (Instant/now) lease-seconds)
    :environment/tenant-id (random-uuid) :environment/run-id (random-uuid) :environment/task-id (random-uuid)
    :environment/limits {:limits/cpu-millicores 500 :limits/memory-mib 256 :limits/ephemeral-storage-mib 256}})
 
@@ -86,12 +89,6 @@
       (is (= 0 (:kubectl/exit (run ["-n" space "cp" binary (str pod ":" client)] nil))))
       (is (= 0 (:exec/exit (in-room provider leased ["chmod" "700" client])))))))
 
-(defn- ^{:stratum 1} check-access [provider leased namespace allowed?]
-  (let [args [client "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps"]
-        result (in-room provider leased (cond-> args namespace (conj "-n" namespace)))]
-    (is (= (if allowed? 0 1) (:exec/exit result)))
-    (is (= (if allowed? "yes" "no") (str/trim (str (:exec/stdout result)))))))
-
 (defn- ^{:stratum 1} addresses [run]
   (let [service (:spec (read-api run ["service" "kubernetes"]))
         slices (:items (read-api run ["endpointslices" "-l" "kubernetes.io/service-name=kubernetes"]))]
@@ -105,7 +102,7 @@
         uid (last (str/split (:target/uid leased) #"/"))
         stale (str (random-uuid))
         runtime (get-in settings [:kubernetes/runtimes :isolation/shared-kernel])
-        delayed (manifests/pod-manifest settings runtime (assoc leased :target/uid stale) (request))
+        delayed (manifests/pod-manifest settings runtime (assoc leased :target/uid stale) (request 3600) (Instant/now))
         binding {:apiVersion "rbac.authorization.k8s.io/v1" :kind "RoleBinding"
                  :metadata {:name (str "room-key-" uid) :namespace space}
                  :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole"
@@ -129,17 +126,22 @@
 
 (defn- ^{:stratum 1} verify-key [provider leased]
   (let [space (:target/namespace leased)
-        command {:exec/argv ["sh" "-c" check-files "sh" space] :exec/timeout-ms 10000}]
+        command {:exec/argv ["sh" "-c" check-files "sh" space] :exec/timeout-ms 10000}
+        check-access (fn [namespace allowed?]
+                       (let [args [client "--cache-dir=/tmp/cache" "--request-timeout=12s" "auth" "can-i" "create" "deployments.apps"]
+                             result (in-room provider leased (cond-> args namespace (conj "-n" namespace)))]
+                         (is (= (if allowed? 0 1) (:exec/exit result)))
+                         (is (= (if allowed? "yes" "no") (str/trim (str (:exec/stdout result)))))))]
     (testing "given a live key → projected files and local deployment authority"
       (is (= 0 (:exec/exit (protocol/exec! provider leased command))))
-      (check-access provider leased nil true)
-      (check-access provider leased "default" false))
+      (check-access nil true)
+      (check-access "default" false))
     (testing "given a stale handle → no withdrawal"
       (is (not= :outcome/applied (protocol/revoke-key! provider (update leased :target/uid str "-old"))))
-      (check-access provider leased space true))
+      (check-access space true))
     (testing "given two withdrawals → idempotent and no more deployment authority"
       (dotimes [_ 2] (is (= :outcome/applied (protocol/revoke-key! provider leased))))
-      (check-access provider leased nil false))))
+      (check-access nil false))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -153,7 +155,7 @@
           installed (kube/install-access! settings admin)]
       (when (is (= :outcome/applied (:step/outcome (peek (:install/steps installed)))))
         (is (true? (:capabilities/namespace-key? (protocol/capabilities provider))))
-        (let [provisioned (protocol/provision! provider target (request))
+        (let [provisioned (protocol/provision! provider target (request 3600))
               leased (assoc target :target/uid (:provision/uid provisioned))]
           (try+
             (when (is (= [:step/pod-ready :outcome/applied]
@@ -166,5 +168,5 @@
               (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased)))))))))))))
 
 (comment
-  (request)
+  (request 3600)
   :rcf)

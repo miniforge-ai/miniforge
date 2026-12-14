@@ -38,6 +38,10 @@
 
 (def ^{:stratum 0} rbac-resource "config/agent-environment-kubernetes/provider-rbac.yaml")
 
+(def ^{:stratum 0} max-lease-entry
+  "The parameter entry naming the longest deadline a keyed workload may carry."
+  "room.max-lease-seconds")
+
 (def ^{:stratum 0} parameter-name
   "The ConfigMap the pod policy's binding names as its parameter."
   "miniforge-agent-environment-provider-placement")
@@ -193,12 +197,13 @@
 (defn ^{:stratum 1} parameter
   "The placement parameter for `settings`: a ConfigMap holding each offered
    isolation level's entries, `by-class` giving each RuntimeClass's own
-   scheduling by name, and under `digest` the content hash of those
+   scheduling by name, the room's longest lease, empty when none is set,
+   and under `digest` the content hash of those
    entries. The pod policy names that digest when it refuses the
    enforcement check's parameter probe, so the check can tell whether the
    API server reads this parameter or an older one."
   [settings by-class]
-  (let [entries (into (sorted-map)
+  (let [entries (into (sorted-map max-lease-entry (str (get-in settings [:kubernetes/room-limits :room/max-lease-seconds])))
                       (mapcat (fn [[isolation runtime]]
                                 (level-data isolation runtime (get by-class (:runtime/class runtime)))))
                       (:kubernetes/runtimes settings))]

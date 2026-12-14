@@ -385,7 +385,7 @@ spec:
           (variables.keyed && v.name == 'room-key' && has(v.projected) &&
            size(v.projected.sources) == 3 &&
            has(v.projected.sources[0].serviceAccountToken) &&
-           v.projected.sources[0].serviceAccountToken.expirationSeconds <= 3600 &&
+           v.projected.sources[0].serviceAccountToken.expirationSeconds == 600 &&
            !has(v.projected.sources[0].serviceAccountToken.audience) &&
            v.projected.sources[0].serviceAccountToken.path == 'token' &&
            has(v.projected.sources[1].configMap) &&
@@ -402,6 +402,16 @@ spec:
         (!has(object.metadata.annotations) ||
          !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
       message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes or the authorized key projection"
+    # A keyed workload must stop by the lease's end. The provider sets the
+    # deadline to the seconds left in the lease; this policy cannot know the
+    # lease, so it checks only that a deadline is set and within the longest
+    # lease the parameter names. A missing or malformed entry refuses.
+    - expression: >-
+        !variables.keyed ||
+        (has(object.spec.activeDeadlineSeconds) && has(params.data) &&
+         'room.max-lease-seconds' in params.data &&
+         object.spec.activeDeadlineSeconds <= int(params.data['room.max-lease-seconds']))
+      message: "the provider may create a keyed workload only with a deadline within the longest lease its parameter names"
     - expression: >-
         has(object.spec.securityContext) &&
         has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&

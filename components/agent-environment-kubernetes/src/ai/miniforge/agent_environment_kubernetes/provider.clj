@@ -41,7 +41,9 @@
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -133,8 +135,8 @@
   "Bind the provider's pod access in the namespace `placed` names, then,
    once bound, create the pod there. Once it is created, wait up to the
    ready timeout and add the readiness steps from a read after the wait,
-   whose exit is not trusted."
-  [settings run isolation placed request]
+   whose exit is not trusted. A keyed pod's deadline runs from `now`."
+  [settings run isolation placed request now]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         namespace (:target/namespace placed)
         pod-name (manifests/pod-name (:target/uid placed))
@@ -142,7 +144,7 @@
         setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))
         complete? (or (nil? setup) (= :outcome/applied (:step/outcome (peek setup))))
         pod (when (and (cluster/ok? access) complete?)
-              (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
+              (cluster/create! run (manifests/pod-manifest settings runtime placed request now)))
         seen (when (and pod (cluster/ok? pod))
                (cluster/await-ready! run namespace pod-name (:kubernetes/ready-timeout-seconds settings))
                (cluster/pod-state run namespace pod-name))]
@@ -289,7 +291,7 @@
   (let [run (runner-for provider nil)
         {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
-      (room/unavailable? settings request) [:anomalies.agent-environment/namespace-key-unavailable]
+      (room/unavailable? settings request (Instant/now)) [:anomalies.agent-environment/namespace-key-unavailable]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
@@ -300,8 +302,9 @@
    the provider's pod access there, and the pod; nothing when that UID is
    unreadable. Once the pod is created, wait up to the ready timeout and
    add the readiness steps, so a service that never passes its probe fails
-   the acquire. Returns the joined UID."
-  [{:keys [settings] :as provider} target request]
+   the acquire. Returns the joined UID. `now` is the time the key's lease
+   was checked at, so the pod's deadline agrees with that check."
+  [{:keys [settings] :as provider} target request now]
   (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
@@ -311,7 +314,7 @@
         placed (when uid (assoc target :target/uid uid))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         steps (into [(step/named :step/namespace (namespace-outcome created uid))]
-                    (when placed (pod-steps settings run isolation placed request)))]
+                    (when placed (pod-steps settings run isolation placed request now)))]
     {:provision/uid environment-uid
      :provision/steps steps}))
 
@@ -347,9 +350,10 @@
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
   (provision! [this target request]
-    (if (room/unavailable? settings request)
-      {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
-      (provision this target request)))
+    (let [now (Instant/now)]
+      (if (room/unavailable? settings request now)
+        {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
+        (provision this target request now))))
   (observe [this target] (observe this target))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile

@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.room
   "Bootstrap a keyed namespace before its workload exists. Only the kubelet
-   handles the projected token. Withdrawal removes its UID-specific binding."
+   handles the projected token. Withdrawal removes its UID-specific binding.
+   The workload's deadline ends it at the lease's end, and each token
+   expires 600 seconds after issue, the shortest the API server grants."
   (:require
    [cheshire.core :as json]))
 
@@ -45,10 +47,12 @@
 (defn ^{:stratum 0} requested? [request] (true? (:environment/namespace-key? request)))
 
 (defn ^{:stratum 0} supported?
-  "Controller pods use default placement. Do not promise other isolation."
+  "Controller pods use default placement. Do not promise other isolation,
+   or a room with no longest lease to bound its workload's deadline."
   [settings]
   (let [runtime (get-in settings [:kubernetes/runtimes :isolation/shared-kernel])]
     (and (some? (:kubernetes/room-api settings)) (some? runtime) (empty? (:kubernetes/services settings))
+         (pos-int? (get-in settings [:kubernetes/room-limits :room/max-lease-seconds]))
          (nil? (:runtime/class runtime)) (empty? (:runtime/node-selector runtime)) (empty? (:runtime/tolerations runtime)))))
 
 (defn ^{:stratum 0} binding-name [target] (str "room-key-" (:target/uid target)))
@@ -69,6 +73,12 @@
    :default {:cpu (str (:limits/cpu-millicores defaults) "m")
              :ephemeral-storage (str (:limits/ephemeral-storage-mib defaults) "Mi")}})
 
+(defn ^{:stratum 0} deadline-seconds
+  "Whole seconds from `now` to the lease's end, rounded down. Below 1 when
+   under a second is left; the API server refuses a pod with that deadline."
+  [request now]
+  (Math/floorDiv (- (inst-ms (:environment/expires-at request)) (inst-ms now)) 1000))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} client-config
@@ -83,15 +93,20 @@
 
 (def ^{:stratum 1} projection
   {:name volume-name
-   :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 3600}}
+   :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 600}}
                          {:configMap {:name "kube-root-ca.crt" :items [{:key "ca.crt" :path "ca.crt"}]}}
                          {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}
                                                {:path "config" :fieldRef {:apiVersion "v1"
                                                                           :fieldPath (str "metadata.annotations['" config-annotation "']")}}]}}]}})
 
-(defn ^{:stratum 1} unavailable? [settings request]
+(defn ^{:stratum 1} unavailable?
+  "A key is asked for and this provider cannot offer one: another isolation
+   level, unsupported settings, or a lease longer, from `now`, than the
+   room's maximum."
+  [settings request now]
   (and (requested? request)
-       (or (not= :isolation/shared-kernel (:environment/isolation request)) (not (supported? settings)))))
+       (or (not= :isolation/shared-kernel (:environment/isolation request)) (not (supported? settings))
+           (< (get-in settings [:kubernetes/room-limits :room/max-lease-seconds]) (deadline-seconds request now)))))
 
 (defn ^{:stratum 1} resources
   "Quota and network isolation precede the account. Bind last."
@@ -118,10 +133,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} project
-  "Mount the rotating credentials only on the workload."
-  [spec]
+  "Mount the rotating credentials only on the workload, which the kubelet
+   stops `deadline` seconds after it starts the pod."
+  [spec deadline]
   (-> spec
-      (assoc :serviceAccountName account)
+      (assoc :serviceAccountName account :activeDeadlineSeconds deadline)
       (update :volumes conj projection)
       (assoc-in [:containers 0 :env] [{:name "KUBECONFIG" :value (str mount-path "/config")}])
       (update-in [:containers 0 :volumeMounts] conj {:name volume-name :mountPath mount-path :readOnly true})))

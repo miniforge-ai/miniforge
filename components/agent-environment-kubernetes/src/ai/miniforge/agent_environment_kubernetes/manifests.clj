@@ -237,8 +237,9 @@
 (defn ^{:stratum 2} pod-manifest
   "The environment's single long-lived pod: the workload, then each declared
    service. `runtime` is the isolation level's `{:runtime/class
-   :runtime/node-selector}`."
-  [settings runtime target request]
+   :runtime/node-selector}`. A keyed pod's deadline runs from `now` to the
+   lease's end."
+  [settings runtime target request now]
   (let [services (:kubernetes/services settings)
         workload (container settings request (mapv mount scratch-volumes))
         volumes (into (mapv volume scratch-volumes) (map #(volume (service-volume tmp-volume %))) services)
@@ -250,7 +251,7 @@
               :securityContext pod-security
               :containers (into [workload] (map #(service-container settings %)) services)
               :volumes volumes}
-        spec (cond-> (merge base (placement runtime)) (room/requested? request) room/project)]
+        spec (cond-> (merge base (placement runtime)) (room/requested? request) (room/project (room/deadline-seconds request now)))]
     {:apiVersion "v1"
      :kind "Pod"
      :metadata (cond-> {:name (pod-name (:target/uid target))
