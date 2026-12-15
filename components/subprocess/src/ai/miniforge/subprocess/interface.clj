@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.subprocess.capture :as capture]
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.recorded :as recorded]
    [ai.miniforge.subprocess.run :as run]
    [ai.miniforge.subprocess.termination :as termination]))
 
@@ -138,6 +139,20 @@
    :refused reason}."
   [leader grace-ms]
   (termination/stop-group! leader grace-ms))
+
+(defn ^{:stratum 0} stop-recorded!
+  "Stop the process that `recorded`, {:pid :start}, names, perhaps
+   started by another JVM that has died since.
+   Each process it started that is still its descendant is stopped with it,
+   as `stop-tree!` does with `grace-ms`. Returns {:stopped? true} when none
+   of them is alive, also when that process had ended before or its pid is
+   another process's now. Otherwise {:stopped? false}, with :refused and
+   nothing signalled when the pid is below 2 (:not-a-child) or this
+   process's (:own-process), or when its start time is not known
+   (:start-unknown). A process that outlived the recorded one is out of
+   reach."
+  [recorded grace-ms]
+  (recorded/stop-recorded! recorded grace-ms))
 
 (defn ^{:stratum 0} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end
