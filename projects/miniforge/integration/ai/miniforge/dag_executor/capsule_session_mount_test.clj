@@ -38,7 +38,9 @@
 (defn- ^{:stratum 1} check-capsule [executable]
   (let [executor (oci-cli/create-oci-cli-executor {:runtime-kind :podman :executable executable :image image})
         task-id (random-uuid)
-        acquired (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :untrusted})
+        ;; :trusted, so the mount is read-only by its own flag: an
+        ;; :untrusted capsule gets every mount read-only regardless.
+        acquired (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted})
         env-id (get-in acquired [:data :environment-id])
         sh! (fn [cmd] (:data (proto/execute! executor env-id ["sh" "-c" cmd] {:timeout-ms 30000})))]
     (when (is (:ok? acquired) (pr-str acquired))
@@ -55,7 +57,7 @@
                        "touch /run/miniforge-session/s-1/other.json"]]
             (is (pos? (:exit-code (sh! cmd))) cmd)))
         (testing "given a second capsule of the same name → refused, the first's files kept"
-          (is (not (:ok? (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :untrusted}))))
+          (is (not (:ok? (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted}))))
           (is (= "{\"hooks\":1}" (:stdout (sh! "cat /run/miniforge-session/s-1/settings.json")))))
         (testing "given the capsule → uid 1000, a read-only root, writable /tmp and HOME"
           (is (= "1000" (str/trim (:stdout (sh! "id -u")))))

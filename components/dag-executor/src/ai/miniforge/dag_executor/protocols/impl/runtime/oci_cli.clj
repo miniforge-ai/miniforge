@@ -60,7 +60,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -138,14 +138,19 @@
                   ;; immutable image reference, the plan itself as the
                   ;; execution plan — what runs is what was checked.
                   launch-plan (get-in gate-result [:data :launch-plan])
-                  create-result (create-container descriptor
-                                                  container-name
-                                                  (:image-digest launch-plan)
-                                                  workdir
-                                                  (:env env-config)
-                                                  (:resources env-config)
-                                                  network
-                                                  :execution-plan launch-plan)]
+                  ;; A create that throws removes the directory too, so a
+                  ;; later acquire of this name can claim it.
+                  create-result (try+ (create-container descriptor
+                                                        container-name
+                                                        (:image-digest launch-plan)
+                                                        workdir
+                                                        (:env env-config)
+                                                        (:resources env-config)
+                                                        network
+                                                        :execution-plan launch-plan)
+                                      (catch Object _
+                                        (some-> session-dir session-files/delete-tree!)
+                                        (throw+)))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or

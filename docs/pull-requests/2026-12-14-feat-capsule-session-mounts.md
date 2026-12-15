@@ -48,8 +48,9 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
 2. Acquire creates the container's directory only if it does not exist. If it exists, a capsule of the
    same name holds it, so acquire fails before it creates a container and leaves that directory alone.
 3. The security gate's host-path allowlist includes that directory, so the mount is not sent for review.
-4. The container's directory is removed when acquire fails after creating it, and on release once the
-   container is gone. The empty root is removed at JVM exit.
+4. The container's directory is removed when acquire fails after creating it (the create fails or
+   throws, or a later step fails), and on release once the container is gone. The empty root is removed at
+   JVM exit.
 5. `HOME=/home/agent` on a tmpfs, next to the existing `/tmp` tmpfs. `-e` wins over the `--env-file` that
    carries env-config's env (checked with Podman 5.8.2), so a caller's HOME does not replace it.
 6. `container-name-for` names the container in one place.
@@ -63,8 +64,9 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
 
 1. The OCI capsule sets `HOME=/home/agent`.
 2. An OCI capsule now has one host bind mount, the session directory.
-3. A second OCI acquire for a task id whose first 8 characters match a running capsule's now fails at the
-   session directory, before the runtime reports the name conflict.
+3. A second acquire, on the same OCI executor, for a task id whose first 8 characters match a running
+   capsule's now fails at the session directory, before the runtime reports the name conflict. On another
+   executor, which has its own session root, the runtime's name conflict still fails it.
 
 ## Known Limits
 
@@ -83,6 +85,11 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    capsule user is not the host user, so the files are world-readable. They hold the MCP config and the
    hook settings, not credentials.
 4. A Kubernetes capsule has no session mount in this PR (`:unsupported`).
+5. HOME is writable, and the agent CLIs read user-scope config from it (`~/.claude/settings.json`,
+   `~/.claude.json`, `~/.codex/config.toml`). An agent can write config there that a later CLI call in the
+   same capsule loads next to the session files. The governed client wiring PR must start each call with a
+   HOME no earlier call could write, or the image contract must put the policy where user config cannot
+   override it.
 
 ## Testing Plan
 
@@ -93,18 +100,25 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
       without review, and the launch plan carries it.
    2. OCI session files on a real temp directory: the read-only mount entry, no mount without a root, a
       container without a directory refused, an existing container directory not claimed again, modes
-      0755/0755/0644, names refused, removal keeps the container's directory, a new root readable by all.
-   3. Acquire with the runtime calls stubbed: a create that fails and a bootstrap that fails leave no
-      directory (the second also removes the container); a started capsule has its directory, and release
-      removes it.
+      0755/0755/0644, a session id or file name that is not plain refused for writes and removals (`..`
+      included, with nothing removed), an owner-only session directory made readable by all again, removal
+      keeps the container's directory, a new root readable by all. New directories and files get those
+      modes from the usual umask (022) too; the root and the owner-only directory show that the code sets
+      them.
+   3. Acquire with the runtime calls stubbed: the gate checks the read-only session mount and the container
+      is launched with it; an existing container directory is refused before create, and its files kept; a
+      create that fails or throws and a bootstrap that fails leave no directory (the bootstrap failure also
+      removes the container); a started capsule has its directory, and release removes it.
    4. `delete-tree!` removes a link, not what it points to.
-   5. Worktree and Kubernetes are unsupported; host-guarded returns its delegate's answer.
+   5. Worktree and Kubernetes are unsupported; host-guarded passes both calls to its delegate.
 2. `projects/miniforge/integration/.../capsule-session-mount-test`: a real Podman capsule from the OCI
-   executor, with the minimal task image (`docker.io/miniforge/task-runner:latest`). The task user reads a
+   executor, with the minimal task image (`docker.io/miniforge/task-runner:latest`), acquired `:trusted`
+   so the mount is read-only by its own flag (an `:untrusted` capsule gets every mount read-only). The task user reads a
    session file written after start; `/proc/mounts` shows the mount `ro`; writing, removing and adding a
    file fail; a second acquire for the same task id is refused and the first capsule's file is still
    there; `id -u` is 1000; `/` is not writable; `/tmp` and `$HOME` are; removal and release remove the
    directories. It runs only where Podman and that image are already present, and never pulls or builds.
+   It has no sleeps; each exec is bounded at 30 s and each acquire at the default 120 s.
 
 ### Updated tests
 
@@ -112,9 +126,15 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
 
 ### Counts and mutants
 
-1. dag-executor brick suite: 595 tests, 2723 assertions passed, 0 failures, 0 errors.
-2. The new unit test and the Podman test, alone: 6 tests, 47 assertions, 0 failures.
-3. 14 mutants, each run against the tests that cover it, all killed:
+These ran under babashka, since the shared JVM slots were busy; CI runs the brick suite on the JVM.
+The run first reloads `oci-cli.acquisition` with `(Boolean/valueOf (Thread/interrupted))` unboxed: babashka
+resolves that call to `valueOf(String)` and throws (#3058), which on the JVM it does not.
+
+1. dag-executor brick suite: 595 tests, 2730 assertions passed, 0 failures, 1 error:
+   `find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test`, which also errors under babashka on
+   main and passes on the JVM.
+2. The session-mount unit tests and the Podman test, alone: 6 tests, 59 assertions, 0 failures.
+3. 19 mutants, each run against the tests that cover it, all killed:
    1. The session mount read-write.
    2. No session mount.
    3. The session directory left off the gate allowlist (`with-session-mount`).
@@ -129,6 +149,11 @@ The agent's policy hook and MCP config are its policy. If the agent can rewrite 
    12. Acquire creating it with `create-dir!`, which takes one that exists.
    13. The gate checking the plan without the mount.
    14. The gate allowlist without the session directory (`security-gate-check`).
+   15. A create that throws keeping the directory.
+   16. `remove-files!` not checking names.
+   17. `create-dir!` not setting the mode.
+   18. Session ids not checked (`invalid-names`).
+   19. Host-guarded removal sent to the delegate's write.
 
 ## Deployment Plan
 

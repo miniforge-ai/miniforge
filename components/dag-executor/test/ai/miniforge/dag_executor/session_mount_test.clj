@@ -61,10 +61,14 @@
       (is (= [:unsupported :unsupported]
              [(get-in (proto/write-session-files! k "job-1" "s-1" {"a.json" "{}"}) [:error :code])
               (get-in (proto/remove-session-files! k "job-1" "s-1") [:error :code])]))))
-  (testing "given a host-guarded executor → its delegate's answer"
-    (let [k (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
-      (is (= (proto/write-session-files! k "job-9" "s-1" {})
-             (proto/write-session-files! (host-guarded/->HostGuardedExecutor k) "job-9" "s-1" {}))))))
+  (testing "given a host-guarded executor → its delegate's answer, for both"
+    (let [guarded (host-guarded/->HostGuardedExecutor
+                   #_{:clj-kondo/ignore [:missing-protocol-method]}
+                   (reify proto/TaskExecutor
+                     (write-session-files! [_ env-id session-id files] [:write env-id session-id files])
+                     (remove-session-files! [_ env-id session-id] [:remove env-id session-id])))]
+      (is (= [:write "e" "s-1" {"a.json" "{}"}] (proto/write-session-files! guarded "e" "s-1" {"a.json" "{}"})))
+      (is (= [:remove "e" "s-1"] (proto/remove-session-files! guarded "e" "s-1"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -90,9 +94,16 @@
       (is (= "{}" (slurp (str host-dir "/s-1/a.json"))))
       (is (= ["rwxr-xr-x" "rwxr-xr-x" "rw-r--r--"]
              (map mode [host-dir (str host-dir "/s-1") (str host-dir "/s-1/a.json")]))))
-    (testing "given a name that is not plain → refused"
-      (is (= :invalid-session-files (get-in (sut/write-files! root "miniforge-task-1" "s-1" {"../x" ""})
-                                            [:error :code]))))
+    (testing "given a session id or file name that is not plain → refused, for writes and removals"
+      (doseq [r [(sut/write-files! root "miniforge-task-1" "s-1" {"../x" ""})
+                 (sut/write-files! root "miniforge-task-1" ".." {"a.json" "{}"})
+                 (sut/remove-files! root "miniforge-task-1" "..")]]
+        (is (= :invalid-session-files (get-in r [:error :code]))))
+      (is (.exists (io/file host-dir "s-1" "a.json")) "nothing under the root was removed"))
+    (testing "given a session directory made owner-only → written readable by all again"
+      (sut/set-mode! (.toPath (io/file host-dir "s-1")) "rwx------")
+      (sut/write-files! root "miniforge-task-1" "s-1" {"a.json" "{}"})
+      (is (= "rwxr-xr-x" (mode (str host-dir "/s-1")))))
     (testing "given removal → the session's directory is gone, the container's kept"
       (sut/remove-files! root "miniforge-task-1" "s-1")
       (is (not (.exists (io/file host-dir "s-1"))))
@@ -107,16 +118,39 @@
   (let [root (temp-dir)
         executor (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman}) :session-root (delay root))
         removed (atom [])
+        gated (atom nil)
         acquire! #(proto/acquire-environment! executor (random-uuid) {:workdir "/workspace" :acquisition-timeout-ms 0})]
     (with-redefs [oci-image/image-exists? (constantly true)
                   oci-image/container-image-digest (constantly nil)
-                  oci-gate/security-gate-check (fn [_ _ config & _] (result/ok {:launch-plan {:mounts (:mounts config)}}))
+                  oci-gate/security-gate-check (fn [_ _ config & _]
+                                                 (reset! gated config)
+                                                 (result/ok {:launch-plan {:mounts (:mounts config)}}))
                   oci-ctr/stop-container (constantly (result/ok {}))
                   oci-ctr/remove-container (fn [_ container] (swap! removed conj container) (result/ok {:released? true}))]
-      (testing "given a create that fails → its directory is removed"
+      (testing "given a create that fails or throws → its directory is removed"
         (with-redefs [oci-ctr/create-container (constantly (result/err :container-create-failed "no"))]
           (is (= :container-create-failed (get-in (acquire!) [:error :code])))
+          (is (empty? (.list (io/file root)))))
+        (with-redefs [oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))]
+          (is (= :acquire-failed (get-in (acquire!) [:error :code])))
           (is (empty? (.list (io/file root))))))
+      (testing "given a launch → the gate checks, and the container gets, the read-only session mount"
+        (let [launched (atom nil)]
+          (with-redefs [oci-ctr/create-container (fn [& args] (reset! launched (last args)) (result/err :stop "stop"))]
+            (acquire!)
+            (is (= [true] (map :read-only? (:mounts @gated))))
+            (is (= (:mounts @gated) (:mounts @launched))))))
+      (testing "given a container directory that exists → refused before create, its files kept"
+        (let [task-id (random-uuid)
+              taken (io/file root (oci-ctr/container-name-for task-id) "s-1")
+              created (atom false)]
+          (.mkdirs taken)
+          (with-redefs [oci-ctr/create-container (fn [& _] (reset! created true) (result/err :stop "stop"))]
+            (is (= :acquire-failed (get-in (proto/acquire-environment! executor task-id {:acquisition-timeout-ms 0})
+                                           [:error :code])))
+            (is (false? @created))
+            (is (.isDirectory taken)))
+          (sut/delete-tree! (.getParentFile taken))))
       (with-redefs [oci-ctr/create-container (constantly (result/ok {}))]
         (testing "given a bootstrap that fails → the container and its directory are removed"
           (with-redefs [oci-git/bootstrap-workspace! (constantly (result/err :bootstrap-failed "no"))]
