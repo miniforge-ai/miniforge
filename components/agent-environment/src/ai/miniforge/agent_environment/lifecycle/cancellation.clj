@@ -38,9 +38,10 @@
   "Record the cancellation of this exact lease before trying the provider.
    After a confirmed revocation, try key withdrawal and process stop separately."
   [c lease revoked?]
-  (let [now (support/now c)]
+  (let [now (support/now c)
+        operation (if revoked? :environment/enforce-revocation :environment/cancel)]
     (anomaly/let-ok [changed (controller/settle! c lease (partial support/cancelled lease now))
-                     _ (support/lost-lease changed lease :environment/cancel now)]
+                     _ (support/lost-lease changed lease operation now)]
       (stop-provider-work! c lease (:ledger/after changed) revoked?))))
 
 (comment (stop! nil nil false))

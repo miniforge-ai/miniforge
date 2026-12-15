@@ -24,6 +24,10 @@ proof of stopped work.
 The stored controller reads and revokes through one trusted grant
 directory. It verifies the retained provision grant's owner and scope,
 then commits the revocation before enforcing it on matching leases.
+This is API surface class 1 (internal EDN). Valid broader provision
+scopes remain revocable, but enforcement and reported targets stay
+within the authenticated tenant. A retained namespace may be stopped
+during release without replacing the release's cleanup intent.
 Enforcement fences each lease, withdraws its key, and attempts provider
 stop even when withdrawal is uncertain. A claim rechecks authority
 before sending provision. The result distinguishes a revocation fact

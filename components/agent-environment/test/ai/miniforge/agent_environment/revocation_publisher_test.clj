@@ -4,10 +4,12 @@
   "Trusted durable revocation against a running process, without live infrastructure."
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.revocation-process-fixture :as process]
@@ -19,23 +21,33 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} registered! [w]
-  (let [{:keys [a now expires-at run-id dir]} w
-        scope {:environment/tenant-id (:acting/tenant-id a)
-               :environment/run-id run-id
-               :environment/namespace-key? true}]
-    (grant/register! dir (grant/issue {:principal (str (:acting/principal-id a)) :effect-class :effect/provision
-                                      :scope scope :expires-at expires-at}
-                                     now))))
+(defn- ^{:stratum 0} registered!
+  ([{:keys [a run-id] :as w}]
+   (registered! w {:environment/tenant-id (:acting/tenant-id a)
+                   :environment/run-id run-id
+                   :environment/namespace-key? true}))
+  ([{:keys [a now expires-at dir]} scope]
+   (grant/register! dir (grant/issue {:principal (str (:acting/principal-id a)) :effect-class :effect/provision
+                                     :scope scope :expires-at expires-at}
+                                    now))))
 
-(defn- ^{:stratum 0} stored-world [path]
-  (let [provider (env/fake-provider {:fake/capabilities (assoc world/default-capabilities :capabilities/namespace-key? true)})
-        w (fx/world provider :isolation/shared-kernel)
-        dir (str (fs/real-path path))
-        c (env/create-stored-controller dir {:provider provider :clock (constantly (:now w))
-                                             :ledger (env/memory-ledger) :persist! fx/memory-persister
-                                             :emit! #(swap! (:receipts w) conj %)})]
-    (assoc w :dir dir :provider provider :c c)))
+(defn- ^{:stratum 0} stored-world
+  ([path] (stored-world path {}))
+  ([path opts]
+   (let [capabilities (assoc world/default-capabilities :capabilities/namespace-key? true)
+         provider (env/fake-provider (assoc opts :fake/capabilities capabilities))
+         w (fx/world provider :isolation/shared-kernel)
+         dir (str (fs/real-path path))
+         c (env/create-stored-controller dir {:provider provider :clock (constantly (:now w))
+                                              :ledger (env/memory-ledger) :persist! fx/memory-persister
+                                              :emit! #(swap! (:receipts w) conj %)})]
+     (assoc w :dir dir :provider provider :c c))))
+
+(defn- ^{:stratum 0} retained [c current]
+  (controller/entry c (lease/lease-key current)))
+
+(defn- ^{:stratum 0} keep-release-in-flight! [c current]
+  (controller/settle! c current #(assoc % :entry/state :state/releasing)))
 
 (defn- ^{:stratum 0} keyed-request [w]
   (assoc (fx/request w (:a w)) :environment/namespace-key? true))
@@ -52,6 +64,31 @@
 
 (defn- ^{:stratum 1} acquire! [{:keys [c a] :as w} record]
   (env/acquire! c a record (keyed-request w)))
+
+(deftest ^{:stratum 1} test-revocation-supports-provision-grants-without-a-run-binding
+  (fs/with-temp-dir [path {}]
+    (let [{:keys [c a] :as w} (stored-world path)]
+      (doseq [scope [{} {:environment/tenant-id (:acting/tenant-id a)}]]
+        (let [record (registered! w scope)
+              current (:environment/lease (env/acquire! c a record (fx/request w a)))
+              result (env/revoke-provision-grant! c a (:grant/id record))]
+          (is (some? current))
+          (is (= :outcome/applied (:revocation/outcome result)))
+          (is (= :state/cancelled (:entry/state (retained c current)))))))))
+
+(deftest ^{:stratum 1} test-unbounded-grant-revocation-does-not-stop-or-disclose-a-foreign-lease
+  (fs/with-temp-dir [path {}]
+    (let [{:keys [c a b] :as w} (stored-world path)
+          other (assoc b :acting/principal-id (:acting/principal-id a))
+          record (registered! w {})
+          current (:environment/lease (env/acquire! c a record (fx/request w a)))
+          foreign (:environment/lease (env/acquire! c other record (fx/request w other)))
+          result (env/revoke-provision-grant! c a (:grant/id record))]
+      (is (= :outcome/uncertain (:revocation/outcome result)))
+      (is (= [(lease/lease-key current)] (mapv :revocation/target (:revocation/targets result))))
+      (is (= :state/provisioned (:entry/state (retained c foreign))))
+      (env/revoke-provision-grant! c other (:grant/id record))
+      (is (= :state/cancelled (:entry/state (retained c foreign)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -120,5 +157,23 @@
         (is (false? (fake/key-revoked? provider (:environment/namespace unrelated))))
         (finally
           (run! process/retire! (vals @children)))))))
+
+(deftest ^{:stratum 2} test-revocation-stops-a-retained-keyed-environment-without-losing-its-cleanup
+  (doseq [state [:state/cleanup-uncertain :state/releasing]]
+    (fs/with-temp-dir [path {}]
+      (let [{:keys [c a provider] :as w} (stored-world path {:fake/uncertain-deletes? true})
+            record (registered! w)
+            {:environment/keys [lease namespace]} (acquire! w record)]
+        (is (not= :outcome/applied (:call/outcome (env/release! c a lease))))
+        (is (= :state/cleanup-uncertain (:entry/state (retained c lease))))
+        (when (= :state/releasing state) (keep-release-in-flight! c lease))
+        (let [cleanup (:entry/cleanup (retained c lease))]
+          (is (some? cleanup))
+          (is (false? (fake/key-revoked? provider namespace)))
+          (is (= :outcome/applied (:revocation/outcome (env/revoke-provision-grant! c a (:grant/id record)))))
+          (is (fake/key-revoked? provider namespace))
+          (is (= #{:step/workload-stopped :step/namespace-key-withdrawn}
+                 (into #{} (map :step/name) (:receipt/steps (last @(:receipts w))))))
+          (is (= [state cleanup] ((juxt :entry/state :entry/cleanup) (retained c lease)))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.agent-environment.revocation-publisher-test))

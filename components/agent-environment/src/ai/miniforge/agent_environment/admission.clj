@@ -49,6 +49,10 @@
    count ceiling. Nothing here tracks a cumulative count."
   1)
 
+(def ^{:stratum 0} provision-scope-keys
+  "Only these grant bindings can be matched by an environment provision."
+  [:environment/tenant-id :environment/run-id :environment/task-id :environment/namespace-key?])
+
 (def ^{:stratum 0} grant-outcome->reason
   "Refusal reason for each non-authorized `grant/authorize` outcome."
   {:absent :anomalies.agent-environment/grant-absent
@@ -90,10 +94,7 @@
   "The usage an acquire presents: its run and task, and whether it asks for
    a namespace key, as the effect scope."
   [request]
-  {:effect/scope (select-keys request [:environment/tenant-id
-                                       :environment/run-id
-                                       :environment/task-id
-                                       :environment/namespace-key?])
+  {:effect/scope (select-keys request provision-scope-keys)
    :usage/count provision-count})
 
 (defn ^{:stratum 1} identity-refusal
