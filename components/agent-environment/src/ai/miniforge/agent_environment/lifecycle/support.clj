@@ -269,14 +269,13 @@
 
 (defn ^{:stratum 1} grant-record-refusal
   "Nil when, at the time read after the lookup, `request` has not expired
-   and the grant authority's own record of the grant whose id `grant` names
+   and the grant authority's own record of `grant-id`
    authorizes `acting` to provision it; else the refusal reason,
    `grant-absent` when the authority holds no record, or the anomaly when
    it cannot be read. The lookup can block, so both are judged after it.
-   The copy a caller presents only names the grant, so a copy with a
-   broader scope gains nothing."
-  [c grant acting request]
-  (let [current (live-grant c (:grant/id grant))
+   A broader caller copy of the grant gains nothing."
+  [c grant-id acting request]
+  (let [current (live-grant c grant-id)
         at (now c)]
     (if (anomaly/anomaly? current)
       current
