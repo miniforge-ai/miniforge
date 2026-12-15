@@ -151,6 +151,24 @@
             (is (= 0 (:files-changed result)))
             (is (= [file] (mapv #(get-in % [:anomaly/data :file]) (:files-refused result))))))))))
 
+(deftest ^{:stratum 2} a-dangling-link-is-refused-as-a-link-test
+  (with-fixture
+    (fn [{:keys [repo]}]
+      (let [files   ["dangling.clj" "gone-dir/inner.clj"]
+            refused #(mapv (juxt :file :reason) (map :anomaly/data %))]
+        (doseq [[link target] [["dangling.clj" "../gone.clj"] ["gone-dir" "../gone-dir"]]]
+          (Files/createSymbolicLink (.toPath (io/file repo link)) (.toPath (io/file target))
+                                    (make-array FileAttribute 0)))
+        (testing "a dangling link at the file, or at a directory above it, is refused as a link"
+          (let [{:keys [result calls]} (execute-recording repo files)]
+            (is (= [] calls) "no add, commit, push or gh call")
+            (is (= (mapv vector files [:symlink :symlink]) (refused (:files-refused result))))))
+        (testing "so is a write to either"
+          (is (= (mapv vector files [:symlink :symlink])
+                 (refused (map #(symlink/write-in-repo! repo % "x") files)))))
+        (is (not-any? #(.exists (io/file repo %)) ["../gone.clj" "../gone-dir"])
+            "nothing is made where the links point")))))
+
 (deftest ^{:stratum 2} a-link-put-in-after-the-check-is-not-read-or-written-test
   (with-fixture
     (fn [{:keys [repo outside]}]

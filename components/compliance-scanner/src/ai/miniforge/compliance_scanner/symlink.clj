@@ -24,7 +24,7 @@
             leaves the root, the real-path recheck, the error an open
             raises on a final link, the anomalies a read or write returns
    Layer 1: a read and two writes that do not follow a final link; the
-            refusal of a path to be created
+            refusal of a path to be created; the anomaly for an I/O error
    Layer 2: the recheck and that read or write together, for a file
             under a repo root"
   (:require [ai.miniforge.anomaly.interface         :as anomaly]
@@ -140,6 +140,16 @@
     (leaves-root? rel-path)         (outside-refusal rel-path)
     (symlinked? repo-root rel-path) (refusal rel-path)))
 
+(defn- ^{:stratum 1} io-anomaly
+  "The anomaly for I/O error `e` on `rel-path` under `repo-root`: the
+   `refusal` when the open failed on a final link, or when the path holds a
+   link, such as a dangling one `toRealPath` cannot resolve; the `io-fault`
+   otherwise."
+  [repo-root rel-path e]
+  (if (or (final-link-error? e) (symlinked? repo-root rel-path))
+    (refusal rel-path)
+    (io-fault rel-path e)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; The recheck and the open are two steps: a directory above the file swapped
@@ -150,15 +160,16 @@
   "The UTF-8 text of `rel-path` under `repo-root`, or an anomaly. It is the
    `refusal` when the file, or a directory between the root and it, is now
    a symbolic link, so it is not read: its real path is not where it sits,
-   or the open, which does not follow a final link, fails on one. Any other
-   I/O error, such as a missing file, gives a `:fault`."
+   or cannot be found through a dangling link, or the open, which does not
+   follow a final link, fails on one. Any other I/O error, such as a missing
+   file, gives a `:fault`."
   [repo-root rel-path]
   (try
     (if (in-place? repo-root rel-path)
       (read-nofollow (io/file (str repo-root) (str rel-path)))
       (refusal rel-path))
     (catch IOException e
-      (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e)))))
+      (io-anomaly repo-root rel-path e))))
 
 (defn ^{:stratum 2} write-in-repo!
   "Replace the contents of existing file `rel-path` under `repo-root` with
@@ -170,7 +181,7 @@
       (do (write-nofollow! (io/file (str repo-root) (str rel-path)) text) nil)
       (refusal rel-path))
     (catch IOException e
-      (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e)))))
+      (io-anomaly repo-root rel-path e))))
 
 (defn ^{:stratum 2} create-in-repo!
   "Write `text` to `rel-path` under `repo-root`, creating the file and the
@@ -194,4 +205,4 @@
           (do (create-nofollow! (io/file (str repo-root) (str rel-path)) text) nil)
           (refusal rel-path)))
       (catch IOException e
-        (if (final-link-error? e) (refusal rel-path) (io-fault rel-path e))))))
+        (io-anomaly repo-root rel-path e)))))
