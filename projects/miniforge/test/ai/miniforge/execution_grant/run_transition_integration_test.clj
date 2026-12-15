@@ -5,6 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-fixtures :as fixture]
+            [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]))
 
@@ -26,7 +27,7 @@
 (defn- ^{:stratum 1} verify-process-lock [root]
   (let [id (random-uuid)
         _ (grant/register-run-authority! root id fixture/now)
-        file (str (io/file root "runs" (str id ".lock")))
+        file (str (io/file (native/directory root) "runs" (str id ".lock")))
         child (.start (ProcessBuilder. ["bb" "-e" child-expression file]))
         ready (future (read-ready child))]
     (try
@@ -40,5 +41,5 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} another-process-lock-refuses-stop-until-released
-  (fixture/call-with-root verify-process-lock))
+(deftest ^{:stratum 2 :integration true} test-another-process-lock-refuses-stop-until-released
+  (native/call-with-root verify-process-lock))
