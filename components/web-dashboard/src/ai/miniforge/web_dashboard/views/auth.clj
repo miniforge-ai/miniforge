@@ -15,7 +15,8 @@
   "Login view for the web dashboard."
   (:require
    [ai.miniforge.web-dashboard.messages :as messages]
-   [hiccup.page :as page]))
+   [hiccup.page :as page]
+   [hiccup2.core :as h2]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -23,47 +24,52 @@
 (defn ^{:stratum 0} login-view
   "Render the login page."
   [{:keys [error username return-to]}]
-  (page/html5
-   [:head
-    [:meta {:charset "utf-8"}]
-    [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
-    [:title (messages/t :layout/page-title {:title (messages/t :auth/login-title)})]
-    [:link {:rel "stylesheet" :href "/css/app.css"}]]
-   [:body
-    [:div.dashboard
-     [:main.main
-      [:div.page-header
-       [:h1.page-title (messages/t :auth/page-heading)]]
-      [:section.section
-       [:div.cp-page
-        [:div.cp-header
-         [:h2 (messages/t :auth/sign-in-heading)]
-         [:p.cp-subtitle (messages/t :auth/sign-in-subtitle)]]
-        [:div.cp-two-column
-         [:div.cp-column-main
-          [:div.cp-section
-           (when error
-             [:div.empty-state
-              [:h3 (messages/t :auth/sign-in-failed)]
-              [:p error]])
-           [:form.cp-decision-form {:method "post" :action "/login"}
-            [:input {:type "hidden"
-                     :name "return-to"
-                     :value (or return-to "/")}]
-            [:input.cp-input {:type "text"
-                              :name "username"
-                              :placeholder (messages/t :auth/username-placeholder)
-                              :value (or username "")
-                              :autocomplete "username"
-                              :required true}]
-            [:input.cp-input {:type "password"
-                              :name "password"
-                              :placeholder (messages/t :auth/password-placeholder)
-                              :autocomplete "current-password"
-                              :required true}]
-            [:button.btn.btn-sm.btn-primary {:type "submit"} (messages/t :auth/sign-in-button)]]]]
-         [:div.cp-column-sidebar
-          [:div.cp-section
-           [:h3 (messages/t :auth/session-policy-heading)]
-           [:p (messages/t :auth/session-policy-cookie)]
-           [:p (messages/t :auth/session-policy-public)]]]]]]]]]))
+  ;; hiccup2's html escapes text; hiccup.page/html5 does not.
+  (str
+   (h2/html
+    {:mode :html}
+    (page/doctype :html5)
+    [:html {}
+     [:head
+      [:meta {:charset "utf-8"}]
+      [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
+      [:title (messages/t :layout/page-title {:title (messages/t :auth/login-title)})]
+      [:link {:rel "stylesheet" :href "/css/app.css"}]]
+     [:body
+      [:div.dashboard
+       [:main.main
+        [:div.page-header
+         [:h1.page-title (messages/t :auth/page-heading)]]
+        [:section.section
+         [:div.cp-page
+          [:div.cp-header
+           [:h2 (messages/t :auth/sign-in-heading)]
+           [:p.cp-subtitle (messages/t :auth/sign-in-subtitle)]]
+          [:div.cp-two-column
+           [:div.cp-column-main
+            [:div.cp-section
+             (when error
+               [:div.empty-state
+                [:h3 (messages/t :auth/sign-in-failed)]
+                [:p error]])
+             [:form.cp-decision-form {:method "post" :action "/login"}
+              [:input {:type "hidden"
+                       :name "return-to"
+                       :value (or return-to "/")}]
+              [:input.cp-input {:type "text"
+                                :name "username"
+                                :placeholder (messages/t :auth/username-placeholder)
+                                :value (or username "")
+                                :autocomplete "username"
+                                :required true}]
+              [:input.cp-input {:type "password"
+                                :name "password"
+                                :placeholder (messages/t :auth/password-placeholder)
+                                :autocomplete "current-password"
+                                :required true}]
+              [:button.btn.btn-sm.btn-primary {:type "submit"} (messages/t :auth/sign-in-button)]]]]
+           [:div.cp-column-sidebar
+            [:div.cp-section
+             [:h3 (messages/t :auth/session-policy-heading)]
+             [:p (messages/t :auth/session-policy-cookie)]
+             [:p (messages/t :auth/session-policy-public)]]]]]]]]]])))
