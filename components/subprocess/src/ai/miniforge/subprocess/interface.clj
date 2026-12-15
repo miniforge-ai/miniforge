@@ -141,8 +141,8 @@
   (termination/stop-group! leader grace-ms))
 
 (defn ^{:stratum 0} stop-recorded!
-  "Stop the process that `recorded`, {:pid :start}, names, perhaps
-   started by another JVM that has died since.
+  "Stop the process that `recorded`, {:pid :start}, names, as `:record!` of
+   `run-bounded` was given it, perhaps in another JVM that has died since.
    Each process it started that is still its descendant is stopped with it,
    as `stop-tree!` does with `grace-ms`. Returns {:stopped? true} when none
    of them is alive, also when that process had ended before or its pid is
@@ -161,7 +161,17 @@
    Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
    :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
    stopped the process and its live descendants with `:grace-ms` per
-   signal; or `{:outcome :not-started}` when the command cannot start."
+   signal; or `{:outcome :not-started}` when the command cannot start.
+   `:left-running? true` beside an outcome says that the stop did not end
+   all of them.
+
+   `:record!` is a function for a caller that must not lose sight of the
+   process. It is given {:pid :start} of the process, for `stop-recorded!`,
+   before the command runs. The command runs once it returned true, and
+   never when it returned anything else (`{:outcome :not-recorded}`), when it
+   threw, or when this JVM died meanwhile. Until then a shell, /bin/sh,
+   holds the command and then becomes it, so one that is not there exits
+   127."
   [argv opts]
   (run/run-bounded argv opts))
 
