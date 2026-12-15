@@ -54,7 +54,7 @@ Parsing workflow spec: examples/demo/add-utility-function.edn
 Running workflow: Add string normalization utility to logging component
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Miniforge Workflow Runner
+Miniforge workflow runner
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 → Phase :explore started

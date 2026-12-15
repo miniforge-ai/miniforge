@@ -109,7 +109,14 @@ Where a run's built images are pushed and pulled.
    tenant's prefix, an expired or revoked credential, a credential with
    the wrong secret, and credential issue to anything but trusted miniforge
    code.
-6. Today nothing issues registry credentials. The Kubernetes provider pulls
+6. Conformance: `run-conformance` (`registry-scope` interface) checks any
+   adapter. It pushes and pulls through the registry itself, because the
+   issuer's word for what a credential may do proves nothing. The adapter's
+   owner supplies the push and the pull. They also supply another
+   registry's host, and how to put an image anywhere, wait out an expiry,
+   cut the registry off, and ask for a credential as another identity.
+   Without one of those five, the checks that need it are unrun.
+7. Today nothing issues registry credentials. The Kubernetes provider pulls
    digest-pinned images only (`PinnedImage` in its settings) and sets no
    pull secrets.
 
@@ -124,13 +131,17 @@ Miniforge's own records and artifacts, kept outside disposable compute.
    2. `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):
       `save`, `load-artifact`, `query`, `link`, `close`. A mutable store.
       Exists.
-   3. Publication: `artifact/publish!` writes an immutable artifact to a
-      publication directory. The same content may be published again; a
-      different content under the same id is refused. It has no port yet:
-      the local filesystem is its only adapter.
+   3. `PublicationStorage` (`artifact`,
+      `interface/protocols/publication_storage.clj`): `create-record!`,
+      `read-record`, `record-ids`. Exists. `artifact/publish!` writes an
+      immutable artifact through it. The same content may be published
+      again; a different content under the same id is refused. Encoding,
+      checksums and that comparison are miniforge's, so an adapter only
+      stores bytes it cannot change.
 2. Local adapters: file and journal ledgers, which survive the process,
    and the memory ledger, which does not and is for tests only. Datalevin
-   and Transit artifact stores. A local publication directory.
+   and Transit artifact stores. A local publication directory, with an
+   in-memory fake for tests.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
@@ -169,18 +180,20 @@ Where the key that signs miniforge's runtime authority lives.
 Where miniforge sends the events it must keep outside its own process.
 
 1. Port: `AuditSink`, in the `audit-sink` component, with an in-memory
-   fake. The directory adapter is planned.
+   fake. The directory adapter is `chained-sink` over `directory-entries`
+   and a durable ledger.
 2. Operations: `append!` (a record to a receipt naming its sequence number
    and digest), and `read-range` (appended records back, with their chain
    verified).
-3. Local adapter: a directory on local disk. Each record is a new file
-   written create-only through `file-durability`, and names the digest of
-   the record before it, so a rewritten or missing record breaks the
-   chain. A chain alone cannot show that its newest records were deleted
-   or its last record rewritten. So miniforge also keeps a checkpoint in
-   its ledger (`LedgerStore`): the newest receipt, and the next record
-   while it is being appended. `read-range` checks the chain up to that
-   receipt, after a restart too.
+3. Local adapter: a directory on local disk. Each record is a new file,
+   written whole through `file-durability` and then linked into place,
+   which fails if the file exists. It names the digest of the record
+   before it, so a rewritten or missing record breaks the chain. A chain
+   alone cannot show that its newest records were deleted or its last
+   record rewritten. So miniforge also keeps a checkpoint in its ledger
+   (`LedgerStore`): the newest receipt, and the next record while it is
+   being appended. `read-range` checks the chain up to that receipt,
+   after a restart too.
 4. The event-stream journal is not the local adapter. It accepts only its
    declared record families (chain, intervention, spec snapshot, OPSV,
    workflow lifecycle), and its listeners are best effort.

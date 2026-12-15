@@ -19,10 +19,13 @@
   "Standard FSM guards and actions for workflow phase transitions.
 
    Phase 2b of the FSM RFC. Registers the predicates and side-effects
-   the review-phase guarded `:phase/fail` array consumes:
+   every phase's guarded `:phase/fail` array consumes. With an `:on-fail`
+   that can come back to the phase, the array is:
 
      {:on {:phase/fail
-           [{:target :failed     :guard :verdict/terminal?}
+           [{:target self        :guard :verdict/infra-retriable?
+                                 :actions [:infra/inc-count]}
+            {:target :failed     :guard :verdict/terminal?}
             {:target :failed     :guard :budget/redirects-spent?
                                  :actions [:redirect/mark-spent]}
             {:target on-fail     :actions [:redirect/inc-count]}
@@ -154,7 +157,8 @@
 
 (def ^{:stratum 1} terminal-verdicts
   "The set of `:phase/verdict` values that route a phase failure straight to
-   the workflow terminal `:failed` state, bypassing any on-fail redirect.
+   the workflow terminal `:failed` state, bypassing an on-fail redirect that
+   can come back to the phase. A redirect that cannot come back still runs.
 
    The UNION of the three terminal classes — identical membership to the
    pre-taxonomy flat set, so `verdict-terminal?` routing is unchanged by the

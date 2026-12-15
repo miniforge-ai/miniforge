@@ -23,21 +23,44 @@
    read or is not a pack, checked before checkout and again by the review;
    and the exit code of a review whose scan refused a rule, and of each
    failure of the by-path and URL flows, including a review it could not
-   post."
+   post. The review's default standards path is a temp directory holding
+   one rule (`with-one-rule-default`), so a test that names no pack or
+   standards does not depend on the checkout's own standards."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main :as main]
    [ai.miniforge.cli.main.commands.pr :as pr]
    [ai.miniforge.cli.main.commands.pr-review :as sut]
    [ai.miniforge.cli.main.commands.pr-review.render :as render]
    [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
+   [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private shipped-default
+  "The review's default standards path, read before `with-one-rule-default`
+   replaces it."
+  @#'sut/default-standards-path)
+
+(defn- ^{:stratum 0} with-one-rule-default
+  "Run `f` with the review's default standards path at a temp directory
+   holding one rule, deleted afterwards."
+  [f]
+  (let [dir (.toFile (Files/createTempDirectory "review-standards" (make-array FileAttribute 0)))]
+    (try
+      (spit (io/file dir "rule.mdc") "---\ndewey: \"001\"\n---\nBody")
+      (with-redefs [sut/default-standards-path (str dir)]
+        (f))
+      (finally
+        (doseq [file (reverse (file-seq dir))] (.delete file))))))
 
 (deftest ^{:stratum 0} run-pr-review-reports-refused-rule-test
   (testing "a review whose scan refused a rule prints the rule, its reason and the
@@ -54,10 +77,10 @@
                     (binding [*err* *out*]
                       (with-redefs [scanner/pr-review         (fn [& _] failed)
                                     pr-lifecycle/post-review! (fn [& _] (swap! posts inc))]
-                        (reset! result (sut/run-pr-review! "/repo" {:base-ref  "origin/main"
-                                                                    :post?     true
-                                                                    :pr-number 1
-                                                                    :commit-id "abc"})))))]
+                        (reset! result (sut/run-pr-review! fx/*repo* {:base-ref  "origin/main"
+                                                                       :post?     true
+                                                                       :pr-number 1
+                                                                       :commit-id "abc"})))))]
       (is (= failed @result))
       (is (re-find #"x: refused — rule :std/x has :exclude-globs pattern 'vendor/\{a,b'" output))
       (is (re-find #"pr-review failed: Scan incomplete: 1 rule\(s\) refused" output))
@@ -73,7 +96,7 @@
           output (with-out-str
                    (binding [*err* *out*]
                      (with-redefs [scanner/pr-review (fn [& _] result)]
-                       (sut/run-pr-review! "/repo" {:base-ref "origin/main"}))))]
+                       (sut/run-pr-review! fx/*repo* {:base-ref "origin/main"}))))]
       (is (re-find #"policy-review: 0 violations" output))
       (is (re-find #"Not scanned \(symlink\): linked\.clj" output)))))
 
@@ -83,18 +106,6 @@
       (let [spec (:spec (first (filter #(= cmds (:cmds %)) main/dispatch-table)))]
         (is (contains? spec :standards) cmds)
         (is (not (contains? (:standards spec) :default)) cmds)))))
-
-(deftest ^{:stratum 0} run-pr-review-defaults-standards-test
-  (testing "with no :standards, the review compiles standards/miniforge"
-    (let [seen (atom nil)]
-      (with-out-str
-        (with-redefs [scanner/pr-review (fn [_ standards _]
-                                          (reset! seen standards)
-                                          {:pr-review/comments []
-                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
-                                                                :files-affected 0 :rules-violated 0}})]
-          (sut/run-pr-review! "/repo" {:base-ref "origin/main"})))
-      (is (= "standards/miniforge" @seen)))))
 
 (defn- ^{:stratum 0} run-review-cmd
   "Run review command `cmd` on `opts` with exits recorded and the review,
@@ -123,7 +134,7 @@
                                                    {:pr-review/comments []
                                                     :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
                                                                          :files-affected 0 :rules-violated 0}})]
-                                     (reset! result (sut/run-pr-review! "/repo" (assoc opts :base-ref "origin/main"))))))]
+                                     (reset! result (sut/run-pr-review! fx/*repo* (assoc opts :base-ref "origin/main"))))))]
                     {:result @result :output output}))
         file    (fn [content]
                   (let [f (doto (java.io.File/createTempFile "review-pack" ".edn") (.deleteOnExit))]
@@ -149,6 +160,8 @@
       (is (= 1 @scanned)))))
 
 (deftest ^{:stratum 0} pr-review-exits-1-on-a-refusal-from-the-review-test
+  ;; The repo is a git worktree: the rule-source check runs before the
+  ;; pack is read, and refuses a repo git cannot place.
   (testing "by path, a pack file that does not parse exits 1, and nothing is scanned"
     (let [f       (doto (java.io.File/createTempFile "path-pack" ".edn") (.deleteOnExit))
           scanned (atom 0)
@@ -158,7 +171,7 @@
                      (binding [*err* *out*]
                        (with-redefs [shared/exit!      #(swap! exits conj %)
                                      scanner/pr-review (fn [& _] (swap! scanned inc) {})]
-                         (pr/pr-review-cmd {:repo (System/getProperty "java.io.tmpdir")
+                         (pr/pr-review-cmd {:repo fx/*repo*
                                             :base "origin/main"
                                             :pack (.getPath f)}))))]
         (is (= [1] @exits))
@@ -181,37 +194,6 @@
         (is (= [1] @exits))
         (is (re-find #"is not a map with a :pack/rules list" output))
         (is (zero? @scanned))))))
-
-(deftest ^{:stratum 0} pr-review-by-path-exits-1-on-every-failure-test
-  (let [tmp     (System/getProperty "java.io.tmpdir")
-        scanned (atom 0)
-        run     (fn [scan opts]
-                  (let [exits (atom []) result (atom nil)
-                        output (with-out-str
-                                 (binding [*err* *out*]
-                                   (with-redefs [shared/exit!      #(swap! exits conj %)
-                                                 scanner/pr-review (fn [& _] (swap! scanned inc) (scan))]
-                                     (reset! result (sut/run-pr-review-by-path-cmd opts))
-                                     (pr/pr-review-cmd opts))))]
-                    {:exits @exits :output output :result @result}))]
-    (testing "a review that throws ex-info or another exception is a :fault, printed, and exits 1"
-      (doseq [thrown [(ex-info "boom-info" {:x 1}) (IllegalStateException. "boom-plain")]]
-        (let [{:keys [exits output result]} (run #(throw thrown) {:repo tmp :base "origin/main"})]
-          (is (= [1] exits))
-          (is (= :fault (:anomaly/type result)))
-          (is (= (ex-message thrown) (:anomaly/message result)))
-          (is (re-find (re-pattern (str "pr-review failed: " (ex-message thrown))) output)))))
-    (testing "a repo path that does not exist, a blank --base, and an unknown --out each exit 1"
-      (reset! scanned 0)
-      (doseq [[opts pattern] [[{:repo (str tmp "/no-such-repo-" (random-uuid)) :base "origin/main"}
-                               #"repo path not found"]
-                              [{:repo tmp :base ""} #"--base <git-ref> is required"]
-                              [{:repo tmp :base "origin/main" :out "yaml"} #"unknown --out format: yaml"]]]
-        (let [{:keys [exits output result]} (run (constantly {}) opts)]
-          (is (= [1] exits) (pr-str opts))
-          (is (anomaly/anomaly? result) (pr-str opts))
-          (is (re-find pattern output) (pr-str opts))))
-      (is (zero? @scanned)))))
 
 (deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-start-a-review-test
   (let [run (fn [opts & {:keys [parsed base branch]}]
@@ -245,6 +227,37 @@
              (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :branch "pr-7")
                           [:exits :reviews]))))))
 
+(deftest ^{:stratum 0} pr-review-by-path-exits-1-on-every-failure-test
+  (let [tmp     fx/*repo*
+        scanned (atom 0)
+        run     (fn [scan opts]
+                  (let [exits (atom []) result (atom nil)
+                        output (with-out-str
+                                 (binding [*err* *out*]
+                                   (with-redefs [shared/exit!      #(swap! exits conj %)
+                                                 scanner/pr-review (fn [& _] (swap! scanned inc) (scan))]
+                                     (reset! result (sut/run-pr-review-by-path-cmd opts))
+                                     (pr/pr-review-cmd opts))))]
+                    {:exits @exits :output output :result @result}))]
+    (testing "a review that throws ex-info or another exception is a :fault, printed, and exits 1"
+      (doseq [thrown [(ex-info "boom-info" {:x 1}) (IllegalStateException. "boom-plain")]]
+        (let [{:keys [exits output result]} (run #(throw thrown) {:repo tmp :base "origin/main"})]
+          (is (= [1] exits))
+          (is (= :fault (:anomaly/type result)))
+          (is (= (ex-message thrown) (:anomaly/message result)))
+          (is (re-find (re-pattern (str "pr-review failed: " (ex-message thrown))) output)))))
+    (testing "a repo path that does not exist, a blank --base, and an unknown --out each exit 1"
+      (reset! scanned 0)
+      (doseq [[opts pattern] [[{:repo (str tmp "/no-such-repo-" (random-uuid)) :base "origin/main"}
+                               #"repo path not found"]
+                              [{:repo tmp :base ""} #"--base <git-ref> is required"]
+                              [{:repo tmp :base "origin/main" :out "yaml"} #"unknown --out format: yaml"]]]
+        (let [{:keys [exits output result]} (run (constantly {}) opts)]
+          (is (= [1] exits) (pr-str opts))
+          (is (anomaly/anomaly? result) (pr-str opts))
+          (is (re-find pattern output) (pr-str opts))))
+      (is (zero? @scanned)))))
+
 (deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-post-the-review-test
   (let [result {:pr-review/comments [{:comment/body "x"}]
                 :pr-review/summary  {:total 1 :auto-fixable 0 :needs-review 1
@@ -261,7 +274,7 @@
                                                    #'pr-lifecycle/post-review!    (fn [& _] (post))}
                                     #(pr/pr-review-cmd opts))))]
                    {:exits @exits :output output}))
-        opts   {:repo (System/getProperty "java.io.tmpdir") :base "origin/main" :post true
+        opts   {:repo fx/*repo* :base "origin/main" :post true
                 :pr-number "7" :commit-id "abc"}]
     (testing "a post that fails prints the error and exits 1"
       (let [{:keys [exits output]} (run #(dag/err :gh-failed "rate limited" {}) opts)]
@@ -274,6 +287,19 @@
       (is (= [] (:exits (run #(dag/ok {:comment-count 1 :url "u"}) opts)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} run-pr-review-defaults-standards-test
+  (testing "with no :standards, the review compiles its default, standards/miniforge"
+    (let [seen (atom nil)]
+      (with-out-str
+        (with-redefs [scanner/pr-review (fn [_ standards _]
+                                          (reset! seen standards)
+                                          {:pr-review/comments []
+                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
+                                                                :files-affected 0 :rules-violated 0}})]
+          (sut/run-pr-review! fx/*repo* {:base-ref "origin/main"})))
+      (is (= "standards/miniforge" shipped-default))
+      (is (= @#'sut/default-standards-path @seen)))))
 
 (deftest ^{:stratum 1} review-commands-refuse-a-named-standards-path-that-is-not-a-directory-test
   (let [missing (str (System/getProperty "java.io.tmpdir") "/no-such-standards-" (random-uuid))
@@ -346,7 +372,7 @@
                                          #'pr/checkout-pr!           (fn [_] "pr-7")}
                           #(pr/pr-review-cmd opts))))
                     {:exits @exits :posts @posts}))
-        by-path {:repo (System/getProperty "java.io.tmpdir") :base "origin/main"
+        by-path {:repo fx/*repo* :base "origin/main"
                  :post true :pr-number "7" :commit-id "abc"}
         by-url  {:url "https://github.com/o/r/pull/7" :post true}]
     (testing "a review whose scan refused a rule exits 1 and posts nothing, by path and by URL"
@@ -360,3 +386,5 @@
         (is (= {:calls [] :exits [1]}
                (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main" :pack dir})
                             [:calls :exits])))))))
+
+(use-fixtures :once with-one-rule-default fx/with-empty-repo)

@@ -125,7 +125,6 @@
    `:max-total` because that is the knob (`:max-total-ms`) an operator
    turns to change it."
   {:hard-limit   :max-total
-   :stagnation   :stagnation
    :stream-idle  :stream-idle
    :network-drop :network-drop})
 
@@ -404,7 +403,7 @@
 
    Claude CLI stream-json emits:
    - {\"type\":\"system\"} — one-shot init event; parsed to a heartbeat
-     so it refreshes stream supervision once at session start. Its
+     so it counts as activity once at session start. Its
      session_id, when present, rides as :announced-session-id, which the
      llm client and stream callbacks ignore; :session-id still comes only
      from the result frame, so a run cut before it is not offered for
@@ -412,14 +411,14 @@
    - {\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"...\"}]}} — content
    - {\"type\":\"tool_use\"} — tool invocation (carries :tool-use)
    - {\"type\":\"rate_limit_event\"} — periodic liveness pulse from
-     the CLI; parsed to a heartbeat so it keeps the progress monitor
-     alive while the model is mid-think (no assistant chunks yet)
+     the CLI; parsed to a heartbeat so the progress monitor records
+     activity while the model is mid-think (no assistant chunks yet)
    - {\"type\":\"result\"} — final usage / stop-reason envelope, and the
      `errors` an error result lists (`:errors`)
 
-   Unrecognised event types also parse to a heartbeat — the stream
-   stays alive even when the CLI introduces new event shapes the
-   miniforge parser hasn't yet learned.
+   Unrecognised event types also parse to a heartbeat, so event shapes
+   the CLI introduces before the miniforge parser learns them still
+   count as activity.
 
    Arguments:
      line - String line from stream
@@ -562,17 +561,15 @@
           ;; thinking on a heavy first turn (Opus on a multi-thousand-
           ;; token planner prompt can take 30-60s before the first
           ;; assistant chunk), `rate_limit_event` is often the only
-          ;; thing arriving on stdout. Treat both as heartbeats so the
-          ;; adaptive timeout doesn't fire on a model that's actively
-          ;; working — observed in the 2026-05-04 dogfood: 7 rate-limit
-          ;; events + 1 system init in 60s, stagnation killed the run
-          ;; with zero assistant output produced.
+          ;; thing arriving on stdout. Treat both as heartbeats: they
+          ;; reach on-chunk and count as monitor activity, but add no
+          ;; answer text.
           ("system" "rate_limit_event")
           (cond-> {:delta "" :done? false :heartbeat true}
             (:session_id data) (assoc :announced-session-id (:session_id data)))
 
-          ;; Any other unrecognised event type — emit a heartbeat so the
-          ;; stream stays alive during tool-heavy phases
+          ;; Any other unrecognised event type — emit a heartbeat, so
+          ;; tool-heavy phases still show activity
           {:delta "" :done? false :heartbeat true})))
     ;; JVM Errors stay fatal; anything else, ex-info included (`Object`),
     ;; is a line this parser could not handle.

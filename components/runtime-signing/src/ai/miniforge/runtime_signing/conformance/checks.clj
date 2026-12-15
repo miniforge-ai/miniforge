@@ -3,10 +3,12 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.runtime-signing.conformance.checks
   "What the key custody checks sign, the false signatures they try, and
-   how they judge an answer. Pure. No detail holds key material, a
-   signature, or an exception's text, which may quote either."
+   how they judge an answer. Pure but for `own?`, which asks a custody. No
+   detail holds key material, a signature, or an exception's text, which
+   may quote either."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [ai.miniforge.runtime-signing.mac :as mac]
    [clojure.string :as str]))
 
@@ -16,9 +18,10 @@
   "The bytes each check signs."
   (mac/utf8 "miniforge key custody conformance"))
 
-(def ^{:stratum 0} other-payload
-  "Bytes no check signs for `payload`."
-  (mac/utf8 "miniforge key custody conformance, altered"))
+(def ^{:stratum 0} other-payloads
+  "Bytes a signature of `payload` is not for: as many, and more."
+  {:claim/same-length-payload (mac/utf8 "miniforge key custody conformancE")
+   :claim/longer-payload (mac/utf8 "miniforge key custody conformance, altered")})
 
 (def ^{:stratum 0} refused
   "What an access hook returns when the target refused the attempt."
@@ -67,6 +70,16 @@
        (not (anomaly/anomaly? x))
        (text? (:signature/key-id x))
        (text? (:signature/value x))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} own?
+  "True when `custody` takes `signature`, which names its key, as its own
+   of `payload`. Until it does, its refusals prove nothing."
+  [custody signature]
+  (and (signature? signature)
+       (= (protocol/key-id custody) (:signature/key-id signature))
+       (true? (protocol/verify custody payload signature))))
 
 (comment
   (false-claims {:signature/key-id "k" :signature/value "abcd"}))

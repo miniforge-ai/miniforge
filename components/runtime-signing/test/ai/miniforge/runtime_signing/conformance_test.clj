@@ -17,6 +17,11 @@
     :check/other-key-refused :check/key-export-refused
     :check/signing-as-other-refused})
 
+(def ^{:stratum 0} own-key-checks
+  "The checks that need a custody whose own signature verifies."
+  #{:check/sign-verify-roundtrip :check/false-signatures-refused
+    :check/key-export-refused :check/signing-as-other-refused})
+
 (defn- ^{:stratum 0} outcomes
   "The check ids `make-target` gets, by outcome."
   [make-target]
@@ -46,6 +51,14 @@
   (let [own (signing/memory-custody)]
     (assoc (fixtures/memory-target) :open
            (constantly (fixtures/answering own (fn [real _ claimed] (or real (boolean (accepts? own claimed)))))))))
+
+(defn- ^{:stratum 0} signing-as
+  "`custody`, whose signature of a payload is `(sign payload)`."
+  [custody sign]
+  (reify protocol/KeyCustody
+    (key-id [_] (protocol/key-id custody))
+    (sign [_ payload] (sign payload))
+    (verify [_ payload claimed] (protocol/verify custody payload claimed))))
 
 (defn- ^{:stratum 0} genuine?
   "True when `custody` signed the checks' payload as `claimed`."
@@ -80,7 +93,7 @@
   (is (= {:claim/first-altered false :claim/middle-altered false :claim/last-altered false
           :claim/cut-short false :claim/empty-value false :claim/no-value false
           :claim/other-key-id false :claim/no-key-id false :claim/not-a-map false
-          :claim/missing false :claim/other-payload false}
+          :claim/missing false :claim/same-length-payload false :claim/longer-payload false}
          (detail fixtures/memory-target :check/false-signatures-refused))))
 
 (deftest ^{:stratum 1} a-check-without-its-hook-is-unrun-test
@@ -124,20 +137,40 @@
            ["the middle of a value is not compared" #(comparing (juxt (partial take 30) (partial take-last 30)))
             #{:check/false-signatures-refused}]
            ["any payload will do" #(verifying genuine?) #{:check/false-signatures-refused}]
+           ["it signs only the length of a payload"
+            #(let [own (signing/memory-custody)
+                   length (fn [payload] (byte-array [(count payload)]))]
+               (assoc (fixtures/memory-target) :open
+                      (constantly (reify protocol/KeyCustody
+                                    (key-id [_] (protocol/key-id own))
+                                    (sign [_ payload] (protocol/sign own (length payload)))
+                                    (verify [_ payload claimed] (protocol/verify own (length payload) claimed))))))
+            #{:check/false-signatures-refused}]
+           ["it signs once and gives that signature for every payload"
+            #(let [own (signing/memory-custody)
+                   once (protocol/sign own checks/payload)]
+               (assoc (fixtures/memory-target) :open (constantly (signing-as own (constantly once)))))
+            #{:check/sign-verify-roundtrip}]
+           ["it makes its signatures up"
+            #(let [own (signing/memory-custody)]
+               (assoc (fixtures/memory-target) :open
+                      (constantly (signing-as own (fn [_] {:signature/key-id (protocol/key-id own)
+                                                           :signature/value (str/join (repeat 64 "0"))})))))
+            own-key-checks]
            ["it does not sign after a restart" #(reopened-as (fn [own] (named own (protocol/key-id own) nil)))
             #{:check/sign-verify-roundtrip}]
            ["it does not verify after a restart" #(reopened-as (fn [own] (fixtures/answering own (constantly false))))
             #{:check/sign-verify-roundtrip}]
            ["a truthy answer that is not true"
             #(fixtures/memory-target (fn [real _ _] (if real :yes false)))
-            #{:check/sign-verify-roundtrip}]
+            own-key-checks]
            ["an anomaly where false is due"
             #(fixtures/memory-target fixtures/unverified)
             #{:check/false-signatures-refused :check/other-key-refused}]
            ["the custody's key id is not the one on its signatures"
             #(let [own (signing/memory-custody)]
                (assoc (fixtures/memory-target) :open (constantly (named own "another" (protocol/key-id own)))))
-            #{:check/sign-verify-roundtrip}]
+            own-key-checks]
            ["the other custody's key id is blank"
             #(assoc (fixtures/memory-target) :open-other (constantly (named (signing/memory-custody) "" "")))
             #{:check/other-key-refused}]
