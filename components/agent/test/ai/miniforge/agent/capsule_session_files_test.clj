@@ -40,7 +40,18 @@
     (.delete f)))
 
 (defn- ^{:stratum 0} git! [dir & args]
-  (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@example.com" (concat args [:dir dir])))
+  (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "core.excludesFile=/dev/null"
+         (concat args [:dir dir])))
+
+(deftest ^{:stratum 0} test-cleanup-removes-the-session-files-after-a-failed-step
+  (testing "given a directory removal that throws and a file removal interrupted → both ran, and the interrupt stays set"
+    (let [calls (atom [])
+          session {:exec! (fn [& _] (swap! calls conj :rm) (throw (ex-info "no container" {})))
+                   :remove-session-files! (fn [_ _ id] (swap! calls conj id) (throw (InterruptedException.)))
+                   :executor :capsule :environment-id "env-1" :session-id "s-1" :dir "/tmp/x" :workdir "/workspace"}
+          interrupted? (do (session/cleanup-capsule-session! session) (Thread/interrupted))]
+      (is (= [:rm "s-1"] @calls))
+      (is (true? interrupted?)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -75,7 +86,7 @@
         (is (str/starts-with? dir "/tmp/miniforge-artifacts-"))
         (is (= {"command" "bb" "args" ["miniforge" "context-server" "--artifact-dir" dir]} server)))
       (testing "and no config is written through the executor's shell"
-        (is (not-any? #(str/includes? % "mcp-config.json") @log)))
+        (is (not-any? #(re-find #"mcp-config\.json|claude-settings\.json" %) @log)))
       (testing "and both are removed afterwards"
         (is (= [:remove session-id] (last @calls)))
         (is (some #{(str "rm -rf '" dir "'")} @log))))))
@@ -90,20 +101,21 @@
       (is (= (messages/t :artifact-session/session-files-fn-missing) (ex-message e)))
       (is (false? @ran))
       (is (some #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))))
-  (testing "given a writer that fails → refused with its reason, the session removed"
-    (let [log   (atom [])
-          calls (atom [])
-          ran   (atom false)
-          fns   (assoc (support/session-files-context calls)
-                       :execution/write-session-files-fn
-                       (fn [& _] {:ok? false :error {:code :pod-not-found :message "no pod"}}))
-          e     (try (session/with-readonly-session (governed-context log fns) (fn [_] (reset! ran true)))
-                     nil
-                     (catch clojure.lang.ExceptionInfo e e))]
-      (is (= (messages/t :artifact-session/session-files-failed {:reason "no pod"}) (ex-message e)))
-      (is (false? @ran))
-      (is (= [[:remove (second (first @calls))]] @calls) "only the removal ran")
-      (is (some #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))))
+  (doseq [[written reason] [[{:ok? false :error {:code :pod-not-found :message "no pod"}} "no pod"]
+                            [{:ok? true :data {}} (pr-str {:ok? true :data {}})]]]
+    (testing (str "given a writer that answers " (pr-str written) " → refused with its reason, the session removed")
+      (let [log   (atom [])
+            calls (atom [])
+            ran   (atom false)
+            fns   (assoc (support/session-files-context calls) :execution/write-session-files-fn (constantly written))
+            e     (try (session/with-readonly-session (governed-context log fns) (fn [_] (reset! ran true)))
+                       nil
+                       (catch clojure.lang.ExceptionInfo e e))
+            [[op session-id]] @calls]
+        (is (= (messages/t :artifact-session/session-files-failed {:reason reason}) (ex-message e)))
+        (is (false? @ran))
+        (is (= [:remove 1] [op (count @calls)]) "only the removal ran")
+        (is (some #{(str "rm -rf '/tmp/miniforge-artifacts-" session-id "'")} @log) "of this session"))))
   (testing "given a writer that throws → its exception, the session removed"
     (let [log   (atom [])
           calls (atom [])
@@ -142,10 +154,10 @@
          (session/write-context-cache-for-session! s {"src/a.clj" "(ns a)"})
          (host-exec nil nil (str "echo '{}' > '" (:dir s) "/artifact.edn'") {:workdir repo})
          (git! repo "add" "-A")
-         (reset! staged (:out (git! repo "status" "--porcelain")))))
+         (reset! staged (git! repo "status" "--porcelain"))))
       (testing "given a session's files and outputs written during it → git add -A in the checkout stages none"
         (is (= 1 (count @calls)) "the session files were written")
-        (is (= "" @staged)))
+        (is (= [0 ""] ((juxt :exit :out) @staged))))
       (finally
         (delete-tree! repo)
         (delete-tree! mount)))))

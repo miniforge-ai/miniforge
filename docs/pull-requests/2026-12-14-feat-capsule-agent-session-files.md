@@ -38,9 +38,10 @@ artifact directory moves to the capsule's `/tmp`, outside the checkout.
 
 ## Behavior Changes
 
-1. A governed session needs `:execution/write-session-files-fn` and `:execution/remove-session-files-fn` in
-   its context. No workflow supplies them yet, so a governed agent session now fails before it starts the
-   agent CLI. Governed runs already refuse to start an agent CLI on the host (#2847), and the client that
+1. A governed session needs `:execution/write-session-files-fn` in its context; without
+   `:execution/remove-session-files-fn` it runs, and its session files stay until the capsule is released.
+   No workflow supplies the writer yet, so a governed agent session now fails before it starts the agent
+   CLI. Governed runs already refuse to start an agent CLI on the host (#2847), and the client that
    runs it in the capsule is not wired yet, so no governed run reached an agent CLI before this PR either.
 
 ## Known Limits
@@ -60,13 +61,15 @@ call and answer as the executors do):
 
 1. A governed session writes both files once under its session id; the CLI's paths are in the directory
    the writer returned; the context server is `bb miniforge context-server --artifact-dir <dir>` with
-   `<dir>` under `/tmp/miniforge-artifacts-`; nothing writes the config through the shell; both are
+   `<dir>` under `/tmp/miniforge-artifacts-`; nothing writes either file through the shell; both are
    removed afterwards.
 2. No writer: refused before the body, with the catalog message, and the session removed. A writer that
-   fails: refused with its reason, only the removal ran, and the session removed. A writer that throws: its
-   exception, and the session removed.
+   fails, or answers ok with no directory: refused with its reason, only the removal ran, and that
+   session's directory removed. A writer that throws: its exception, and the session removed.
 3. On a real git checkout with a host stand-in for the capsule, `git add -A` after the session wrote its
-   files and outputs stages nothing.
+   files and outputs stages nothing (`git status` exits 0 with no output; no global excludes file).
+4. Cleanup whose directory removal throws still removes the session files, and an interrupt during that
+   removal is set on the thread afterwards.
 
 ### Updated tests
 
@@ -77,15 +80,22 @@ the files from the writer.
 
 ### Counts and mutants
 
-1. agent brick suite: 704 tests, 3525 assertions passed, 0 failures, 0 errors.
-2. The changed and new test namespaces, with the cli `capsule-mcp-command-test`: 70 tests, 312 assertions, 0 failures.
-3. 6 mutants of `artifact-session`, each run against those namespaces, all killed:
+These ran under babashka, since the shared JVM slots were busy; CI runs the brick suite on the JVM.
+
+1. agent brick suite: 705 tests, 3530 assertions passed, 0 failures, 1 error:
+   `invoke-catch-rethrows-errors`, which constructs a `StackOverflowError` by reflection; babashka's
+   native image has no reflection entry for it. This PR does not change that test or the code it covers.
+2. The changed and new test namespaces, with the cli `capsule-mcp-command-test`: 71 tests, 318 assertions, 0 failures.
+3. 9 mutants of `artifact-session`, each run against those namespaces, all killed:
    1. A failed write that still starts the CLI.
    2. A missing writer replaced by one that reports success.
    3. A failed write that leaves the session in place.
    4. Cleanup that does not remove the session files.
    5. The writable directory in the checkout.
    6. A writer that throws leaving the session in place.
+   7. A write answered ok with no directory accepted.
+   8. An interrupt during cleanup not set again.
+   9. Cleanup that stops when the directory removal throws.
 
 ## Deployment Plan
 
