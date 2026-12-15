@@ -83,3 +83,18 @@ python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
 
 The tests cover model requests, checkpoint reuse, source and product citations,
 review limits, persistent choices, and escaping untrusted content in the site.
+
+### Reading the evaluation
+
+Each projection writes `products/miniforge/evaluation.json`. Reviewers record a
+scoped capability judgment and supporting symbol in `capability-audits.json`
+for each ranked card and revision pair. The model never sees these labels.
+The December 8 retrospective includes a known retrieval regression and partial
+gaps. It cannot estimate performance on unseen ideas. Uncertain cases reduce
+coverage and stay outside the resolved denominator.
+
+Lifetime rates count distinct attempts including failures and pending work.
+A retry belongs to the same attempt. Improvement requires a recorded pass on
+matched regression receipts. Adoption additionally requires a matching merged
+head. These measure regression outcomes, not general productivity. An empty
+denominator yields null.

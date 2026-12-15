@@ -1,0 +1,52 @@
+# Copyright 2025-2026 Christopher Lester. SPDX-License-Identifier: Apache-2.0
+from __future__ import annotations
+
+import unittest
+
+from evaluation.interface import evaluate
+
+
+class EvaluationTest(unittest.TestCase):
+    def test_only_identical_revisions_can_resolve_a_recommendation(self):
+        catalog = {"cards": [dict(key="a", commit="s")]}
+        row = dict(id="a", target_commit="t", source_commit="s", disposition="review", stale=False)
+        packet = dict(commit="t", assessments=[row], review_ids=["a"])
+        audit = dict(card_key="a", source_commit="s", target_commit="t", label="existing", evidence="symbol")
+        for change in [dict(label="uncertain"), dict(source_commit="old"), dict(target_commit="old"), {}]:
+            result = evaluate(catalog, packet, {"attempts": []}, [dict(audit, **change)])
+            self.assertEqual(None if change else 0, result["gap_per_resolved"]["rate"])
+            self.assertIsNone(result["lifetime"]["adopted_per_attempt"]["rate"])
+        with self.assertRaises(ValueError):
+            evaluate(catalog, packet, {"attempts": []}, [audit, audit])
+        row["stale"] = True
+        self.assertEqual(0, evaluate(catalog, packet, {"attempts": []}, [audit])["ranked"])
+
+    def test_measurement_and_adoption_require_paired_receipts_and_matching_head(self):
+        common = dict(attempt_id="x", schema_version=1, test_digest="a" * 64, baseline_commit="b", head_commit="h")
+        baseline = dict(common, variant="baseline", observed_commit="b", exit=1,
+                        counts={"test": 1, "error": 0, "pass": 0, "fail": 1})
+        candidate = dict(common, variant="candidate", observed_commit="h", exit=0,
+                         counts={"test": 1, "error": 0, "pass": 1, "fail": 0})
+        record = dict(id="x", card_key="a", status="adopted", adoption_head="h", merge_commit="m", pr_number=1,
+                      factory_review_passed=True, experiment_passed=True, head_commit="h", baseline_commit="b",
+                      experiment=dict(baseline=baseline, candidate=candidate))
+
+        def lifetime():
+            ledger = {"attempts": [record, dict(card_key="a", status="failed")]}
+            return evaluate({"cards": []}, {"assessments": []}, ledger, [])["lifetime"]
+
+        self.assertEqual(0.5, lifetime()["adopted_per_attempt"]["rate"])
+        self.assertEqual(1, lifetime()["improved_per_comparison"]["rate"])
+        for invalid in [None, "bad", {"candidate": [1]}, {"baseline": baseline, "candidate": dict(candidate, counts=1)},
+                        {"baseline": baseline, "candidate": dict(candidate, schema_version=True)}]:
+            with self.subTest(invalid=invalid):
+                prior = record["experiment"]
+                record["experiment"] = invalid
+                self.assertIsNone(lifetime()["improved_per_comparison"]["rate"])
+                self.assertEqual(0, lifetime()["adopted_per_attempt"]["count"])
+                record["experiment"] = prior
+        record["adoption_head"] = "changed"
+        self.assertEqual(0, lifetime()["adopted_per_attempt"]["rate"])
+        candidate["test_digest"] = "b" * 64
+        self.assertIsNone(lifetime()["improved_per_comparison"]["rate"])
+        self.assertEqual(2, lifetime()["unmeasured_attempts"])
