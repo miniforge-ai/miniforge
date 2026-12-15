@@ -59,6 +59,17 @@
    Preserve interruption. This does not establish N4/N8 admission, grant validity or durability."
   dispatch/call)
 
+(def ^{:stratum 0} call-with-provider-handoff!
+  "Run a trusted synchronous admission callback around at most one start.
+   Start returns an owned transport handle, or nil only if nothing was sent.
+   Start owns cleanup until it returns the handle. The observer owns cleanup
+   thereafter and runs exactly once after admission returns or unwinds.
+   Admit and start are unary and zero-arg respectively; observe accepts the
+   handle. Optional diagnostics are the same as call-with-provider-dispatch!.
+   Before-start refusal and uncertainty after launch remain distinct.
+   This is not run ownership, admission authority, durability, or a stop fence."
+  dispatch/call-handoff)
+
 (def ^{:stratum 0} read-record
   "Read one persisted record by UUID, nil, or an input/storage anomaly."
   store/read-record)
