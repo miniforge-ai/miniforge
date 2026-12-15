@@ -22,13 +22,23 @@
   (let [cancel (partial protocol/cancel! (support/provider c))]
     (if revoked? (support/uninterruptible #(support/answered cancel target)) (cancel target))))
 
+(defn- ^{:stratum 0} reconfirmation-needed? [revoked? ids unseen]
+  ;; A pre-fence admission may dispatch after the provider stop, then
+  ;; leave the ledger before the drain read. Only a new stop after those
+  ;; admissions have drained can confirm the workload is gone.
+  (and revoked? (some (complement unseen) ids)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} stop-provider-work! [c lease entry revoked?]
-  (let [key-steps (key-steps! c entry revoked?)
+  (let [ids (support/cancel-stops entry revoked?)
+        unseen (support/unseen-ids entry)
+        key-steps (key-steps! c entry revoked?)
         response (provider-stop! c (controller/target entry) revoked?)
         reported (support/reported-steps response :cancel/steps)
-        stop-steps (support/stop-steps c lease (support/cancel-stops entry) (support/unseen-ids entry) reported)
+        stop-steps (cond-> (support/stop-steps c lease ids unseen reported)
+                     (reconfirmation-needed? revoked? ids unseen)
+                     (conj (receipt/step :step/workload-stop-needs-reconfirmation :outcome/uncertain)))
         steps (into (vec key-steps) stop-steps)]
     {:call/value {:call/outcome (receipt/steps-outcome steps)} :call/steps steps}))
 
@@ -39,8 +49,9 @@
    After a confirmed revocation, try key withdrawal and process stop separately."
   [c lease revoked?]
   (let [now (support/now c)
+        fence (if revoked? support/provision-revoked support/cancelled)
         operation (if revoked? :environment/enforce-revocation :environment/cancel)]
-    (anomaly/let-ok [changed (controller/settle! c lease (partial support/cancelled lease now))
+    (anomaly/let-ok [changed (controller/settle! c lease (partial fence lease now))
                      _ (support/lost-lease changed lease operation now)]
       (stop-provider-work! c lease (:ledger/after changed) revoked?))))
 

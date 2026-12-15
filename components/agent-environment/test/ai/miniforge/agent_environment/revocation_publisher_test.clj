@@ -13,6 +13,7 @@
    [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.revocation-process-fixture :as process]
+   [ai.miniforge.agent-environment.revocation-race-fixture :as race]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [babashka.fs :as fs]
@@ -49,6 +50,39 @@
 (defn- ^{:stratum 0} keep-release-in-flight! [c current]
   (controller/settle! c current #(assoc % :entry/state :state/releasing)))
 
+(def ^{:stratum 0 :private true} test-artifact-path "/work/workload.log")
+
+(defn- ^{:stratum 0} detached-success! [running? command]
+  (reset! running? true)
+  (world/echo command))
+
+(defn- ^{:stratum 0} verify-late-dispatch! [c a id running? pending gate]
+  (let [stop! protocol/cancel!
+        stop-then-drain! (partial race/stop-then-drain! running? stop! pending gate)]
+    (with-redefs [protocol/cancel! stop-then-drain!]
+      (is (= :outcome/uncertain (:revocation/outcome (env/revoke-provision-grant! c a id)))))
+    (is (true? @running?))
+    (with-redefs [protocol/cancel! (partial race/stopping! running? stop!)]
+      (is (= :outcome/applied (:revocation/outcome (env/revoke-provision-grant! c a id)))))
+    (is (false? @running?))))
+
+(defn- ^{:stratum 0} verify-export-fence! [c a id position pending gate]
+  (let [expected (if (= position :before) :outcome/applied :outcome/uncertain)]
+    (is (= expected (:revocation/outcome (env/revoke-provision-grant! c a id))))
+    (race/resume! gate)
+    (let [result (race/await! pending)]
+      (if (= position :before)
+        (is (= :anomalies.agent-environment/grant-inactive (anomaly/subtype result)))
+        (is (vector? result))))
+    (is (= :outcome/applied (:revocation/outcome (env/revoke-provision-grant! c a id))))))
+
+(defn- ^{:stratum 0} around-admission! [gate selected admit! c operation acting current]
+  (let [selected? (= operation selected)]
+    (race/pause! selected? :before gate)
+    (let [recorded (admit! c operation acting current)]
+      (race/pause! selected? :after gate)
+      recorded)))
+
 (defn- ^{:stratum 0} keyed-request [w]
   (assoc (fx/request w (:a w)) :environment/namespace-key? true))
 
@@ -64,6 +98,18 @@
 
 (defn- ^{:stratum 1} acquire! [{:keys [c a] :as w} record]
   (env/acquire! c a record (keyed-request w)))
+
+(defn- ^{:stratum 1} with-paused-admission! [position operation call! verify!]
+  (let [gate {:position position :entered (promise) :resume (promise)}
+        intercept (partial around-admission! gate operation support/admitted!)]
+    (with-redefs [support/admitted! intercept]
+      (let [pending (future (call!))]
+        (try
+          (race/await! (:entered gate))
+          (verify! pending gate)
+          (finally
+            (race/resume! gate)
+            (future-cancel pending)))))))
 
 (deftest ^{:stratum 1} test-revocation-supports-provision-grants-without-a-run-binding
   (fs/with-temp-dir [path {}]
@@ -175,5 +221,28 @@
           (is (= #{:step/workload-stopped :step/namespace-key-withdrawn}
                  (into #{} (map :step/name) (:receipt/steps (last @(:receipts w))))))
           (is (= [state cleanup] ((juxt :entry/state :entry/cleanup) (retained c lease)))))))))
+
+(deftest ^{:stratum 2} test-dispatch-after-first-stop-requires-a-fresh-stop
+  (fs/with-temp-dir [path {}]
+    (let [running? (atom false)
+          {:keys [c a] :as w} (stored-world path {:fake/exec-fn (partial detached-success! running?)})
+          record (registered! w)
+          current (:environment/lease (acquire! w record))]
+      (with-paused-admission! :after :environment/exec
+        (partial env/exec! c a current fx/probe-command)
+        (partial verify-late-dispatch! c a (:grant/id record) running?)))))
+
+(deftest ^{:stratum 2} test-revocation-fences-exports-and-counts-existing-export-admissions
+  (doseq [position [:before :after]]
+    (fs/with-temp-dir [path {}]
+      (let [{:keys [c a] :as w} (stored-world path)
+            record (registered! w)
+            current (:environment/lease (acquire! w record))
+            export! (partial env/persist-artifacts! c a current [test-artifact-path])]
+        (env/write-file! c a current test-artifact-path "workload log")
+        (env/cancel! c a current)
+        (is (vector? (export!)))
+        (with-paused-admission! position :environment/persist-artifacts export!
+          (partial verify-export-fence! c a (:grant/id record) position))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.agent-environment.revocation-publisher-test))

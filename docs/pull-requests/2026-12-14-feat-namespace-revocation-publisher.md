@@ -28,6 +28,9 @@ This is API surface class 1 (internal EDN). Valid broader provision
 scopes remain revocable, but enforcement and reported targets stay
 within the authenticated tenant. A retained namespace may be stopped
 during release without replacing the release's cleanup intent.
+The revocation fence is recorded with admission in the same ledger,
+including for artifact export. If an earlier admission could dispatch
+after a provider stop, a retry must confirm the stop once it has drained.
 Enforcement fences each lease, withdraws its key, and attempts provider
 stop even when withdrawal is uncertain. A claim rechecks authority
 before sending provision. The result distinguishes a revocation fact
