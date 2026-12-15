@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 from urllib.parse import quote
 
@@ -37,9 +38,18 @@ def write_json(path: Path, value: object) -> None:
     pending.replace(path)
 
 
-def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None) -> bytes:
+def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None, *,
+          retain: bool = True) -> bytes:
+    if retain:
+        return _fetch(url, cache, limit, max_age, cache)
+    # Keep partial archives out of the durable cache even when a download fails.
+    with tempfile.TemporaryDirectory() as scratch:
+        return _fetch(url, cache, limit, max_age, Path(scratch))
+
+
+def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Path) -> bytes:
     key = hashlib.sha256(url.encode()).hexdigest()
-    saved = cache / key
+    saved = payloads / key
     if saved.is_file() and max_age is None:
         return saved.read_bytes()
     log_path = cache / "requests.jsonl"

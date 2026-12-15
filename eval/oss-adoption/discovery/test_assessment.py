@@ -1,7 +1,9 @@
 # Copyright 2025-2026 Christopher Lester. SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import io
 import json
+import tarfile
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +11,8 @@ from unittest.mock import Mock
 from unittest.mock import patch
 
 import assessment
+from capabilities.interface import search
+from capabilities.interface import snapshot
 from contracts import validate
 
 CONTENT = "(defn unique-implementation-integration-point [state] state)"
@@ -19,6 +23,16 @@ def rating() -> dict:
             "category": "problem_fix", "benefit": "Resume work safely", "rationale": "A concrete integration point", "effort": "small",
             "experiment": "Interrupt and resume a workflow", "uncertainties": "Static inspection only.",
             "evidence": [{"path": "source.clj", "anchor": CONTENT}]}
+
+
+def public_archive(commit: str, files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in files.items():
+            entry = tarfile.TarInfo(f"miniforge-{commit}/{name}")
+            entry.size = len(text.encode())
+            archive.addfile(entry, io.BytesIO(text.encode()))
+    return buffer.getvalue()
 
 
 class AssessmentTest(unittest.TestCase):
@@ -42,7 +56,8 @@ class AssessmentTest(unittest.TestCase):
         self.assertIn("/miniforge/", result["evidence"][0]["url"])
 
     def test_nonactionable_or_unsupported_recommendations_are_deferred(self):
-        cases = [dict(rating(), mode="none"), dict(rating(), experiment="  "),
+        cases = [dict(rating(), category="already_present"), dict(rating(), category="unknown"),
+                 dict(rating(), mode="none"), dict(rating(), experiment="  "),
                  dict(rating(), evidence=[]),
                  dict(rating(), evidence=[{"path": "readme.md", "anchor": CONTENT}]),
                  dict(rating(), evidence=[{"path": "source.clj", "anchor": "invented implementation"}])]
@@ -61,15 +76,17 @@ class AssessmentTest(unittest.TestCase):
         card.update(id="idea", commit="b" * 40, conditions=[], baggage=[], uncertainties=[],
                     evidence=[{"path": "upstream.py", "kind": "docs", "claim": "Documented mechanism", "anchor": CONTENT}])
         responses = [{"full_name": assessment.TARGET, "private": False, "default_branch": "main"},
-                     {"sha": "a" * 40}, {"tree": [{"type": "blob", "path": path} for path in ("readme.md", "source.clj")]}]
+                     {"sha": "a" * 40}]
+        archive = public_archive("a" * 40, {"readme.md": "overview", "source.clj": CONTENT})
         client = Mock()
         validate({"assessments": [rating()]}, assessment.RATINGS)
         client.ask.side_effect = [{"files": ["source.clj"], "why": "Integration point"}, {"assessments": [rating()]}]
-        with tempfile.TemporaryDirectory() as directory, patch.object(assessment, "fetch", side_effect=[json.dumps(r).encode() for r in responses]), \
-                patch.object(assessment, "raw", return_value=CONTENT) as raw:
+        with tempfile.TemporaryDirectory() as directory, patch.object(assessment, "fetch", side_effect=[json.dumps(r).encode() for r in responses] + [archive]) as fetch:
             root = Path(directory)
             packet = assessment.assess(root, root, [card], client)
-        self.assertEqual("readme.md", raw.call_args_list[0].args[2])
+        self.assertEqual("overview", client.ask.call_args_list[0].args[1]["readme"])
+        self.assertTrue(fetch.call_args_list[-1].args[0].endswith("/tar.gz/" + "a" * 40))
+        self.assertFalse(fetch.call_args_list[-1].kwargs["retain"])
         self.assertEqual("review", packet["assessments"][0]["disposition"])
         self.assertEqual(card["commit"], packet["assessments"][0]["source_commit"])
         for call in client.ask.call_args_list:
@@ -77,3 +94,21 @@ class AssessmentTest(unittest.TestCase):
             self.assertEqual(card["commit"], supplied["commit"])
             self.assertEqual("docs", supplied["evidence"][0]["kind"])
             self.assertEqual(CONTENT, supplied["evidence"][0]["anchor"])
+
+    def test_pinned_snapshot_refuses_other_roots_and_oversized_expansion(self):
+        archive = public_archive("a" * 40, {"source.clj": CONTENT})
+        with self.assertRaises(ValueError):
+            snapshot(archive, "b" * 40)
+        with patch("capabilities.interface.EXPANDED_BYTES", 1), self.assertRaises(ValueError):
+            snapshot(archive, "a" * 40)
+
+    def test_search_recovers_sibling_implementation_and_dependency(self):
+        graph = "components/dag/src/graph.clj"
+        kahn = "components/dag/src/kahn.clj"
+        files = {graph: "(defn predecessors [nodes] nodes)",
+                 kahn: "(ns ai.miniforge.kahn (:require [ai.miniforge.graph])) (defn sort! [] :cycle-detected)",
+                 "components/dag/test/test.clj": "(defn detect-cycle [] :cycle-detected)"}
+        hits = search(files, {"idea": ("Detect workflow cycles", "graph traversal")})["idea"]
+        self.assertEqual([kahn], [hit["path"] for hit in hits])
+        self.assertIn("cycle-detected", hits[0]["symbols"])
+        self.assertIn("ai.miniforge.graph", hits[0]["symbols"])
