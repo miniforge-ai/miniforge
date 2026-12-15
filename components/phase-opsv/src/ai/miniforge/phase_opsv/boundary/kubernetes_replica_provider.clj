@@ -23,7 +23,9 @@
   (anomaly/anomaly :invalid-input (msg/ts :replicas/invalid-provider) {}))
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :replicas/unconfirmed) (msg/ts :replicas/invalid-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :replicas/unconfirmed)
+                                        (msg/ts :replicas/invalid-provider)
+                                        (msg/ts :replicas/submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -38,8 +40,10 @@
 (defn ^{:stratum 2} patch! [runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
     (if (binding/matches? configured record)
-      (effect/call-with-provider-dispatch! dispatch
-        (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))
+      (effect/call-with-provider-handoff! dispatch
+        #(http/start! (http/prepare configured record))
+        #(outcome/report record (http/observe! configured % #{transport/success-status}))
+        (diagnostics))
       (invalid))))
 
 (comment ::required-trusted-dispatch-no-default-admission-or-experiment-activation)

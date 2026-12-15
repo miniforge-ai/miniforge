@@ -5,13 +5,22 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} diagnostics [unconfirmed invalid]
-  {:dispatch/unconfirmed-message unconfirmed
-   :dispatch/invalid-message invalid})
+(defn ^{:stratum 0} diagnostics
+  ([unconfirmed invalid]
+   (diagnostics unconfirmed invalid nil))
+  ([unconfirmed invalid not-submitted]
+   (cond-> {:dispatch/unconfirmed-message unconfirmed :dispatch/invalid-message invalid}
+     (some? not-submitted) (assoc :dispatch/not-submitted-message not-submitted))))
 
-(defn ^{:stratum 0} unconfirmed [messages invoked?]
-  (let [outcome (if invoked? :unknown-outcome :failed)]
-    {:effect/outcome outcome
-     :effect/failure (:dispatch/unconfirmed-message messages)}))
+(defn- ^{:stratum 0} failure [outcome text]
+  {:effect/outcome outcome :effect/failure text})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} unconfirmed [messages invoked?]
+  (failure (if invoked? :unknown-outcome :failed) (:dispatch/unconfirmed-message messages)))
+
+(defn ^{:stratum 1} not-submitted [messages]
+  (failure :failed (get messages :dispatch/not-submitted-message (:dispatch/unconfirmed-message messages))))
 
 (comment (unconfirmed {} true))

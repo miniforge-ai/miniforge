@@ -5,9 +5,13 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as recovery]
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} unsettled-commit
+  {:settled? false :state :committing})
 
 (defn- ^{:stratum 0} observe-during-stop! [observed observe! {:keys [host/supervisor host/runtime host/clock request]} & args]
   (let [report (phase/stop-supervised-runs! supervisor @clock)
@@ -24,11 +28,21 @@
       (let [[result calls] (recovery/execute stopped)]
         (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (recovery/mutations calls))))
-        (is (= {:settled? false :state :committing} @observed))))))
+        (is (= unsettled-commit @observed))))))
+
+(defn- ^{:stratum 1} check-replica-handoff! [scenario]
+  (let [observed (atom nil)]
+    (with-redefs [http/observe! (partial observe-during-stop! observed http/observe! scenario)]
+      (let [[_ calls] (trial/execute scenario)]
+        (is (= 1 (count (trial/mutations calls))))
+        (is (= unsettled-commit @observed))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} safe-mode-does-not-report-in-flight-restoration-as-settled
   (recovery/with-input check-restoration!))
+
+(deftest ^{:stratum 2} stop-does-not-report-a-handed-off-replica-effect-as-settled
+  (trial/with-executable check-replica-handoff!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test))

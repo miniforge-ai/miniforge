@@ -22,10 +22,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} invoke! [runtime issued ready record operation]
+(defn ^{:stratum 1} invoke-tracked! [runtime issued ready record operation]
   (let [current-operation (partial call-unless-stopped! runtime operation)]
-    (control/at-boundary! (:control runtime)
-      (partial authority/call! admission/current-context! runtime issued ready record current-operation))))
+    (authority/call! admission/current-context! runtime issued ready record current-operation)))
 
 (defn ^{:stratum 1} dispatch! [kind runtime issued prepared input record operation]
   (let [result (anomaly/let-ok [_committing (audit/record! (:context prepared) (:effects-directory runtime)
@@ -35,6 +34,11 @@
                                 _retained (readiness/retain! kind ready record)]
                  ((:invoke kind) runtime issued ready record operation))]
     (if (anomaly/anomaly? result) (refused result) result)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} invoke! [runtime issued ready record operation]
+  (control/at-boundary! (:control runtime) (partial invoke-tracked! runtime issued ready record operation)))
 
 (comment
   (admission/snapshot {}))
