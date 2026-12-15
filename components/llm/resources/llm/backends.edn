@@ -190,7 +190,7 @@
             :provider "OpenCode"
             :requires-cli? true
             :credential-env ["ANTHROPIC_API_KEY" "OPENAI_API_KEY"]
-            :prompt-via :argv
+            :prompt-via :stdin
             ;; OpenCode's typical default provider; tunable per-deployment.
             :probe-endpoint "https://api.anthropic.com/"}
 
