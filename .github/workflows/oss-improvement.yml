@@ -297,3 +297,9 @@ jobs:
           path: state/site
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Check the persisted implementation outcome
+        working-directory: source
+        env:
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+          CYCLE_STATUS: ${{ needs.cycle.outputs.status }}
+        run: bb catalog:check-outcome "$GITHUB_WORKSPACE/state" "$ATTEMPT_ID" "$CYCLE_STATUS"
