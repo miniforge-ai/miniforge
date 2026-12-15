@@ -38,6 +38,10 @@ Domain: `compliance-scanner` only. Base branch: `main`.
    3. A link found by any check gives the same `refusal` the patched files get. A path that leaves the
       root gives an `:invalid-input` anomaly with reason `:outside-repo`. Any other I/O error gives a
       `:fault`.
+   4. `read-in-repo`, `write-in-repo!` and `create-in-repo!` map an I/O error through `io-anomaly`. When
+      the path holds a link, as with a dangling one, whose real path `toRealPath` cannot find, the error
+      is the link `refusal`, not a `:fault`. Without this, `execute!`'s read of each file before its
+      patch, new here, turned a dangling link at a patched file into a `:fault`.
 2. `execute_pr_doc.clj`:
    1. `write-pr-doc!` writes through `create-in-repo!` and returns the path written or the anomaly.
    2. `pr-doc-filename` reduces `category` and `title` to `[a-z0-9-]` (`file-name-segment`). The file
@@ -78,6 +82,10 @@ Domain: `compliance-scanner` only. Base branch: `main`.
 4. `execute!` refuses a working tree with uncommitted changes to tracked files, and `mf scan --execute`
    prints the refusal. Before, those changes were carried across the rule branches and could be
    committed with a fix.
+5. `read-in-repo` and `write-in-repo!` give the link refusal for a dangling link, at the file or at a
+   directory above it, where they gave a `:fault`. The semantic analyzer's judge reads through
+   `read-in-repo`, so such a file gets a `:symlink` judge failure in place of `:unreadable`. Both block
+   the rule.
 
 ## Known Limits
 
@@ -115,6 +123,8 @@ points into it. Git and `gh` are recorded, not run.
    real-path recheck, and a linked file by the no-follow open. Nothing changes under `outside/`.
 4. `docs/../../made/x.md` and an absolute path are refused with reason `:outside-repo`, and no
    directory or file is made in the repo or outside it.
+5. With the first check stubbed out, a dangling `docs/pull-requests` link fails `createDirectories`. The
+   error is refused as a link, and nothing is made.
 
 `pr_doc_refusal_test.clj`, through `execute!`:
 
@@ -140,13 +150,17 @@ points into it. Git and `gh` are recorded, not run.
 `report_write_test.clj`: `.miniforge` and `docs/compliance` linked outside; each writer returns the
 refusal and writes nothing outside, and `compliance-run!` returns the refusal in place of the plan.
 
+`symlink_test.clj`, `a-dangling-link-is-refused-as-a-link-test`: a plan fixing a dangling link and a
+file under a dangling linked directory refuses both with reason `:symlink` and makes no git or `gh`
+call. `write-in-repo!` refuses both the same way, and nothing is made where the links point.
+
 `execute_test.clj`: `skipped-patches-are-not-counted-as-fixed-test` compares the whole `patch-tasks!`
 result, so it now expects each patched file's text from before its patch (`:original`).
 
 ### Results
 
 All `compliance-scanner` and `workflow-compliance-scanner` test namespaces, plus the cli's `scan-test`
-and `scan-execute-test`: 199 tests, 872 assertions, 0 failures, 0 errors.
+and `scan-execute-test`, and the semantic analyzer's `judge-test`: 208 tests, 906 assertions, 0 failures, 0 errors.
 `execute-repo-config-test` runs `execute!` against a real repo with a bare origin, so `clean-tree?` is
 checked there against real `git status` on a clean tree.
 
@@ -154,7 +168,7 @@ checked there against real `git status` on a clean tree.
 
 Each mutant was applied in memory and `create-in-repo-test`, `pr-doc-refusal-test`,
 `report-write-test`, `symlink-test`, `execute-test`, `pr-review-test` and
-`execute-repo-config-test` were run (baseline: 44 tests, 192 assertions, all passing). Each was killed:
+`execute-repo-config-test` were run (baseline: 46 tests, 198 assertions, all passing). Each was killed:
 
 1. G1, link check before the directories are made, removed: 5 failures.
 2. G2, parent real-path recheck removed: 7 failures.
@@ -175,6 +189,10 @@ Each mutant was applied in memory and `create-in-repo-test`, `pr-doc-refusal-tes
 17. G5a, category not reduced to a segment: 5 failures.
 18. G5b, title not reduced to a segment: 13 failures.
 19. G5c, segment keeps dots and slashes: 6 failures.
+20. L1, a link found after an I/O error, as a dangling one is, not refused: 3 failures.
+21. L2, read-in-repo maps an I/O error as before: 1 failure.
+22. L3, write-in-repo! maps an I/O error as before: 1 failure.
+23. L4, create-in-repo! maps an I/O error as before: 1 failure.
 
 ## Deployment Plan
 
@@ -196,4 +214,5 @@ None.
       failed restore stops the run
 - [x] A dirty tree gets no fix
 - [x] The report writers use the same write
+- [x] A dangling link is refused as a link, not reported as an I/O fault
 - [x] One mutant per guard, each killed
