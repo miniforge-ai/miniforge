@@ -106,6 +106,7 @@ stop when the host process is stopped.
 3. The wrapper run by the host's `sh`: the command runs in the workdir with the prompt file as stdin, and the
    file is gone afterwards; a missing workdir runs nothing, with or without a prompt file, and removes the prompt file.
 4. The capsule deadline: the monitor's `:max-total-ms`; the default with no monitor, or a nil or zero one.
+   A stream call with no monitor, or a nil or zero one, passes that default to `exec-argv`.
 5. Streaming, with `agent-processes/start!` recording each `ProcessBuilder`: the host starts only the exec
    argv, with this process's environment, `.directory` nil, and nothing written to its stdin; `exec-argv` gets
    the wrapped command and the monitor's deadline. The started process prints a line, then reads one from its
@@ -133,11 +134,17 @@ environment, and the command ends with the capsule workdir, the copied prompt an
 ### Counts and mutants
 
 The llm brick suite (345 tests, 2060 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
-the final head. Their only failures (5 failures, 1 error) are in tests this PR does not change:
+the head before the last commit, which adds one test. Their only failures (5 failures, 1 error) are in tests this PR
+does not change:
 `probe-through-local-proxy-test`, `probe-through-proxy-that-cannot-reach-provider-test`,
 `the-announced-path-is-absolute-for-a-relative-root`. The same two suites on main (`a235fba21`), run the same way on
 this machine, fail those tests too: a probe through a local proxy reports `:unreachable`; the checkpoint writer refuses
 the `/Volumes/Work` ancestor of the relative root as unsafe.
+The last commit was run under babashka, since the shared JVM slots were busy: the capsule namespaces
+(33 tests, 251 assertions, 0 failures), mutant 20, and the llm brick (29 of 32 namespaces load
+under babashka; 262 tests, 1597 assertions, 0 failures). The three that do not load use Java classes
+babashka lacks: `agent-process-exit-test`, `interface-test`, `network-health-test`.
+
 Each mutant below replaced one function, or one form in a source file, for a run of
 the new tests, and each made them fail:
 
@@ -161,6 +168,8 @@ the new tests, and each made them fail:
 17. The wrapper leaving the prompt file in place when the workdir is missing.
 18. `capsule-exec-fn` failing only a nil exit code, not a non-integer one.
 19. `completion/default-exec-timeout-ms` returning `600000` without reading the setting.
+20. `capsule-stream-exec-fn` passing the monitor's `:max-total-ms` to `exec-argv` as it is, not through
+    `stream-deadline-ms`.
 
 ## Deployment Plan
 

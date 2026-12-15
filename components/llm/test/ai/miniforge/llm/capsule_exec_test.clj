@@ -183,6 +183,16 @@
             (is (zero? @starts))
             (is (= copies (count (calls-of calls :copy-to!))) "the prompt is copied only once the argv is known")))))))
 
+(deftest ^{:stratum 1} test-a-stream-with-no-deadline-gets-the-default-in-the-capsule
+  (testing "given no monitor, or one with a nil or zero :max-total-ms → the exec argv carries the default deadline"
+    (doseq [opts [{} {:progress-monitor (pm/create-progress-monitor {:max-total-ms nil})}
+                  {:progress-monitor (pm/create-progress-monitor {:max-total-ms 0})}]]
+      (let [calls (atom [])]
+        ((sut/capsule-stream-exec-fn (capsule calls :argv-result {:ok? false :error {:message "stop"}}))
+         ["claude" "-p"] identity opts)
+        (is (= {:timeout-ms (stream-exec/default-max-total-ms)} (nth (first (calls-of calls :exec-argv)) 4))
+            (pr-str (keys opts)))))))
+
 (deftest ^{:stratum 1} test-only-the-named-runtime-binary-keeps-this-process-environment
   (testing "given :runtime-exec → only a command that runs that binary keeps this process's environment and its stdin"
     (doseq [[runtime-exec env-of writes] [["/bin/sh" :host 0] ["podman" :agent 1] [nil :agent 1]]]
