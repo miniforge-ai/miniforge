@@ -11,6 +11,7 @@
 Expose the pack, its canonical hash, and the same risk assessment used by
 the OPSV workflow's PLAN phase. This is the application foundation for the
 N5 `fleet opsv plan` command, not the CLI or its gate-status presentation.
+The assessment is API surface class 1 (internal EDN).
 
 ## Motivation
 

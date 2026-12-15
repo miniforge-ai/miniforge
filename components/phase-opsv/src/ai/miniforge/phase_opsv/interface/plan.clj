@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.interface.plan
-  "Public, read-only preview of declared OPSV planning inputs."
+  "API surface class 1 (internal EDN). Read-only preview of declared OPSV planning inputs."
   (:require [ai.miniforge.phase-opsv.plan :as plan]))
 
 ;------------------------------------------------------------------------------ Layer 0
