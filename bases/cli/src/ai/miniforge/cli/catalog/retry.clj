@@ -16,10 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.retry
-  "Manual recovery of an unpublished failed request with immutable provenance."
+  "Manual retry with immutable inputs or a fresh plan after an unpublished failure."
   (:require [babashka.fs :as fs]
+            [clojure.string :as str]
             [slingshot.slingshot :refer [try+]]
             [ai.miniforge.cli.catalog.attempt :as attempt]
+            [ai.miniforge.cli.catalog.cycle :as cycle]
+            [ai.miniforge.cli.catalog.plan :as plan]
             [ai.miniforge.cli.catalog.runtime :as runtime]
             [ai.miniforge.cli.catalog.state :as state]))
 
@@ -43,6 +46,23 @@
     (state/checked [:re pattern] (:run_url record))
     (second (re-matches pattern (:run_url record)))))
 
+(defn ^{:stratum 0} fresh-candidate
+  "Relax duplicate suppression only for the named failure. Keep the real ledger intact."
+  [policy {:keys [catalog packet decisions ledger]} record]
+  (let [k (:card_key record)
+        cards (filter #(= k (:key %)) (:cards catalog))
+        rows (filter #(= k (:id %)) (:assessments packet))
+        card (first cards)
+        row (first rows)
+        selection (update ledger :attempts #(remove #{record} %))]
+    (when (and (seq k) (= 1 (count cards) (count rows)) (= k (:id card))
+               (= (:source_repo record) (:repo card))
+               (= (:source_commit record) (:commit card))
+               (seq (:commit packet)) (= (:commit packet) (:target_commit row))
+               (false? (:stale row)) (not= "table" (get-in decisions [(keyword k) :decision]))
+               (contains? #{"gap" "new_capability" "problem_fix"} (:category row)))
+      (plan/next-candidate policy {:cards [card]} packet {} selection))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} same-request? [record request]
@@ -61,6 +81,27 @@
                       "--name" "catalog-request" "--dir" (str directory))
       (state/json-file (fs/path directory "request.json") nil)
       (finally (fs/delete-tree directory)))))
+
+(defn ^{:stratum 1} fresh!
+  "Start once with a fresh baseline after an expired, unpublished implementation failure."
+  [effects config snapshot opts]
+  (let [ledger (:ledger snapshot)
+        matches (filter #(= (:fresh-after-id opts) (:id %)) (:attempts ledger))
+        record (first matches)]
+    (state/checked [:= true] (and (str/blank? (:retry-id opts)) (= 1 (count matches))
+                                (= "failed" (:status record)) (= "implementation_job_failed" (:reason record))
+                                (= (:target-repo config) (:target_repo record))
+                                (= (:source-branch config) (:base_branch record))
+                                (nil? (:pr_number record)) (nil? (:pr_url record)) (nil? (:head_commit record))
+                                (runtime/expired? config record)
+                                (cycle/daily-budget-available? config ledger ((:now effects)))))
+    (let [candidate (state/checked [:map [:card :map] [:assessment :map]]
+                                   (fresh-candidate (:policy config) snapshot record))]
+      (request-run-id config record)
+      (request-run-id config {:run_url (:run-url opts)})
+      (state/checked [:= true] (true? (runtime/previous-run-completed? (:source opts) config record)))
+      (state/checked :nil ((:find-pr effects) record))
+      (cycle/start! effects config snapshot candidate))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
