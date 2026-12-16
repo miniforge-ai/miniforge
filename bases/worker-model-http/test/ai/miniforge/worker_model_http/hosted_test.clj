@@ -301,6 +301,9 @@
         (reset! respond!
                 (fn [_]
                   (is (= :outcome/uncertain (:call/outcome (env/release! (:environment options) acting lease))))
+                  (is (= :outcome/uncertain (:call/outcome (env/release! (:environment options) acting lease))))
+                  (is (= [:step/verified :step/admitted-calls-ended]
+                         (mapv :step/name (:receipt/steps (last @receipts)))))
                   (is (= :committing (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
                   nil))
         (let [unknown (handler (fixture/post token fixture/turn))]

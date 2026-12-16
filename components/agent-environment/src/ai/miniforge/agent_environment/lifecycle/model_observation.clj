@@ -20,35 +20,60 @@
   (:require
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.refusal :as refusal])
-  (:import [java.time Duration Instant]))
+  (:import [java.time Duration Instant]
+           [java.util.concurrent Callable FutureTask SynchronousQueue ThreadFactory ThreadPoolExecutor TimeUnit TimeoutException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} max-observe-ms 5000)
 
-(defn- ^{:stratum 0} observe-within [provider target timeout-ms]
-  ;; The observer is read-only. If its subprocess cleanup continues after
-  ;; the deadline, it cannot retain the caller's grant admission locks.
-  (let [read! (future (protocol/observe-model-target provider target timeout-ms))]
-    (try
-      (let [seen (deref read! timeout-ms ::timed-out)]
-        (if (= ::timed-out seen)
-          (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms timeout-ms})
-          seen))
-      (catch InterruptedException _
-        (.interrupt (Thread/currentThread))
-        (refusal/reason-anomaly :anomalies.agent-environment/observe-interrupted {}))
-      (finally (future-cancel read!)))))
+(defn ^{:stratum 0} worker-pool [parallelism]
+  (ThreadPoolExecutor. 0 (int parallelism) 30 TimeUnit/SECONDS (SynchronousQueue.)
+                        (reify ThreadFactory
+                          (newThread [_ task]
+                            (doto (Thread. task "miniforge-model-observation")
+                              (.setDaemon true))))))
+
+(defn- ^{:stratum 0} submit! [^ThreadPoolExecutor executor ^FutureTask read!]
+  (try
+    (.execute executor read!)
+    true
+    (catch RuntimeException e
+      (if (= "java.util.concurrent.RejectedExecutionException" (.getName (class e)))
+        false
+        (throw e)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} observe [provider target ^Instant now ^Instant deadline]
-  (let [timeout-ms (min max-observe-ms (.toMillis (Duration/between now deadline)))]
-    (cond
-      (not (pos? timeout-ms))
-      (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms 0})
-      (not (satisfies? protocol/ModelObservationProvider provider))
-      (refusal/reason-anomaly :anomalies.agent-environment/readiness-unsupported {})
-      :else (observe-within provider target timeout-ms))))
+(defonce ^{:stratum 1 :private true} worker-executor (worker-pool 16))
+
+(defn- ^{:stratum 1} observe-within [executor provider target timeout-ms]
+  ;; The read-only observer may still be cleaning up after the caller's
+  ;; deadline. Its worker remains unavailable until it actually exits.
+  (let [read! (FutureTask. ^Callable (bound-fn [] (protocol/observe-model-target provider target timeout-ms)))]
+    (if (submit! executor read!)
+      (try
+        (.get read! timeout-ms TimeUnit/MILLISECONDS)
+        (catch TimeoutException _
+          (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms timeout-ms}))
+        (catch InterruptedException _
+          (.interrupt (Thread/currentThread))
+          (refusal/reason-anomaly :anomalies.agent-environment/observe-interrupted {}))
+        (finally (.cancel read! true)))
+      (refusal/reason-anomaly :anomalies.agent-environment/observe-overloaded {}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} observe
+  ([provider target now deadline]
+   (observe worker-executor provider target now deadline))
+  ([executor provider target ^Instant now ^Instant deadline]
+   (let [timeout-ms (min max-observe-ms (.toMillis (Duration/between now deadline)))]
+     (cond
+       (not (pos? timeout-ms))
+       (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms 0})
+       (not (satisfies? protocol/ModelObservationProvider provider))
+       (refusal/reason-anomaly :anomalies.agent-environment/readiness-unsupported {})
+       :else (observe-within executor provider target timeout-ms)))))
 
 (comment ::hosted-model-readiness)

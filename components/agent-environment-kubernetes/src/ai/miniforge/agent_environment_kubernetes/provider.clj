@@ -173,7 +173,8 @@
         runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
         pod (when uid (cluster/pod-state run namespace (manifests/pod-name uid)))
         environment-uid (when uid (handle/environment-uid (:cluster/uid known) uid))
-        ready? (and (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
+        ready? (and (not (:namespace/terminating? known))
+                    (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
     {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
 
 (defn- ^{:stratum 0} namespace-read

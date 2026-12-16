@@ -45,14 +45,10 @@
    :cleanup/applied? false
    :cleanup/verified? false})
 
-(defn- ^{:stratum 0} requested-under-lease
-  "`entry` releasing under `cleanup`, unless it no longer admits a release
-   under `lease`. A lease holder's release carries no claim, so no acquire
-   reconciles it while the holder retries."
-  [lease now cleanup entry]
-  (if (lease/lease-refusal entry :environment/release lease now)
-    entry
-    (assoc entry :entry/state :state/releasing :entry/cleanup cleanup :entry/claim nil)))
+(defn- ^{:stratum 0} verified-cleanup? [entry lease]
+  (let [{:cleanup/keys [uid generation applied? verified?]} (:entry/cleanup entry)]
+    (and applied? verified?
+         (= [uid generation] [(:lease/environment-uid lease) (:lease/generation lease)]))))
 
 (defn- ^{:stratum 0} releasing
   [entry environment cleanup claim]
@@ -117,6 +113,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} requested-under-lease
+  "`entry` releasing under `cleanup`, unless it no longer admits a release
+   under `lease`. A lease holder's release carries no claim, so no acquire
+   reconciles it while the holder retries."
+  [lease now cleanup entry]
+  (if (or (lease/lease-refusal entry :environment/release lease now) (verified-cleanup? entry lease))
+    entry
+    (assoc entry :entry/state :state/releasing :entry/cleanup cleanup :entry/claim nil)))
+
 (defn ^{:stratum 1} for-reservation
   "Ownership for what a reservation's own provision created: the
    reservation at `generation` while still provisioning, or after a
@@ -156,21 +161,25 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} released!
-  "Release `lease`'s environment at `target` under a cleanup intent. The
-   call result for its receipt, applied only when the deletes are verified;
-   or, when the ledger did not take the intent, its anomaly, and nothing
-   was deleted."
+  "Release under the recorded cleanup intent. Once deletion is confirmed,
+   a retry checks only whether the model admissions have drained."
   [c lease target]
   (let [now (support/now c)
-        cleanup (intent (random-uuid) (:lease/environment-uid lease) (:lease/generation lease) now)]
-    (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now cleanup))
-                     _ (unowned cleanup changed lease now)]
-      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
-            recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
-                                                (ended-model-calls c (:ledger/after changed))))
-            settled (or (superseded cleanup recorded) recorded)
-            steps (cleanup-steps steps recorded (:ledger/after changed))]
-        (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))
+        fresh (intent (random-uuid) (:lease/environment-uid lease) (:lease/generation lease) now)]
+    (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now fresh))]
+      (let [entry (:ledger/after changed)
+            verified? (verified-cleanup? entry lease)
+            cleanup (if verified? (:entry/cleanup entry) fresh)]
+        (anomaly/let-ok [_ (unowned cleanup changed lease now)]
+          (let [{:keys [steps applied? verified?]}
+                (if verified?
+                  {:steps [(receipt/step :step/verified :outcome/applied)] :applied? true :verified? true}
+                  (deleted c target (:cleanup/uid cleanup)))
+                recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
+                                                    (ended-model-calls c entry)))
+                settled (or (superseded cleanup recorded) recorded)
+                steps (cleanup-steps steps recorded entry)]
+            (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))))
 
 (defn ^{:stratum 2} cleaned-under!
   "Delete `environment` under a cleanup intent `requested` records on its
