@@ -136,6 +136,24 @@
         (is (= [failed result] (get-in (last @seen) [1 :attempts])))
         (is (= ["new" "idea" f/merged-sha] ((juxt :id :card_key :baseline_commit) result)))))))
 
+(deftest ^{:stratum 2} test-active-lane-refuses-fresh-plan-with-daily-budget-available
+  (let [config (state/configuration)
+        failed (failed-record)
+        busy (f/record :id "other" :card_key "busy" :branch "mf/busy"
+                       :started_at started :baseline_commit f/source-sha)
+        snapshot (update-in (fresh-snapshot failed) [:ledger :attempts] conj busy)
+        ledger (state/checked state/Ledger (:ledger snapshot))
+        today "2026-12-14T00:00:00Z"
+        seen (atom [])
+        effects (assoc (operations seen) :now (constantly today) :plan new-plan)
+        opts {:fresh-after-id (:id failed) :source "/tmp/source" :run-url retry-run}]
+    (is (cycle/daily-budget-available? config ledger today))
+    (is (= busy (attempt/active-attempt ledger)))
+    (is (nil? (sut/fresh-candidate (:policy config) snapshot failed)))
+    (with-redefs [runtime/expired? (constantly true) runtime/previous-run-completed? (constantly true)]
+      (is (thrown? clojure.lang.ExceptionInfo (sut/fresh! effects config snapshot opts))))
+    (is (empty? @seen))))
+
 (deftest ^{:stratum 2} test-fresh-never-falls-back-to-other-work
   (let [failed (failed-record)
         snapshot (fresh-snapshot failed)
@@ -154,7 +172,6 @@
                          (assoc-in snapshot [:packet :commit] "old")
                          (assoc-in snapshot [:packet :assessments 0 :stale] true)
                          (assoc-in snapshot [:packet :assessments 0 :category] "already_present")
-                         (update-in snapshot [:ledger :attempts] conj (f/record :id "other" :card_key "busy"))
                          (update-in snapshot [:ledger :attempts] conj (assoc failed :id "later"))]]
           (is (thrown? Exception (run effects invalid opts))))
         (is (thrown? Exception (run effects snapshot (assoc opts :retry-id (:id failed)))))
