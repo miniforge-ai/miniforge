@@ -42,9 +42,9 @@ permissions:
 jobs:
   # Refuses to release a commit that is not on main, or whose newest
   # ci.yml push run on main did not pass. Tag pushes and manual
-  # dispatches release github.sha; a CI run releases the commit it
-  # tested (for workflow_run, github.sha is main's newest commit, which
-  # may be a later one). Every later job builds and tags the `sha`
+  # dispatches release github.sha; a CI run releases main's tip (the
+  # commit it tested, or a newer green one; see the last step). Every
+  # later job builds and tags the `sha`
   # output. `bb release` (tasks/release.clj) applies the same CI rule
   # before it tags. No checkout or toolchain: `gh` is preinstalled on
   # the runner.
@@ -113,11 +113,20 @@ jobs:
       # while an open issue carries the release-blocker label (or the
       # label search fails), and when a v* tag already names the commit
       # (released by hand before its CI run finished).
+      # A tag push or dispatch is someone's decision to release, so it
+      # always proceeds. A continuous release skips, without failing,
+      # while an open issue carries the release-blocker label (or the
+      # label lookup fails). It releases main's newest commit, never an
+      # older one: when main has moved past the commit this CI run
+      # tested, it releases the newer tip instead if the tip's own CI
+      # push run has passed, and otherwise leaves the release to the
+      # tip's run. It also skips when a v* tag already names the commit
+      # it would release.
       - name: Decide whether to release
         id: release
         run: |
           set -euo pipefail
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          release_sha=$SHA
           proceed=true
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
             # The issues list, not search: search lags behind a label
@@ -127,25 +136,39 @@ jobs:
               --jq '.[] | select(.pull_request | not) | .number' | wc -l) || blockers=unknown
             blockers=${blockers//[[:space:]]/}
             tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1) || tip=""
-            tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
-              awk -v sha="$SHA" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || tagged=""
+            if [[ -n "$tip" && "$tip" != "$SHA" ]]; then
+              # CI runs finish out of order, and a waiting release can be
+              # displaced by an older commit's run, so look at the tip.
+              tip_ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$tip&event=push&branch=main&per_page=100" \
+                --jq '.workflow_runs | sort_by(.id) | last | "\(.status) \(.conclusion)"') || tip_ci=unknown
+              echo "main is at $tip, past $SHA; tip's newest ci.yml push run: $tip_ci"
+            fi
             if [[ "$blockers" != "0" ]]; then
-              echo "::warning::Release blockers open (${blockers}); not releasing $SHA."
+              echo "::warning::Release blockers open (${blockers}); not releasing."
+              proceed=false
+            elif [[ -z "$tip" ]]; then
+              echo "::warning::Could not read main's tip; not releasing."
               proceed=false
             elif [[ "$tip" != "$SHA" ]]; then
-              # CI runs can finish out of order. Only main's newest commit
-              # is released, so an older one never takes a higher DateVer
-              # than code already published; the newer commit's own green
-              # run releases it.
-              echo "main is at ${tip:-unknown}, past $SHA; leaving the release to the newer commit."
-              proceed=false
-            elif [[ -n "$tagged" ]]; then
-              echo "$SHA is already released as ${tagged#refs/tags/}; nothing to do."
-              proceed=false
+              if [[ "$tip_ci" == "completed success" ]]; then
+                release_sha=$tip
+              else
+                echo "Leaving the release to $tip's own CI run."
+                proceed=false
+              fi
+            fi
+            if [[ "$proceed" == true ]]; then
+              tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
+                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || tagged=""
+              if [[ -n "$tagged" ]]; then
+                echo "$release_sha is already released as ${tagged#refs/tags/}; nothing to do."
+                proceed=false
+              fi
             fi
           fi
+          echo "sha=$release_sha" >> "$GITHUB_OUTPUT"
           echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
-          echo "Release $SHA: $proceed"
+          echo "Release $release_sha: $proceed"
 
   # Resolves the release version once, before any build, so every
   # artifact is stamped with it (MINIFORGE_VERSION -> miniforge/version.edn

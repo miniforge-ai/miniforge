@@ -31,10 +31,12 @@ Releases saved up for milestones let fixes, security fixes included, wait weeks 
    tested. The gate's `SHA` is `github.event.workflow_run.head_sha || github.sha`, and its new `sha` output is what
    every later job checks out and tags. Tag pushes and dispatches still release `github.sha`.
 3. **Decide whether to release**: a new last gate step. Tag pushes and dispatches always proceed. A continuous release
-   skips, without failing, when an open issue has the `release-blocker` label (or the lookup fails), when the commit is
-   no longer the tip of `main`, or when a `v*` tag already names it. The label lookup uses the issues list, not search,
-   which lags behind a new label. Checking the tip keeps an older commit whose CI finished late from shipping after a
-   newer one with a higher DateVer. `version` runs only when the gate's `proceed` output is `true`.
+   skips, without failing, when an open issue has the `release-blocker` label (or the lookup fails) or when a `v*` tag
+   already names the commit. The label lookup uses the issues list, not search, which lags behind a new label. It
+   releases only main's tip: when main has moved past the tested commit, it releases the tip instead if the tip's own CI
+   push run has passed, and otherwise leaves the release to the tip's run. So an older commit whose CI finished late
+   never ships after newer code, and a stale run that displaced a waiting release still releases the tip. `version`
+   runs only when the gate's `proceed` output is `true`.
 4. **Version**: for `workflow_run`, the day's next DateVer (UTC), one past the highest whole `vYYYY.MM.DD.N` tag of the
    day, read in base 10 so a tag ending in `.08` does not count as octal, matching `release/next-datever`.
 5. **Concurrency**: one `release` group without cancelling, so a waiting run is replaced by a newer one and a burst of
@@ -59,8 +61,8 @@ Releases saved up for milestones let fixes, security fixes included, wait weeks 
 3. Continuous release skips the manual checks in `docs/RELEASE.md` (dogfooding, known P0/P1 bugs). The
    `release-blocker` label is the way to hold releases when either fails.
 4. Every green merge is a release, documentation-only merges included.
-5. A green commit that is no longer the tip of `main` is not released. If the newer commit's CI then fails, nothing
-   ships until the next green push.
+5. Only main's tip is released. If the tip's CI fails, the green commits before it do not ship until the next green
+   push.
 
 ## Testing Plan
 
@@ -70,6 +72,9 @@ Releases saved up for milestones let fixes, security fixes included, wait weeks 
 3. The already-released check finds `v2026.12.16.1` for its commit and nothing for an unknown SHA.
 4. The `release-blocker` issues lookup returns 0 on this repo today, and the tip lookup returns main's newest commit.
 5. The version arithmetic gives 9 after `.08` and 1 with no tag that day.
+6. The decide step, run with stubbed `gh` and `git`, releases the tested commit when it is the tip, releases a green
+   tip in place of an older commit, and skips when the tip's CI is running or failed, the tip is tagged, or a blocker
+   is open.
 
 Not tested: a real `workflow_run` delivery, which only a merge to `main` produces. The first green merge after this one
 is that run.
