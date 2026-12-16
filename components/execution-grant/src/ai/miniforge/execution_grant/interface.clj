@@ -255,26 +255,26 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} register-run-authority!
-  "Reserve a fresh run identity, or confirm its existing active record.
+  "Reserve a fresh legacy run ID, or confirm its existing unbound active record.
    Missing state in a reserved directory and full stop cannot be re-registered.
    Requires a live storage qualification handle. This is not dispatch authority."
   [root id now]
   (let [args [root id now]]
     (if (valid-input? run-schema/RegisterArguments args)
-      (run-authority/register! root id now)
+      (run-authority/register! root id nil now)
       (invalid :run/invalid run-schema/RegisterArguments args))))
 
 (defn ^{:stratum 1} read-run-authority
-  "Return the current :active/:full-stop record, or an anomaly; never infer
+  "Return a legacy unbound :active/:full-stop record, or an anomaly; never infer
    permission from missing state. Consumers must check this again at dispatch."
   [root id]
   (let [args [root id]]
     (if (valid-input? run-schema/LookupArguments args)
-      (run-authority/current root id)
+      (run-authority/current root id nil)
       (invalid :run/invalid run-schema/LookupArguments args))))
 
 (defn ^{:stratum 1} full-stop-run-authority!
-  "Persist a dominant irreversible stop, including before late registration.
+  "Persist an irreversible stop for a legacy unbound run, including before late registration.
    Concurrent transitions return conflict; retry confirms the retained stop.
    The trusted host must first authorize and audit the intervention. This does
    not stop a runtime, recall requests, or itself fence existing dispatchers."
@@ -283,6 +283,33 @@
     (if (valid-input? run-schema/StopArguments args)
       (run-authority/stop! root request)
       (invalid :run/invalid run-schema/StopArguments args))))
+
+(defn ^{:stratum 1} register-identified-run-authority!
+  "Reserve the UUID for the controller's already verified identity digest.
+   An existing legacy, mismatched or fully stopped record cannot be rebound."
+  [root id digest now]
+  (let [args [root id digest now]]
+    (if (valid-input? run-schema/BoundRegisterArguments args)
+      (run-authority/register! root id digest now)
+      (invalid :run/invalid run-schema/BoundRegisterArguments args))))
+
+(defn ^{:stratum 1} read-identified-run-authority
+  "Read the record bound to the exact verified identity, or refuse.
+   This storage observation is not permission to dispatch."
+  [root id digest]
+  (let [args [root id digest]]
+    (if (valid-input? run-schema/BoundLookupArguments args)
+      (run-authority/current root id digest)
+      (invalid :run/invalid run-schema/BoundLookupArguments args))))
+
+(defn ^{:stratum 1} full-stop-identified-run-authority!
+  "Durably fence the exact identity digest after controller authorization and audit.
+   No signature verification, dispatch serialization or containment occurs here."
+  [root request]
+  (let [args [root request]]
+    (if (valid-input? run-schema/BoundStopArguments args)
+      (run-authority/stop! root request)
+      (invalid :run/invalid run-schema/BoundStopArguments args))))
 
 (defn ^{:stratum 1} register!
   "API surface class 1: register a runtime-issued grant in trusted local storage.
