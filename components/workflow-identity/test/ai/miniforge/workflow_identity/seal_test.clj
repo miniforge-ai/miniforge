@@ -71,4 +71,18 @@
     (is (= "f6c8d79c5c556e51cb737609a85cfe66ec69f405cec0894ff004fd6c2d5b9b36" (:identity/signature signed)))
     (is (= claims (identity/verified-claims controller (expected signed) signed)))))
 
+(deftest ^{:stratum 2} floating-versions-cannot-be-signed-or-verified
+  (let [custody (fixture-custody)
+        controller {:issuer "test-controller" :custody custody}
+        signed (identity/issue controller issued-at (fixture-claims))]
+    (doseq [selector ["latest" "LATEST" " latest " "current" "*" :latest]]
+      (let [claims (assoc (fixture-claims) :workflow/definition-version selector)
+            unsigned (assoc (dissoc signed :identity/signature :identity/digest) :identity/claims claims)
+            payload (signing/canonical-bytes unsigned)
+            forged (assoc unsigned :identity/digest (hex (.digest (MessageDigest/getInstance "SHA-256") ^bytes payload))
+                          :identity/signature (:signature/value (keys/sign custody payload)))]
+        (is (not (identity/claims? claims)))
+        (is (nil? (identity/issue controller issued-at claims)))
+        (is (nil? (identity/verified-claims controller (expected forged) forged)))))))
+
 (comment (fixture-claims))

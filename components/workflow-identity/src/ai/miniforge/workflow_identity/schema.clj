@@ -11,6 +11,10 @@
 (defn ^{:stratum 0} text? [x]
   (and (string? x) (not (str/blank? x))))
 
+(defn ^{:stratum 0} resolved-version? [x]
+  (and (string? x) (not (str/blank? x)) (= x (str/trim x))
+       (not (contains? #{"latest" "current" "*"} (str/lower-case x)))))
+
 (defn ^{:stratum 0} digest? [x]
   (and (string? x) (boolean (re-matches #"[0-9a-f]{64}" x))))
 
@@ -36,7 +40,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} fields
-  {:workflow/id uuid? :workflow/definition-id keyword? :workflow/definition-version text?
+  {:workflow/id uuid? :workflow/definition-id keyword? :workflow/definition-version resolved-version?
    :workflow/definition-digest digest? :workflow/spec-digest digest?
    :workflow/contract-digest digest? :workflow/intent-digest digest?
    :tenant/id uuid? :principal/id uuid? :authority/root-id text?
