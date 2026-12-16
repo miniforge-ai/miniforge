@@ -26,7 +26,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} canonical-bytes [value]
+(defn ^{:stratum 1} canonical-bytes
+  "Encode one v1 signing value as strict UTF-8."
+  [value]
   (utf8 (canonical/encode value)))
 
 ;------------------------------------------------------------------------------ Layer 2
