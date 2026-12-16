@@ -28,13 +28,15 @@
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
    [ai.miniforge.agent-environment.lifecycle.judge :as judge]
+   [ai.miniforge.agent-environment.lifecycle.model-observation :as model-observation]
    [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.execution-grant.interface :as grant]))
+   [ai.miniforge.execution-grant.interface :as grant])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,13 +49,15 @@
     env))
 
 (defn- ^{:stratum 0} observed
-  [c lease target & [require-generation?]]
-  (let [seen (protocol/observe (support/provider c) target)]
+  [c lease target & [deadline]]
+  (let [provider (support/provider c)
+        seen (if deadline (model-observation/observe provider target (support/now c) deadline)
+                 (protocol/observe provider target))]
     (cond
       (anomaly/anomaly? seen) (support/as-call seen)
       (not= (:lease/environment-uid lease) (:observed/uid seen))
       (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch {:observed/uid (:observed/uid seen)})
-      (and require-generation? (not= (:lease/generation lease) (:observed/generation seen)))
+      (and deadline (not= (:lease/generation lease) (:observed/generation seen)))
       (refusal/reason-anomaly :anomalies.agent-environment/stale-lease {:observed/generation (:observed/generation seen)})
       :else (support/as-call {:readiness/ready? (:observed/ready? seen)}))))
 
@@ -133,19 +137,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} model-deadline [c acting lease target grant-id admission-id current]
+(defn- ^{:stratum 1} model-deadline [c acting lease target grant-id admission-id current ceiling]
   (when (= grant-id (:grant/id current))
     (anomaly/let-ok [signed? (grant/check-signature current)
-                     entry (when signed? (support/authorize-model-claim! c acting lease admission-id))]
-      (when-let [request (:entry/request entry)]
-        (anomaly/let-ok [refused (:refusal (support/entry-check c :environment/model-dispatch acting lease))]
-          (when-not refused
-            (anomaly/let-ok [ready (observed c lease target true)]
-              (cond
-                (not (get-in ready [:call/value :readiness/ready?]))
-                (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
-                (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
-                (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)])))))))))))
+                     live (when signed? (support/entry-check c :environment/model-dispatch acting lease))
+                     refused (:refusal live)]
+      (when-let [request (when-not refused (get-in live [:entry :entry/request]))]
+        (let [^Instant deadline (first (sort (map lease/->instant
+                                                  [(:grant/expires-at current) (:environment/expires-at request) ceiling])))]
+          (anomaly/let-ok [ready (observed c lease target deadline)]
+            (if-not (get-in ready [:call/value :readiness/ready?])
+              (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
+              (anomaly/let-ok [entry (support/authorize-model-claim! c acting lease admission-id)]
+                (let [now (support/now c)]
+                  (when (and entry (.isAfter deadline now)
+                             (nil? (admission/grant-refusal :effect/provision current acting request now)))
+                    deadline))))))))))
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
@@ -215,18 +222,22 @@
       :else (acquisition c acting subject request grant-id decision))))
 
 (defn ^{:stratum 2} readiness
-  [c acting lease]
-  (leased c :environment/readiness acting lease #(observed c lease %)))
+  [c acting lease & [hosted?]]
+  (leased c :environment/readiness acting lease
+          #(let [deadline (when hosted?
+                            (.plusMillis ^Instant (support/now c) model-observation/max-observe-ms))]
+             (observed c lease % deadline))))
 
 (defn ^{:stratum 2} model-dispatch!
   [c acting lease effect-id dispatch!]
   (let [store (:controller/model-authority c)
         run! (fn [target entry admitted]
-               (anomaly/let-ok [ready (observed c lease target true)]
+               (let [deadline (lease/->instant (get-in entry [:entry/request :environment/expires-at]))]
+                 (anomaly/let-ok [ready (observed c lease target deadline)]
                  (if (get-in ready [:call/value :readiness/ready?])
                    (let [id (:entry/grant-id entry)]
                      (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))))
-                   (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))
+                   (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))))
         admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)
                    :admission/model-backend (grant/model-dispatch-backend store)}]
     (grant/with-model-owner! store effect-id true
@@ -269,4 +280,15 @@
 
 (defn ^{:stratum 2} release!
   [c acting lease]
-  (leased c :environment/release acting lease #(cleanup/released! c lease %)))
+  (let [entry (when (:controller/model-authority c) (controller/entry c (lease/lease-key lease)))
+        prior (:entry/cleanup entry)
+        operation :environment/release]
+    (if (and (= :state/released (:entry/state entry))
+             (= lease (lease/current-lease entry))
+             (nil? (admission/tenant-refusal acting (:lease/tenant-id lease)))
+             (nil? (admission/principal-refusal acting (:entry/request entry)))
+             (:cleanup/applied? prior) (:cleanup/verified? prior))
+      (let [result {:call/outcome :outcome/applied}]
+        (controller/finish! c (receipt/lease-subject acting lease) operation
+                            {:call/value result :call/steps [(receipt/step :step/verified :outcome/applied)]}))
+      (leased c operation acting lease #(cleanup/released! c lease %)))))

@@ -137,6 +137,8 @@
         id (random-uuid)]
     (is (= :owned (grant/with-model-owner! store id true (constantly :owned))))
     (is (.renameTo effects old))
+    (is (= :unavailable (:anomaly/type (grant/open-admission-store! dir))))
+    (is (not (.exists effects)))
     (is (.mkdir effects))
     (is (= :unavailable
            (:anomaly/type (grant/with-model-owner! store id false (constantly :owner)))))))

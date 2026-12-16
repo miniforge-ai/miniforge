@@ -37,7 +37,7 @@
 
 (defn ^{:stratum 1} active-lease
   [c acting lease]
-  (anomaly/let-ok [status (lifecycle/readiness c acting lease)
+  (anomaly/let-ok [status (lifecycle/readiness c acting lease (some? (:controller/model-authority c)))
                    entry (when (or (true? (:readiness/ready? status)) (:controller/model-authority c))
                            (admitted-entry c acting lease))]
     (when entry

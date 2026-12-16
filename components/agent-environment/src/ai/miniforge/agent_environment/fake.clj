@@ -87,6 +87,10 @@
     (let [updated (swap! state world/revoked target)]
       (if (world/live updated target) :outcome/applied :outcome/uncertain)))
 
+  protocol/ModelObservationProvider
+  (observe-model-target [this target _timeout-ms]
+    (protocol/observe this target))
+
   protocol/ReadinessProvider
   (observe-state [_ target timeout-ms]
     (let [takes-ms (get opts :fake/observe-ms 0)]

@@ -41,7 +41,7 @@
 (defn- ^{:stratum 0} retained-id [anomaly]
   (let [{:effect/keys [id state]} (:anomaly/data anomaly)]
     (when (and (= :conflict (:anomaly/type anomaly))
-               (uuid? id) (#{:committing :unknown-outcome :succeeded :reconciled} state))
+               (uuid? id) (#{:committing :unknown-outcome :succeeded :failed :reconciled} state))
       id)))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -148,6 +148,10 @@
             copied (io/file copy-root "grants" ".admission-store.edn")]
         (io/make-parents copied)
         (Files/createLink (.toPath copied) (.toPath marker))
+        (let [generation (io/file (effect-dir directory) ".ownership-root")
+              copied-generation (io/file (effect-dir copy-root) ".ownership-root")]
+          (io/make-parents copied-generation)
+          (Files/createLink (.toPath copied-generation) (.toPath generation)))
         (let [opened (env/create-controller
                       {:provider (env/fake-provider {}) :clock #(Instant/now)
                        :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
@@ -306,6 +310,7 @@
                         (= :outcome/uncertain (:receipt/outcome %))
                         (= (:effect/id scope) (:receipt/effect-id %))) @receipts))
         (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
+        (is (= :outcome/applied (:call/outcome (env/release! (:environment options) acting lease))))
         (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-release-clears-an-admission-with-no-owner
@@ -352,10 +357,10 @@
           (case hook
             :write (reset! before-write! (fn [_] (delete!)))
             :final-read (reset! before-read! (fn [_] (when (= 4 (swap! reads inc)) (delete!))))
-            :lease-read (reset! on-lease-read!
-                          (fn [entry]
-                            (when (some :admission/spend-authorized? (vals (:entry/admissions entry)))
-                              (delete!)))))
+            :lease-read (reset! before-read!
+                          (fn [_]
+                            (when (= 4 (swap! reads inc))
+                              (reset! on-lease-read! (fn [_] (delete!)))))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
@@ -371,6 +376,38 @@
         (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))))))
+
+(deftest ^{:stratum 2} test-cancel-during-final-observation-fences-model-spend
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options calls before-read!] :as r} (runtime directory)
+            {:keys [acting lease credential] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)
+            observe! environment-protocol/observe-model-target
+            reads (atom 0)]
+        (reset! before-read! (fn [_] (swap! reads inc)))
+        (with-redefs [environment-protocol/observe-model-target
+                      (fn [provider target timeout-ms]
+                        (let [observed (observe! provider target timeout-ms)]
+                          (when (= 4 @reads)
+                            (env/cancel! (:environment options) acting lease))
+                          observed))]
+          (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
+        (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
+        (is (empty? @calls))))))
+
+(deftest ^{:stratum 2} test-bearer-issuance-checks-provider-generation
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority] :as r} (runtime directory)
+            {:keys [acting binding]} (workload r)
+            observe! environment-protocol/observe-model-target]
+        (with-redefs [environment-protocol/observe-model-target
+                      (fn [provider target timeout-ms]
+                        (update (observe! provider target timeout-ms) :observed/generation inc))]
+          (is (= :unauthorized
+                 (:anomaly/type ((:issue-credential! authority) acting binding profile)))))))))
 
 (deftest ^{:stratum 2} test-authorized-retry-can-recover-the-effect-id
   (fixture/with-store

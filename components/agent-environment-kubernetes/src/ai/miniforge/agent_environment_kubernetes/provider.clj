@@ -318,9 +318,8 @@
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names
    another cluster: an environment there is never reported absent."
-  [{:keys [settings] :as provider} target]
-  (let [run (runner-for provider nil)
-        namespace (:target/namespace target)
+  [settings target run]
+  (let [namespace (:target/namespace target)
         uid (:target/uid target)
         known (cluster/namespace-identity run namespace)]
     (cond
@@ -350,7 +349,7 @@
     (if (room/unavailable? settings request)
       {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
       (provision this target request)))
-  (observe [this target] (observe this target))
+  (observe [this target] (observe settings target (runner-for this nil)))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile
              #(exec-result (workload-exec %1 %2 (:exec/argv command) (:exec/stdin command)))))
@@ -364,6 +363,11 @@
       {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome (:stop/workload results)))
                       (step/named :step/check-pods-stopped (check-pods-outcome (:stop/check-pods results)))]}))
   (deprovision! [this target] (deprovision this target))
+
+  protocol/ModelObservationProvider
+  (observe-model-target [this target timeout-ms]
+    (let [deadline (kubectl/deadline-in timeout-ms)]
+      (observe-answer (observe settings target (runner-for this timeout-ms :operation)) timeout-ms deadline)))
 
   protocol/NamespaceKeyProvider
   (revoke-key! [this target]

@@ -56,6 +56,12 @@
      [Step]}`; a delete accepted but not confirmed gone is
      `:outcome/uncertain`, never applied."))
 
+(defprotocol ^{:stratum 0} ModelObservationProvider
+  "Read-only hosted model readiness with one overall timeout."
+  (observe-model-target [provider target timeout-ms]
+    "Return the same UID, generation and readiness fields as observe.
+     Finish within timeout-ms or return an observe-timeout anomaly."))
+
 (defprotocol ^{:stratum 0} ReadinessProvider
   "What a provider supplies for the readiness judge, beside
    `EnvironmentProvider`; the shapes are `agent-environment-readiness`'s.

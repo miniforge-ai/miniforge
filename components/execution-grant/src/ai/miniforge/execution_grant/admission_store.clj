@@ -10,7 +10,6 @@
             [ai.miniforge.execution-grant.store-path :as path]
             [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
-            [ai.miniforge.file-durability.interface :as durability]
             [clojure.java.io :as io]
             [malli.core :as m])
   (:import [java.io File]))
@@ -34,6 +33,9 @@
 
 (defonce ^{:stratum 0 :private true} local-process (random-uuid))
 
+(defn- ^{:stratum 0} spend-generation [dir]
+  (io/file (path/model-effect-directory {:store/directory dir}) ".ownership-root"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} AuthorityPin
@@ -54,14 +56,10 @@
                       [:map {:closed true} [:store/kind [:= :model-authority]] [:store/id :uuid]]
                       failure))
 
-(defn- ^{:stratum 1} prepare-effect-root! [dir]
-  (let [child (io/file (path/model-effect-directory {:store/directory dir}) ".ownership-root")]
-    (try
-      (if (path/safe? child)
-        (do (io/make-parents child)
-            (durability/sync-ancestry! (.getParentFile child)))
-        (failure))
-      (catch Exception _ (failure)))))
+(defn- ^{:stratum 1} get-or-create! [file candidate current!]
+  (or (current!)
+      (publication/publish-with-exception-handling!
+       file (codec/wire-text candidate) candidate failure #(or (current!) (failure)))))
 
 (defn- ^{:stratum 1} physical-backend [dir]
   (let [^File file (marker dir)
@@ -89,20 +87,23 @@
 (defn ^{:stratum 2} open! [dir]
   (let [absolute (str (.normalize (.toPath (.getAbsoluteFile (io/file dir)))))
         file (marker absolute)
+        spend (spend-generation absolute)
         candidate {:store/kind :model-authority :store/id (random-uuid)}]
-    (anomaly/let-ok [current (or (read-store file)
-                                 (publication/publish-with-exception-handling!
-                                  file (codec/wire-text candidate) candidate failure #(or (read-store file) (failure))))
-                     confirmed (publication/confirm! file current failure)
-                     _ (prepare-effect-root! absolute)]
-      (if-let [backend (physical-backend absolute)]
+    (anomaly/let-ok [existing (read-store file)
+                     generation (if existing (read-store spend)
+                                    (get-or-create! spend candidate #(read-store spend)))
+                     _ (if generation (publication/confirm! spend generation failure) (failure))
+                     current (or existing (get-or-create! file generation #(read-store file)))
+                     confirmed (publication/confirm! file current failure)]
+      (if-let [backend (when (= confirmed generation) (physical-backend absolute))]
         (assoc confirmed :store/directory absolute :store/backend backend :store/lock-domain (lock-domain))
         (failure)))))
 
 (defn ^{:stratum 2} with-owner! [{:store/keys [directory id backend]} effect-id create? run!]
   (let [same? #(and directory (uuid? id) (some? backend)
                     (= backend (physical-backend directory))
-                    (= id (:store/id (read-store (marker directory)))))]
+                    (= id (:store/id (read-store (marker directory)))
+                          (:store/id (read-store (spend-generation directory)))))]
     (if (same?)
       (lock/call! directory effect-id create? create? #(if (same?) (run!) (failure)))
       (failure))))

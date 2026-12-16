@@ -62,7 +62,7 @@
                   (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
                     (when id {:model/effect-id id :model/profile profile})))))))))))
 
-(defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision!]
+(defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision! invocation-expiry]
   (anomaly/let-ok [current (workload/current options token)]
     (let [expected (assoc (select-keys auth [:model/acting :model/binding :model/audience])
                           :model/profile (:model/profile scope))]
@@ -75,11 +75,12 @@
                              fresh (context/approved options scope)
                              live (when fresh (workload/current options token))]
               (when (and session fresh (= current live) (= auth (context/authenticated auth fresh)))
-                (anomaly/let-ok [environment-expiry (check-provision! provision)]
-                  (when environment-expiry
-                    {:admission/expires-at (first (sort [(:grant/expires-at session) environment-expiry
-                                                         (:credential/expires-at current)]))
-                     :admission/backend (grant/model-dispatch-backend (:authority-store options))}))))))))))
+                (let [ceiling (first (sort [(:grant/expires-at session) (:credential/expires-at current)
+                                             invocation-expiry]))]
+                  (anomaly/let-ok [deadline (check-provision! provision ceiling)]
+                    (when deadline
+                      {:admission/expires-at deadline
+                       :admission/backend (grant/model-dispatch-backend (:authority-store options))})))))))))))
 
 (defn ^{:stratum 0} write-controls!
   [{:keys [grant-directory controls]} tenant revision entry]
@@ -106,7 +107,7 @@
   (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
         dispatch! (fn [provision-id check-provision!]
-                    (let [permit #(permit! options token auth scope provision-id check-provision!)
+                    (let [permit (partial permit! options token auth scope provision-id check-provision!)
                           ids [provision-id (:worker/grant-id binding) invocation-grant-id
                                (:worker/tenant-id binding) (credential/bearer-lock-id token)]
                           guarded (fn [claim!]
@@ -114,7 +115,7 @@
                                       #(anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory)
                                                                                         (:acting/principal-id acting)
                                                                                         (:effect/id scope) invocation-grant-id)]
-                                         (claim! current permit))))]
+                                         (claim! current (partial permit (:grant/expires-at current))))))]
                       (call-result (commit! guarded))))
         result (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope) dispatch!)]
     (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))
