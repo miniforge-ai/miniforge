@@ -1,6 +1,7 @@
 # Copyright 2025-2026 Christopher Lester. SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import tarfile
@@ -112,3 +113,38 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual([kahn], [hit["path"] for hit in hits])
         self.assertIn("cycle-detected", hits[0]["symbols"])
         self.assertIn("ai.miniforge.graph", hits[0]["symbols"])
+
+    def test_inspection_reaches_distant_hits_and_keeps_original_coordinates(self):
+        path = "components/dag/src/graph.clj"
+        registry = "components/dag/resources/registry.edn"
+        config = "{:runtime/default :container}"
+        padding = "; filler\n" * 1000
+        definition = "(defn detect-cycle [graph] (visit graph))"
+        dependency = "ai.miniforge.graph"
+        source = "(ns ai.miniforge.dag (:require [ai.miniforge.graph]))\n" + padding + definition
+        archive = public_archive("a" * 40, {path: source, registry: config})
+        card = dict(id="idea", repo="example/test", title="Detect cycles", mechanism="graph",
+                    commit="b" * 40, benefit="example", conditions=[], baggage=[], uncertainties=[], evidence=[])
+        responses = [json.dumps(dict(full_name=assessment.TARGET, private=False, default_branch="main")),
+                     json.dumps(dict(sha="a" * 40)), archive]
+        row = dict(rating(), evidence=[dict(path=path, anchor=definition), dict(path=registry, anchor=config)])
+        client = Mock()
+        client.ask.side_effect = [dict(files=[path, registry], why="check both"), dict(assessments=[row])]
+        with tempfile.TemporaryDirectory() as directory, patch.object(assessment, "fetch", side_effect=responses):
+            packet = assessment.assess(Path(directory), Path(directory), [card], client)
+        self.assertIn(registry, client.ask.call_args_list[0].args[1]["paths"])
+        files = client.ask.call_args_list[1].args[1]["files"]
+        self.assertIn(definition, files[path])
+        self.assertIn(dependency, files[path])
+        self.assertLessEqual(len(files[path]), assessment.SOURCE_CHARS)
+        self.assertEqual(config, files[registry])
+        ref, data = packet["assessments"][0]["evidence"]
+        self.assertTrue(ref["url"].endswith("#L1002"))
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(), ref["sha256"])
+        self.assertEqual("implementation", data["kind"])
+
+    def test_only_clojure_enters_the_index(self):
+        files = {"bases/web/src/site.ts": "const tag = ':cycle-detected'",
+                 "components/dag/src/config.edn": "{:cycle-detected true}"}
+        self.assertEqual(files, snapshot(public_archive("a" * 40, files), "a" * 40))
+        self.assertEqual([], search(files, {"idea": ("Detect cycles", "graph")})["idea"])

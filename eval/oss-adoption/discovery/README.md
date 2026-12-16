@@ -75,6 +75,9 @@ keywords and namespace references in component and base source files. The compre
 archive counts against the shared collection budget and is discarded after reading.
 The assessment records the three strongest lexical matches per idea when available.
 Matches guide inspection. They cannot establish a missing capability.
+Selected Clojure files share a per-file character budget across matching
+definitions and references. Other supported files, including EDN registries,
+remain available for inspection. Citation checks use each complete selected file.
 The model inspects excerpts from at most six files and reassesses
 at most 16 recent, undecided cards per run. Older cards remain in the catalog.
 Earlier product judgments retain their source and target revisions. Only the

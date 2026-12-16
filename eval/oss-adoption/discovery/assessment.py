@@ -8,6 +8,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from capabilities.interface import ARCHIVE_BYTES
+from capabilities.interface import IMPLEMENTATION_SUFFIXES
+from capabilities.interface import excerpts
+from capabilities.interface import indexable
 from capabilities.interface import search
 from capabilities.interface import snapshot
 from collect import fetch
@@ -24,9 +27,6 @@ FILE_LIMIT = 6
 SOURCE_CHARS = 6500
 OVERVIEW_CHARS = 6000
 SAMPLED_PATHS = 120
-IMPLEMENTATION_SUFFIXES = {".clj", ".cljc", ".cljs", ".py", ".rs", ".go", ".ts", ".tsx", ".js", ".jsx",
-                           ".java", ".c", ".cc", ".cpp", ".h", ".cs", ".ex", ".exs", ".rb", ".swift",
-                           ".kt", ".scala", ".sh", ".edn", ".yaml", ".yml", ".toml", ".sql"}
 CHOICE = obj(files={"type": "array", "items": TEXT, "maxItems": FILE_LIMIT}, why=TEXT)
 RATING = obj(id=TEXT, disposition={"type": "string", "enum": ["review", "defer", "suppress"]},
              priority={"type": "integer"},
@@ -94,12 +94,13 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
     archive = fetch(f"https://codeload.github.com/{TARGET}/tar.gz/{commit}", cache, ARCHIVE_BYTES, retain=False)
     sources = snapshot(archive, commit)
     paths = sorted(p for p in sources if not {"test", "test-resources", "test-provider"}.intersection(p.split("/")))
-    leads = search(sources, {c["id"]: (c["title"], c["mechanism"]) for c in cards})
+    leads = search({p: sources[p] for p in paths}, {c["id"]: (c["title"], c["mechanism"]) for c in cards})
     components = sorted({p.split("/")[1] for p in paths if p.startswith("components/")})
     readme = next((path for path in paths if path.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
     overview = sources[readme][:OVERVIEW_CHARS] if readme else ""
+    samples = path_sample(paths, suffixes=tuple(IMPLEMENTATION_SUFFIXES))
     brief = {"target": TARGET, "commit": commit, "readme": overview, "components": components,
-             "paths": path_sample(paths)[:SAMPLED_PATHS], "cards": cards, "symbol_matches": leads}
+             "paths": samples[:SAMPLED_PATHS], "cards": cards, "symbol_matches": leads}
     choice = client.ask("PRODUCT ASSESSMENT: select at most six exact existing source paths to check "
                         "whether these ideas are already implemented or have a useful integration point. "
                         "The product is a workflow kernel, autonomous SDLC factory, and ETL product. "
@@ -115,7 +116,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
     feedback_keys = {"card_key", "source_commit", "status", "reason", "merge_commit", "experiment_passed"}
     outcomes = [{key: value for key, value in row.items() if key in feedback_keys} for row in latest.values()]
     request = {"target": TARGET, "commit": commit, "cards": cards, "implementation_outcomes": outcomes,
-               "symbol_matches": leads, "files": {path: content[:SOURCE_CHARS] for path, content in files.items()}}
+               "symbol_matches": leads, "files": excerpts(files, leads, SOURCE_CHARS)}
     task = ("PRODUCT ASSESSMENT: compare EVERY card with this public target snapshot. Rank at most FIVE "
             "for review by useful benefit, novelty to the target, evidence strength and effort. Merge "
             "overlapping ideas by suppressing weaker duplicates. A missing feature alone is insufficient. "
@@ -125,6 +126,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
             "Use review only with a concrete implementation integration point and an experiment. "
             "Review requires an adoption mode other than none and a nonempty experiment. "
             "Upstream evidence includes at most two anchors truncated to 400 characters; distinguish docs from implementation. "
+            "An ellipsis line separates disjoint source excerpts. Do not quote across gaps. "
             "Include unique verbatim product source anchors of at least 20 characters, copied from supplied files. "
             "Use priority 0 for defer/suppress. Explain adopt dependency vs adapt idea vs build. "
             "Use product implementation outcomes as feedback. A failed factory run, incomparable experiment, or CI infrastructure error is not evidence against the OSS mechanism; distinguish it from a valid experiment finding no benefit. Do not propose an already adopted mechanism again. "
@@ -134,8 +136,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
     source_commits = {card["id"]: card["commit"] for card in source_cards}
     rows = [dict(row, source_commit=source_commits[row["id"]]) for row in rows]
     packet = {"target": TARGET, "commit": commit, "scope": "Public Clojure symbol search with up to six file excerpts",
-              "symbol_matches": leads, "indexed_files": sum("/src/" in p and p.startswith(("components/", "bases/"))
-                                                            for p in paths),
+              "symbol_matches": leads, "indexed_files": sum(map(indexable, paths)),
               "assessments": rows, "inspected_files": list(files)}
     product = output / "products" / "miniforge"
     product.mkdir(parents=True, exist_ok=True)
