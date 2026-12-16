@@ -1,0 +1,70 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.worker-model.hosted-intent
+  "Retain the authorized model effect once under its exact scope."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.worker-model.authority :as authority]
+   [ai.miniforge.worker-model.binding :as binding]
+   [ai.miniforge.worker-model.hosted-context :as context]
+   [ai.miniforge.worker-model.hosted-workload :as workload]
+   [ai.miniforge.worker-model.workload-credential :as credential]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} exact-record? [record proposal grant-id envelope-id]
+  (= [:effect/spend proposal grant-id envelope-id]
+     ((juxt :effect/class :effect/proposal :effect/grant-id :effect/envelope-id) record)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} retain-effect!
+  [{:keys [effect-directory clock]} id proposal {:keys [approval envelope]}]
+  (let [grant-id (:context/grant-id approval)
+        envelope-id (:envelope/id envelope)
+        existing (effect/read-record effect-directory id)
+        written (if (some? existing)
+                  existing
+                  (effect/propose! effect-directory {:effect-id id :effect-class :effect/spend :grant-id grant-id
+                                                     :envelope-id envelope-id :envelope envelope :proposal proposal} (clock)))
+        record (if (= :conflict (:anomaly/type written))
+                 (effect/read-record effect-directory id)
+                 written)]
+    (cond
+      (anomaly/anomaly? record) record
+      (exact-record? record proposal grant-id envelope-id) id
+      :else (credential/denied))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} prepare-approved!
+  [{:keys [clock grant-directory] :as options} token identity profile input id approved]
+  (let [auth (context/authenticated identity approved)
+        proposal (binding/proposal profile auth input)
+        principal (get-in auth [:model/acting :acting/principal-id])
+        grant-id (:model/invocation-grant-id auth)
+        current (authority/resolve-grant (partial grant/current grant-directory) principal id grant-id)]
+    (when (and (= :effect/spend (:grant/effect-class current)) (grant/signed? current)
+               (grant/authorized? (grant/authorize current {:effect/scope (assoc proposal :effect/id id)
+                                                           :usage/count 1} (clock)))
+               (= identity (workload/current options token)))
+      (retain-effect! options id proposal approved))))
+
+(comment ::hosted-model-effect)
