@@ -30,6 +30,7 @@
    - etl      : ETL pipeline commands (repo)
    - config   : Configuration management
    - doctor   : System health check
+   - update   : Update to the latest release
    - version  : Version information
 
    Note: This is designed to run in Babashka. Malli is bundled with
@@ -74,6 +75,7 @@
    [ai.miniforge.cli.main.commands.worktree :as cmd-worktree]
    [ai.miniforge.cli.main.commands.runtime :as cmd-runtime]
    [ai.miniforge.cli.main.commands.doctor :as cmd-doctor]
+   [ai.miniforge.cli.main.commands.update :as cmd-update]
    ;; N5 command modules
    [ai.miniforge.cli.main.commands.workflow-commands :as cmd-workflow]
    [ai.miniforge.cli.main.commands.policy :as cmd-policy]
@@ -381,6 +383,8 @@
 
 (defn ^{:stratum 0} version-cmd [_m] (version/print!))
 
+(defn ^{:stratum 0} update-cmd [m] (cmd-update/update-cmd (util/get-opts m)))
+
 (def ^{:stratum 0} web-launcher (launchers/optional-web-launcher))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -392,6 +396,10 @@
 ;; CLI dispatch
 (def ^{:stratum 1} dispatch-table
   [{:cmds ["version"] :fn version-cmd}
+   {:cmds ["update"]
+    :fn update-cmd
+    :restrict true
+    :spec {:rollback {:coerce :boolean}}}
    {:cmds ["doctor"]
     :fn doctor-cmd
     :restrict true
