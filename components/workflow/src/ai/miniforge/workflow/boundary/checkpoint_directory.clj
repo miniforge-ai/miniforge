@@ -30,4 +30,16 @@
 (defn ^{:stratum 1} prepare! [directory]
   (checkpoint-path directory (durability/prepare-protected-directory! (fs/file directory))))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} exact-existing!
+  "Require the named directory itself, not an alias for another lock domain."
+  [directory]
+  (let [expected (fs/path directory)
+        actual (existing! expected)]
+    (if (= expected actual)
+      actual
+      (throw (IOException. ^String (messages/system :checkpoint/unsafe-directory
+                                                    {:path (str expected)}))))))
+
 (comment ::checkpoint-directory-boundary)

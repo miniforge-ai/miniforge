@@ -47,16 +47,17 @@
         (with-open [reader (PushbackReader.
                             (InputStreamReader. (ByteArrayInputStream. bytes)
                                                 (.newDecoder StandardCharsets/UTF_8)))]
-          (let [options {:eof ::end}
+          (let [end (Object.)
+                options {:eof end}
                 record (edn/read options reader)]
-            (when (and (map? record) (= ::end (edn/read options reader))
+            (when (and (map? record) (identical? end (edn/read options reader))
                        (= records/checkpoint-format-version (:checkpoint/format-version record)))
               record)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read! [path]
-  (let [parent (directory/existing! (fs/parent path))
+  (let [parent (directory/exact-existing! (fs/parent path))
         checked (fs/path parent (fs/file-name path))]
     (if (true? (durability/file-protection (fs/file checked)))
       (or (read-record checked) (refused :invalid-input))

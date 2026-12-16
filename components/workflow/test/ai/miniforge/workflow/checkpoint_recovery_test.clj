@@ -5,11 +5,14 @@
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.workflow.boundary.checkpoint-file :as file]
             [ai.miniforge.workflow.checkpoint-store :as store]
+            [ai.miniforge.workflow.checkpoint-store-lock :as lock]
             [ai.miniforge.workflow.checkpoint-test-support :as fixture]
             [ai.miniforge.workflow.interface.checkpoints :as checkpoints]
             [babashka.fs :as fs]
             [clojure.edn :as edn]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -24,6 +27,9 @@
 
 (defn- ^{:stratum 0} rewrite! [path transform]
   (file/write! path (transform (edn/read-string (slurp path)))))
+
+(defn- ^{:stratum 0} alias-directory! [alias target]
+  (Files/createSymbolicLink (fs/path alias) (fs/path target) (make-array FileAttribute 0)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,5 +65,31 @@
         (is (= :conflict (:anomaly/type (read-reference! root id))))
         (rewrite! manifest #(assoc % :workflow/phase-checkpoints {}))
         (is (= :conflict (:anomaly/type (read-reference! root id))))))))
+
+(deftest ^{:stratum 1} an-alias-to-protected-generation-files-cannot-satisfy-the-manifest
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (let [{id :workflow/id manifest :checkpoint/manifest-path snapshot :checkpoint/machine-snapshot-path} (committed! root)
+            generation (fs/parent snapshot)
+            alias (alias-directory! (fs/path (fs/parent generation) "0000000000000-aaaaaaaa") generation)]
+        (rewrite! manifest #(assoc % :workflow/machine-snapshot-path (str (fs/path alias (fs/file-name snapshot)))))
+        (is (= :unavailable (:anomaly/type (read-reference! root id))))))))
+
+(deftest ^{:stratum 1} an-edn-value-cannot-impersonate-end-of-file
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (let [{id :workflow/id manifest :checkpoint/manifest-path} (committed! root)]
+        (spit manifest " :ai.miniforge.workflow.boundary.checkpoint-recovery-files/end {}" :append true)
+        (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
+
+(deftest ^{:stratum 1} an-interrupted-lock-wait-preserves-cancellation
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (let [failure (anomaly/exception-anomaly :unavailable "interrupted" (InterruptedException.))
+            result (with-redefs [lock/with-run-lock (constantly failure)]
+                     (read-reference! root (random-uuid)))
+            interrupted? (Thread/interrupted)]
+        (is (= failure result))
+        (is (true? interrupted?))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.workflow.checkpoint-recovery-test))

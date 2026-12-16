@@ -44,7 +44,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-committed! [root id]
-  (let [run-dir (directory/existing! (paths/workflow-checkpoint-dir root id))]
+  (let [run-dir (directory/exact-existing! (paths/workflow-checkpoint-dir root id))]
     (anomaly/let-ok [manifest (files/read! (fs/path run-dir paths/manifest-filename))
                     _manifest (if (complete-manifest? id manifest)
                                 manifest (files/refused :conflict))
@@ -66,7 +66,9 @@
   (try
     (if (uuid? id)
       (anomaly/let-ok [resolved (durability/resolve-qualified-root root)]
-        (lock/with-run-lock resolved id #(read-committed! resolved id)))
+        (let [result (lock/with-run-lock resolved id #(read-committed! resolved id))]
+          (when (lock/interrupted-result? result) (.interrupt (Thread/currentThread)))
+          result))
       (files/refused :invalid-input))
     (catch InterruptedException interrupted
       (.interrupt (Thread/currentThread))
