@@ -18,6 +18,8 @@ and the binding. A restart can resume using the same ledger.
   durable credential ledger, grant and effect directories, clock and
   trusted provider. Use `hosted-policy-key` to locate each tenant’s record.
   Update its policy and active approvals together by ledger revision.
+  Controllers sharing a lease ledger must share the protected grant and
+  effect stores on filesystems that support cross-process locking.
 - Issue the credential through `:issue-credential!` and pass the bearer
   to the admitted native process as `MINIFORGE_MODEL_TOKEN`. Fence it
   through `:revoke-credential!` when workload setup revokes access.
@@ -31,9 +33,11 @@ and the binding. A restart can resume using the same ledger.
   and supplies the live policy and approval records. The gateway checks
   every label against the tenant's policy for the selected destination
   and model. It records lease admission and verifies that the environment
-  still reports the expected UID and readiness. The spend claim runs under
-  the grant-store lock and checks the current tenant and bearer ledger
-  revisions. A release holds the admission until the gateway settles.
+  still reports the expected UID, generation and readiness. The spend claim
+  holds the locks for the provision, session and invocation grants. It
+  checks current tenant and bearer revisions and their earliest deadline.
+  On release, the effect ownership lock distinguishes a live gateway
+  callback from a stale admission. Teardown never replays the effect.
   An authority outage before the spend claim leaves the proposal retryable.
   A refreshed approval can update the same invocation before its provider
   attempt is claimed.

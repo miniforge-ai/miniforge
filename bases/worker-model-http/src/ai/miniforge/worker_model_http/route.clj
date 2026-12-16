@@ -44,7 +44,7 @@
     (cond
       (or (= ::unavailable prepared) (#{:unavailable :fault :timeout} (:anomaly/type prepared)))
       (response/error 503 "model_authority_unavailable")
-      (= :conflict (:anomaly/type prepared)) (response/error 409 "model_request_already_claimed")
+      (= :conflict (:anomaly/type prepared)) (response/error 409 "model_request_conflict")
       (not (uuid? id)) (response/error 403 "model_request_refused")
       :else
       (let [{:model/keys [provider-id output] :as result}

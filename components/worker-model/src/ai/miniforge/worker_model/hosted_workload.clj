@@ -24,27 +24,29 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} session-authorized? [{:keys [clock grant-directory]} {:model/keys [binding]}]
+(defn ^{:stratum 0} session-grant [{:keys [clock grant-directory]} {:model/keys [binding]}]
   (let [id (:worker/grant-id binding)
         scope (select-keys binding [:worker/tenant-id :worker/run-id :worker/task-id])]
     (anomaly/let-ok [record (grant/current grant-directory id)
                      signed? (grant/check-signature record)]
-      (and (= id (:grant/id record)) (= :effect/spend (:grant/effect-class record))
-           (= (str (:worker/principal-id binding)) (:grant/principal record))
-           signed?
-           (not-any? #(contains? (:grant/constraints record) %) [:constraint/max-cost-usd :constraint/max-tokens])
-           (grant/authorized? (grant/authorize record {:effect/scope scope :usage/count 1} (clock)))))))
+      (when (and (= id (:grant/id record))
+                 (= :effect/spend (:grant/effect-class record))
+                 (= (str (:worker/principal-id binding)) (:grant/principal record))
+                 signed?
+                 (not-any? #(contains? (:grant/constraints record) %) [:constraint/max-cost-usd :constraint/max-tokens])
+                 (grant/authorized? (grant/authorize record {:effect/scope scope :usage/count 1} (clock))))
+        record))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} current [options token]
   (anomaly/let-ok [identity (credential/identify options token)]
     (when identity
-      (anomaly/let-ok [allowed? (session-authorized? options identity)]
+      (anomaly/let-ok [allowed? (session-grant options identity)]
         (when allowed? (credential/identify options token))))))
 
 (defn ^{:stratum 1} issue! [options acting binding profile]
-  (anomaly/let-ok [allowed? (session-authorized? options {:model/binding binding})]
+  (anomaly/let-ok [allowed? (session-grant options {:model/binding binding})]
     (if allowed?
       (credential/issue! options acting binding profile)
       (credential/denied))))

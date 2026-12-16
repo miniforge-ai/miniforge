@@ -97,8 +97,8 @@
     (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
       (when (and (= expected entry) (m/validate Credential entry)
                  (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))
-        (let [written (ledger/write-entry! credentials k revision entry)]
-          (if (anomaly/anomaly? written) written true))))))
+        (anomaly/let-ok [_ (ledger/write-entry! credentials k revision entry)]
+          (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))))))
 
 (defn ^{:stratum 2} revoke!
   "Fence one credential by its retained ID. A subsequent read refuses the tombstone."

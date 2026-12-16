@@ -60,13 +60,20 @@
                   (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
                     (when id {:model/effect-id id :model/profile profile})))))))))))
 
-(defn- ^{:stratum 0} permit! [options token auth scope]
+(defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision!]
   (anomaly/let-ok [current (workload/current options token)]
     (let [expected (assoc (select-keys auth [:model/acting :model/binding :model/audience])
                           :model/profile (:model/profile scope))]
       (when (= expected (select-keys current (keys expected)))
-        (anomaly/let-ok [eligible? (context/admit! options scope auth)]
-          (when eligible? (credential/admit! options token current)))))))
+        (anomaly/let-ok [eligible? (context/admit! options scope auth)
+                         bearer? (when eligible? (credential/admit! options token current))]
+          (when bearer?
+            (anomaly/let-ok [session (workload/session-grant options current)
+                             provision (grant/current (:grant-directory options) provision-id)
+                             environment-expiry (check-provision! provision)]
+              (when (and session environment-expiry)
+                {:admission/expires-at (first (sort [(:grant/expires-at session) environment-expiry
+                                                     (:credential/expires-at current)]))}))))))))
 
 (defn- ^{:stratum 0} call-result [value]
   (if (anomaly/anomaly? value)
@@ -87,15 +94,18 @@
   [{:keys [environment grant-directory] :as options} token auth proposal commit!]
   (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
-        permit #(permit! options token auth scope)
-        guarded (fn [claim!]
-                  (grant/with-admission! grant-directory
-                    #(anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory)
-                                                                      (:acting/principal-id acting)
-                                                                      (:effect/id scope) invocation-grant-id)]
-                       (claim! current permit))))
-        result (env/model-dispatch! environment acting (credential/lease-for binding)
-                                    #(call-result (commit! guarded)))]
+        dispatch! (fn [provision-id check-provision!]
+                    (let [permit #(permit! options token auth scope provision-id check-provision!)
+                          ids [provision-id (:worker/grant-id binding) invocation-grant-id]
+                          guarded (fn [claim!]
+                                    (grant/with-admission! grant-directory ids
+                                      #(anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory)
+                                                                                        (:acting/principal-id acting)
+                                                                                        (:effect/id scope) invocation-grant-id)]
+                                         (claim! current permit))))]
+                      (call-result (commit! guarded))))
+        details {:grant-directory grant-directory :effect-id (:effect/id scope)}
+        result (env/model-dispatch! environment acting (credential/lease-for binding) details dispatch!)]
     (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
       (credential/lease-result result))))

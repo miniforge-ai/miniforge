@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as environment-protocol]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface :as ledger]
@@ -35,10 +36,10 @@
 
 (def ^{:stratum 0} profile fixture/profile)
 
-(defn- ^{:stratum 0} issue [acting class scope ^Instant now]
+(defn- ^{:stratum 0} issue [acting class scope ^Instant now & [ttl-seconds]]
   (grant/issue {:principal (str (:acting/principal-id acting)) :effect-class class
                 :scope scope :constraints {:constraint/max-count 1}
-                :expires-at (.plusSeconds now 180)}
+                :expires-at (.plusSeconds now (or ttl-seconds 180))}
                now))
 
 (defn- ^{:stratum 0} runtime [directory]
@@ -76,12 +77,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} workload [{:keys [options now controls authority]}]
+(defn- ^{:stratum 1} workload [{:keys [options now controls authority]} & [session-ttl]]
   (let [{:keys [environment grant-directory]} options
         tenant (random-uuid) run (random-uuid) task (random-uuid)
         acting {:acting/tenant-id tenant :acting/principal-id (random-uuid) :acting/established-at (str @now)}
         provision (issue acting :effect/provision {:environment/tenant-id tenant :environment/run-id run} @now)
-        spend (issue acting :effect/spend {:worker/tenant-id tenant :worker/run-id run :worker/task-id task} @now)
+        spend (issue acting :effect/spend {:worker/tenant-id tenant :worker/run-id run :worker/task-id task} @now session-ttl)
         digest (apply str (repeat 64 "a"))
         config {:config/worker :worker/codex :config/workdir "/fixture" :config/model (:model/id profile)}]
     (is (= (:grant/id provision) (:grant/id (grant/register! grant-directory provision))))
@@ -268,5 +269,32 @@
                         (= :outcome/uncertain (:receipt/outcome %))) @receipts))
         (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
         (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-release-clears-an-admission-with-no-owner
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [options receipts] :as r} (runtime directory)
+            {:keys [acting lease]} (workload r)
+            environment (:environment options)
+            id (random-uuid)
+            details {:effect-id id :grant-directory directory}
+            lost (anomaly/anomaly :timeout "fixture response lost" {:call/may-still-run? true})]
+        (is (= lost (env/model-dispatch! environment acting lease details (fn [_ _] lost))))
+        (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
+        (is (= :outcome/applied (:receipt/outcome (last @receipts))))
+        (is (nil? (effect/read-record directory id)))))))
+
+(deftest ^{:stratum 2} test-admission-rechecks-deadlines-after-the-ledger-write
+  (doseq [[session-ttl elapsed] [[10 11] [180 31]]]
+    (fixture/with-store
+      (fn [directory]
+        (let [{:keys [authority now calls before-write!] :as r} (runtime directory)
+              {:keys [credential] :as workload} (workload r session-ttl)
+              scope (approve! r workload fixture/turn #{:fixture/public})
+              handler (gateway/hosted-handler authority profile)]
+          (reset! before-write! (fn [_] (swap! now (fn [^Instant at] (.plusSeconds at elapsed)))))
+          (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+          (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+          (is (empty? @calls)))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

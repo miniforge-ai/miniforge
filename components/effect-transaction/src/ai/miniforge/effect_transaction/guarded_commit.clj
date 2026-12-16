@@ -8,7 +8,8 @@
             [ai.miniforge.effect-transaction.envelope-signature :as envelope]
             [ai.miniforge.effect-transaction.messages :as msg]
             [ai.miniforge.effect-transaction.record :as record]
-            [ai.miniforge.execution-grant.interface :as grant]))
+            [ai.miniforge.execution-grant.interface :as grant])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,7 +36,10 @@
     (if (and signed? bound? (eligible? t current (clock)))
       (anomaly/let-ok [allowed? (permit!)]
         (let [now (clock)]
-          (if (and (true? allowed?) (eligible? t current now))
+          (if (and (or (true? allowed?)
+                       (let [deadline (:admission/expires-at allowed?)]
+                         (and (instance? Instant deadline) (.isAfter ^Instant deadline ^Instant now))))
+                   (eligible? t current now))
             (record/advance! dir t {:effect/state :committing :effect/authority :granted} now)
             (denied t))))
       (denied t))))
