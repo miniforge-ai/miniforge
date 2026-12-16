@@ -20,6 +20,8 @@ detection in its Kahn implementation.
 Match card vocabulary to public Clojure definitions and references. Keep the final source review bounded and defer
 uncertain gaps. Inspect matching definitions and references within the excerpt budget. Keep EDN and other
 implementation files eligible for inspection and validate anchors against full files.
+Record coverage for each idea. Withhold recommendations until every match has been inspected or
+explicitly ruled out with a reason.
 
 ## Testing plan
 

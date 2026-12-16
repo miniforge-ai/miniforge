@@ -9,6 +9,8 @@ from urllib.parse import quote
 
 from capabilities.interface import ARCHIVE_BYTES
 from capabilities.interface import IMPLEMENTATION_SUFFIXES
+from capabilities.interface import MATCHES
+from capabilities.interface import Match
 from capabilities.interface import excerpts
 from capabilities.interface import indexable
 from capabilities.interface import search
@@ -34,11 +36,28 @@ RATING = obj(id=TEXT, disposition={"type": "string", "enum": ["review", "defer",
              mode={"type": "string", "enum": ["adapt_idea", "adopt_dependency", "build", "none"]},
              benefit=TEXT, rationale=TEXT, effort={"type": "string", "enum": ["small", "medium", "large"]},
              experiment=TEXT, uncertainties=TEXT,
+             irrelevant_matches={"type": "array", "maxItems": MATCHES, "items": obj(path=TEXT, reason=TEXT)},
              evidence={"type": "array", "maxItems": 3, "items": obj(path=TEXT, anchor=TEXT)})
 RATINGS = obj(assessments={"type": "array", "items": RATING})
 
 
-def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: str) -> list[dict]:
+def lead_coverage(matches: list[Match], files: dict[str, str], exclusions: list[dict]) -> list[dict]:
+    """Account for each retrieved path using only this card's exclusions."""
+    coverage = []
+    for match in matches:
+        path = match["path"]
+        reasons = [entry["reason"].strip() for entry in exclusions if entry["path"] == path]
+        if path in files:
+            coverage.append(dict(path=path, status="inspected"))
+        elif len(reasons) == 1 and reasons[0]:
+            coverage.append(dict(path=path, status="irrelevant", reason=reasons[0]))
+        else:
+            coverage.append(dict(path=path, status="unresolved"))
+    return coverage
+
+
+def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: str,
+            leads: dict[str, list[Match]]) -> list[dict]:
     source_cards = {card["id"]: card for card in cards}
     if len(rows) != len(cards) or {r["id"] for r in rows} != {c["id"] for c in cards}:
         raise ValueError("Each candidate needs exactly one assessment")
@@ -68,6 +87,9 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
             verified.append(ref)
         row["evidence"] = verified
         row["source_evidence"] = upstream
+        coverage = lead_coverage(leads[row["id"]], files, row.pop("irrelevant_matches"))
+        row["lead_coverage"] = coverage
+        unresolved = any(entry["status"] == "unresolved" for entry in coverage)
         actionable = (row["category"] not in {"unknown", "already_present"}
                       and row["mode"] != "none" and row["experiment"].strip()
                       and any(ref["kind"] == "implementation" for ref in verified))
@@ -76,6 +98,9 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
             row["uncertainties"] += " Recommendation withheld: needs a specific gap, verified implementation evidence, an adoption action, and an experiment."
         elif rejected:
             row["uncertainties"] += " Unsupported product citation was removed."
+        if unresolved and row["disposition"] == "review":
+            row.update(disposition="defer", priority=0)
+            row["uncertainties"] += " Recommendation withheld: possible existing implementations remain unexamined."
     return rows
 
 
@@ -121,7 +146,9 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
             "for review by useful benefit, novelty to the target, evidence strength and effort. Merge "
             "overlapping ideas by suppressing weaker duplicates. A missing feature alone is insufficient. "
             "Symbol matches are lexical leads, never proof. Defer if a plausible alternative implementation "
-            "remains unexamined. Distinguish an existing capability from a specific measurable gap. "
+            "remains unexamined. For each card, list only clear lexical false positives outside the selected "
+            "files in irrelevant_matches, with the exact symbol_matches path and a specific reason for each. "
+            "Use [] if none. Distinguish an existing capability from a specific measurable gap. "
             "State unknowns and the limited inspection scope. Never claim global novelty or measured benefit. "
             "Use review only with a concrete implementation integration point and an experiment. "
             "Review requires an adoption mode other than none and a nonempty experiment. "
@@ -132,7 +159,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
             "Use product implementation outcomes as feedback. A failed factory run, incomparable experiment, or CI infrastructure error is not evidence against the OSS mechanism; distinguish it from a valid experiment finding no benefit. Do not propose an already adopted mechanism again. "
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
     result = client.ask(task, request, RATINGS)
-    rows = resolve(result["assessments"], source_cards, files, commit)
+    rows = resolve(result["assessments"], source_cards, files, commit, leads)
     source_commits = {card["id"]: card["commit"] for card in source_cards}
     rows = [dict(row, source_commit=source_commits[row["id"]]) for row in rows]
     packet = {"target": TARGET, "commit": commit, "scope": "Public Clojure symbol search with up to six file excerpts",

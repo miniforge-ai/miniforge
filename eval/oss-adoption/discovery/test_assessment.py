@@ -23,7 +23,7 @@ def rating() -> dict:
     return {"id": "idea", "disposition": "review", "priority": 1, "mode": "adapt_idea",
             "category": "problem_fix", "benefit": "Resume work safely", "rationale": "A concrete integration point", "effort": "small",
             "experiment": "Interrupt and resume a workflow", "uncertainties": "Static inspection only.",
-            "evidence": [{"path": "source.clj", "anchor": CONTENT}]}
+            "irrelevant_matches": [], "evidence": [{"path": "source.clj", "anchor": CONTENT}]}
 
 
 def public_archive(commit: str, files: dict[str, str]) -> bytes:
@@ -41,16 +41,18 @@ class AssessmentTest(unittest.TestCase):
         rows = [dict(rating(), id=str(i), priority=i + 1) for i in range(6)]
         cards = [{"id": str(i)} for i in range(6)]
         with self.assertRaisesRegex(ValueError, "at most five"):
-            assessment.resolve(rows, cards, {"source.clj": CONTENT}, "a" * 40)
+            assessment.resolve(rows, cards, {"source.clj": CONTENT}, "a" * 40, {card["id"]: [] for card in cards})
         with self.assertRaises(ValueError):
-            assessment.resolve([rating(), dict(rating(), id="other")], [{"id": "idea"}, {"id": "other"}], {"source.clj": CONTENT}, "a" * 40)
+            assessment.resolve([rating(), dict(rating(), id="other")], [{"id": "idea"}, {"id": "other"}],
+                               {"source.clj": CONTENT}, "a" * 40, {"idea": [], "other": []})
 
     def test_product_and_upstream_citations_keep_their_own_provenance(self):
         upstream = {"path": "upstream.py", "anchor": "persist_checkpoint_before_transition()",
                     "kind": "implementation", "url": "https://example.test/pinned-upstream"}
         row = rating()
         row["evidence"].append({key: upstream[key] for key in ("path", "anchor")})
-        result = assessment.resolve([row], [{"id": "idea", "evidence": [upstream]}], {"source.clj": CONTENT}, "a" * 40)[0]
+        result = assessment.resolve([row], [{"id": "idea", "evidence": [upstream]}],
+                                    {"source.clj": CONTENT}, "a" * 40, {"idea": []})[0]
         self.assertEqual("review", result["disposition"])
         self.assertEqual([upstream], result["source_evidence"])
         self.assertEqual(["source.clj"], [ref["path"] for ref in result["evidence"]])
@@ -65,10 +67,10 @@ class AssessmentTest(unittest.TestCase):
         for row in cases:
             with self.subTest(row=row):
                 result = assessment.resolve([row], [{"id": "idea"}],
-                                            {"source.clj": CONTENT, "readme.md": CONTENT}, "a" * 40)[0]
+                                            {"source.clj": CONTENT, "readme.md": CONTENT}, "a" * 40, {"idea": []})[0]
                 self.assertEqual("defer", result["disposition"])
                 self.assertIn("withheld", result["uncertainties"])
-        valid = assessment.resolve([rating()], [{"id": "idea"}], {"source.clj": CONTENT}, "a" * 40)[0]
+        valid = assessment.resolve([rating()], [{"id": "idea"}], {"source.clj": CONTENT}, "a" * 40, {"idea": []})[0]
         self.assertEqual("review", valid["disposition"])
         self.assertEqual("implementation", valid["evidence"][0]["kind"])
 
@@ -113,6 +115,44 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual([kahn], [hit["path"] for hit in hits])
         self.assertIn("cycle-detected", hits[0]["symbols"])
         self.assertIn("ai.miniforge.graph", hits[0]["symbols"])
+
+    def test_review_cannot_skip_a_sibling_implementation(self):
+        graph, kahn = "components/dag/src/graph.clj", "components/dag/src/kahn.clj"
+        commit = "a" * 40
+        helper = "(defn predecessors [nodes] nodes)"
+        archive = public_archive(commit, {graph: helper, kahn: "(defn sort! [] :cycle-detected)"})
+        card = dict(id="idea", repo="example/test", title="Detect workflow cycles", mechanism="graph traversal",
+                    commit="b" * 40, benefit="example", conditions=[], baggage=[], uncertainties=[], evidence=[])
+        responses = [json.dumps(dict(full_name=assessment.TARGET, private=False, default_branch="main")),
+                     json.dumps(dict(sha=commit)), archive]
+        for paths, expected, status in [([graph], "defer", "unresolved"), ([graph, kahn], "review", "inspected")]:
+            row = dict(rating(), category="gap", evidence=[dict(path=graph, anchor=helper)])
+            client = Mock()
+            client.ask.side_effect = [dict(files=paths, why="check graph"), dict(assessments=[row])]
+            with self.subTest(paths=paths), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(assessment, "fetch", side_effect=responses):
+                packet = assessment.assess(Path(directory), Path(directory), [card], client)
+                result = packet["assessments"][0]
+                self.assertEqual(expected, result["disposition"])
+                self.assertEqual(0 if expected == "defer" else 1, result["priority"])
+                self.assertEqual([dict(path=kahn, status=status)], result["lead_coverage"])
+
+    def test_lexical_exclusions_require_a_single_reason_per_card_and_path(self):
+        reason = "This cycle counts billing periods, unrelated to graph traversal."
+        exclusion = dict(path="billing.clj", reason=reason)
+        match = dict(path="billing.clj", symbols=["billing-cycle"])
+        leads = {"idea": [match], "other": [match]}
+        for invalid in [[], [dict(exclusion, reason="  ")], [dict(exclusion, path="wrong.clj")], [exclusion] * 2]:
+            with self.subTest(invalid=invalid):
+                rows = [dict(rating(), irrelevant_matches=[exclusion]),
+                        dict(rating(), id="other", priority=2, irrelevant_matches=invalid)]
+                validate({"assessments": rows}, assessment.RATINGS)
+                kept, deferred = assessment.resolve(rows, [{"id": key} for key in leads],
+                                                     {"source.clj": CONTENT}, "a" * 40, leads)
+                self.assertEqual("review", kept["disposition"])
+                self.assertEqual([dict(exclusion, status="irrelevant")], kept["lead_coverage"])
+                self.assertEqual("defer", deferred["disposition"])
+                self.assertIn("unexamined", deferred["uncertainties"])
 
     def test_inspection_reaches_distant_hits_and_keeps_original_coordinates(self):
         path = "components/dag/src/graph.clj"
