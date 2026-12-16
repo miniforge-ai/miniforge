@@ -52,7 +52,8 @@
   (let [now (atom (Instant/parse "2026-12-15T12:00:00Z"))
         credentials (ledger/file-ledger (str directory "/credentials"))
         launches (ledger/file-ledger (str directory "/launches"))
-        provider (env/fake-provider {})
+        observe-model! (atom (fn [seen _] seen))
+        provider (env/fake-provider {:fake/model-observe! #(@observe-model! %1 %2)})
         pin (select-keys (grant/open-admission-store! directory) [:store/id :store/backend])
         receipts (atom [])
         leases (env/memory-ledger)
@@ -85,7 +86,7 @@
                  :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
     {:options options :now now :controls controls :launches launches :pin pin :before-read! before-control-read!
      :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
-     :calls calls :on-lease-read! on-lease-read! :authority (model/hosted-authority options)}))
+     :calls calls :on-lease-read! on-lease-read! :observe-model! observe-model! :authority (model/hosted-authority options)}))
 
 (defn- ^{:stratum 0} update-control! [ledger tenant f]
   (let [k (model/hosted-policy-key tenant)
@@ -321,7 +322,7 @@
             environment (:environment options)
             id (random-uuid)
             lost (anomaly/anomaly :timeout "fixture response lost" {:call/may-still-run? true})]
-        (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _] lost))))
+        (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _ _ _] lost))))
         (is (= :outcome/uncertain (:call/outcome (env/cancel! environment acting lease))))
         (let [other (assoc-in environment [:controller/model-authority :store/lock-domain] (random-uuid))
               replacement (assoc-in other [:controller/model-authority :store/verify-owner-gone!]
@@ -380,34 +381,49 @@
 (deftest ^{:stratum 2} test-cancel-during-final-observation-fences-model-spend
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority options calls before-read!] :as r} (runtime directory)
+      (let [{:keys [authority options calls before-read! observe-model!] :as r} (runtime directory)
             {:keys [acting lease credential] :as workload} (workload r)
             scope (approve! r workload fixture/turn #{:fixture/public})
             handler (gateway/hosted-handler authority profile)
-            observe! environment-protocol/observe-model-target
             reads (atom 0)]
         (reset! before-read! (fn [_] (swap! reads inc)))
-        (with-redefs [environment-protocol/observe-model-target
-                      (fn [provider target timeout-ms]
-                        (let [observed (observe! provider target timeout-ms)]
-                          (when (= 4 @reads)
-                            (env/cancel! (:environment options) acting lease))
-                          observed))]
-          (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
+        (reset! observe-model! (fn [seen timeout-ms]
+                                 (when (= 4 @reads)
+                                   (is (<= 1 timeout-ms 5000))
+                                   (env/cancel! (:environment options) acting lease))
+                                 seen))
+        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
+        (is (empty? @calls))))))
+
+(deftest ^{:stratum 2} test-dispatch-refuses-storage-replacement-during-target-observation
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority calls before-read! observe-model!] :as r} (runtime directory)
+            {:keys [credential] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)
+            reads (atom 0)
+            original (io/file directory "original-model-effects")]
+        (reset! before-read! (fn [_] (swap! reads inc)))
+        (reset! observe-model! (fn [seen _]
+                                 (when (= 4 @reads)
+                                   (is (.renameTo (io/file (effect-dir directory)) original))
+                                   (is (.mkdir (io/file (effect-dir directory)))))
+                                 seen))
+        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (= :proposed (:effect/state (effect/read-record original (:effect/id scope)))))
+        (is (nil? (effect/read-record (effect-dir directory) (:effect/id scope))))
         (is (empty? @calls))))))
 
 (deftest ^{:stratum 2} test-bearer-issuance-checks-provider-generation
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority] :as r} (runtime directory)
-            {:keys [acting binding]} (workload r)
-            observe! environment-protocol/observe-model-target]
-        (with-redefs [environment-protocol/observe-model-target
-                      (fn [provider target timeout-ms]
-                        (update (observe! provider target timeout-ms) :observed/generation inc))]
-          (is (= :unauthorized
-                 (:anomaly/type ((:issue-credential! authority) acting binding profile)))))))))
+      (let [{:keys [authority observe-model!] :as r} (runtime directory)
+            {:keys [acting binding]} (workload r)]
+        (reset! observe-model! (fn [seen _] (update seen :observed/generation inc)))
+        (is (= :unauthorized
+               (:anomaly/type ((:issue-credential! authority) acting binding profile))))))))
 
 (deftest ^{:stratum 2} test-authorized-retry-can-recover-the-effect-id
   (fixture/with-store
@@ -441,6 +457,29 @@
           (is (= 409 (:status retry)))
           (is (= id (get-in retry [:headers "x-miniforge-effect-id"]))))
         (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-authorized-retry-retains-the-id-after-expiry-before-delivery
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority now calls] :as r} (runtime directory)
+            {:keys [acting binding credential] :as workload} (workload r)
+            id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
+            handler (gateway/hosted-handler authority profile)
+            confirm! durability/confirm!
+            spend-file (io/file (effect-dir directory) (str id ".edn"))]
+        (with-redefs [durability/confirm! (fn [file]
+                                           (let [result (confirm! file)]
+                                             (when (and (= spend-file file)
+                                                        (= :committing (:effect/state (effect/read-record (effect-dir directory) id))))
+                                               (swap! now #(.plusSeconds ^Instant % 30)))
+                                             result))]
+          (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
+        (is (= :failed (:effect/state (effect/read-record (effect-dir directory) id))))
+        (let [renewed ((:issue-credential! authority) acting binding profile)
+              retry (handler (fixture/post (:credential/token renewed) fixture/turn))]
+          (is (= 409 (:status retry)))
+          (is (= (str id) (get-in retry [:headers "x-miniforge-effect-id"]))))
+        (is (empty? @calls))))))
 
 (deftest ^{:stratum 2} test-bearers-require-an-admitted-launch-and-the-shared-effect-store
   (fixture/with-store

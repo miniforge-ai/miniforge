@@ -112,7 +112,7 @@
   (let [store (grant/open-admission-store! (tmp-dir))
         called? (atom false)]
     (with-redefs [durability/sync-ancestry! sync-failure!]
-      (is (anomaly/anomaly? (grant/with-model-owner! store (random-uuid) true #(reset! called? true)))))
+      (is (anomaly/anomaly? (grant/with-model-owner! store (random-uuid) true (fn [_] (reset! called? true))))))
     (is (false? @called?))))
 
 (deftest ^{:stratum 1} copied-store-marker-does-not-prove-ownership-test
@@ -124,7 +124,7 @@
     (io/make-parents alias-marker)
     (spit alias-marker (slurp marker))
     (grant/with-model-owner! store id true
-      (fn []
+      (fn [_]
         (is (= :unavailable
                (:anomaly/type (grant/with-model-owner! alias id true (constantly :owner)))))
         (is (not (.exists (io/file (:store/directory alias) "grants" (str id ".admission.lock")))))))))
@@ -142,6 +142,18 @@
     (is (.mkdir effects))
     (is (= :unavailable
            (:anomaly/type (grant/with-model-owner! store id false (constantly :owner)))))))
+
+(deftest ^{:stratum 1} replaced-lock-file-is-not-proof-of-dispatch-cessation
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        id (random-uuid)
+        lock (io/file dir "grants" (str id ".admission.lock"))
+        original (grant/with-model-owner! store id true identity)]
+    (is (.renameTo lock (io/file dir "old-lock")))
+    (spit lock "")
+    (is (false? (grant/model-owner-current? store id original)))
+    (is (not (grant/with-model-owner! store id false
+               #(grant/model-recovery-allowed? store original % id))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
