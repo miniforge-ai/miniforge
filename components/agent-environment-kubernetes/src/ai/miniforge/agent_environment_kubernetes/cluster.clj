@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -46,7 +47,7 @@
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
 
 (defn ^{:stratum 0} ready? [pod]
-  (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
+  (and (not (objects/deleting? pod)) (objects/condition? pod "Ready")))
 
 (defn ^{:stratum 0} containers-ready
   "Each container's readiness by name from a pod's status; a container
@@ -120,10 +121,11 @@
 (defn- ^{:stratum 0} identity-of
   "What a namespace's `metadata` records; all nil for no metadata."
   [metadata]
-  {:namespace/uid (:uid metadata)
-   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
-   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
-   :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])})
+  (cond-> {:namespace/uid (:uid metadata)
+           :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
+           :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
+           :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])}
+    (:deletionTimestamp metadata) (assoc :namespace/terminating? true)))
 
 (defn- ^{:stratum 0} metadata-by-name
   "Each listed object's metadata by name; a one-name read prints no List."

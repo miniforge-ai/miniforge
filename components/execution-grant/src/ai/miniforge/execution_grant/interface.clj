@@ -19,6 +19,7 @@
   "API surface class 1: internal EDN bounded effect authority, with current scope and liveness checks."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.admission-store :as admission-store]
    [ai.miniforge.execution-grant.attenuation :as attenuation]
    [ai.miniforge.execution-grant.breach :as breach]
    [ai.miniforge.execution-grant.boundary.issuance :as issuance-boundary]
@@ -30,6 +31,7 @@
    [ai.miniforge.execution-grant.issuance.policy :as issuance-policy]
    [ai.miniforge.execution-grant.lineage :as lineage]
    [ai.miniforge.execution-grant.messages :as msg]
+   [ai.miniforge.execution-grant.model-owner :as model-owner]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
    [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
    [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
@@ -39,6 +41,7 @@
    [ai.miniforge.execution-grant.schema :as schema]
    [ai.miniforge.execution-grant.signature :as signature]
    [ai.miniforge.execution-grant.store :as store]
+   [ai.miniforge.execution-grant.store-path :as path]
    [ai.miniforge.execution-grant.store-schema :as store-schema]
    [malli.core :as m])
   (:import
@@ -127,6 +130,10 @@
   "Every axis on which a child fails to attenuate its parent."
   attenuation/violations)
 
+(def ^{:stratum 0} check-signature
+  "Verify an issued grant, propagating key access anomalies."
+  signature/check-signature)
+
 (def ^{:stratum 0} signed?
   "True only when a grant carries this runtime's signature over its issued
    fields. Effect commit refuses a grant for which this is false."
@@ -183,6 +190,67 @@
    Principal, ceilings, expiry and delegation are policy-owned. Staging experiments
    require their explicit profile; this does not authenticate staging or ownership."
   issuance-boundary/issue-for-effect)
+
+(def ^{:stratum 0} ModelAuthorityPin
+  "Independently retained identity and local lock domain of a hosted authority store."
+  admission-store/AuthorityPin)
+
+(def ^{:stratum 0} ModelDispatchBackend
+  "Physical store and lock domain recorded at hosted dispatch."
+  admission-store/DispatchBackend)
+
+(def ^{:stratum 0} model-owner-current?
+  "Verify that the acquired model lock and both storage directories still match."
+  model-owner/owner-current?)
+
+(def ^{:stratum 0} with-model-store!
+  "Run against the pinned grant directory and confirm the pin before returning."
+  model-owner/with-current!)
+
+(def ^{:stratum 0} with-model-grant-root!
+  "Keep provision-grant revocation available when model spend storage is down."
+  model-owner/with-grant-root!)
+
+(def ^{:stratum 0} open-admission-store!
+  "Open the configured grant root and confirm its shared durable identity."
+  admission-store/open!)
+
+(def ^{:stratum 0} model-control-directory
+  "Pinned directory shared by hosted credentials, launches and policy."
+  path/model-control-directory)
+
+(def ^{:stratum 0} with-model-controls!
+  "Check the pinned control directory and its generation around an operation."
+  model-owner/with-controls!)
+
+(def ^{:stratum 0} model-effect-directory
+  "Path for spend records beneath the shared authority and ownership locks."
+  path/model-effect-directory)
+
+(def ^{:stratum 0} with-model-admission!
+  "Hold the usual ordered grant admission locks and pass a check for their
+   physical identities through the hosted spend claim."
+  model-owner/with-admission!)
+
+(def ^{:stratum 0} with-model-owner!
+  "Hold the effect's ownership lock and pass its backend identity to run!.
+   Recovery passes false for create? so a missing lock cannot prove a drain."
+  model-owner/with-owner!)
+
+(def ^{:stratum 0} model-recovery-allowed?
+  "Verify the original lock domain or trusted evidence of owner cessation
+   while holding the existing ownership lock."
+  admission-store/recovery-allowed?)
+
+(defn ^{:stratum 0} with-admission!
+  "Run one short trusted admission under the same grant store lock as
+   revoke-stored!. Lock the supplied UUIDs in deterministic order, and
+   release them when the callback returns. Hosted dispatch also uses a
+   distinct effect UUID as its recovery lock, held through settlement."
+  [dir ids admit!]
+  (if (and (string? dir) (not-empty dir) (vector? ids) (seq ids) (every? uuid? ids) (fn? admit!))
+    (store/with-admission! dir ids admit!)
+    (anomaly/anomaly :invalid-input (msg/t :store/read-failed) {})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

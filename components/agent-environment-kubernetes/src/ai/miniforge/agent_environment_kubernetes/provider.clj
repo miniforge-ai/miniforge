@@ -173,7 +173,8 @@
         runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
         pod (when uid (cluster/pod-state run namespace (manifests/pod-name uid)))
         environment-uid (when uid (handle/environment-uid (:cluster/uid known) uid))
-        ready? (and (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
+        ready? (and (not (:namespace/terminating? known))
+                    (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
     {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
 
 (defn- ^{:stratum 0} namespace-read
@@ -318,15 +319,18 @@
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names
    another cluster: an environment there is never reported absent."
-  [{:keys [settings] :as provider} target]
-  (let [run (runner-for provider nil)
-        namespace (:target/namespace target)
+  [settings target run & [verify-namespace?]]
+  (let [namespace (:target/namespace target)
         uid (:target/uid target)
         known (cluster/namespace-identity run namespace)]
     (cond
       (anomaly/anomaly? known) known
       (and uid (not= (:handle/cluster-uid (handle/parts uid)) (:cluster/uid known))) (cluster-mismatch target known)
-      :else (observed-state settings run namespace known))))
+      :else (let [seen (observed-state settings run namespace known)]
+              (if (and verify-namespace? (:observed/ready? seen))
+                (anomaly/let-ok [current (cluster/namespace-identity run namespace)]
+                  (assoc seen :observed/ready? (= known current)))
+                seen)))))
 
 (defn- ^{:stratum 1} deprovision
   "Delete the target's namespace only under its UID, on its cluster. A target
@@ -350,7 +354,7 @@
     (if (room/unavailable? settings request)
       {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
       (provision this target request)))
-  (observe [this target] (observe this target))
+  (observe [this target] (observe settings target (runner-for this nil)))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile
              #(exec-result (workload-exec %1 %2 (:exec/argv command) (:exec/stdin command)))))
@@ -364,6 +368,11 @@
       {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome (:stop/workload results)))
                       (step/named :step/check-pods-stopped (check-pods-outcome (:stop/check-pods results)))]}))
   (deprovision! [this target] (deprovision this target))
+
+  protocol/ModelObservationProvider
+  (observe-model-target [this target timeout-ms]
+    (let [deadline (kubectl/deadline-in timeout-ms)]
+      (observe-answer (observe settings target (runner-for this timeout-ms :operation) true) timeout-ms deadline)))
 
   protocol/NamespaceKeyProvider
   (revoke-key! [this target]

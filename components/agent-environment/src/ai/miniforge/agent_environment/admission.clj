@@ -39,7 +39,8 @@
    export and judge. Readiness, artifacts, cancel and release are absent on
    purpose: they read state or stop work, and must still run after a
    revocation."
-  {:environment/exec :effect/provision
+  {:environment/model-dispatch :effect/provision
+   :environment/exec :effect/provision
    :environment/copy :effect/provision
    :environment/persist-artifacts :effect/provision
    :environment/judge :effect/provision})

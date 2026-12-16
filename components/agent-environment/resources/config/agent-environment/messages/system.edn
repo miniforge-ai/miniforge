@@ -25,10 +25,13 @@
   :anomalies.agent-environment/namespace-key-unavailable "The provider does not offer a namespace key"
   :anomalies.agent-environment/namespace-key-ungranted "The provision grant does not allow a namespace key"
   :anomalies.agent-environment/preflight-failed "The provider cannot supply this environment"
+  :anomalies.agent-environment/model-store-unverified "The model authority store does not match its configured pin"
+  :anomalies.agent-environment/environment-not-ready "The environment is not ready for a model dispatch"
   :anomalies.agent-environment/readiness-unsupported "The provider cannot judge readiness"
   :anomalies.agent-environment/observe-timeout
   "The provider's read of the environment did not finish within its timeout"
   :anomalies.agent-environment/observe-interrupted "The provider's read of the environment was interrupted"
+  :anomalies.agent-environment/observe-overloaded "No hosted model readiness worker is available"
   :anomalies.agent-environment/check-interrupted "A readiness check was interrupted before it ended"
   :anomalies.agent-environment/provider-threw "The provider threw instead of answering; the call may still run"
   :anomalies.agent-environment/span-lost "Part of a judge call could not be timed, so its span is missing"

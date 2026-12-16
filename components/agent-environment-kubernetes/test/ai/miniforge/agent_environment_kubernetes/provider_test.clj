@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.provider-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
@@ -307,6 +308,37 @@
       (is (false? (observed (fx/labelled-read fx/uid "unmapped") (fx/pod-json "unmapped" nil "True")))))
     (testing "given a namespace made under another profile, its pod Ready on the mapped RuntimeClass → not ready"
       (is (false? (observed (fx/profiled-read fx/uid fx/stale-profile) (fx/pod-json "dedicated-kernel" fx/kata "True")))))))
+
+(deftest ^{:stratum 1} test-model-observation-preserves-identity-while-refusing-terminating-targets
+  (let [namespace (fx/namespace-read fx/uid)
+        pod (json/parse-string (fx/pod-json "dedicated-kernel" fx/kata "True") true)
+        stamp "2026-12-15T12:00:00Z"]
+    (doseq [terminating [:pod :namespace]]
+      (let [ns-result (if (= :namespace terminating)
+                        (update namespace :kubectl/out
+                                #(-> (json/parse-string % true)
+                                     (assoc-in [:items 1 :metadata :deletionTimestamp] stamp)
+                                     json/generate-string))
+                        namespace)
+            pod-result (fx/result 0 (json/generate-string
+                                    (cond-> pod (= :pod terminating) (assoc-in [:metadata :deletionTimestamp] stamp))))
+            p (provider (atom []) (into [[["get" "namespace"] ns-result] [["get" "pod"] pod-result]] healthy))]
+        (is (= {:observed/uid (:target/uid fx/target)
+                :observed/generation fx/generation :observed/ready? false}
+               (protocol/observe-model-target p fx/target 5000)))))))
+
+(deftest ^{:stratum 1} test-model-observation-rechecks-namespace-after-reading-the-pod
+  (let [r (atom 0)
+        identity! cluster/namespace-identity
+        p (provider (atom []) healthy)]
+    (with-redefs [cluster/namespace-identity
+                  (fn [run namespace]
+                    (let [known (identity! run namespace)]
+                      (cond-> known (= 2 (swap! r inc)) (assoc :namespace/terminating? true))))]
+      (is (= {:observed/uid (:target/uid fx/target)
+              :observed/generation fx/generation :observed/ready? false}
+             (protocol/observe-model-target p fx/target 5000)))
+      (is (= 2 @r)))))
 
 (deftest ^{:stratum 1} test-observe-reports-the-labelled-generation-and-unreadable-namespaces
   (testing "given the namespace → its UID joined to the cluster's, and its labelled generation"

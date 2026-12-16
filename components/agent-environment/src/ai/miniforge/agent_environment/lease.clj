@@ -129,6 +129,7 @@
   "Ledger states in which each leased operation may run."
   {:environment/readiness #{:state/provisioned :state/cancelled}
    :environment/exec #{:state/provisioned}
+   :environment/model-dispatch #{:state/provisioned}
    :environment/copy #{:state/provisioned}
    :environment/persist-artifacts #{:state/provisioned :state/cancelled}
    :environment/artifacts #{:state/provisioned :state/cancelled}

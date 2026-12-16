@@ -98,9 +98,11 @@
    the settle's ledger change, or the provider's or the ledger's anomaly."
   [c acting request stale]
   (let [target (controller/target stale)
-        seen (protocol/observe (support/provider c) target)
+        existing (:entry/environment stale)
+        verified? (cleanup/verified-cleanup? stale (:environment/lease existing))
+        seen (when-not verified? (protocol/observe (support/provider c) target))
         adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
-        leftover (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen))
+        leftover (if verified? existing (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen)))
         subject (support/subject-of acting request (or adopted leftover))]
     (cond
       (anomaly/anomaly? seen) (controller/finish! c subject :environment/reconcile seen)

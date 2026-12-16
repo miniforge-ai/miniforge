@@ -46,10 +46,13 @@
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
-   :unavailable #{:anomalies.agent-environment/key-revocation-uncertain
+   :unavailable #{:anomalies.agent-environment/environment-not-ready
+                 :anomalies.agent-environment/model-store-unverified
+                 :anomalies.agent-environment/key-revocation-uncertain
                  :anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
                  :anomalies.agent-environment/revocation-publisher-unavailable
-                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted
+                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/observe-overloaded
+                 :anomalies.agent-environment/check-interrupted
                  :anomalies.agent-environment/provider-interrupted}
    :timeout #{:anomalies.agent-environment/observe-timeout}})
 
