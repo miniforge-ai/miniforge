@@ -19,7 +19,8 @@
   [:map {:closed true}
    [:store/marker-file :string]
    [:store/lock-root :string]
-   [:store/effect-root :string]])
+   [:store/effect-root :string]
+   [:store/control-root :string]])
 
 (defn ^{:stratum 0} dispatch-backend [store]
   (select-keys store [:store/backend :store/lock-domain]))
@@ -34,6 +35,9 @@
 
 (defn- ^{:stratum 0} spend-generation [dir]
   (io/file (path/model-effect-directory {:store/directory dir}) ".ownership-root"))
+
+(defn- ^{:stratum 0} control-generation [dir]
+  (io/file (path/model-control-directory {:store/directory dir}) ".ownership-root"))
 
 (defn- ^{:stratum 0} read-store [marker]
   (reader/read-record marker :store/kind :model-authority
@@ -66,11 +70,19 @@
 (defn- ^{:stratum 1} physical-backend [dir]
   (let [^File file (marker dir)
         effect-root (io/file (path/model-effect-directory {:store/directory dir}))
+        control-root (io/file (path/model-control-directory {:store/directory dir}))
         locator {:store/marker-file (path/file-identity file false)
                  :store/lock-root (path/file-identity (.getParentFile file) true)
-                 :store/effect-root (path/file-identity effect-root true)}]
+                 :store/effect-root (path/file-identity effect-root true)
+                 :store/control-root (path/file-identity control-root true)}]
     (when (and (every? string? (vals locator)) (path/safe? file))
       locator)))
+
+(defn ^{:stratum 1} controls-current? [{:store/keys [directory id backend]}]
+  (when-let [root (and directory (:store/control-root backend))]
+    (let [^File generation (control-generation directory)]
+      (and (= root (path/file-identity (.getParentFile generation) true))
+           (= id (:store/id (read-store generation)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -89,11 +101,15 @@
   (let [absolute (str (.normalize (.toPath (.getAbsoluteFile (io/file dir)))))
         file (marker absolute)
         spend (spend-generation absolute)
+        controls (control-generation absolute)
         candidate {:store/kind :model-authority :store/id (random-uuid)}]
     (anomaly/let-ok [existing (read-store file)
                      generation (if existing (read-store spend)
                                     (get-or-create! spend candidate #(read-store spend)))
                      _ (if generation (publication/confirm! spend generation failure) (failure))
+                     control-id (if existing (read-store controls)
+                                    (get-or-create! controls generation #(read-store controls)))
+                     _ (if (= generation control-id) (publication/confirm! controls control-id failure) (failure))
                      current (or existing (get-or-create! file generation #(read-store file)))
                      confirmed (publication/confirm! file current failure)]
       (if-let [backend (when (= confirmed generation) (physical-backend absolute))]
@@ -104,6 +120,7 @@
   (and directory (uuid? id) (some? backend)
        (= backend (physical-backend directory))
        (= id (:store/id (read-store (marker directory)))
-             (:store/id (read-store (spend-generation directory))))))
+             (:store/id (read-store (spend-generation directory)))
+             (:store/id (read-store (control-generation directory))))))
 
 (comment (open! nil))

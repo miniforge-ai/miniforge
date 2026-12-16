@@ -13,6 +13,9 @@
 (defn ^{:stratum 0} model-effect-directory [{:store/keys [directory]}]
   (when directory (str (io/file directory "grants" "model-effects"))))
 
+(defn ^{:stratum 0} model-control-directory [{:store/keys [directory]}]
+  (when directory (str (io/file directory "grants" "model-controls"))))
+
 (defn ^{:stratum 0} admission-lock [dir id]
   (io/file dir "grants" (str id ".admission.lock")))
 

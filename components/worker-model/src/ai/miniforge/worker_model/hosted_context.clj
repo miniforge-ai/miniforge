@@ -79,20 +79,20 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} approved [{:keys [controls]} scope]
+(defn ^{:stratum 2} approved [{:keys [authority-ledger]} scope]
   (let [key (policy-key (get-in scope [:model/binding :worker/tenant-id]))]
-    (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry controls key)]
+    (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry authority-ledger key)]
       (signed-approval scope entry))))
 
 (defn ^{:stratum 2} admit!
   "Use the same tenant revision for policy, approval and admission. Writers
    change that revision through the ledger. A lost CAS admits nothing."
-  [{:keys [controls]} scope auth]
+  [{:keys [authority-ledger]} scope auth]
   (let [key (policy-key (get-in scope [:model/binding :worker/tenant-id]))]
-    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry controls key)]
+    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger key)]
       (anomaly/let-ok [evidence (signed-approval scope entry)]
         (when (and evidence (= auth (authenticated auth evidence)))
-          (let [result (ledger/write-entry! controls key revision (assoc entry :last-admitted-effect-id (:effect/id scope)))]
+          (let [result (ledger/write-entry! authority-ledger key revision (assoc entry :last-admitted-effect-id (:effect/id scope)))]
             (if (anomaly/anomaly? result) result true)))))))
 
 (comment ::hosted-context-policy)

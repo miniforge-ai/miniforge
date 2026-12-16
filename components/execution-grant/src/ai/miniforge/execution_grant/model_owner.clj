@@ -35,6 +35,12 @@
       (if (admission-store/current? store) result (failure)))
     (failure)))
 
+(defn ^{:stratum 1} with-controls! [store run!]
+  (if (admission-store/controls-current? store)
+    (let [result (run!)]
+      (if (admission-store/controls-current? store) result (failure)))
+    (failure)))
+
 (defn ^{:stratum 1} with-grant-root!
   "Confirm the physical grant directory without reading model spend data."
   [store run!]

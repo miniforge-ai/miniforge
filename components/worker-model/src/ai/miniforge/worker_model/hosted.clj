@@ -36,9 +36,7 @@
 (def ^{:stratum 0} Options
   [:map {:closed true}
    [:environment env/Controller]
-   [:credentials [:fn #(satisfies? ledger/LedgerStore %)]]
-   [:controls [:fn #(satisfies? ledger/LedgerStore %)]]
-   [:launches [:fn #(satisfies? ledger/LedgerStore %)]]
+   [:authority-ledger [:fn #(satisfies? ledger/LedgerStore %)]]
    [:authority-store :map]
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
@@ -84,9 +82,9 @@
                        :admission/current? current?})))))))))))
 
 (defn ^{:stratum 0} write-controls!
-  [{:keys [authority-store controls]} tenant revision entry]
+  [{:keys [authority-store authority-ledger]} tenant revision entry]
   (grant/with-model-admission! authority-store [tenant]
-    (fn [_] (ledger/write-entry! controls (context/policy-key tenant) revision entry))))
+    (fn [_] (ledger/write-entry! authority-ledger (context/policy-key tenant) revision entry))))
 
 (defn- ^{:stratum 0} call-result [value]
   (if (anomaly/anomaly? value)

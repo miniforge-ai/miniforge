@@ -215,6 +215,14 @@
   "Open the configured grant root and confirm its shared durable identity."
   admission-store/open!)
 
+(def ^{:stratum 0} model-control-directory
+  "Pinned directory shared by hosted credentials, launches and policy."
+  path/model-control-directory)
+
+(def ^{:stratum 0} with-model-controls!
+  "Check the pinned control directory and its generation around an operation."
+  model-owner/with-controls!)
+
 (def ^{:stratum 0} model-effect-directory
   "Path for spend records beneath the shared authority and ownership locks."
   path/model-effect-directory)

@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.worker-model.binding :as binding]
+   [ai.miniforge.worker-model.control-ledger :as control-ledger]
    [ai.miniforge.worker-model.core :as core]
    [ai.miniforge.worker-model.hosted :as hosted]
    [ai.miniforge.worker-model.hosted-context :as context]
@@ -76,9 +77,9 @@
   workload/launch-key)
 
 (defn ^{:stratum 0} hosted-authority
-  "Compose the hosted gateway with the environment controller, credential,
-   launch, and tenant-control ledgers and the provider. Use the controller's
-   clock and its verified authority tree for grants and effects.
+  "Compose the hosted gateway with its environment controller and provider.
+   The controller supplies the clock and verified shared storage for grants,
+   effects, hosted credentials, launches and tenant policy.
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
@@ -88,8 +89,9 @@
         clock (env/model-clock environment)
         spend-dir (grant/model-effect-directory owner)
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
+        authority-ledger (when owner (grant/with-model-store! owner (fn [_] (control-ledger/open owner))))
         bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
-                     :authority-store owner :current-grant! current!)]
+                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger)]
     (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))

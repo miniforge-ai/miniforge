@@ -16,17 +16,19 @@ and the binding. A restart can resume using the same ledger.
 
 - Open the authority store once and retain its `:store/id` and
   `:store/backend` in trusted deployment configuration outside the store.
-  The backend identifies the physical marker, lock directory, and spend
-  directory. An initialized store refuses to reopen if its durable spend
-  generation is missing. Pass the pin as `:model-authority-pin` with `:model-grant-directory`
-  to the controller. A restored store needs an operator fence and verified
-  spend history before it can be pinned. Create `worker-model/hosted-authority` with that controller, a durable
-  credential ledger, launch ledger, clock and trusted provider. Use
+  The backend identifies the physical marker and the lock, spend, and
+  control directories. An initialized store refuses to reopen if either
+  durable generation is missing. Pass the pin as `:model-authority-pin`
+  with `:model-grant-directory` to the controller. A restored store needs
+  an operator fence and verified history before it can be pinned. Create
+  `worker-model/hosted-authority` with that controller and trusted provider.
+  It opens the same pinned ledger for credentials, launch records and
+  tenant policy for every gateway using that authority store. Use
   `hosted-policy-key` to locate each tenant’s record. Publish policy and
   approval updates through `:write-controls!` with the tenant ID and
   expected ledger revision. The controller and gateway use the verified
   authority tree for grants and cross-process ownership locks. Keep the
-  entire `grants/` directory, including `grants/model-effects/`, on the
+  entire `grants/` directory, including `grants/model-effects/` and `grants/model-controls/`, on the
   same authority storage.
 - After the host admits a launch, retain its binding and profile through
   the create-only `:record-launch!` port. Issue a credential through `:issue-credential!`

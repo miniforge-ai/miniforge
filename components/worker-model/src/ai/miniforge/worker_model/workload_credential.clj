@@ -89,9 +89,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} identify
-  [{:keys [credentials clock]} token]
+  [{:keys [authority-ledger clock]} token]
   (when-let [k (credential-key token)]
-    (anomaly/let-ok [entry (ledger/read-entry credentials k)]
+    (anomaly/let-ok [entry (ledger/read-entry authority-ledger k)]
       (let [record (:ledger/entry entry)
             now (clock)]
         (when (and (m/validate Credential record)
@@ -100,28 +100,28 @@
 
 (defn ^{:stratum 2} admit!
   "Order dispatch authorization for this bearer against its revocation."
-  [{:keys [credentials clock]} token expected]
+  [{:keys [authority-ledger clock]} token expected]
   (when-let [k (credential-key token)]
-    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
+    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger k)]
       (when (and (= expected entry) (m/validate Credential entry)
                  (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))
-        (anomaly/let-ok [_ (ledger/write-entry! credentials k revision entry)]
+        (anomaly/let-ok [_ (ledger/write-entry! authority-ledger k revision entry)]
           (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))))))
 
 (defn ^{:stratum 2} revoke!
   "Fence one credential by its retained ID. A subsequent read refuses the tombstone."
-  [{:keys [credentials authority-store]} id]
+  [{:keys [authority-ledger authority-store]} id]
   (when (and (string? id) (re-matches #"[0-9a-f]{64}" id))
     (let [k [::bearer id]]
       (grant/with-model-admission! authority-store [(lock-id id)]
         (fn [_]
-          (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
+          (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger k)]
             (if (m/validate Credential entry)
-              (ledger/write-entry! credentials k revision {::revoked true})
+              (ledger/write-entry! authority-ledger k revision {::revoked true})
               true)))))))
 
 (defn ^{:stratum 2} issue!
-  [{:keys [credentials environment clock credential-ttl-seconds]} acting worker-binding profile]
+  [{:keys [authority-ledger environment clock credential-ttl-seconds]} acting worker-binding profile]
   (let [auth {:model/audience audience :model/acting acting :model/binding worker-binding
               :model/profile profile}
         now (clock)
@@ -136,7 +136,7 @@
                 token (secret)
                 k (credential-key token)]
             (if (.isAfter ^Instant expiry ^Instant (clock))
-              (anomaly/let-ok [_ (ledger/write-entry! credentials k nil (assoc auth :credential/expires-at expiry))]
+              (anomaly/let-ok [_ (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))]
                 {:credential/id (second k) :credential/token token :credential/expires-at expiry})
               (denied)))
           (denied))))))

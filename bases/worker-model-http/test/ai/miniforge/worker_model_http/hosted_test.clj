@@ -48,10 +48,18 @@
 (defn- ^{:stratum 0} effect-dir [directory]
   (str (io/file directory "grants" "model-effects")))
 
-(defn- ^{:stratum 0} runtime [directory]
+(defn- ^{:stratum 0} control-dir [directory]
+  (str (io/file directory "grants" "model-controls")))
+
+(defn- ^{:stratum 0} update-control! [ledger tenant f]
+  (let [k (model/hosted-policy-key tenant)
+        {:ledger/keys [revision entry]} (store/read-entry ledger k)]
+    (store/write-entry! ledger k revision (f entry))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} runtime [directory]
   (let [now (atom (Instant/parse "2026-12-15T12:00:00Z"))
-        credentials (ledger/file-ledger (str directory "/credentials"))
-        launches (ledger/file-ledger (str directory "/launches"))
         observe-model! (atom (fn [seen _] seen))
         provider (env/fake-provider {:fake/model-observe! #(@observe-model! %1 %2)})
         pin (select-keys (grant/open-admission-store! directory) [:store/id :store/backend])
@@ -72,32 +80,31 @@
                      {:provider provider :clock #(deref now)
                       :emit! #(swap! receipts conj %) :persist! (constantly nil) :ledger observed-leases
                       :model-grant-directory directory :model-authority-pin pin})
-        controls (ledger/file-ledger (str directory "/controls"))
+        controls (ledger/file-ledger (control-dir directory))
+        policy-key? #(= :worker-model/tenant (first %))
         before-control-read! (atom (fn [_] nil))
         before-control-write! (atom (fn [_] nil))
         observed-controls (reify store/LedgerStore
-                            (read-entry [_ k] (@before-control-read! k) (store/read-entry controls k))
+                            (read-entry [_ k]
+                              (when (policy-key? k) (@before-control-read! k))
+                              (store/read-entry controls k))
                             (write-entry! [_ k revision entry]
-                              (@before-control-write! k)
+                              (when (policy-key? k) (@before-control-write! k))
                               (store/write-entry! controls k revision entry))
                             (entries [_] (store/entries controls)))
         calls (atom [])
         respond! (atom (fn [_] (fixture/answer "resp_hosted")))
-        options {:environment environment :credentials credentials :credential-ttl-seconds 30
+        options {:environment environment :credential-ttl-seconds 30
                  :grant-directory directory :clock #(deref now)
-                 :controls observed-controls :launches launches
-                 :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
-    {:options options :now now :controls controls :launches launches :pin pin :before-read! before-control-read!
+                 :generate! (fn [call] (swap! calls conj call) (@respond! call))}
+        authority (with-redefs [ledger/file-ledger (fn [dir]
+                                                     (is (= (control-dir directory) dir))
+                                                     observed-controls)]
+                    (model/hosted-authority options))]
+    {:options options :now now :controls controls :pin pin :before-read! before-control-read!
      :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
      :calls calls :on-lease-read! on-lease-read! :on-lease-write! on-lease-write!
-     :observe-model! observe-model! :authority (model/hosted-authority options)}))
-
-(defn- ^{:stratum 0} update-control! [ledger tenant f]
-  (let [k (model/hosted-policy-key tenant)
-        {:ledger/keys [revision entry]} (store/read-entry ledger k)]
-    (store/write-entry! ledger k revision (f entry))))
-
-;------------------------------------------------------------------------------ Layer 1
+     :observe-model! observe-model! :authority authority}))
 
 (defn- ^{:stratum 1} workload [{:keys [options now controls authority]} & [session-ttl]]
   (let [{:keys [environment grant-directory]} options
@@ -144,7 +151,9 @@
                       #(assoc-in % [:approvals (:effect/id scope)] {:approval approval :envelope envelope}))
      scope)))
 
-(deftest ^{:stratum 1} test-a-different-root-with-the-original-marker-cannot-use-the-authority-pin
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-different-root-with-the-original-marker-cannot-use-the-authority-pin
   (fixture/with-store
     (fn [directory]
       (let [{:keys [pin]} (runtime directory)
@@ -157,13 +166,15 @@
               copied-generation (io/file (effect-dir copy-root) ".ownership-root")]
           (io/make-parents copied-generation)
           (Files/createLink (.toPath copied-generation) (.toPath generation)))
+        (let [generation (io/file (control-dir directory) ".ownership-root")
+              copied-generation (io/file (control-dir copy-root) ".ownership-root")]
+          (io/make-parents copied-generation)
+          (Files/createLink (.toPath copied-generation) (.toPath generation)))
         (let [opened (env/create-controller
                       {:provider (env/fake-provider {}) :clock #(Instant/now)
                        :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
                        :model-grant-directory copy-root :model-authority-pin pin})]
           (is (= :unavailable (:anomaly/type opened))))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-hosted-workload-and-context-run-through-the-http-boundary
   (fixture/with-store
@@ -185,14 +196,39 @@
           (is (= :succeeded (:effect/state record)))
           (is (= {:model/provider-id "resp_hosted"} (:effect/observed record)))
           (is (not (str/includes? (pr-str record) "fixture context"))))
-        (let [reopened (model/hosted-authority (assoc options :credentials
-                                                    (ledger/file-ledger (str directory "/credentials"))))
+        (let [reopened (model/hosted-authority options)
               retry (gateway/hosted-handler reopened profile)
               rotated ((:issue-credential! reopened) (:acting a) (:binding a) profile)]
           (is (= 409 (:status (retry (fixture/post token body)))))
           (is (= 409 (:status (retry (fixture/post (:credential/token rotated) body)))))
-          (is (not (str/includes? (pr-str (store/entries (:credentials options))) token))))
+          (is (not (str/includes? (pr-str (store/entries (:controls r))) token))))
         (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-gateways-share-pinned-hosted-credentials-and-policy
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options controls calls] :as r} (runtime directory)
+            a (workload r)
+            b (workload r)
+            peer (model/hosted-authority options)
+            handler (gateway/hosted-handler authority profile)
+            tenant (get-in b [:acting :acting/tenant-id])
+            alternate (ledger/file-ledger (str directory "/different-controls"))]
+        (approve! r a fixture/turn #{:fixture/public})
+        (let [scope (approve! r b fixture/turn #{:fixture/public})
+              {:ledger/keys [revision entry]} (store/read-entry controls (model/hosted-policy-key tenant))]
+          (is (nil? (model/hosted-authority (assoc options :controls alternate))))
+          (is (nil? (model/hosted-authority (assoc options :credentials alternate))))
+          (is (nil? (model/hosted-authority (assoc options :launches alternate))))
+          (is (map? ((:revoke-credential! peer) (get-in a [:credential :credential/id]))))
+          (is (map? ((:write-controls! peer) tenant revision (update entry :approvals dissoc (:effect/id scope)))))
+          (is (= 403 (:status (handler (fixture/post (get-in a [:credential :credential/token]) fixture/turn)))))
+          (is (= 403 (:status (handler (fixture/post (get-in b [:credential :credential/token]) fixture/turn)))))
+          (is (empty? @calls)))
+        (is (.renameTo (io/file (control-dir directory)) (io/file directory "original-controls")))
+        (is (.mkdir (io/file (control-dir directory))))
+        (is (nil? (model/hosted-authority options)))
+        (is (= 503 (:status (handler (fixture/post (get-in b [:credential :credential/token]) fixture/turn)))))))))
 
 (deftest ^{:stratum 2} test-hosted-policy-refuses-restricted-unknown-mixed-and-stale-approvals
   (fixture/with-store
@@ -462,14 +498,14 @@
             key (model/hosted-policy-key tenant)
             {:ledger/keys [revision entry]} (store/read-entry controls key)
             grants (io/file directory "grants")
-            credentials (:credentials options)
-            before (store/entries credentials)]
+            before (store/entries controls)]
         (is (.renameTo grants (io/file directory "original-grants")))
         (is (.mkdir grants))
         (is (= :unavailable (:anomaly/type ((:write-controls! authority) tenant revision (assoc entry :approvals {})))))
         (is (= :unavailable (:anomaly/type ((:revoke-credential! authority) (:credential/id credential)))))
-        (is (= entry (:ledger/entry (store/read-entry controls key))))
-        (is (= before (store/entries credentials)))))))
+        (let [original (ledger/file-ledger (str (io/file directory "original-grants" "model-controls")))]
+          (is (= entry (:ledger/entry (store/read-entry original key))))
+          (is (= before (store/entries original))))))))
 
 (deftest ^{:stratum 2} test-dispatch-refuses-storage-replacement-during-target-observation
   (fixture/with-store

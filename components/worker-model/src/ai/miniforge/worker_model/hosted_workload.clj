@@ -51,8 +51,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} launch-matches? [{:keys [launches]} binding profile]
-  (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry launches (launch-key binding))]
+(defn- ^{:stratum 1} launch-matches? [{:keys [authority-ledger]} binding profile]
+  (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry authority-ledger (launch-key binding))]
     (and (m/validate Launch entry)
          (= binding (:launch/binding entry))
          (= (dissoc profile :model/policy-revision)
@@ -61,10 +61,10 @@
 (defn ^{:stratum 1} record-launch!
   "Retain a trusted launch reservation once. Withdraw access through the
    bearer or worker grant revocation ports."
-  [{:keys [launches]} binding profile]
+  [{:keys [authority-ledger]} binding profile]
   (let [entry {:launch/state :launch/admitted :launch/binding binding :launch/profile profile}]
     (if (m/validate Launch entry)
-      (ledger/write-entry! launches (launch-key binding) nil entry)
+      (ledger/write-entry! authority-ledger (launch-key binding) nil entry)
       (credential/denied))))
 
 ;------------------------------------------------------------------------------ Layer 2
