@@ -43,9 +43,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} execute-claimed!
-  [ports profile auth proposal input id output record]
+  [ports profile credential auth proposal input id output record]
   (if (and (exact? (:model/invocation-grant-id auth) proposal record)
-           (authority/allowed? ports auth proposal input id))
+           (authority/allowed? ports credential auth proposal input id))
     (let [call (assoc (select-keys profile [:model/destination :model/id]) :model/input input)
           result (authority/port-call (:generate! ports) call)
           provider-id (:model/provider-id result)
@@ -84,7 +84,7 @@
                   answer (effect/commit-current! effect-directory effect-id grant-id
                                                  (partial authority/resolve-grant current-grant! principal effect-id)
                                                  clock
-                                                 (partial execute-claimed! ports profile auth proposal input effect-id output))]
+                                                 (partial execute-claimed! ports profile credential auth proposal input effect-id output))]
               (if (= :succeeded (:effect/state answer))
                 (assoc @output :model/effect-id effect-id)
                 answer))))))))

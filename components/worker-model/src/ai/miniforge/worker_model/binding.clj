@@ -40,11 +40,8 @@
       (:worker/environment-uid binding) (:worker/lease-generation binding)]))
 
 (defn ^{:stratum 0} proposal [profile authenticated input]
-  {:model/profile profile
-   :model/audience (:model/audience authenticated)
-   :model/invocation-grant-id (:model/invocation-grant-id authenticated)
-   :model/binding (:model/binding authenticated)
-   :model/input-sha256 (hash/content-hash input)})
+  (merge (select-keys authenticated [:model/audience :model/invocation-grant-id :model/binding :model/context-sha256])
+         {:model/profile profile :model/input-sha256 (hash/content-hash input)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

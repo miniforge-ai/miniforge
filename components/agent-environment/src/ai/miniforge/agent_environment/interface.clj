@@ -28,6 +28,7 @@
    [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
+   [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
@@ -117,6 +118,14 @@
    namespace now carries another UID."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/readiness c acting lease)))
+
+(defn ^{:stratum 0} active-lease
+  "The live, ready lease and its expiry. Verify the provider UID and reread
+   the controller ledger for the acquiring principal, generation and active
+   state. Returns nil or an anomaly when the lease cannot authorize new work."
+  [c acting lease]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease)
+      (active-lease/active-lease c acting lease)))
 
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
