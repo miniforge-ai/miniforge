@@ -31,14 +31,49 @@
   (is (= (msg/ts message-key) (:effect/failure record)))
   (is (empty? (trial/mutations calls))))
 
+(defn- ^{:stratum 0} stop-and-report! [report scenario]
+  (reset! report (trial/change! :stop scenario)))
+
+(defn- ^{:stratum 0} stop-after-allow! [armed? scenario authorize! & args]
+  (let [result (apply authorize! args)]
+    (when (and (grant/authorized? result) (compare-and-set! armed? true false))
+      (trial/change! :stop scenario))
+    result))
+
+(defn- ^{:stratum 0} stop-before-success-audit! [record! report scenario ctx directory effect-id decision]
+  (let [record (effect/read-record directory effect-id)]
+    (when (= :succeeded (:effect/state record))
+      (reset! report (trial/change! :stop scenario)))
+    (record! ctx directory effect-id decision)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
-  (with-redefs [audit/record! (partial after-disposition! :proposed audit/record! (partial trial/change! :stop scenario))]
-    (let [[_ calls] (trial/execute scenario)
-          record (retained-record scenario)]
-      (is (= :failed (:effect/state record)))
-      (is (empty? (trial/mutations calls))))))
+  (let [report (atom nil)]
+    (with-redefs [audit/record! (partial after-disposition! :proposed audit/record!
+                                        (partial stop-and-report! report scenario))]
+      (let [[_ calls] (trial/execute scenario)
+            record (retained-record scenario)]
+        (is (false? (:effects-settled? @report)))
+        (is (= :failed (:effect/state record)))
+        (is (empty? (trial/mutations calls)))))))
+
+(defn- ^{:stratum 1} check-stop-after-grant! [scenario]
+  (let [armed? (atom false)]
+    (with-redefs [audit/record! (partial after-disposition! :committing audit/record! #(reset! armed? true))
+                  grant/authorize (partial stop-after-allow! armed? scenario grant/authorize)]
+      (let [[_ calls] (trial/execute scenario)]
+        (is (false? @armed?))
+        (assert-no-submission! :experiment/native-start-refused (retained-record scenario) calls)))))
+
+(defn- ^{:stratum 1} check-stop-before-final-audit! [scenario]
+  (let [report (atom nil)]
+    (with-redefs [audit/record! (partial stop-before-success-audit! audit/record! report scenario)]
+      (let [[result calls] (trial/execute scenario)]
+        (is (= :succeeded (:effect/state result)))
+        (is (false? (:effects-settled? @report)))
+        (is (= 1 (count (trial/mutations calls))))
+        (is (true? (:effects-settled? (trial/change! :stop scenario))))))))
 
 (defn- ^{:stratum 1} check-fatal-clock! [{:keys [host/runtime] :as scenario}]
   (let [armed? (atom false)
@@ -74,6 +109,12 @@
 
 (deftest ^{:stratum 2} stop-after-proposal-audit-persistently-refuses-the-replica-patch
   (trial/with-executable check-stop-after-proposal!))
+
+(deftest ^{:stratum 2} stop-after-current-grant-allows-still-prevents-the-patch
+  (trial/with-executable check-stop-after-grant!))
+
+(deftest ^{:stratum 2} stop-before-final-audit-still-sees-an-active-replica-effect
+  (trial/with-executable check-stop-before-final-audit!))
 
 (deftest ^{:stratum 2} fatal-replica-commit-clock-error-releases-the-slot-and-rethrows
   (trial/with-executable check-fatal-clock!))

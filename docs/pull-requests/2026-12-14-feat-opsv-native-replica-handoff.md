@@ -36,9 +36,9 @@ The provider diagnostics are API surface class 1 (internal EDN).
 ## Testing plan
 
 Use mocked transport and the retained transaction fixture to verify
-the durable refusal, fatal-error propagation, and stop reporting both
-while observing an owned response and after it settles. Run both
-supported runtimes and the normal PR gates.
+the durable refusal, fatal-error propagation, and stop reporting at
+proposal audit, after the grant recheck, during response observation,
+and before final audit. Run both supported runtimes and normal gates.
 
 ## Deployment plan
 
