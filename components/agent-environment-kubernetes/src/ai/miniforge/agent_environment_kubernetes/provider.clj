@@ -319,14 +319,18 @@
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names
    another cluster: an environment there is never reported absent."
-  [settings target run]
+  [settings target run & [verify-namespace?]]
   (let [namespace (:target/namespace target)
         uid (:target/uid target)
         known (cluster/namespace-identity run namespace)]
     (cond
       (anomaly/anomaly? known) known
       (and uid (not= (:handle/cluster-uid (handle/parts uid)) (:cluster/uid known))) (cluster-mismatch target known)
-      :else (observed-state settings run namespace known))))
+      :else (let [seen (observed-state settings run namespace known)]
+              (if (and verify-namespace? (:observed/ready? seen))
+                (anomaly/let-ok [current (cluster/namespace-identity run namespace)]
+                  (assoc seen :observed/ready? (= known current)))
+                seen)))))
 
 (defn- ^{:stratum 1} deprovision
   "Delete the target's namespace only under its UID, on its cluster. A target
@@ -368,7 +372,7 @@
   protocol/ModelObservationProvider
   (observe-model-target [this target timeout-ms]
     (let [deadline (kubectl/deadline-in timeout-ms)]
-      (observe-answer (observe settings target (runner-for this timeout-ms :operation)) timeout-ms deadline)))
+      (observe-answer (observe settings target (runner-for this timeout-ms :operation) true) timeout-ms deadline)))
 
   protocol/NamespaceKeyProvider
   (revoke-key! [this target]

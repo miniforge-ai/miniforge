@@ -219,6 +219,11 @@
   "Path for spend records beneath the shared authority and ownership locks."
   path/model-effect-directory)
 
+(def ^{:stratum 0} with-model-admission!
+  "Hold the usual ordered grant admission locks and pass a check for their
+   physical identities through the hosted spend claim."
+  model-owner/with-admission!)
+
 (def ^{:stratum 0} with-model-owner!
   "Hold the effect's ownership lock and pass its backend identity to run!.
    Recovery passes false for create? so a missing lock cannot prove a drain."

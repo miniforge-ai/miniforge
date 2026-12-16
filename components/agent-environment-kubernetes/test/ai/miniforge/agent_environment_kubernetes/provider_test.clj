@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.provider-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
@@ -325,6 +326,19 @@
         (is (= {:observed/uid (:target/uid fx/target)
                 :observed/generation fx/generation :observed/ready? false}
                (protocol/observe-model-target p fx/target 5000)))))))
+
+(deftest ^{:stratum 1} test-model-observation-rechecks-namespace-after-reading-the-pod
+  (let [r (atom 0)
+        identity! cluster/namespace-identity
+        p (provider (atom []) healthy)]
+    (with-redefs [cluster/namespace-identity
+                  (fn [run namespace]
+                    (let [known (identity! run namespace)]
+                      (cond-> known (= 2 (swap! r inc)) (assoc :namespace/terminating? true))))]
+      (is (= {:observed/uid (:target/uid fx/target)
+              :observed/generation fx/generation :observed/ready? false}
+             (protocol/observe-model-target p fx/target 5000)))
+      (is (= 2 @r)))))
 
 (deftest ^{:stratum 1} test-observe-reports-the-labelled-generation-and-unreadable-namespaces
   (testing "given the namespace → its UID joined to the cluster's, and its labelled generation"

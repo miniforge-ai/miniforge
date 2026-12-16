@@ -35,7 +35,8 @@
                   backend (assoc :effect/dispatch-backend backend))]
     (anomaly/let-ok [claimed (record/advance! dir t changes now)
                    _ (durability/confirm! (store/record-file dir (:effect/id t)))]
-      {:claim/record claimed :claim/deadline deadline :claim/current? current?})))
+      {:claim/record claimed :claim/deadline deadline
+       :claim/current? (if (current?) current? (constantly false))})))
 
 (defn- ^{:stratum 0} unknown [record]
   {:effect/id (:effect/id record) :effect/state :unknown-outcome})

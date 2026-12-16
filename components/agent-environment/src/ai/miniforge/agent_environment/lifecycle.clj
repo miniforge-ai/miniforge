@@ -143,8 +143,10 @@
                      live (when signed? (support/entry-check c :environment/model-dispatch acting lease))
                      refused (:refusal live)]
       (when-let [request (when-not refused (get-in live [:entry :entry/request]))]
-        (let [^Instant deadline (first (sort (map lease/->instant
-                                                  [(:grant/expires-at current) (:environment/expires-at request) ceiling])))]
+        (let [observed-until (.plusMillis ^Instant (support/now c) model-observation/max-observe-ms)
+              ^Instant deadline (first (sort (map lease/->instant
+                                                  [(:grant/expires-at current) (:environment/expires-at request)
+                                                   ceiling observed-until])))]
           (anomaly/let-ok [ready (observed c lease target deadline)]
             (if-not (get-in ready [:call/value :readiness/ready?])
               (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})

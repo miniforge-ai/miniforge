@@ -141,6 +141,11 @@
   [c]
   (:controller/model-authority c))
 
+(defn ^{:stratum 0} model-clock
+  "Runtime clock used for the lease and all hosted model authority deadlines."
+  [c]
+  (:controller/clock c))
+
 (defn ^{:stratum 0} model-dispatch!
   "Admit one trusted synchronous model operation on the live lease and
    retain the admission until the operation returns. A concurrent cancel or

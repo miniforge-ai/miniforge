@@ -14,12 +14,14 @@
 (defn- ^{:stratum 0} failure []
   (anomaly/anomaly :unavailable (msg/t :store/read-failed) {}))
 
-(defn ^{:stratum 0} owner-current? [store id backend]
-  (and (admission-store/current? store)
-       (= (:store/lock-file backend)
-          (path/file-identity (path/admission-lock (:store/directory store) id) false))))
+(defn- ^{:stratum 0} lock-current? [dir id expected]
+  (and expected (= expected (path/file-identity (path/admission-lock dir id) false))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} owner-current? [store id backend]
+  (and (admission-store/current? store)
+       (lock-current? (:store/directory store) id (:store/lock-file backend))))
 
 (defn ^{:stratum 1} with-current! [store run!]
   (if (admission-store/current? store)
@@ -41,7 +43,20 @@
         (if (same?) result (failure)))
       (failure))))
 
-(defn ^{:stratum 1} with-owner! [store effect-id create? run!]
+(defn ^{:stratum 1} with-admission! [store ids run!]
+  (let [dir (:store/directory store)
+        keep! (fn [next! id]
+                (fn [held]
+                  (lock/call! dir id true true false #(next! (assoc held id %)))))
+        check! (fn [held]
+                 (run! #(every? (fn [[id key]] (lock-current? dir id key)) held)))]
+    (if (admission-store/current? store)
+      ((reduce keep! check! (reverse (sort-by str (distinct ids)))) {})
+      (failure))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} with-owner! [store effect-id create? run!]
   (if (admission-store/current? store)
     (lock/call! (:store/directory store) effect-id create? true
                 (fn [lock-id]

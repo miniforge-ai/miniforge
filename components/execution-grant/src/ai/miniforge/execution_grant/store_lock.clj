@@ -60,25 +60,27 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
-  [dir id create? owned? thunk]
-  (let [file (path/admission-lock dir id)]
+  ([dir id create? tracked? thunk]
+   (call! dir id create? tracked? tracked? thunk))
+  ([dir id create? tracked? sync? thunk]
+   (let [file (path/admission-lock dir id)]
     (anomaly/let-ok [k (lock-key file id create?)]
       (let [[before _] (swap-vals! held-paths conj k)]
         (if (contains? before k)
           (busy)
           (try
-            (anomaly/let-ok [_ (when (and owned? create?) (create-lock-file! file))]
-              (let [before-open (when owned? (path/file-identity file false))]
-                (if (and owned? (nil? before-open))
+            (anomaly/let-ok [_ (when (and tracked? create?) (create-lock-file! file))]
+              (let [before-open (when tracked? (path/file-identity file false))]
+                (if (and tracked? (nil? before-open))
                   (unavailable)
-                  (anomaly/let-ok [opened (open-channel file (and create? (not owned?)))]
+                  (anomaly/let-ok [opened (open-channel file (and create? (not tracked?)))]
                     (with-open [^FileChannel channel opened]
                       (if (try-lock channel)
-                        (anomaly/let-ok [_ (when (and owned? create?) (sync-lock! channel file))]
-                          (if (and owned? (not= before-open (path/file-identity file false)))
+                        (anomaly/let-ok [_ (when (and sync? create?) (sync-lock! channel file))]
+                          (if (and tracked? (not= before-open (path/file-identity file false)))
                             (unavailable)
                             (thunk before-open)))
                         (busy)))))))
-            (finally (swap! held-paths disj k))))))))
+            (finally (swap! held-paths disj k)))))))))
 
 (comment (call! nil nil false false identity))

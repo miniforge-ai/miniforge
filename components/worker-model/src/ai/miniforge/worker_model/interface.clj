@@ -77,17 +77,18 @@
 
 (defn ^{:stratum 0} hosted-authority
   "Compose the hosted gateway with the environment controller, credential,
-   launch, and tenant-control ledgers, clock and provider. Use the controller's
-   verified authority tree for both grants and effects.
+   launch, and tenant-control ledgers and the provider. Use the controller's
+   clock and its verified authority tree for grants and effects.
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
    updates through :write-controls! with the tenant and expected revision."
-  [{:keys [environment clock effect-directory generate!] :as options}]
+  [{:keys [environment effect-directory generate!] :as options}]
   (let [{:store/keys [directory] :as owner} (env/model-authority-store environment)
+        clock (env/model-clock environment)
         spend-dir (grant/model-effect-directory owner)
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
-        bound (assoc options :grant-directory directory :effect-directory spend-dir
+        bound (assoc options :clock clock :grant-directory directory :effect-directory spend-dir
                      :authority-store owner :current-grant! current!)]
     (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))

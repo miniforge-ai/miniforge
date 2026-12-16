@@ -105,19 +105,21 @@
   (assoc (select-keys (:effect/proposal record) scope-keys) :effect/id id))
 
 (defn ^{:stratum 1} admit!
-  [{:keys [environment grant-directory current-grant!] :as options} token auth proposal commit!]
+  [{:keys [environment authority-store current-grant!] :as options} token auth proposal commit!]
   (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
         dispatch! (fn [provision-id check-provision! backend current?]
-                    (let [permit (partial permit! options token auth scope provision-id check-provision! backend current?)
+                    (let [permit (partial permit! options token auth scope provision-id check-provision! backend)
                           ids [provision-id (:worker/grant-id binding) invocation-grant-id
                                (:worker/tenant-id binding) (credential/bearer-lock-id token)]
                           guarded (fn [claim!]
-                                    (grant/with-admission! grant-directory ids
-                                      #(anomaly/let-ok [current (authority/resolve-grant current-grant!
-                                                                                        (:acting/principal-id acting)
-                                                                                        (:effect/id scope) invocation-grant-id)]
-                                         (claim! current (partial permit (:grant/expires-at current))))))]
+                                    (grant/with-model-admission! authority-store ids
+                                      (fn [locks-current?]
+                                        (anomaly/let-ok [current (authority/resolve-grant current-grant!
+                                                                                         (:acting/principal-id acting)
+                                                                                         (:effect/id scope) invocation-grant-id)]
+                                          (claim! current (partial permit #(and (current?) (locks-current?))
+                                                                   (:grant/expires-at current)))))))]
                       (call-result (commit! guarded))))
         result (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope) dispatch!)]
     (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))

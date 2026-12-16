@@ -463,6 +463,25 @@
         (is (nil? (effect/read-record (effect-dir directory) (:effect/id scope))))
         (is (empty? @calls))))))
 
+(deftest ^{:stratum 2} test-model-claim-refuses-replaced-provision-grant-lock
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority calls before-read! observe-model!] :as r} (runtime directory)
+            {:keys [credential provision] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)
+            reads (atom 0)
+            lock (io/file directory "grants" (str (:grant/id provision) ".admission.lock"))]
+        (reset! before-read! (fn [_] (swap! reads inc)))
+        (reset! observe-model! (fn [seen _]
+                                 (when (= 4 @reads)
+                                   (is (.renameTo lock (io/file directory "original-provision-lock")))
+                                   (spit lock ""))
+                                 seen))
+        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
+        (is (empty? @calls))))))
+
 (deftest ^{:stratum 2} test-bearer-issuance-checks-provider-generation
   (fixture/with-store
     (fn [directory]
@@ -508,17 +527,19 @@
 (deftest ^{:stratum 2} test-authorized-retry-retains-the-id-after-expiry-before-delivery
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority now calls] :as r} (runtime directory)
+      (let [{:keys [authority options now calls] :as r} (runtime directory)
             {:keys [acting binding credential] :as workload} (workload r)
             id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
-            handler (gateway/hosted-handler authority profile)
+            stale-gateway-clock (constantly @now)
+            independent (model/hosted-authority (assoc options :clock stale-gateway-clock))
+            handler (gateway/hosted-handler independent profile)
             confirm! durability/confirm!
             spend-file (io/file (effect-dir directory) (str id ".edn"))]
         (with-redefs [durability/confirm! (fn [file]
                                            (let [result (confirm! file)]
                                              (when (and (= spend-file file)
                                                         (= :committing (:effect/state (effect/read-record (effect-dir directory) id))))
-                                               (swap! now #(.plusSeconds ^Instant % 30)))
+                                               (swap! now #(.plusSeconds ^Instant % 6)))
                                              result))]
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
         (is (= :failed (:effect/state (effect/read-record (effect-dir directory) id))))
