@@ -339,20 +339,20 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} authorize-model-claim!
-  "Order the model spend permit against cancellation using the same lease
-   record. A fence that wins leaves the spend unauthorized."
-  [c acting lease id]
+(defn ^{:stratum 2} advance-model-claim!
+  "Move this admission from its expected lease permit state. Both writes
+   check the cancellation fence. Only the final write authorizes spend."
+  [c acting lease id expected next-state]
   (let [refusal-of (partial call-refusal c :environment/model-dispatch acting lease)
-        permit (fn [entry]
-                 (let [path [:entry/admissions id]]
-                   (if (and (get-in entry path) (nil? (refusal-of entry)))
-                     (assoc-in entry (conj path :admission/spend-authorized?) true)
-                     entry)))]
-    (anomaly/let-ok [changed (controller/settle! c lease permit)]
-      (let [{:ledger/keys [before after]} changed
-            marker [:entry/admissions id :admission/spend-authorized?]]
-        (when (and (not (get-in before marker)) (get-in after marker))
+        path [:entry/admissions id]
+        marker (conj path :admission/spend-state)
+        advance (fn [entry]
+                  (if (and (get-in entry path) (= expected (get-in entry marker)) (nil? (refusal-of entry)))
+                    (assoc-in entry marker next-state)
+                    entry))]
+    (anomaly/let-ok [changed (controller/settle! c lease advance)]
+      (let [{:ledger/keys [before after]} changed]
+        (when (and (= expected (get-in before marker)) (= next-state (get-in after marker)))
           after)))))
 
 (defn ^{:stratum 2} cleared!

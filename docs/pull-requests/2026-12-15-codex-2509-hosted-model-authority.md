@@ -43,8 +43,9 @@ and the binding. A restart can resume using the same ledger.
   and supplies the live policy and approval records. The gateway checks
   every label against the tenant's policy for the selected destination
   and model. It records lease admission and verifies that the environment
-  still reports the expected UID, generation and readiness within a bounded
-  observation. The lease update then orders spend authorization against
+  still reports the expected UID, generation and readiness before and after
+  the lease checkpoint, under one short deadline. A final lease update
+  authorizes spend only after the observations and orders it against
   cancellation. The spend claim
   holds the provision, session, invocation, tenant and bearer locks. It
   checks current tenant and bearer revisions and their earliest deadline.

@@ -371,7 +371,7 @@
                               (reset! on-lease-read! (fn [_] (delete!))))))
             :lease-write (reset! on-lease-write!
                            (fn [entry]
-                             (when (some :admission/spend-authorized? (vals (:entry/admissions entry)))
+                             (when (some #(= :checking (:admission/spend-state %)) (vals (:entry/admissions entry)))
                                (delete!)))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
@@ -396,14 +396,16 @@
             {:keys [acting lease credential] :as workload} (workload r)
             scope (approve! r workload fixture/turn #{:fixture/public})
             handler (gateway/hosted-handler authority profile)
-            reads (atom 0)]
+            reads (atom 0)
+            permit-reads (atom 0)]
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen timeout-ms]
-                                 (when (= 4 @reads)
+                                 (when (and (= 4 @reads) (= 2 (swap! permit-reads inc)))
                                    (is (<= 1 timeout-ms 5000))
                                    (env/cancel! (:environment options) acting lease))
                                  seen))
         (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (= 2 @permit-reads))
         (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))))))
 

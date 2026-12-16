@@ -146,20 +146,19 @@
         (let [observed-until (.plusMillis ^Instant (support/now c) model-observation/max-observe-ms)
               ^Instant deadline (first (sort (map lease/->instant
                                                   [(:grant/expires-at current) (:environment/expires-at request)
-                                                   ceiling observed-until])))]
-          (anomaly/let-ok [ready (observed c lease target deadline)]
-            (if-not (get-in ready [:call/value :readiness/ready?])
-              (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
-              (anomaly/let-ok [entry (support/authorize-model-claim! c acting lease admission-id)]
-                (when entry
-                  (anomaly/let-ok [confirmed (observed c lease target deadline)]
-                    (let [now (support/now c)]
-                      (cond
-                        (not (get-in confirmed [:call/value :readiness/ready?]))
-                        (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
-                        (and (.isAfter deadline now)
-                             (nil? (admission/grant-refusal :effect/provision current acting request now)))
-                        deadline))))))))))))
+                                                   ceiling observed-until])))
+              ready! #(anomaly/let-ok [seen (observed c lease target deadline)]
+                        (if (get-in seen [:call/value :readiness/ready?])
+                          true
+                          (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))]
+          (anomaly/let-ok [_ (ready!)
+                           checking (support/advance-model-claim! c acting lease admission-id nil :checking)
+                           confirmed (when checking (ready!))
+                           authorized (when confirmed (support/advance-model-claim! c acting lease admission-id :checking :authorized))]
+            (let [now (support/now c)]
+              (when (and authorized (.isAfter deadline now)
+                         (nil? (admission/grant-refusal :effect/provision current acting request now)))
+                deadline))))))))
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
