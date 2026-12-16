@@ -368,6 +368,24 @@
     (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))
     (is (not (grant/authorized? (grant/authorize (grant/current dir id) usage now))))))
 
+(deftest ^{:stratum 2} revocation-refuses-to-acknowledge-a-lock-replaced-during-publication
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        lock (io/file dir "grants" (str id ".admission.lock"))
+        original (io/file dir "old-lock")
+        sync! durability/sync-ancestry!]
+    (is (= g (grant/register! dir g)))
+    (spit (io/file dir "grants" ".admission-store.edn") "{")
+    (with-redefs [durability/sync-ancestry!
+                  (fn [directory]
+                    (is (.renameTo lock original))
+                    (spit lock "")
+                    (sync! directory))]
+      (is (= :fault (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now)))))
+    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/superseded later))))
+    (is (= :revocation/operator (:grant/revocation-reason (grant/current dir id))))))
+
 (deftest ^{:stratum 2} failed-publication-sync-cannot-acknowledge-revocation-test
   (let [dir (tmp-dir)
         g (issued)

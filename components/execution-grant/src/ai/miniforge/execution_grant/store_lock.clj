@@ -27,6 +27,11 @@
   (try (.tryLock channel)
        (catch Exception _ nil)))
 
+(defn- ^{:stratum 0} same-lock? [^File file expected]
+  (and (path/safe? file)
+       (Files/isRegularFile (.toPath file) path/no-follow-options)
+       (= expected (path/file-identity file false))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} lock-key [^File file id create?]
@@ -60,27 +65,30 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
-  ([dir id create? tracked? thunk]
-   (call! dir id create? tracked? tracked? thunk))
-  ([dir id create? tracked? sync? thunk]
+  ([dir id create? mode thunk]
+   (call! dir id create? mode (true? mode) thunk))
+  ([dir id create? mode sync? thunk]
    (let [file (path/admission-lock dir id)]
-    (anomaly/let-ok [k (lock-key file id create?)]
-      (let [[before _] (swap-vals! held-paths conj k)]
-        (if (contains? before k)
-          (busy)
-          (try
-            (anomaly/let-ok [_ (when (and tracked? create?) (create-lock-file! file))]
-              (let [before-open (when tracked? (path/file-identity file false))]
-                (if (and tracked? (nil? before-open))
-                  (unavailable)
-                  (anomaly/let-ok [opened (open-channel file (and create? (not tracked?)))]
-                    (with-open [^FileChannel channel opened]
-                      (if (try-lock channel)
-                        (anomaly/let-ok [_ (when (and sync? create?) (sync-lock! channel file))]
-                          (if (and tracked? (not= before-open (path/file-identity file false)))
-                            (unavailable)
-                            (thunk before-open)))
-                        (busy)))))))
-            (finally (swap! held-paths disj k)))))))))
+     (anomaly/let-ok [k (lock-key file id create?)]
+       (let [[before _] (swap-vals! held-paths conj k)]
+         (if (contains? before k)
+           (busy)
+           (try
+             (anomaly/let-ok [_ (when (and mode create?) (create-lock-file! file))]
+               (let [before-open (when mode (path/file-identity file false))]
+                 (if (and (true? mode) (nil? before-open))
+                   (unavailable)
+                   (anomaly/let-ok [opened (open-channel file (and create? (not mode)))]
+                     (with-open [^FileChannel channel opened]
+                       (if (try-lock channel)
+                         (anomaly/let-ok [_ (when (and sync? create?) (sync-lock! channel file))]
+                           (if (and mode (not (same-lock? file before-open)))
+                             (unavailable)
+                             (let [result (thunk before-open)]
+                               (if (and (= mode :verify-publication) (not (same-lock? file before-open)))
+                                 (unavailable)
+                                 result))))
+                         (busy)))))))
+             (finally (swap! held-paths disj k)))))))))
 
 (comment (call! nil nil false false identity))
