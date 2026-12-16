@@ -17,6 +17,12 @@
 (defn- ^{:stratum 0} lock-current? [dir id expected]
   (and expected (= expected (path/file-identity (path/admission-lock dir id) false))))
 
+(defn- ^{:stratum 0} grant-root-current? [{:store/keys [directory backend]}]
+  (when-let [expected (and directory (:store/lock-root backend))]
+    (let [file (path/admission-lock directory ".authority")]
+      (and (path/safe? file)
+           (= expected (path/file-identity (.getParentFile ^java.io.File file) true))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} owner-current? [store id backend]
@@ -32,16 +38,10 @@
 (defn ^{:stratum 1} with-grant-root!
   "Confirm the physical grant directory without reading model spend data."
   [store run!]
-  (let [dir (:store/directory store)
-        expected (get-in store [:store/backend :store/lock-root])
-        same? #(and dir expected
-                    (let [file (path/admission-lock dir ".authority")]
-                      (and (path/safe? file)
-                           (= expected (path/file-identity (.getParentFile ^java.io.File file) true)))))]
-    (if (same?)
-      (let [result (run! dir)]
-        (if (same?) result (failure)))
-      (failure))))
+  (if (grant-root-current? store)
+    (let [result (run! (:store/directory store))]
+      (if (grant-root-current? store) result (failure)))
+    (failure)))
 
 (defn ^{:stratum 1} with-admission! [store ids run!]
   (let [dir (:store/directory store)
@@ -49,8 +49,13 @@
                 (fn [held]
                   (lock/call! dir id true true false #(next! (assoc held id %)))))
         check! (fn [held]
-                 (run! #(every? (fn [[id key]] (lock-current? dir id key)) held)))]
-    (if (admission-store/current? store)
+                 (let [current? #(and (grant-root-current? store)
+                                      (every? (fn [[id key]] (lock-current? dir id key)) held))]
+                   (if (current?)
+                     (let [result (run! current?)]
+                       (if (current?) result (failure)))
+                     (failure))))]
+    (if (grant-root-current? store)
       ((reduce keep! check! (reverse (sort-by str (distinct ids)))) {})
       (failure))))
 

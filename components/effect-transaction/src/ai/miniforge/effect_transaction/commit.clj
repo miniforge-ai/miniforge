@@ -42,6 +42,14 @@
       {:effect/id id :effect/state :unknown-outcome}
       confirmed)))
 
+(defn ^{:stratum 0} unsent! [dir record now outcome current?]
+  (let [written (anomaly/let-ok [failed (record/advance! dir record {:effect/state :failed
+                                                                    :effect/failure (msg/t :grant/recheck-failed {:outcome outcome})}
+                                                    now)
+                                 _ (store/confirm-exact! dir failed)]
+                  (when (current?) failed))]
+    (if (or (nil? written) (anomaly/anomaly? written)) {:effect/id (:effect/id record) :effect/state :unknown-outcome} written)))
+
 (defn- ^{:stratum 0} execute!
   "Persist the authority result, then perform and record the effect."
   [dir t authority ^Instant now effect-fn]

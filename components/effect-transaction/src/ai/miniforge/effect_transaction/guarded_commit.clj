@@ -43,6 +43,9 @@
 (defn- ^{:stratum 0} ->instant [value]
   (if (instance? Instant value) value (Instant/ofEpochMilli (inst-ms value))))
 
+(defn- ^{:stratum 0} current-claim? [dir record current?]
+  (and (current?) (= record (store/read-record dir (:effect/id record))) (current?)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} claim! [dir t clock current permit!]
@@ -66,15 +69,14 @@
             (denied t))))
       (denied t))))
 
-(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn]
+(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn refused?]
   (let [{:claim/keys [record deadline current?]} claimed]
-    (if (and (current?) (= record (store/read-record dir (:effect/id record))))
+    (if (current-claim? dir record current?)
       (let [now (clock)]
-        (if (.isAfter ^Instant deadline ^Instant now)
-          (commit/settle-guarded! dir record effect-fn current?)
-          (record/advance! dir record {:effect/state :failed
-                                       :effect/failure (msg/t :grant/recheck-failed {:outcome "expired-before-dispatch"})}
-                           now)))
+        (cond
+          refused? (commit/unsent! dir record now "admission-failed-before-dispatch" current?)
+          (.isAfter ^Instant deadline ^Instant now) (commit/settle-guarded! dir record effect-fn current?)
+          :else (commit/unsent! dir record now "expired-before-dispatch" current?)))
       (unknown record))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -89,7 +91,7 @@
             claimed @slot]
         (cond
           (:claim/record claimed)
-          (deliver! dir claimed clock effect-fn)
+          (deliver! dir claimed clock effect-fn (anomaly/anomaly? admitted))
           (anomaly/anomaly? claimed) claimed
           (anomaly/anomaly? admitted) admitted
           :else (denied t)))

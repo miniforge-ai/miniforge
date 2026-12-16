@@ -110,14 +110,15 @@
 
 (defn ^{:stratum 2} revoke!
   "Fence one credential by its retained ID. A subsequent read refuses the tombstone."
-  [{:keys [credentials grant-directory]} id]
+  [{:keys [credentials authority-store]} id]
   (when (and (string? id) (re-matches #"[0-9a-f]{64}" id))
     (let [k [::bearer id]]
-      (grant/with-admission! grant-directory [(lock-id id)]
-        #(anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
-           (if (m/validate Credential entry)
-             (ledger/write-entry! credentials k revision {::revoked true})
-             true))))))
+      (grant/with-model-admission! authority-store [(lock-id id)]
+        (fn [_]
+          (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
+            (if (m/validate Credential entry)
+              (ledger/write-entry! credentials k revision {::revoked true})
+              true)))))))
 
 (defn ^{:stratum 2} issue!
   [{:keys [credentials environment clock credential-ttl-seconds]} acting worker-binding profile]

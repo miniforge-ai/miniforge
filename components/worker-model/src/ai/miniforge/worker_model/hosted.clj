@@ -42,7 +42,6 @@
    [:authority-store :map]
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
-   [:grant-directory schema/nonblank]
    [:current-grant! fn?]
    [:clock fn?]
    [:generate! fn?]])
@@ -85,9 +84,9 @@
                        :admission/current? current?})))))))))))
 
 (defn ^{:stratum 0} write-controls!
-  [{:keys [grant-directory controls]} tenant revision entry]
-  (grant/with-admission! grant-directory [tenant]
-    #(ledger/write-entry! controls (context/policy-key tenant) revision entry)))
+  [{:keys [authority-store controls]} tenant revision entry]
+  (grant/with-model-admission! authority-store [tenant]
+    (fn [_] (ledger/write-entry! controls (context/policy-key tenant) revision entry))))
 
 (defn- ^{:stratum 0} call-result [value]
   (if (anomaly/anomaly? value)

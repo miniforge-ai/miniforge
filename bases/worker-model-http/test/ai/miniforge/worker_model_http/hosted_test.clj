@@ -453,6 +453,24 @@
           (is (= :revocation/operator (:grant/revocation-reason (grant/current directory (:grant/id provision))))))
         (is (empty? @calls))))))
 
+(deftest ^{:stratum 2} test-replaced-grant-directory-cannot-acknowledge-hosted-withdrawals
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority controls options] :as r} (runtime directory)
+            {:keys [acting credential] :as workload} (workload r)
+            tenant (:acting/tenant-id acting)
+            key (model/hosted-policy-key tenant)
+            {:ledger/keys [revision entry]} (store/read-entry controls key)
+            grants (io/file directory "grants")
+            credentials (:credentials options)
+            before (store/entries credentials)]
+        (is (.renameTo grants (io/file directory "original-grants")))
+        (is (.mkdir grants))
+        (is (= :unavailable (:anomaly/type ((:write-controls! authority) tenant revision (assoc entry :approvals {})))))
+        (is (= :unavailable (:anomaly/type ((:revoke-credential! authority) (:credential/id credential)))))
+        (is (= entry (:ledger/entry (store/read-entry controls key))))
+        (is (= before (store/entries credentials)))))))
+
 (deftest ^{:stratum 2} test-dispatch-refuses-storage-replacement-during-target-observation
   (fixture/with-store
     (fn [directory]
