@@ -847,6 +847,29 @@
         (is (= :succeeded (:effect/state ((:reconcile! authority) id probe! @now))))
         (is (= 1 (count @calls)))))))
 
+(deftest ^{:stratum 2} test-dispatch-recovers-from-claim-publication-sync-failure
+  (doseq [placed? [false true]]
+    (fixture/with-store
+      (fn [directory]
+        (let [{:keys [authority calls] :as r} (runtime directory)
+              {:keys [credential] :as workload} (workload r)
+              id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
+              handler (gateway/hosted-handler authority profile)
+              request #(fixture/post (:credential/token credential) fixture/turn)
+              publish! durability/publish-bytes!
+              spend-dir (io/file (effect-dir directory))
+              fail! #(throw (ex-info "fixture claim sync failure" {}))]
+          (with-redefs [durability/publish-bytes! (fn [file bytes place!]
+                                                   (if (and (= spend-dir (.getParentFile ^java.io.File file))
+                                                            (str/includes? (String. ^bytes bytes "UTF-8") ":effect/state :committing"))
+                                                     (publish! file bytes #(do (when placed? (place!)) (fail!)))
+                                                     (publish! file bytes place!)))]
+            (let [response (handler (request))]
+              (is (= (if placed? 403 503) (:status response)))
+              (when placed? (is (= (str id) (get-in response [:headers "x-miniforge-effect-id"]))))))
+          (is (= (if placed? :failed :proposed) (:effect/state (effect/read-record (effect-dir directory) id))))
+          (is (empty? @calls)))))))
+
 (deftest ^{:stratum 2} test-hosted-confirmation-requires-the-exact-spend-record
   (doseq [[state expected-calls] [[:committing 0] [:succeeded 1]]]
     (fixture/with-store

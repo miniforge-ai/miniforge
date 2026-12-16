@@ -31,20 +31,25 @@
 
 (defn- ^{:stratum 0} publish-claim! [dir t now deadline backend current?]
   (let [changes (cond-> {:effect/state :committing :effect/authority :granted}
-                  backend (assoc :effect/dispatch-backend backend))]
-    (anomaly/let-ok [claimed (record/advance! dir t changes now)]
-      {:claim/record claimed :claim/deadline deadline
-       :claim/confirmed? (= claimed (store/confirm-exact! dir claimed))
-       :claim/current? (if (current?) current? (constantly false))})))
+                  backend (assoc :effect/dispatch-backend backend))
+        written (record/advance! dir t changes now)
+        confirmed? (and (not (anomaly/anomaly? written))
+                        (= written (store/confirm-exact! dir written)))
+        current? (if (current?) current? (constantly false))
+        uncertain? (#{:fault :unavailable :timeout} (:anomaly/type written))]
+    (cond
+      uncertain? {:claim/record (record/next-record t changes now)
+                  :claim/proposal t :claim/write-failure written :claim/current? current?}
+      (anomaly/anomaly? written) written
+      :else {:claim/record written :claim/deadline deadline
+             :claim/confirmed? confirmed?
+             :claim/current? current?})))
 
 (defn- ^{:stratum 0} unknown [record]
   {:effect/id (:effect/id record) :effect/state :unknown-outcome})
 
 (defn- ^{:stratum 0} ->instant [value]
   (if (instance? Instant value) value (Instant/ofEpochMilli (inst-ms value))))
-
-(defn- ^{:stratum 0} current-claim? [dir record current?]
-  (and (current?) (= record (store/read-record dir (:effect/id record))) (current?)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -70,17 +75,21 @@
       (denied t))))
 
 (defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn admitted]
-  (let [{:claim/keys [record deadline current? confirmed?]} claimed
+  (let [{:claim/keys [record deadline current? confirmed? proposal write-failure]} claimed
         refused? (or (not confirmed?) (not (identical? claimed admitted)))
         interrupted? (when refused? (or (Thread/interrupted) (instance? InterruptedException admitted)))]
     (try
-      (if (current-claim? dir record current?)
-        (let [now (clock)]
-          (cond
-            refused? (commit/unsent! dir record now "admission-failed-before-dispatch" current?)
-            (.isAfter ^Instant deadline ^Instant now) (commit/settle-guarded! dir record effect-fn current?)
-            :else (commit/unsent! dir record now "expired-before-dispatch" current?)))
-        (unknown record))
+      (let [stored (when (current?) (store/read-record dir (:effect/id record)))]
+        (cond
+          (and (= record stored) (current?))
+          (let [now (clock)]
+            (cond
+              refused? (commit/unsent! dir record now "admission-failed-before-dispatch" current?)
+              (.isAfter ^Instant deadline ^Instant now) (commit/settle-guarded! dir record effect-fn current?)
+              :else (commit/unsent! dir record now "expired-before-dispatch" current?)))
+
+          (and write-failure (= proposal stored) (current?)) write-failure
+          :else (unknown record)))
       (finally
         (when interrupted? (.interrupt (Thread/currentThread)))))))
 

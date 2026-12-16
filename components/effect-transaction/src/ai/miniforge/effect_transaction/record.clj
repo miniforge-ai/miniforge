@@ -86,16 +86,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} advance!
-  "Compare-and-set `changes` against the exact durable value of `t`."
-  [dir t changes ^Instant now]
-  (if (not= (:effect/id t) (get changes :effect/id (:effect/id t)))
-    (store/identity-conflict t changes)
-    (let [t' (assoc (merge t changes)
-                    :effect/updated-at (normalize-instant now))]
-      (if (valid? t')
-        (store/transition! dir t t')
-        (invalid (msg/t :record/change-invalid) t')))))
+(defn ^{:stratum 1} next-record [t changes now]
+  (assoc (merge t changes) :effect/updated-at (normalize-instant now)))
 
 (defn ^{:stratum 1} propose!
   "Record an irreversible effect durably before anything happens."
@@ -139,3 +131,15 @@
           (not (valid? signed)) (invalid (msg/t :record/input-invalid) signed)
           expected (store/transition! dir expected signed)
           :else (store/create! dir signed))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} advance!
+  "Compare-and-set `changes` against the exact durable value of `t`."
+  [dir t changes ^Instant now]
+  (if (not= (:effect/id t) (get changes :effect/id (:effect/id t)))
+    (store/identity-conflict t changes)
+    (let [t' (next-record t changes now)]
+      (if (valid? t')
+        (store/transition! dir t t')
+        (invalid (msg/t :record/change-invalid) t')))))
