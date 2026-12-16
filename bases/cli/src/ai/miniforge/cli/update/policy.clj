@@ -41,12 +41,12 @@
 (defn ^{:stratum 0} jar-path
   "The decoded path of the jar file a `jar:file:` resource URL points
    into, or nil when the resource is not inside a jar (a source checkout).
-   Babashka leaves spaces in these URLs unescaped, so they are escaped
-   before decoding; existing `%` escapes are kept."
+   Babashka leaves spaces, `?` and `#` in these URLs unescaped, so they
+   are escaped before decoding; existing `%` escapes are kept."
   [resource-url]
   (when-let [[_ file-uri] (some->> resource-url str
                                    (re-matches #"^jar:(file:.+?)!/.*$"))]
-    (.getPath (java.net.URI. (str/replace file-uri " " "%20")))))
+    (.getPath (java.net.URI. (str/escape file-uri {\space "%20" \? "%3F" \# "%23"})))))
 
 (defn ^{:stratum 0} env-set?
   "True when `env` (a map of name to value) has a non-blank value for `k`."
