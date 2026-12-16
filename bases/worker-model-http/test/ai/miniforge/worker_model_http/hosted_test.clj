@@ -291,6 +291,29 @@
         (is (= 503 (:status (peer (request)))))
         (is (empty? @calls))))))
 
+(deftest ^{:stratum 2} test-invalid-expected-revision-cannot-publish-a-policy-fence
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options controls calls] :as r} (runtime directory)
+            {:keys [acting credential] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            tenant (:acting/tenant-id acting)
+            key (model/hosted-policy-key tenant)
+            {:ledger/keys [revision entry]} (store/read-entry controls key)
+            withdrawn (update entry :approvals dissoc (:effect/id scope))
+            peer (model/hosted-authority options)
+            handler (gateway/hosted-handler peer profile)
+            before (store/entries controls)
+            writes (atom 0)
+            publish! durability/publish-bytes!]
+        (with-redefs [durability/publish-bytes! (fn [& args] (swap! writes inc) (apply publish! args))]
+          (is (= :conflict (:anomaly/type ((:write-controls! authority) tenant (inc revision) withdrawn)))))
+        (is (zero? @writes))
+        (is (= before (store/entries controls)))
+        (is (= {:ledger/revision (inc revision)} ((:write-controls! peer) tenant revision withdrawn)))
+        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (empty? @calls))))))
+
 (deftest ^{:stratum 2} test-exact-policy-retry-confirms-an-uncertain-completion
   (fixture/with-store
     (fn [directory]

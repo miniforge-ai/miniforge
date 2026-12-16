@@ -40,6 +40,9 @@
 (defn- ^{:stratum 0} unresolved []
   (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
 
+(defn- ^{:stratum 0} revision-conflict []
+  (binding/refused :conflict :anomalies.worker-model/model-refused))
+
 (defn- ^{:stratum 0} release-fence! [shared fence pending previous intent result]
   (let [receipt (if (anomaly/anomaly? result)
                   previous
@@ -97,14 +100,17 @@
                            actual (store/read-entry @shared key)]
             (if (receipt-matches? retained actual) {:ledger/revision committed} (unresolved)))
           (and committed (or (nil? revision) (and (integer? revision) (< revision committed))))
-          (binding/refused :conflict :anomalies.worker-model/model-refused)
+          (revision-conflict)
           (and retained (not committed) (not= intent retained))
           (unresolved)
           :else
           (let [recovering? (and retained (not committed))
                 writer (if recovering? (ledger/file-ledger dir) @shared)]
             (anomaly/let-ok [pending (if recovering? (store/confirm-entry! writer fence before)
-                                          (store/write-entry! writer fence (:ledger/revision before) intent))
+                                          (anomaly/let-ok [current (store/read-entry writer key)]
+                                            (if (= revision (:ledger/revision current))
+                                              (store/write-entry! writer fence (:ledger/revision before) intent)
+                                              (revision-conflict))))
                              applicable (if recovering? (retry-revision writer key intent) {:revision revision})]
               (let [result (store/write-entry! writer key (:revision applicable) entry)]
                 (if (and (anomaly/anomaly? result) (or recovering? (get-in result [:anomaly/data :ledger/undo])))
