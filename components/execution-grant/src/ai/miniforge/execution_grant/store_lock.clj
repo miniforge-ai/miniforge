@@ -28,14 +28,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} open-channel [^File file create?]
+(defn- ^{:stratum 1} lock-key [^File file id create?]
   (try
     (if (path/safe? file)
-      (let [options (cond-> [StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS]
-                      create? (conj StandardOpenOption/CREATE))]
+      (let [parent (.getParentFile file)]
         (when create? (io/make-parents file))
-        (FileChannel/open (.toPath file) (into-array OpenOption options)))
+        [id (or (path/file-identity parent true) (.getCanonicalPath parent))])
       (unavailable))
+    (catch Exception _ (unavailable))))
+
+(defn- ^{:stratum 1} open-channel [^File file create?]
+  (try
+    (let [options (cond-> [StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS]
+                    create? (conj StandardOpenOption/CREATE))]
+      (FileChannel/open (.toPath file) (into-array OpenOption options)))
     (catch Exception _ (unavailable))))
 
 (defn- ^{:stratum 1} sync-lock! [^FileChannel channel ^File file]
@@ -47,19 +53,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
-  [dir store-id id create? durable? thunk]
-  (let [file (io/file dir "grants" (str id ".admission.lock"))
-        k (if store-id [store-id id] (.normalize (.toPath (.getAbsoluteFile file))))
-        [before _] (swap-vals! held-paths conj k)]
-    (if (contains? before k)
-      (busy)
-      (try
-        (anomaly/let-ok [opened (open-channel file create?)]
-          (with-open [^FileChannel channel opened]
-            (if (try-lock channel)
-              (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
-                (thunk))
-              (busy))))
-        (finally (swap! held-paths disj k))))))
+  [dir id create? durable? thunk]
+  (let [file (io/file dir "grants" (str id ".admission.lock"))]
+    (anomaly/let-ok [k (lock-key file id create?)]
+      (let [[before _] (swap-vals! held-paths conj k)]
+        (if (contains? before k)
+          (busy)
+          (try
+            (anomaly/let-ok [opened (open-channel file create?)]
+              (with-open [^FileChannel channel opened]
+                (if (try-lock channel)
+                  (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
+                    (thunk))
+                  (busy))))
+            (finally (swap! held-paths disj k))))))))
 
-(comment (call! nil nil nil false false identity))
+(comment (call! nil nil false false identity))

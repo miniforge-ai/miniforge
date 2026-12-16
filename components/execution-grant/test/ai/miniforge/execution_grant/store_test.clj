@@ -315,6 +315,20 @@
       (is (= :fault (:anomaly/type (grant/revoke-stored! dir (:grant/id g) :revocation/operator now))))
       (is (empty? (seq (.listFiles (File. outside))))))))
 
+(deftest ^{:stratum 2} unreadable-hosted-marker-does-not-prevent-revoking-an-existing-grant
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        marker (io/file dir "grants" ".admission-store.edn")]
+    (is (= g (grant/register! dir g)))
+    (spit marker "{")
+    (is (anomaly/anomaly? (grant/open-admission-store! dir)))
+    (is (= g (grant/current dir id)))
+    (grant/with-admission! dir [id]
+      #(is (= :conflict (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now)))))
+    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))
+    (is (not (grant/authorized? (grant/authorize (grant/current dir id) usage now))))))
+
 (deftest ^{:stratum 2} failed-publication-sync-cannot-acknowledge-revocation-test
   (let [dir (tmp-dir)
         g (issued)
