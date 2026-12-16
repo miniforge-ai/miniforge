@@ -24,15 +24,24 @@
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.store :as store]
-   [ai.miniforge.execution-grant.interface :as grant])
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.file-durability.interface :as durability])
   (:import
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} settle!
-  [dir claimed now effect-fn]
-  (record/advance! dir claimed (call/changes (call/result (partial effect-fn claimed))) now))
+(defn ^{:stratum 0} settle-guarded!
+  [dir claimed effect-fn current?]
+  (let [id (:effect/id claimed)
+        changes (call/changes (call/result (partial effect-fn claimed)))
+        confirmed (when (current?)
+                    (anomaly/let-ok [settled (record/advance! dir claimed changes (:effect/updated-at claimed))
+                                     _ (durability/confirm! (store/record-file dir id))]
+                      (when (current?) settled)))]
+    (if (or (nil? confirmed) (anomaly/anomaly? confirmed))
+      {:effect/id id :effect/state :unknown-outcome}
+      confirmed)))
 
 (defn- ^{:stratum 0} execute!
   "Persist the authority result, then perform and record the effect."

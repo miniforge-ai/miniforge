@@ -30,54 +30,52 @@
       (reset! slot result)
       result)))
 
-(defn- ^{:stratum 0} confirmed-claim! [dir t now deadline backend]
+(defn- ^{:stratum 0} confirmed-claim! [dir t now deadline backend current?]
   (let [changes (cond-> {:effect/state :committing :effect/authority :granted}
                   backend (assoc :effect/dispatch-backend backend))]
     (anomaly/let-ok [claimed (record/advance! dir t changes now)
                    _ (durability/confirm! (store/record-file dir (:effect/id t)))]
-      {:claim/record claimed :claim/deadline deadline})))
+      {:claim/record claimed :claim/deadline deadline :claim/current? current?})))
 
-(defn- ^{:stratum 0} settle-dispatched! [dir claimed effect-fn]
-  (let [id (:effect/id claimed)
-        confirmed (anomaly/let-ok [settled (commit/settle! dir claimed (:effect/updated-at claimed) effect-fn)
-                                   _ (durability/confirm! (store/record-file dir id))]
-                    settled)]
-    (if (anomaly/anomaly? confirmed)
-      {:effect/id id :effect/state :unknown-outcome}
-      confirmed)))
+(defn- ^{:stratum 0} unknown [record]
+  {:effect/id (:effect/id record) :effect/state :unknown-outcome})
 
 (defn- ^{:stratum 0} ->instant [value]
   (if (instance? Instant value) value (Instant/ofEpochMilli (inst-ms value))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn]
-  (let [{:claim/keys [record deadline]} claimed
-        now (clock)]
-    (if (.isAfter ^Instant deadline ^Instant now)
-      (settle-dispatched! dir record effect-fn)
-      (record/advance! dir record {:effect/state :failed
-                                   :effect/failure (msg/t :grant/recheck-failed {:outcome "expired-before-dispatch"})}
-                       now))))
-
 (defn- ^{:stratum 1} claim! [dir t clock current permit!]
   (anomaly/let-ok [signed? (grant/check-signature current)
                    bound? (envelope/check-binding t)]
     (if (and signed? bound? (eligible? t current (clock)))
       (anomaly/let-ok [allowed (permit!)]
-        (let [now (clock)
-              permit-deadline (:admission/expires-at allowed)
+        (let [permit-deadline (:admission/expires-at allowed)
               grant-deadline (->instant (:grant/expires-at current))
-              backend (:admission/backend allowed)]
-          (if (and (.isAfter ^Instant grant-deadline ^Instant now)
+              backend (:admission/backend allowed)
+              current? (get allowed :admission/current? (constantly true))
+              same-store? (current?)
+              now (clock)]
+          (if (and same-store? (.isAfter ^Instant grant-deadline ^Instant now)
                    (or (not (:effect/owner-store-id t)) backend)
                    (or (true? allowed)
                        (and (instance? Instant permit-deadline) (.isAfter ^Instant permit-deadline ^Instant now)))
                    (eligible? t current now))
             (let [deadline (if permit-deadline (first (sort [permit-deadline grant-deadline])) grant-deadline)]
-              (confirmed-claim! dir t now deadline backend))
+              (confirmed-claim! dir t now deadline backend current?))
             (denied t))))
       (denied t))))
+
+(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn]
+  (let [{:claim/keys [record deadline current?]} claimed]
+    (if (current?)
+      (let [now (clock)]
+        (if (.isAfter ^Instant deadline ^Instant now)
+          (commit/settle-guarded! dir record effect-fn current?)
+          (record/advance! dir record {:effect/state :failed
+                                       :effect/failure (msg/t :grant/recheck-failed {:outcome "expired-before-dispatch"})}
+                           now)))
+      (unknown record))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
