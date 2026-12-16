@@ -16,9 +16,8 @@ and the binding. A restart can resume using the same ledger.
 
 - Create `worker-model/hosted-authority` with the environment controller,
   durable credential ledger, grant and effect directories, clock and
-  trusted provider. Supply the tenant's current policy and the runtime's
-  context approval lookup. Use `hosted-ledger-sources` for the durable
-  reference implementation.
+  trusted provider. Use `hosted-policy-key` to locate each tenant’s record.
+  Update its policy and active approvals together by ledger revision.
 - Issue the credential through `:issue-credential!` and pass the bearer
   to the admitted native process as `MINIFORGE_MODEL_TOKEN`. Fence it
   through `:revoke-credential!` when workload setup revokes access.
@@ -31,7 +30,9 @@ and the binding. A restart can resume using the same ledger.
   `hosted-handler`. The host owns the audience-specific token delivery
   and supplies the live policy and approval records. The gateway checks
   every label against the tenant's policy for the selected destination
-  and model and rechecks the lease, grants and credential at dispatch.
+  and model. It records lease admission and claims the exact tenant ledger
+  revision before claiming spend. Grant and credential checks also run at
+  admission. An unavailable authority leaves undispatched spend retryable.
   The hosted profile refuses spend grants with token or cost ceilings.
 
 ## Verification
@@ -41,6 +42,8 @@ The HTTP fixture uses the actual environment controller, a durable
 credential ledger, signed approvals, durable grants and a recording
 provider. It covers independent tenant credentials, exact payloads,
 label and policy denials, replay, expiry, cancellation and grant revocation.
+It also verifies that a concurrent approval withdrawal prevents dispatch and
+that a policy revision cannot reopen a completed spend.
 
 ## Related issues
 

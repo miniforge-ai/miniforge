@@ -48,20 +48,27 @@
                       :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
                       :current-grant (partial grant/current directory)})
         controls (ledger/file-ledger (str directory "/controls"))
-        sources (model/hosted-ledger-sources controls)
-        check-policy! (atom (fn [] nil))
+        before-control-read! (atom (fn [_] nil))
+        before-control-write! (atom (fn [_] nil))
+        observed-controls (reify store/LedgerStore
+                            (read-entry [_ k] (@before-control-read! k) (store/read-entry controls k))
+                            (write-entry! [_ k revision entry]
+                              (@before-control-write! k)
+                              (store/write-entry! controls k revision entry))
+                            (entries [_] (store/entries controls)))
         calls (atom [])
         options {:environment environment :credentials credentials :credential-ttl-seconds 30
                  :grant-directory directory :effect-directory directory :clock #(deref now)
-                 :context! (:context! sources)
-                 :policy! (fn [tenant] (@check-policy!) ((:policy! sources) tenant))
+                 :controls observed-controls
                  :generate! (fn [call] (swap! calls conj call) (fixture/answer "resp_hosted"))}]
-    {:options options :now now :controls controls :check-policy! check-policy!
+    {:options options :now now :controls controls :before-read! before-control-read!
+     :before-write! before-control-write!
      :calls calls :authority (model/hosted-authority options)}))
 
-(defn- ^{:stratum 0} put! [ledger k value]
-  (let [{:ledger/keys [revision]} (store/read-entry ledger k)]
-    (store/write-entry! ledger k revision value)))
+(defn- ^{:stratum 0} update-control! [ledger tenant f]
+  (let [k (model/hosted-policy-key tenant)
+        {:ledger/keys [revision entry]} (store/read-entry ledger k)]
+    (store/write-entry! ledger k revision (f entry))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -87,22 +94,25 @@
           lease (:environment/lease acquired)
           binding (worker/bind acting lease spend config 1)
           credential ((:issue-credential! authority) acting binding profile)]
-      (put! controls [:worker-model/policy tenant]
-            {:policy/revision (:model/policy-revision profile)
-             :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}})
+      (update-control! controls tenant
+                       #(assoc % :policy {:policy/revision (:model/policy-revision profile)
+                                         :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}}))
       (is (string? (:credential/token credential)))
       {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision})))
 
-(defn- ^{:stratum 1} approve! [{:keys [options now controls]} {:keys [binding acting]} body labels]
-  (let [input (gateway/normalize-request profile body)
-        scope (model/hosted-scope binding profile input)
-        grant (issue acting :effect/spend scope @now)
-        approval {:context/scope scope :context/labels labels :context/grant-id (:grant/id grant)}
-        envelope (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow
-                                        :envelope/model-approval-sha256 (model/hosted-approval-digest approval)})]
-    (is (= (:grant/id grant) (:grant/id (grant/register! (:grant-directory options) grant))))
-    (put! controls [:worker-model/context (:effect/id scope)] {:approval approval :envelope envelope})
-    scope))
+(defn- ^{:stratum 1} approve!
+  ([r workload body labels] (approve! r workload profile body labels))
+  ([{:keys [options now controls]} {:keys [binding acting]} selected-profile body labels]
+   (let [input (gateway/normalize-request selected-profile body)
+         scope (model/hosted-scope binding selected-profile input)
+         grant (issue acting :effect/spend scope @now)
+         approval {:context/scope scope :context/labels labels :context/grant-id (:grant/id grant)}
+         envelope (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow
+                                         :envelope/model-approval-sha256 (model/hosted-approval-digest approval)})]
+     (is (= (:grant/id grant) (:grant/id (grant/register! (:grant-directory options) grant))))
+     (update-control! controls (:acting/tenant-id acting)
+                      #(assoc-in % [:approvals (:effect/id scope)] {:approval approval :envelope envelope}))
+     scope)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -148,14 +158,12 @@
             (approve! r workload body labels)
             (is (= 403 (:status (handler (fixture/post token body)))))))
         (let [scope (approve! r workload fixture/turn #{:fixture/public})
-              approval-key [:worker-model/context (:effect/id scope)]
-              policy-key [:worker-model/policy tenant]
-              approval (:ledger/entry (store/read-entry controls approval-key))
-              policy (:ledger/entry (store/read-entry controls policy-key))]
-          (put! controls approval-key (assoc-in approval [:envelope :envelope/id] (random-uuid)))
+              envelope-path [:approvals (:effect/id scope) :envelope]
+              entry (:ledger/entry (store/read-entry controls (model/hosted-policy-key tenant)))]
+          (update-control! controls tenant #(assoc-in % (conj envelope-path :envelope/id) (random-uuid)))
           (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
-          (put! controls approval-key approval)
-          (put! controls policy-key (assoc policy :policy/revision "fixture-r2"))
+          (update-control! controls tenant #(assoc-in % envelope-path (get-in entry envelope-path)))
+          (update-control! controls tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
           (is (= 403 (:status (handler (fixture/post token fixture/turn))))))
         (is (empty? @calls))))))
 
@@ -163,15 +171,15 @@
   (doseq [fence [:revocation :lease :expiry :launch-grant :provision-grant]]
     (fixture/with-store
       (fn [directory]
-        (let [{:keys [authority options calls check-policy! now] :as r} (runtime directory)
+        (let [{:keys [authority options calls before-read! now] :as r} (runtime directory)
               {:keys [credential acting lease spend provision] :as workload} (workload r)
               scope (approve! r workload fixture/turn #{:fixture/public})
               handler (gateway/hosted-handler authority profile)
               token (:credential/token credential)
               reads (atom 0)]
-          (reset! check-policy!
-                  (fn []
-                    (when (= 3 (swap! reads inc))
+          (reset! before-read!
+                  (fn [_]
+                    (when (= 2 (swap! reads inc))
                       (case fence
                         :revocation ((:revoke-credential! authority) (:credential/id credential))
                         :lease (env/cancel! (:environment options) acting lease)
@@ -179,23 +187,53 @@
                         :launch-grant (grant/revoke-stored! directory (:grant/id spend) :revocation/operator @now)
                         :provision-grant (grant/revoke-stored! directory (:grant/id provision) :revocation/operator @now)))))
           (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
-          (is (= :failed (:effect/state (effect/read-record directory (:effect/id scope)))))
+          (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
           (is (empty? @calls)))))))
 
-(deftest ^{:stratum 2} test-policy-is-rechecked-after-provider-readiness
+(deftest ^{:stratum 2} test-policy-write-fences-dispatch-without-claiming-the-effect
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority controls calls before-write!] :as r} (runtime directory)
+            {:keys [credential acting] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)
+            token (:credential/token credential)
+            tenant (:acting/tenant-id acting)
+            original (:ledger/entry (store/read-entry controls (model/hosted-policy-key tenant)))]
+        (reset! before-write! (fn [_]
+                               (update-control! controls (:acting/tenant-id acting)
+                                                #(update % :approvals dissoc (:effect/id scope)))))
+        (is (= 503 (:status (handler (fixture/post token fixture/turn)))))
+        (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (empty? @calls))
+        (reset! before-write! (fn [_] nil))
+        (update-control! controls tenant (constantly original))
+        (let [renewed ((:issue-credential! authority) acting (:binding workload) profile)]
+          (is (= 200 (:status (handler (fixture/post (:credential/token renewed) fixture/turn))))))
+        (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-a-policy-refresh-cannot-reopen-a-spend
   (fixture/with-store
     (fn [directory]
       (let [{:keys [authority controls calls] :as r} (runtime directory)
-            {:keys [credential acting] :as workload} (workload r)
-            _ (approve! r workload fixture/turn #{:fixture/public})
-            lease! (get-in authority [:ports :current-lease!])
-            after-ready (fn [binding acting-context]
-                          (let [lease (lease! binding acting-context)]
-                            (put! controls [:worker-model/policy (:acting/tenant-id acting)]
-                                  {:policy/revision "fixture-r2" :policy/destinations {}})
-                            lease))
-            handler (gateway/hosted-handler (assoc-in authority [:ports :current-lease!] after-ready) profile)]
-        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
-        (is (empty? @calls))))))
+            {:keys [credential acting binding] :as a} (workload r)
+            b (workload r)
+            handler (gateway/hosted-handler authority profile)
+            v2 (assoc profile :model/policy-revision "fixture-r2")
+            next-body (assoc fixture/turn "instructions" "new fixture context")
+            first-scope (approve! r a fixture/turn #{:fixture/public})]
+        (is (= 200 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (update-control! controls (:acting/tenant-id acting)
+                         #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+        (let [refreshed ((:issue-credential! authority) acting binding v2)
+              token (:credential/token refreshed)
+              retry-scope (approve! r a v2 fixture/turn #{:fixture/public})]
+          (is (= (:effect/id first-scope) (:effect/id retry-scope)))
+          (is (= 409 (:status (handler (fixture/post token fixture/turn)))))
+          (approve! r a v2 next-body #{:fixture/public})
+          (is (= 200 (:status (handler (fixture/post token next-body))))))
+        (approve! r b fixture/turn #{:fixture/public})
+        (is (= 200 (:status (handler (fixture/post (get-in b [:credential :credential/token]) fixture/turn)))))
+        (is (= 3 (count @calls)))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))
