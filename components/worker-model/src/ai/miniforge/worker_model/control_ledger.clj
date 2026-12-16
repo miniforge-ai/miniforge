@@ -40,8 +40,9 @@
 (defn- ^{:stratum 0} unresolved []
   (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
 
-(defn- ^{:stratum 0} release-fence! [shared fence pending intent result]
-  (let [receipt (when-not (anomaly/anomaly? result)
+(defn- ^{:stratum 0} release-fence! [shared fence pending previous intent result]
+  (let [receipt (if (anomaly/anomaly? result)
+                  previous
                   (assoc intent :publication/committed-revision (:ledger/revision result)))
         cleared (store/write-entry! shared fence (:ledger/revision pending) receipt)]
     (cond
@@ -58,15 +59,9 @@
         {:revision revision}
         (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)))))
 
-(defn- ^{:stratum 0} confirm-retry! [shared key fence before]
-  (let [receipt (:ledger/entry before)
-        committed (:publication/committed-revision receipt)]
-    (anomaly/let-ok [_ (store/confirm-entry! shared fence before)
-                     actual (store/read-entry shared key)]
-      (if (and (= committed (:ledger/revision actual))
-               (= (:publication/digest receipt) (hash/content-hash (:ledger/entry actual))))
-        {:ledger/revision committed}
-        (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)))))
+(defn- ^{:stratum 0} receipt-matches? [receipt value]
+  (= [(:publication/committed-revision receipt) (:publication/digest receipt)]
+     [(:ledger/revision value) (hash/content-hash (:ledger/entry value))]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -85,7 +80,10 @@
           (anomaly/let-ok [_ (when committed (store/confirm-entry! shared fence before))
                            stored (store/read-entry shared key)
                            after (store/read-entry shared fence)]
-            (if (= before after) stored (unresolved))))))))
+            (if (and (= before after)
+                     (if committed (receipt-matches? receipt stored) (nil? (:ledger/revision stored))))
+              stored
+              (unresolved))))))))
 
 (defn- ^{:stratum 1} publish! [dir shared key revision entry]
   (let [fence (fence-key key)
@@ -95,7 +93,9 @@
             committed (:publication/committed-revision retained)]
         (cond
           (and committed (= intent (dissoc retained :publication/committed-revision)))
-          (confirm-retry! @shared key fence before)
+          (anomaly/let-ok [_ (store/confirm-entry! @shared fence before)
+                           actual (store/read-entry @shared key)]
+            (if (receipt-matches? retained actual) {:ledger/revision committed} (unresolved)))
           (and committed (or (nil? revision) (and (integer? revision) (< revision committed))))
           (binding/refused :conflict :anomalies.worker-model/model-refused)
           (and retained (not committed) (not= intent retained))
@@ -103,12 +103,13 @@
           :else
           (let [recovering? (and retained (not committed))
                 writer (if recovering? (ledger/file-ledger dir) @shared)]
-            (anomaly/let-ok [pending (if recovering? before (store/write-entry! writer fence (:ledger/revision before) intent))
+            (anomaly/let-ok [pending (if recovering? (store/confirm-entry! writer fence before)
+                                          (store/write-entry! writer fence (:ledger/revision before) intent))
                              applicable (if recovering? (retry-revision writer key intent) {:revision revision})]
               (let [result (store/write-entry! writer key (:revision applicable) entry)]
                 (if (and (anomaly/anomaly? result) (or recovering? (get-in result [:anomaly/data :ledger/undo])))
                   result
-                  (let [published (release-fence! writer fence pending intent result)]
+                  (let [published (release-fence! writer fence pending retained intent result)]
                     (when (and recovering? (not (anomaly/anomaly? published))) (reset! shared writer))
                     published))))))))))
 

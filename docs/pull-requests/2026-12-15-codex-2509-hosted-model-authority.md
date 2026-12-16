@@ -27,9 +27,10 @@ and the binding. A restart can resume using the same ledger.
   update records a durable publication fence before replacing live data.
   If publication and rollback both fail, all gateways refuse that key.
   A trusted publisher can retry the exact update with its original expected
-  revision through any gateway. The retry confirms the intended value on
-  disk before completing the publication. Gateways also confirm the
-  completion record before accepting the published authority. Use
+  revision through any gateway. The retry confirms the pending fence
+  before touching live data. Gateways confirm the durable completion
+  record and compare its revision and digest with live data before
+  accepting the published authority. Use
   `hosted-policy-key` to locate each tenant’s record. Publish policy and
   approval updates through `:write-controls!` with the tenant ID and
   expected ledger revision. The controller and gateway use the verified
@@ -72,7 +73,8 @@ and the binding. A restart can resume using the same ledger.
   reconciliation confirms it without probing again. Model-dispatch receipts
   include the effect ID to join them to the corresponding spend record.
   An authority outage before the spend claim leaves the proposal retryable.
-  A refreshed approval can update the same invocation before its provider
+  If admission fails after the claim and before dispatch, the gateway
+  settles the spend as unsent under the same effect ID. A refreshed approval can update the same invocation before its provider
   attempt is claimed.
   The hosted profile refuses spend grants with token or cost ceilings.
 

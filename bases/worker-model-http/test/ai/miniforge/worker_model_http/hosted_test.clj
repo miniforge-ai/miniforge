@@ -51,10 +51,10 @@
 (defn- ^{:stratum 0} control-dir [directory]
   (str (io/file directory "grants" "model-controls")))
 
-(defn- ^{:stratum 0} update-control! [ledger tenant f]
+(defn- ^{:stratum 0} publish-controls! [{:keys [controls authority]} tenant f]
   (let [k (model/hosted-policy-key tenant)
-        {:ledger/keys [revision entry]} (store/read-entry ledger k)]
-    (store/write-entry! ledger k revision (f entry))))
+        {:ledger/keys [revision entry]} (store/read-entry controls k)]
+    (is (pos-int? (:ledger/revision ((:write-controls! authority) tenant revision (f entry)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -108,7 +108,7 @@
      :calls calls :on-lease-read! on-lease-read! :on-lease-write! on-lease-write!
      :observe-model! observe-model! :authority authority}))
 
-(defn- ^{:stratum 1} workload [{:keys [options now controls authority]} & [session-ttl]]
+(defn- ^{:stratum 1} workload [{:keys [options now authority] :as r} & [session-ttl]]
   (let [{:keys [environment grant-directory]} options
         tenant (random-uuid) run (random-uuid) task (random-uuid)
         acting {:acting/tenant-id tenant :acting/principal-id (random-uuid) :acting/established-at (str @now)}
@@ -131,8 +131,8 @@
           binding (worker/bind acting lease spend config 1)
           _ ((:record-launch! authority) binding profile)
           credential ((:issue-credential! authority) acting binding profile)]
-      (update-control! controls tenant
-                       #(assoc % :policy {:policy/revision (:model/policy-revision profile)
+      (publish-controls! r tenant
+                         #(assoc % :policy {:policy/revision (:model/policy-revision profile)
                                          :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}}))
       (is (string? (:credential/token credential)))
       {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision :request request
@@ -141,7 +141,7 @@
 
 (defn- ^{:stratum 1} approve!
   ([r workload body labels] (approve! r workload profile body labels))
-  ([{:keys [options now controls]} {:keys [binding acting]} selected-profile body labels]
+  ([{:keys [options now] :as r} {:keys [binding acting]} selected-profile body labels]
    (let [input (gateway/normalize-request selected-profile body)
          scope (model/hosted-scope binding selected-profile input)
          grant (issue acting :effect/spend scope @now)
@@ -149,8 +149,8 @@
          envelope (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow
                                          :envelope/model-approval-sha256 (model/hosted-approval-digest approval)})]
      (is (= (:grant/id grant) (:grant/id (grant/register! (:grant-directory options) grant))))
-     (update-control! controls (:acting/tenant-id acting)
-                      #(assoc-in % [:approvals (:effect/id scope)] {:approval approval :envelope envelope}))
+     (publish-controls! r (:acting/tenant-id acting)
+                        #(assoc-in % [:approvals (:effect/id scope)] {:approval approval :envelope envelope}))
      scope)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -233,41 +233,65 @@
         (is (= 503 (:status (handler (fixture/post (get-in b [:credential :credential/token]) fixture/turn)))))))))
 
 (deftest ^{:stratum 2} test-peer-refuses-policy-when-publication-and-rollback-fail
+  (doseq [failure-step [1 2]]
+    (fixture/with-store
+      (fn [directory]
+        (let [{:keys [authority options controls calls] :as r} (runtime directory)
+              {:keys [acting credential] :as workload} (workload r)
+              tenant (:acting/tenant-id acting)
+              _ (approve! r workload fixture/turn #{:fixture/private})
+              key (model/hosted-policy-key tenant)
+              {:ledger/keys [revision entry]} (store/read-entry controls key)
+              path [:policy :policy/destinations [:openai/responses (:model/id profile)]]
+              allowed (update-in entry path conj :fixture/private)
+              peer-authority (model/hosted-authority options)
+              peer (gateway/hosted-handler peer-authority profile)
+              original (gateway/hosted-handler authority profile)
+              request #(fixture/post (:credential/token credential) fixture/turn)
+              publish! durability/publish-bytes!
+              steps (atom 0)
+              outage (anomaly/anomaly :fault "fixture policy publication could not be confirmed" {})]
+          (is (= 403 (:status (peer (request)))))
+          (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                   (let [step (swap! steps inc)]
+                                                     (cond
+                                                       (= failure-step step) (do (publish! tmp bytes place!) outage)
+                                                       (= (inc failure-step) step) outage
+                                                       :else (publish! tmp bytes place!))))]
+            (let [failed ((:write-controls! authority) tenant revision allowed)]
+              (is (some? (get-in failed [:anomaly/data :ledger/undo])))))
+          (let [raw (ledger/file-ledger (control-dir directory))
+                before (store/read-entry raw key)]
+            (is (= (if (= 1 failure-step) entry allowed) (:ledger/entry before)))
+            (with-redefs [durability/confirm! (constantly outage)]
+              (is (anomaly/anomaly? ((:write-controls! peer-authority) tenant revision allowed))))
+            (is (= before (store/read-entry raw key))))
+          (is (= 503 (:status (peer (request)))))
+          (is (= 503 (:status (original (request)))))
+          (is (empty? @calls))
+          (is (= :unavailable (:anomaly/type ((:write-controls! peer-authority) tenant revision entry))))
+          (is (map? ((:write-controls! peer-authority) tenant revision allowed)))
+          (is (= 200 (:status (peer (request)))))
+          (is (= 409 (:status (original (request)))))
+          (is (= 1 (count @calls))))))))
+
+(deftest ^{:stratum 2} test-restored-policy-must-match-its-publication-receipt
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority options controls calls] :as r} (runtime directory)
+      (let [{:keys [authority controls options calls] :as r} (runtime directory)
             {:keys [acting credential] :as workload} (workload r)
             tenant (:acting/tenant-id acting)
-            _ (approve! r workload fixture/turn #{:fixture/private})
+            scope (approve! r workload fixture/turn #{:fixture/public})
             key (model/hosted-policy-key tenant)
             {:ledger/keys [revision entry]} (store/read-entry controls key)
-            path [:policy :policy/destinations [:openai/responses (:model/id profile)]]
-            allowed (update-in entry path conj :fixture/private)
-            peer-authority (model/hosted-authority options)
-            peer (gateway/hosted-handler peer-authority profile)
-            original (gateway/hosted-handler authority profile)
+            peer (gateway/hosted-handler (model/hosted-authority options) profile)
             request #(fixture/post (:credential/token credential) fixture/turn)
-            publish! durability/publish-bytes!
-            steps (atom 0)
-            outage (anomaly/anomaly :fault "fixture policy publication could not be confirmed" {})]
+            withdrawn (update entry :approvals dissoc (:effect/id scope))]
+        (is (= (inc revision) (:ledger/revision ((:write-controls! authority) tenant revision withdrawn))))
         (is (= 403 (:status (peer (request)))))
-        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (case (swap! steps inc)
-                                                   2 (do (publish! tmp bytes place!) outage)
-                                                   3 outage
-                                                   (publish! tmp bytes place!)))]
-          (let [failed ((:write-controls! authority) tenant revision allowed)]
-            (is (some? (get-in failed [:anomaly/data :ledger/undo])))))
-        (let [raw (ledger/file-ledger (control-dir directory))]
-          (is (= allowed (:ledger/entry (store/read-entry raw key)))))
+        (is (= (+ revision 2) (:ledger/revision (store/write-entry! controls key (inc revision) entry))))
         (is (= 503 (:status (peer (request)))))
-        (is (= 503 (:status (original (request)))))
-        (is (empty? @calls))
-        (is (= :unavailable (:anomaly/type ((:write-controls! peer-authority) tenant revision entry))))
-        (is (map? ((:write-controls! peer-authority) tenant revision allowed)))
-        (is (= 200 (:status (peer (request)))))
-        (is (= 409 (:status (original (request)))))
-        (is (= 1 (count @calls)))))))
+        (is (empty? @calls))))))
 
 (deftest ^{:stratum 2} test-exact-policy-retry-confirms-an-uncertain-completion
   (fixture/with-store
@@ -355,10 +379,10 @@
         (let [scope (approve! r workload fixture/turn #{:fixture/public})
               envelope-path [:approvals (:effect/id scope) :envelope]
               entry (:ledger/entry (store/read-entry controls (model/hosted-policy-key tenant)))]
-          (update-control! controls tenant #(assoc-in % (conj envelope-path :envelope/id) (random-uuid)))
+          (publish-controls! r tenant #(assoc-in % (conj envelope-path :envelope/id) (random-uuid)))
           (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
-          (update-control! controls tenant #(assoc-in % envelope-path (get-in entry envelope-path)))
-          (update-control! controls tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+          (publish-controls! r tenant #(assoc-in % envelope-path (get-in entry envelope-path)))
+          (publish-controls! r tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
           (is (= 403 (:status (handler (fixture/post token fixture/turn))))))
         (is (empty? @calls))))))
 
@@ -397,17 +421,19 @@
             handler (gateway/hosted-handler authority profile)
             token (:credential/token credential)
             tenant (:acting/tenant-id acting)
-            original (:ledger/entry (store/read-entry controls (model/hosted-policy-key tenant)))]
-        (reset! before-write! (fn [_]
-                               (update-control! controls (:acting/tenant-id acting)
-                                                #(update % :approvals dissoc (:effect/id scope)))))
+            key (model/hosted-policy-key tenant)
+            {:ledger/keys [revision entry]} (store/read-entry controls key)]
+        (reset! before-write!
+                (fn [_]
+                  (store/write-entry! controls key revision
+                                      (update entry :approvals dissoc (:effect/id scope)))))
         (is (= 503 (:status (handler (fixture/post token fixture/turn)))))
         (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))
         (reset! before-write! (fn [_] nil))
-        (update-control! controls tenant (constantly original))
+        (publish-controls! r tenant (constantly entry))
         (let [v2 (assoc profile :model/policy-revision "fixture-r2")
-              _ (update-control! controls tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+              _ (publish-controls! r tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
               refreshed (approve! r workload v2 fixture/turn #{:fixture/public})
               renewed ((:issue-credential! authority) acting (:binding workload) v2)]
           (is (= (:effect/id scope) (:effect/id refreshed)))
@@ -417,7 +443,7 @@
 (deftest ^{:stratum 2} test-a-policy-refresh-cannot-reopen-a-spend
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority controls calls] :as r} (runtime directory)
+      (let [{:keys [authority calls] :as r} (runtime directory)
             {:keys [credential acting binding] :as a} (workload r)
             b (workload r)
             handler (gateway/hosted-handler authority profile)
@@ -425,7 +451,7 @@
             next-body (assoc fixture/turn "instructions" "new fixture context")
             first-scope (approve! r a fixture/turn #{:fixture/public})]
         (is (= 200 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
-        (update-control! controls (:acting/tenant-id acting)
+        (publish-controls! r (:acting/tenant-id acting)
                          #(assoc-in % [:policy :policy/revision] "fixture-r2"))
         (let [refreshed ((:issue-credential! authority) acting binding v2)
               token (:credential/token refreshed)
@@ -695,7 +721,7 @@
         (let [retry (handler (fixture/post token fixture/turn))]
           (is (= 409 (:status retry)))
           (is (= id (get-in retry [:headers "x-miniforge-effect-id"]))))
-        (update-control! (:controls r) tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+        (publish-controls! r tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
         (approve! r workload refreshed fixture/turn #{:fixture/public})
         (let [renewed ((:issue-credential! authority) acting (:binding workload) refreshed)
               retry (handler (fixture/post (:credential/token renewed) fixture/turn))]
