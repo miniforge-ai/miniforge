@@ -183,6 +183,14 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(source.encode()).hexdigest(), ref["sha256"])
         self.assertEqual("implementation", data["kind"])
 
+    def test_retry_keyword_leads_keep_aliases_and_dotted_namespaces(self):
+        path = "components/example/src/status.clj"
+        for keyword in ("::retry", "::publication/retry", ":anomaly.llm/retry-after-ms", "::p/retry"):
+            with self.subTest(keyword=keyword):
+                files = {path: "(case outcome " + keyword + " :pending :done)"}
+                matches = search(files, {"idea": ("Retry", "backoff")})
+                self.assertEqual([dict(path=path, symbols=[keyword.lstrip(":")])], matches["idea"])
+
     def test_only_clojure_enters_the_index(self):
         files = {"bases/web/src/site.ts": "const tag = ':cycle-detected'",
                  "components/dag/src/config.edn": "{:cycle-detected true}"}

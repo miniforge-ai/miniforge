@@ -27,7 +27,7 @@ PHRASE_WEIGHT = 5
 VOCABULARY_SMOOTHING = 10
 SYMBOLS = re.compile(r"\((?:defn-?|defmacro|defmulti|defmethod|defprotocol|defrecord|def)\s+(?:\^\{[^}]*\}\s+|\^\S+\s+)*([\w?!*.-]+)")
 REFERENCES = re.compile(r"\bai\.miniforge\.[\w.-]+")
-KEYWORDS = re.compile(r"(?<!:):([a-z][\w-]+(?:/[\w-]+)?)")
+KEYWORDS = re.compile(r"(?<!:):{1,2}([a-z][\w.-]*(?:/[\w.-]+)?)")
 WORDS = re.compile(r"[a-z]{3,}")
 STOP = frozenset("the and with for using from into that this without when only are can each".split())
 

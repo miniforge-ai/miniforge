@@ -26,7 +26,9 @@ explicitly ruled out with a reason.
 ## Testing plan
 
 Replay the published cards against their target revision. Exercise partial evidence, misleading citations and public
-snapshot checks.
+snapshot checks. Including auto-resolved keywords and dotted namespaces changed the top three paths or their order for
+nine of the 21 historical cards. Kahn still ranked first for cycle detection. This replay measures retrieval coverage
+only. Ranking quality still needs review on new cards.
 
 ## Deployment plan
 
