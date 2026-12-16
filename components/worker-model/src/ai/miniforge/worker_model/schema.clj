@@ -49,7 +49,7 @@
   [:map {:closed true}
    [:effect-directory :string]
    [:authenticate! fn?]
-   [:current-credential! {:optional true} fn?]
+   [:admit! {:optional true} fn?]
    [:current-lease! fn?]
    [:current-grant! fn?]
    [:authorize! fn?]

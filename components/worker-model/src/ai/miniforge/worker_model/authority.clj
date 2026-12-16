@@ -20,8 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.worker-model.binding :as binding])
-  (:import [java.time Instant]))
+   [ai.miniforge.worker-model.binding :as binding]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,14 +33,6 @@
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
     (catch Exception _
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))))
-
-(defn- ^{:stratum 0} credential-live? [auth credential now]
-  (or (nil? (:model/context-sha256 auth))
-      (let [identity-keys [:model/acting :model/audience :model/binding]
-            expires (:credential/expires-at credential)]
-        (and (= (select-keys auth identity-keys) (select-keys credential identity-keys))
-             (instance? Instant expires) (instance? Instant now)
-             (.isAfter ^Instant expires ^Instant now)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,27 +50,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} allowed?
-  [{:keys [current-credential! current-lease! current-grant! clock authorize!]} credential auth proposal input id]
-  (let [scope (assoc proposal :effect/id id)
-        hosted? (some? (:model/context-sha256 auth))]
+  [{:keys [current-lease! current-grant! clock authorize!]} auth proposal input id]
+  (let [scope (assoc proposal :effect/id id)]
     (when (true? (port-call authorize! scope input))
-      (let [worker (:model/binding auth)
-            current (if hosted?
-                      (port-call current-lease! worker (:model/acting auth))
-                      (port-call current-lease! worker))]
-        ;; Hosted readiness can wait on the provider. Read policy again
-        ;; after observation, before the final grant and credential reads.
-        (when (or (not hosted?) (true? (port-call authorize! scope input)))
-          (let [principal (get-in auth [:model/acting :acting/principal-id])
-                grant-id (:model/invocation-grant-id auth)
-                current-grant (resolve-grant current-grant! principal id grant-id)
-                held (when (and current-credential! hosted?) (port-call current-credential! credential))
-                now (port-call clock)]
-            (and (credential-live? auth held now)
-                 (binding/live? auth current now)
-                 (= grant-id (:grant/id current-grant))
-                 (= :effect/spend (:grant/effect-class current-grant))
-                 (grant/signed? current-grant)
-                 (grant/authorized? (grant/authorize current-grant {:effect/scope scope :usage/count 1} now)))))))))
+      (let [current (port-call current-lease! (:model/binding auth))
+            principal (get-in auth [:model/acting :acting/principal-id])
+            grant-id (:model/invocation-grant-id auth)
+            current-grant (resolve-grant current-grant! principal id grant-id)
+            now (port-call clock)]
+        (and (binding/live? auth current now)
+             (= grant-id (:grant/id current-grant))
+             (= :effect/spend (:grant/effect-class current-grant))
+             (grant/signed? current-grant)
+             (grant/authorized? (grant/authorize current-grant {:effect/scope scope :usage/count 1} now)))))))
 
 (comment ::trusted-model-authority)

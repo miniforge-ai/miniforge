@@ -48,9 +48,11 @@
 (defn- ^{:stratum 0} observed
   [c lease target]
   (let [seen (protocol/observe (support/provider c) target)]
-    (if (= (:lease/environment-uid lease) (:observed/uid seen))
+    (cond
+      (anomaly/anomaly? seen) (support/as-call seen)
+      (= (:lease/environment-uid lease) (:observed/uid seen))
       (support/as-call {:readiness/ready? (:observed/ready? seen)})
-      (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch {:observed/uid (:observed/uid seen)}))))
+      :else (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch {:observed/uid (:observed/uid seen)}))))
 
 (defn- ^{:stratum 0} persisted
   "Persist every path, then record each reference the store accepted on the
@@ -194,6 +196,10 @@
 (defn ^{:stratum 2} readiness
   [c acting lease]
   (leased c :environment/readiness acting lease #(observed c lease %)))
+
+(defn ^{:stratum 2} model-dispatch!
+  [c acting lease dispatch!]
+  (leased c :environment/model-dispatch acting lease (fn [_] (support/as-call (dispatch!)))))
 
 (defn ^{:stratum 2} exec!
   [c acting lease command]

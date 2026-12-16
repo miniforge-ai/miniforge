@@ -131,6 +131,14 @@
   (or (v/check v/Controller c v/Acting acting schema/Lease lease)
       (active-lease/active-lease c acting lease)))
 
+(defn ^{:stratum 0} model-dispatch!
+  "Admit one trusted synchronous model operation on the live lease and
+   retain the admission until the operation returns. A concurrent cancel or
+   provision revocation either refuses admission or observes it in flight."
+  [c acting lease dispatch!]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease fn? dispatch!)
+      (lifecycle/model-dispatch! c acting lease dispatch!)))
+
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
    Refused without running the command unless `acting` is the principal that
