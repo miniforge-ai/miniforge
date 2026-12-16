@@ -8,7 +8,8 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-readiness :as readiness]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [ai.miniforge.phase-opsv.run-control :as control]))
+            [ai.miniforge.phase-opsv.run-control :as control]
+            [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -20,7 +21,16 @@
 (defn- ^{:stratum 0} call-unless-stopped! [runtime operation]
   (if (control/stopped? (:control runtime)) (admission/refused) (operation)))
 
+(defn- ^{:stratum 0} capture-exit [operation]
+  (try+ (operation)
+    (catch Object _ (:throwable &throw-context))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} track-transaction! [runtime operation]
+  ;; Relay failures after the counter unwinds so transaction cleanup sees the original cause.
+  (let [result (control/at-boundary! (:control runtime) (partial capture-exit operation))]
+    (if (instance? Throwable result) (throw+ result) result)))
 
 (defn ^{:stratum 1} invoke-tracked! [runtime issued ready record operation]
   (let [current-operation (partial call-unless-stopped! runtime operation)]

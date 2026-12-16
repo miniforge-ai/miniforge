@@ -33,9 +33,11 @@
 (defn- ^{:stratum 1} check-replica-handoff! [scenario]
   (let [observed (atom nil)]
     (with-redefs [http/observe! (partial observe-during-stop! observed http/observe! scenario)]
-      (let [[_ calls] (trial/execute scenario)]
+      (let [[result calls] (trial/execute scenario)]
+        (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (trial/mutations calls))))
-        (is (= unsettled-commit @observed))))))
+        (is (= unsettled-commit @observed))
+        (is (true? (:effects-settled? (trial/change! :stop scenario))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -20,16 +20,20 @@ whether a stop has settled.
 
 ## Changes in detail
 
-Keep the existing forward authority checks and count the transaction
-through observation. Preserve the distinction between a known refusal
-before submission and a launch whose outcome cannot be confirmed.
+Keep the existing forward authority checks. Count the replica attempt
+from before the durable proposal through final audit. If stop wins
+after proposal audit but before submission, the commit recheck records
+a refusal without dispatch. Release the in-flight counter before
+propagating failures to the existing cleanup. Preserve the distinction
+between known refusal and a launch whose outcome is unconfirmed.
 The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan
 
 Use mocked transport and the retained transaction fixture to verify
-the admission order and stop reporting while observation is pending.
-Run both supported runtimes and the normal PR gates.
+the durable refusal, fatal-error propagation, and stop reporting both
+while observing an owned response and after it settles. Run both
+supported runtimes and the normal PR gates.
 
 ## Deployment plan
 
@@ -43,5 +47,5 @@ experiments, extend recovery authority, or implement N8 full stop.
 
 ## Checklist
 
-- [ ] Verify mocked provider order and transaction tracking on both runtimes.
+- [x] Verify mocked provider order and transaction tracking on both runtimes.
 - [ ] Pass hosted CI, both reviews, and the final merge checks.

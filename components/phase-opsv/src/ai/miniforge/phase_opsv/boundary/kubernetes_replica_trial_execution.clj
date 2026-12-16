@@ -10,17 +10,12 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-effect :as native]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
-            [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]
-            [ai.miniforge.phase-opsv.run-control :as control]))
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} prepare! [ready input]
   (proposal/prepare! (:context ready) input))
-
-(defn- ^{:stratum 0} track-commit! [runtime commit!]
-  ;; The counter is not a lock. Stop can fence while response I/O remains live.
-  (control/at-boundary! (:control runtime) commit!))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -32,7 +27,7 @@
     :native native/patch!
     :issue authority/issue!
     :invoke dispatch/invoke-tracked!
-    :track-commit track-commit!
+    :track-transaction dispatch/track-transaction!
     :material [:native-replica-trial-readiness :opsv-verification-report :opsv/native-replica-trial-readiness]
     :observation-key :trial/observation
     :material-observation-key :comparison/observed))
