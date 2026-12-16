@@ -238,6 +238,15 @@ Get-FileHash miniforge.zip -Algorithm SHA256 | Format-List
 #   (Get-FileHash miniforge.zip -Algorithm SHA256).Hash -eq (Get-Content miniforge.zip.sha256).Split()[0]
 ```
 
+#### Updating
+
+`mf update` brings an install up to the latest release. A Homebrew or Scoop install runs `brew upgrade miniforge` or
+`scoop update miniforge`. A direct download fetches the new jar, checks it against its `.sha256`, and keeps the old jar,
+which `mf update --rollback` puts back.
+
+Once a day, when `mf` runs in a terminal, it asks GitHub for the latest release and prints one line on stderr if a newer
+one exists. It stays quiet in CI (`CI` set) and when output is piped. Set `MINIFORGE_NO_UPDATE_CHECK=1` to turn it off.
+
 ## Post-Release
 
 ### 1. Announce Release
