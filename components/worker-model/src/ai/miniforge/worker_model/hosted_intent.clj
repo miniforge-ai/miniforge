@@ -35,12 +35,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} retain-effect! [{:keys [effect-directory grant-directory clock owner-store-id]} id proposal
+(defn- ^{:stratum 1} retain-effect! [{:keys [effect-directory clock authority-store]} id proposal
                                     {:keys [approval envelope]}]
   (let [grant-id (:context/grant-id approval)
         envelope-id (:envelope/id envelope)
-        owner {:store/id owner-store-id :store/directory grant-directory}
-        opts {:effect-id id :effect-class :effect/spend :grant-id grant-id :owner-store-id owner-store-id
+        opts {:effect-id id :effect-class :effect/spend :grant-id grant-id :owner-store-id (:store/id authority-store)
               :envelope-id envelope-id :envelope envelope :proposal proposal}]
     (anomaly/let-ok [prior (effect/read-record effect-directory id)]
       (let [same? (= (context/invocation-scope proposal) (context/invocation-scope (:effect/proposal prior)))
@@ -49,7 +48,7 @@
           pending pending
           (matching-proposal? prior proposal grant-id envelope-id) id
           (or (nil? prior) (and same? (= :proposed (:effect/state prior))))
-          (grant/with-model-owner! owner id true
+          (grant/with-model-owner! authority-store id true
             #(anomaly/let-ok [_ (effect/save-signed-proposal! effect-directory prior opts (clock))] id))
           :else (binding/refused :conflict :anomalies.worker-model/model-refused))))))
 

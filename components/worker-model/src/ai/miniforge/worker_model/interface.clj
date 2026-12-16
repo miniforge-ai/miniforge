@@ -84,11 +84,13 @@
    retained grant ID and runtime-signed envelope. Publish policy and approval
    updates through :write-controls! with the tenant and expected revision."
   [{:keys [environment clock effect-directory generate!] :as options}]
-  (let [{:store/keys [id directory] :as owner} (env/model-authority-store environment)
-        bound (assoc options :grant-directory directory :effect-directory directory :owner-store-id id)]
-    (when (and (or (nil? effect-directory) (= effect-directory directory))
+  (let [{:store/keys [directory] :as owner} (env/model-authority-store environment)
+        bound (assoc options :grant-directory directory :effect-directory directory :authority-store owner)]
+    (when (and (string? (:store/marker-file owner))
+               (or (nil? effect-directory) (= effect-directory directory))
                (m/validate hosted/Options bound))
-      {:issue-credential! (partial workload/issue! bound)
+      {:record-launch! (partial workload/record-launch! bound)
+       :issue-credential! (partial workload/issue! bound)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)

@@ -39,7 +39,7 @@
    [:credentials [:fn #(satisfies? ledger/LedgerStore %)]]
    [:controls [:fn #(satisfies? ledger/LedgerStore %)]]
    [:launches [:fn #(satisfies? ledger/LedgerStore %)]]
-   [:owner-store-id :uuid]
+   [:authority-store :map]
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
    [:grant-directory schema/nonblank]
@@ -73,7 +73,7 @@
             (anomaly/let-ok [session (workload/session-grant options current)
                              provision (grant/current (:grant-directory options) provision-id)
                              fresh (context/approved options scope)
-                             live (when fresh (credential/identify options token))]
+                             live (when fresh (workload/current options token))]
               (when (and session fresh (= current live) (= auth (context/authenticated auth fresh)))
                 (anomaly/let-ok [environment-expiry (check-provision! provision)]
                   (when environment-expiry

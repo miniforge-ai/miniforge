@@ -58,6 +58,15 @@
          (= (dissoc profile :model/policy-revision)
             (dissoc (:launch/profile entry) :model/policy-revision)))))
 
+(defn ^{:stratum 1} record-launch!
+  "Retain a trusted launch reservation once. Withdraw access through the
+   bearer or worker grant revocation ports."
+  [{:keys [launches]} binding profile]
+  (let [entry {:launch/state :launch/admitted :launch/binding binding :launch/profile profile}]
+    (if (m/validate Launch entry)
+      (ledger/write-entry! launches (launch-key binding) nil entry)
+      (credential/denied))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} current [options token]

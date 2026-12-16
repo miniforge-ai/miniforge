@@ -21,9 +21,8 @@ and the binding. A restart can resume using the same ledger.
   approval updates through `:write-controls!` with the tenant ID and
   expected ledger revision. The controller and gateway use the verified
   authority root for grants, effects and cross-process ownership locks.
-- After the host admits a launch, write the binding and profile to the
-  trusted launch ledger at `hosted-launch-key` with `:launch/state` set
-  to `:launch/admitted`. Issue a credential through `:issue-credential!`
+- After the host admits a launch, retain its binding and profile through
+  the create-only `:record-launch!` port. Issue a credential through `:issue-credential!`
   and pass it to the admitted native process as `MINIFORGE_MODEL_TOKEN`.
   Fence it
   through `:revoke-credential!` when workload setup revokes access.
@@ -41,8 +40,10 @@ and the binding. A restart can resume using the same ledger.
   update orders spend authorization against cancellation. The spend claim
   holds the provision, session, invocation, tenant and bearer locks. It
   checks current tenant and bearer revisions and their earliest deadline.
-  On release, the effect ownership lock distinguishes a live gateway
-  callback from a stale admission. Teardown never replays the effect. The
+  On release, the admitting controller verifies the local ownership lock
+  before clearing a stale admission. Another controller keeps the
+  admission pending when shared locking remains unqualified. Teardown
+  never replays the effect. The
   gateway confirms the claim on disk and rechecks the deadline before
   calling the provider. It confirms settlement before acknowledging the
   outcome. An unconfirmed outcome or an authorized retry that finds

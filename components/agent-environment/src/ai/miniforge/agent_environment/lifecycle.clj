@@ -136,16 +136,14 @@
 (defn- ^{:stratum 1} model-deadline [c acting lease target grant-id admission-id current]
   (when (= grant-id (:grant/id current))
     (anomaly/let-ok [signed? (grant/check-signature current)
-                     ready (when signed? (observed c lease target true))]
-      (cond
-        (not signed?) nil
-        (not (get-in ready [:call/value :readiness/ready?]))
-        (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
-        :else
-        (anomaly/let-ok [entry (support/authorize-model-claim! c acting lease admission-id)]
-          (when-let [request (:entry/request entry)]
-            (when (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
-              (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)]))))))))))
+                     entry (when signed? (support/authorize-model-claim! c acting lease admission-id))]
+      (when-let [request (:entry/request entry)]
+        (anomaly/let-ok [ready (observed c lease target true)]
+          (cond
+            (not (get-in ready [:call/value :readiness/ready?]))
+            (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
+            (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
+            (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)])))))))))
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the

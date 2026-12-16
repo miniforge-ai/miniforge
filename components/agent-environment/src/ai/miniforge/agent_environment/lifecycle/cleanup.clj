@@ -64,11 +64,13 @@
   (and (= :state/released (:entry/state entry)) (nil? (:entry/environment entry))))
 
 (defn- ^{:stratum 0} ended-model-calls [c entry]
-  ;; Once the ledger fences new admissions, successfully taking this lock
-  ;; proves the old dispatcher no longer owns the callback. Never replay it.
+  ;; A controller can check its own verified local lock backend. A different
+  ;; controller cannot establish shared locking from a copied marker, so it
+  ;; retains the pending admission. Never replay the effect during release.
   (let [store (:controller/model-authority c)]
-    (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id]}]]
-                      (when (and (uuid? model-store-id) (= model-store-id (:store/id store))
+    (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id controller-id]}]]
+                      (when (and (= (:controller/id c) controller-id)
+                                 (uuid? model-store-id) (= model-store-id (:store/id store))
                                  (true? (grant/with-model-owner! store model-effect-id false (constantly true))))
                         id)))
           (support/model-admissions entry))))

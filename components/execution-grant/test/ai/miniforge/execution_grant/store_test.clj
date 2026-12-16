@@ -115,7 +115,7 @@
       (is (anomaly/anomaly? (grant/with-model-owner! store (random-uuid) true #(reset! called? true)))))
     (is (false? @called?))))
 
-(deftest ^{:stratum 1} model-owner-excludes-a-second-path-to-the-same-store-identity-test
+(deftest ^{:stratum 1} copied-store-marker-does-not-prove-ownership-test
   (let [store (grant/open-admission-store! (tmp-dir))
         alias (assoc store :store/directory (tmp-dir))
         marker (io/file (:store/directory store) "grants" ".admission-store.edn")
@@ -125,7 +125,7 @@
     (spit alias-marker (slurp marker))
     (grant/with-model-owner! store id true
       (fn []
-        (is (= :conflict
+        (is (= :unavailable
                (:anomaly/type (grant/with-model-owner! alias id true (constantly :owner)))))
         (is (not (.exists (io/file (:store/directory alias) "grants" (str id ".admission.lock")))))))))
 

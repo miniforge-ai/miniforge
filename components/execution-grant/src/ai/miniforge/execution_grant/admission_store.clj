@@ -9,7 +9,10 @@
             [ai.miniforge.execution-grant.store-lock :as lock]
             [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
-            [clojure.java.io :as io]))
+            [clojure.java.io :as io])
+  (:import [java.io File]
+           [java.nio.file Files LinkOption]
+           [java.nio.file.attribute BasicFileAttributes]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -18,6 +21,14 @@
 
 (defn- ^{:stratum 0} failure []
   (anomaly/anomaly :unavailable (msg/t :store/read-failed) {}))
+
+(defn- ^{:stratum 0} file-identity [^File marker]
+  (try
+    (let [^BasicFileAttributes attributes (Files/readAttributes
+                                           (.toPath marker) BasicFileAttributes
+                                           (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))]
+      (some-> (.fileKey attributes) str))
+    (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -40,11 +51,13 @@
                                  (publication/publish-with-exception-handling!
                                   file (codec/wire-text candidate) candidate failure #(or (read-store file) (failure))))
                      confirmed (publication/confirm! file current failure)]
-      (assoc confirmed :store/directory absolute))))
+      (assoc confirmed :store/directory absolute :store/marker-file (file-identity file)))))
 
-(defn ^{:stratum 2} with-owner! [{:store/keys [directory id]} effect-id create? run!]
+(defn ^{:stratum 2} with-owner! [{:store/keys [directory id marker-file]} effect-id create? run!]
   (let [file (when directory (marker directory))
-        same? #(and file (uuid? id) (= id (:store/id (read-store file))))]
+        same? #(and file (uuid? id) (string? marker-file)
+                    (= marker-file (file-identity file))
+                    (= id (:store/id (read-store file))))]
     (if (same?)
       (lock/call! directory id effect-id create? create? #(if (same?) (run!) (failure)))
       (failure))))

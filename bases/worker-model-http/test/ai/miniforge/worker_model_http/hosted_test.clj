@@ -78,7 +78,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} workload [{:keys [options now controls authority launches]} & [session-ttl]]
+(defn- ^{:stratum 1} workload [{:keys [options now controls authority]} & [session-ttl]]
   (let [{:keys [environment grant-directory]} options
         tenant (random-uuid) run (random-uuid) task (random-uuid)
         acting {:acting/tenant-id tenant :acting/principal-id (random-uuid) :acting/established-at (str @now)}
@@ -99,8 +99,7 @@
                                   :environment/expires-at (.plusSeconds ^Instant @now 90)})
           lease (:environment/lease acquired)
           binding (worker/bind acting lease spend config 1)
-          _ (store/write-entry! launches (model/hosted-launch-key binding) nil
-                                {:launch/state :launch/admitted :launch/binding binding :launch/profile profile})
+          _ ((:record-launch! authority) binding profile)
           credential ((:issue-credential! authority) acting binding profile)]
       (update-control! controls tenant
                        #(assoc % :policy {:policy/revision (:model/policy-revision profile)
@@ -287,6 +286,8 @@
             lost (anomaly/anomaly :timeout "fixture response lost" {:call/may-still-run? true})]
         (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _] lost))))
         (is (= :outcome/uncertain (:call/outcome (env/cancel! environment acting lease))))
+        (let [other (assoc environment :controller/id (random-uuid))]
+          (is (= :outcome/uncertain (:call/outcome (env/release! other acting lease)))))
         (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
         (is (nil? (effect/read-record directory id)))))))
@@ -373,6 +374,7 @@
             {:keys [acting binding]} (workload r)
             issue! (:issue-credential! authority)]
         (is (nil? (model/hosted-authority (assoc options :effect-directory (str directory "/split-effects")))))
+        (is (= :conflict (:anomaly/type ((:record-launch! authority) binding (assoc profile :model/id "other-fixture-model")))))
         (is (= :unauthorized (:anomaly/type (issue! acting (update binding :worker/attempt inc) profile))))
         (is (= :unauthorized (:anomaly/type (issue! acting binding (assoc profile :model/id "other-fixture-model")))))))))
 
