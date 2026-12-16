@@ -27,9 +27,23 @@
       (if (admission-store/current? store) result (failure)))
     (failure)))
 
+(defn ^{:stratum 1} with-grant-root!
+  "Confirm the physical grant directory without reading model spend data."
+  [store run!]
+  (let [dir (:store/directory store)
+        expected (get-in store [:store/backend :store/lock-root])
+        same? #(and dir expected
+                    (let [file (path/admission-lock dir ".authority")]
+                      (and (path/safe? file)
+                           (= expected (path/file-identity (.getParentFile ^java.io.File file) true)))))]
+    (if (same?)
+      (let [result (run! dir)]
+        (if (same?) result (failure)))
+      (failure))))
+
 (defn ^{:stratum 1} with-owner! [store effect-id create? run!]
   (if (admission-store/current? store)
-    (lock/call! (:store/directory store) effect-id create? create?
+    (lock/call! (:store/directory store) effect-id create? true
                 (fn [lock-id]
                   (let [backend (assoc (admission-store/dispatch-backend store) :store/lock-file lock-id)]
                     (if (and lock-id (owner-current? store effect-id backend))

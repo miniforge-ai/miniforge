@@ -10,7 +10,8 @@
             [clojure.java.io :as io])
   (:import [java.io File]
            [java.nio.channels FileChannel]
-           [java.nio.file LinkOption OpenOption StandardOpenOption]))
+           [java.nio.file FileAlreadyExistsException Files LinkOption OpenOption StandardOpenOption]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,6 +38,12 @@
       (unavailable))
     (catch Exception _ (unavailable))))
 
+(defn- ^{:stratum 1} create-lock-file! [^File file]
+  (try
+    (Files/createFile (.toPath file) (make-array FileAttribute 0))
+    (catch FileAlreadyExistsException _ nil)
+    (catch Exception _ (unavailable))))
+
 (defn- ^{:stratum 1} open-channel [^File file create?]
   (try
     (let [options (cond-> [StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS]
@@ -53,23 +60,25 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
-  [dir id create? durable? thunk]
+  [dir id create? owned? thunk]
   (let [file (path/admission-lock dir id)]
     (anomaly/let-ok [k (lock-key file id create?)]
       (let [[before _] (swap-vals! held-paths conj k)]
         (if (contains? before k)
           (busy)
           (try
-            (let [before-open (path/file-identity file false)]
-              (anomaly/let-ok [opened (open-channel file create?)]
-                (with-open [^FileChannel channel opened]
-                  (if (try-lock channel)
-                    (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
-                      (let [held (path/file-identity file false)]
-                        (if (and before-open (not= before-open held))
-                          (unavailable)
-                          (thunk held))))
-                    (busy)))))
+            (anomaly/let-ok [_ (when (and owned? create?) (create-lock-file! file))]
+              (let [before-open (when owned? (path/file-identity file false))]
+                (if (and owned? (nil? before-open))
+                  (unavailable)
+                  (anomaly/let-ok [opened (open-channel file (and create? (not owned?)))]
+                    (with-open [^FileChannel channel opened]
+                      (if (try-lock channel)
+                        (anomaly/let-ok [_ (when (and owned? create?) (sync-lock! channel file))]
+                          (if (and owned? (not= before-open (path/file-identity file false)))
+                            (unavailable)
+                            (thunk before-open)))
+                        (busy)))))))
             (finally (swap! held-paths disj k))))))))
 
 (comment (call! nil nil false false identity))

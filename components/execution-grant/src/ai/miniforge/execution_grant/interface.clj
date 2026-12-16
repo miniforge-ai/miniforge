@@ -207,6 +207,10 @@
   "Run against the pinned grant directory and confirm the pin before returning."
   model-owner/with-current!)
 
+(def ^{:stratum 0} with-model-grant-root!
+  "Keep provision-grant revocation available when model spend storage is down."
+  model-owner/with-grant-root!)
+
 (def ^{:stratum 0} open-admission-store!
   "Open the configured grant root and confirm its shared durable identity."
   admission-store/open!)

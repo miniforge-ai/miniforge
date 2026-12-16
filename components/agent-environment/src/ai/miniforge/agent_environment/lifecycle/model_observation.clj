@@ -26,6 +26,20 @@
 
 (def ^{:stratum 0} max-observe-ms 5000)
 
+(defn- ^{:stratum 0} observe-within [provider target timeout-ms]
+  ;; The observer is read-only. If its subprocess cleanup continues after
+  ;; the deadline, it cannot retain the caller's grant admission locks.
+  (let [read! (future (protocol/observe-model-target provider target timeout-ms))]
+    (try
+      (let [seen (deref read! timeout-ms ::timed-out)]
+        (if (= ::timed-out seen)
+          (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms timeout-ms})
+          seen))
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        (refusal/reason-anomaly :anomalies.agent-environment/observe-interrupted {}))
+      (finally (future-cancel read!)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} observe [provider target ^Instant now ^Instant deadline]
@@ -35,6 +49,6 @@
       (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout {:timeout-ms 0})
       (not (satisfies? protocol/ModelObservationProvider provider))
       (refusal/reason-anomaly :anomalies.agent-environment/readiness-unsupported {})
-      :else (protocol/observe-model-target provider target timeout-ms))))
+      :else (observe-within provider target timeout-ms))))
 
 (comment ::hosted-model-readiness)

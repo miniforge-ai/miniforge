@@ -396,6 +396,50 @@
         (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))))))
 
+(deftest ^{:stratum 2} test-readiness-timeout-releases-grant-admission-before-observer-cleanup
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options calls before-read! observe-model!] :as r} (runtime directory)
+            {:keys [acting credential provision] :as workload} (workload r 1)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)
+            reads (atom 0)
+            cleaning (promise)
+            finish-cleanup (promise)]
+        (reset! before-read! (fn [_] (swap! reads inc)))
+        (reset! observe-model! (fn [seen timeout-ms]
+                                 (when (= 4 @reads)
+                                   (is (<= 1 timeout-ms 1000))
+                                   (try (Thread/sleep 5000)
+                                        (catch InterruptedException _
+                                          (deliver cleaning true)
+                                          (deref finish-cleanup 5000 nil))))
+                                 seen))
+        (try
+          (is (= 503 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+          (is (true? (deref cleaning 2000 nil)))
+          (is (not (realized? finish-cleanup)))
+          (is (= (:grant/id provision)
+                 (:revocation/grant-id (env/revoke-provision-grant! (:environment options) acting (:grant/id provision)))))
+          (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
+          (is (empty? @calls))
+          (finally (deliver finish-cleanup true)))))))
+
+(deftest ^{:stratum 2} test-unreadable-hosted-marker-cannot-block-provision-revocation
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options calls] :as r} (runtime directory)
+            {:keys [acting credential provision] :as workload} (workload r)
+            handler (gateway/hosted-handler authority profile)]
+        (approve! r workload fixture/turn #{:fixture/public})
+        (spit (io/file directory "grants" ".admission-store.edn") "{")
+        (is (= 503 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (let [revoked (env/revoke-provision-grant! (:environment options) acting (:grant/id provision))]
+          (is (= (:grant/id provision) (:revocation/grant-id revoked)))
+          (is (= :outcome/applied (:revocation/outcome revoked)))
+          (is (= :revocation/operator (:grant/revocation-reason (grant/current directory (:grant/id provision))))))
+        (is (empty? @calls))))))
+
 (deftest ^{:stratum 2} test-dispatch-refuses-storage-replacement-during-target-observation
   (fixture/with-store
     (fn [directory]

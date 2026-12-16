@@ -143,6 +143,19 @@
     (is (= :unavailable
            (:anomaly/type (grant/with-model-owner! store id false (constantly :owner)))))))
 
+(deftest ^{:stratum 1} first-model-lock-cannot-change-identity-while-being-confirmed
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        id (random-uuid)
+        file (io/file dir "grants" (str id ".admission.lock"))
+        sync! durability/sync-ancestry!]
+    (with-redefs [durability/sync-ancestry! (fn [directory]
+                                             (is (.renameTo file (io/file dir "original-lock")))
+                                             (spit file "")
+                                             (sync! directory))]
+      (is (anomaly/anomaly? (grant/with-model-owner! store id true
+                              (fn [_] (throw (ex-info "changed lock admitted dispatch" {})))))))))
+
 (deftest ^{:stratum 1} replaced-lock-file-is-not-proof-of-dispatch-cessation
   (let [dir (tmp-dir)
         store (grant/open-admission-store! dir)
