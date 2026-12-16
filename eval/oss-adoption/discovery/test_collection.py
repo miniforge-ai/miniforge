@@ -45,7 +45,9 @@ class CollectionTest(unittest.TestCase):
                 for _ in range(2):
                     with self.assertRaises(collect.SourceUnavailable):
                         collect.fetch(missing, root, max_age=86400)
-                self.assertEqual(b"ok", collect.fetch(available, root))
+                self.assertEqual(b"ok", collect.fetch(available, root, retain=False))
+                self.assertFalse((root / hashlib.sha256(available.encode()).hexdigest()).exists())
+                self.assertEqual(2, json.loads((root / "requests.jsonl").read_text().splitlines()[-1])["bytes"])
                 self.assertEqual(2, request.call_count)
             self.assertFalse((root / "deferred-until.json").exists())
 

@@ -1,0 +1,149 @@
+# Copyright 2025-2026 Christopher Lester. SPDX-License-Identifier: Apache-2.0
+"""Read a pinned public archive as data and rank Clojure implementation evidence."""
+from __future__ import annotations
+
+import gzip
+import io
+import math
+import re
+import tarfile
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import PurePosixPath
+from typing import TypedDict
+
+ARCHIVE_BYTES = 18_000_000
+EXPANDED_BYTES = 96_000_000
+SOURCE_BYTES = 512_000
+IMPLEMENTATION_SUFFIXES = {".clj", ".cljc", ".cljs", ".py", ".rs", ".go", ".ts", ".tsx", ".js", ".jsx",
+                           ".java", ".c", ".cc", ".cpp", ".h", ".cs", ".ex", ".exs", ".rb", ".swift",
+                           ".kt", ".scala", ".sh", ".edn", ".yaml", ".yml", ".toml", ".sql"}
+CLOJURE_SUFFIXES = (".clj", ".cljc", ".cljs")
+OMISSION = "\n…\n"
+MATCHES = 3
+SYMBOLS_PER_MATCH = 4
+TITLE_WEIGHT = 3
+PHRASE_WEIGHT = 5
+VOCABULARY_SMOOTHING = 10
+SYMBOLS = re.compile(r"\((?:defn-?|defmacro|defmulti|defmethod|defprotocol|defrecord|def)\s+(?:\^\{[^}]*\}\s+|\^\S+\s+)*([\w?!*.-]+)")
+REFERENCES = re.compile(r"\bai\.miniforge\.[\w.-]+")
+KEYWORDS = re.compile(r"(?<!:):{1,2}([a-z][\w.-]*(?:/[\w.-]+)?)")
+WORDS = re.compile(r"[a-z]{3,}")
+STOP = frozenset("the and with for using from into that this without when only are can each".split())
+
+
+# Layer 0
+class Match(TypedDict):
+    path: str
+    symbols: list[str]
+
+
+def indexable(path: str) -> bool:
+    return (path.startswith(("components/", "bases/")) and "/src/" in path
+            and path.lower().endswith(CLOJURE_SUFFIXES))
+
+
+def _locations(text: str) -> dict[str, int]:
+    """Prefer definitions over incidental mentions of the same symbol."""
+    offsets: dict[str, int] = {}
+    for pattern, group in ((SYMBOLS, 1), (REFERENCES, 0), (KEYWORDS, 1)):
+        for match in pattern.finditer(text):
+            offsets.setdefault(match[group], match.start(group))
+    return offsets
+
+
+def snapshot(data: bytes, commit: str) -> dict[str, str]:
+    """Read ordinary source files without extracting paths or following links."""
+    prefix = f"miniforge-{commit}/"
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
+        plain = compressed.read(EXPANDED_BYTES + 1)
+    if len(plain) > EXPANDED_BYTES:
+        raise ValueError("Public snapshot exceeds expanded byte limit")
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(plain), mode="r:") as archive:
+        for entry in archive:
+            if not entry.isfile():
+                continue
+            path = entry.name.removeprefix(prefix)
+            if path == entry.name or ".." in path.split("/") or path.startswith("/"):
+                raise ValueError("Unexpected public snapshot root")
+            if entry.size > SOURCE_BYTES or not (PurePosixPath(path).suffix.lower() in IMPLEMENTATION_SUFFIXES
+                                                  or path.lower() in {"readme.md", "readme", "readme.rst", "readme.txt"}):
+                continue
+            source = archive.extractfile(entry)
+            if source is not None:
+                files[path] = source.read().decode("utf-8")
+    if not files:
+        raise ValueError("Empty public snapshot")
+    return files
+
+
+def _terms(text: str) -> set[str]:
+    return {word.removesuffix("s").removesuffix("ed").removesuffix("ing") for word in WORDS.findall(text.lower()) if word not in STOP}
+
+
+# Layer 1
+def _index(files: Mapping[str, str]) -> dict[str, dict[str, set[str]]]:
+    index = {}
+    for path, text in sorted(files.items()):
+        if not indexable(path):
+            continue
+        names = _locations(text)
+        index[path] = {name: _terms(name) for name in sorted(names)}
+    return index
+
+
+def _excerpt(text: str, symbols: set[str], limit: int) -> str:
+    if len(text) <= limit or not symbols:
+        return text[:limit]
+    offsets = _locations(text)
+    hits = sorted({offsets[name] for name in symbols})
+    width = (limit - len(OMISSION) * (len(hits) - 1)) // len(hits)
+    if width < 1:
+        raise ValueError("Excerpt budget cannot cover the matched symbols")
+    spans: list[tuple[int, int]] = []
+    for hit in hits:
+        start = max(0, min(hit - width // 4, len(text) - width))
+        end = start + width
+        if spans and start <= spans[-1][1]:
+            start = spans.pop()[0]
+        spans.append((start, end))
+    return OMISSION.join(text[start:end] for start, end in spans)
+
+
+# Layer 2
+def excerpts(files: Mapping[str, str], leads: Mapping[str, list[Match]], limit: int) -> dict[str, str]:
+    """Share each selected file's budget across the matches for all cards."""
+    symbols: dict[str, set[str]] = {}
+    for matches in leads.values():
+        for match in matches:
+            symbols.setdefault(match["path"], set()).update(match["symbols"])
+    return {path: _excerpt(text, symbols.get(path, set()), limit) for path, text in files.items()}
+
+
+def search(files: Mapping[str, str], cards: Mapping[str, tuple[str, str]]) -> dict[str, list[Match]]:
+    """Return bounded retrieval leads per card. A match is never a gap verdict."""
+    index = _index(files)
+    vocabulary = {path: {term for terms in names.values() for term in terms} for path, names in index.items()}
+    counts = Counter(term for terms in vocabulary.values() for term in terms)
+    weights = {term: math.log1p(len(index) / count) for term, count in counts.items()}
+    results = {}
+    for key, (title, mechanism) in cards.items():
+        primary = _terms(title)
+        query = primary | _terms(mechanism)
+        ranked = []
+        for path, terms in vocabulary.items():
+            if not primary & terms:
+                continue
+            hits = sorted(terms & query)
+            score = sum(weights[t] * (TITLE_WEIGHT if t in primary else 1) for t in hits)
+            strongest = max(sum(weights[t] for t in sorted(primary & tokens))
+                            for tokens in index[path].values())
+            ranked.append((-(score + PHRASE_WEIGHT * strongest) / math.log(VOCABULARY_SMOOTHING + len(terms)), path))
+        matches: list[Match] = []
+        for _, path in sorted(ranked)[:MATCHES]:
+            names = index[path]
+            best = sorted(names, key=lambda n: (-len(names[n] & primary), -len(names[n] & query), n))
+            matches.append({"path": path, "symbols": [n for n in best if names[n] & query][:SYMBOLS_PER_MATCH]})
+        results[key] = matches
+    return results
