@@ -192,7 +192,7 @@
   issuance-boundary/issue-for-effect)
 
 (def ^{:stratum 0} ModelAuthorityPin
-  "Independently retained identity of a hosted lock and spend store."
+  "Independently retained identity and local lock domain of a hosted authority store."
   admission-store/AuthorityPin)
 
 (def ^{:stratum 0} ModelDispatchBackend

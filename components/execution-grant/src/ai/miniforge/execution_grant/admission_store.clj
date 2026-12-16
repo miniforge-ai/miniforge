@@ -47,7 +47,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} AuthorityPin
-  [:map {:closed true} [:store/id :uuid] [:store/backend Backend]])
+  [:map {:closed true} [:store/id :uuid] [:store/backend Backend] [:store/lock-domain :uuid]])
 
 (def ^{:stratum 1} DispatchBackend
   [:map {:closed true}

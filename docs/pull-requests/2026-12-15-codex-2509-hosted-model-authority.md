@@ -10,17 +10,22 @@ The opt-in Codex Responses gateway accepts an opaque, short-lived bearer
 issued in trusted workload setup. It binds that bearer to the admitted
 tenant, principal, run, task, environment UID, lease generation, worker
 configuration and model profile. The credential ledger retains a digest
-and the binding. A restart can resume using the same ledger.
+and the binding. A restart in the pinned lock domain can resume using
+the same ledger.
 
 ## Compose the hosted gateway
 
-- Open the authority store once and retain its `:store/id` and
-  `:store/backend` in trusted deployment configuration outside the store.
-  The backend identifies the physical marker and the lock, spend, and
-  control directories. An initialized store refuses to reopen if either
-  durable generation is missing. Pass the pin as `:model-authority-pin`
-  with `:model-grant-directory` to the controller. A restored store needs
-  an operator fence and verified history before it can be pinned. Create
+- Open the authority store once and retain its `:store/id`, `:store/backend`
+  and `:store/lock-domain` in trusted deployment configuration outside the
+  store. Use local storage for the trusted control plane. The backend
+  identifies the physical marker and the lock, spend, and control
+  directories. The lock domain is the Linux boot ID, with a process-local
+  fallback on other platforms. Controllers and hosted grant writers use
+  one configured domain. Pass the pin as `:model-authority-pin` with
+  `:model-grant-directory` to the controller. Fence the old domain and
+  verify stored history before repinning a restored store or changing
+  domains. A new domain requires operator verification for recovery of
+  an existing dispatch. Create
   `worker-model/hosted-authority` with that controller and trusted provider.
   It opens the same pinned ledger for credentials, launch records and
   tenant policy for every gateway using that authority store. Every ledger
@@ -94,5 +99,7 @@ effect tests cover revocation ordering and recovery after a signing outage.
 ## Related issues
 
 - Continues #2509 after #2948.
-- Deployment through the environment-backed job runner and proof on the
-  Kiddom target are tracked under #2510 and #2505.
+- Workload placement and credential delivery are tracked under #2510.
+  The platform tracks real storage and network qualification under #2505.
+  Supporting a multi-node control plane requires a lock backend qualified
+  for all participating nodes.

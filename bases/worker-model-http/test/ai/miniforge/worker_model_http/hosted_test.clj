@@ -62,7 +62,7 @@
   (let [now (atom (Instant/parse "2026-12-15T12:00:00Z"))
         observe-model! (atom (fn [seen _] seen))
         provider (env/fake-provider {:fake/model-observe! #(@observe-model! %1 %2)})
-        pin (select-keys (grant/open-admission-store! directory) [:store/id :store/backend])
+        pin (select-keys (grant/open-admission-store! directory) [:store/id :store/backend :store/lock-domain])
         receipts (atom [])
         leases (env/memory-ledger)
         on-lease-read! (atom (fn [_] nil))
@@ -175,6 +175,18 @@
                        :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
                        :model-grant-directory copy-root :model-authority-pin pin})]
           (is (= :unavailable (:anomaly/type opened))))))))
+
+(deftest ^{:stratum 2} test-hosted-control-plane-must-match-the-pinned-lock-domain
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [pin]} (runtime directory)
+            settings {:provider (env/fake-provider {}) :clock #(Instant/now)
+                      :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
+                      :model-grant-directory directory}
+            wrong-domain (assoc pin :store/lock-domain (random-uuid))]
+        (is (= :unavailable (:anomaly/type (env/create-controller (assoc settings :model-authority-pin wrong-domain)))))
+        (let [controller (env/create-controller (assoc settings :model-authority-pin pin))]
+          (is (= pin (select-keys (env/model-authority-store controller) (keys pin)))))))))
 
 (deftest ^{:stratum 2} test-hosted-workload-and-context-run-through-the-http-boundary
   (fixture/with-store
