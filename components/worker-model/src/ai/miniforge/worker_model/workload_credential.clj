@@ -22,6 +22,8 @@
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
+   [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.tenancy.interface :as tenancy]
    [ai.miniforge.worker-model.binding :as binding]
@@ -43,6 +45,9 @@
 (defn- ^{:stratum 0} credential-key [token]
   (when (and (string? token) (re-matches #"[A-Za-z0-9_-]{43}" token))
     [::bearer (hash/content-hash token)]))
+
+(defn- ^{:stratum 0} lock-id [id]
+  (effect/attempt-id [:worker-model/bearer id] 0))
 
 (defn- ^{:stratum 0} secret []
   (let [bytes (byte-array 32)]
@@ -70,6 +75,9 @@
    [:model/binding worker/Binding]
    [:model/profile schema/profile]
    [:credential/expires-at [:fn #(instance? Instant %)]]])
+
+(defn ^{:stratum 1} bearer-lock-id [token]
+  (some-> token credential-key second lock-id))
 
 (defn ^{:stratum 1} current-lease
   [controller acting worker-binding]
@@ -102,13 +110,14 @@
 
 (defn ^{:stratum 2} revoke!
   "Fence one credential by its retained ID. A subsequent read refuses the tombstone."
-  [{:keys [credentials]} id]
+  [{:keys [credentials grant-directory]} id]
   (when (and (string? id) (re-matches #"[0-9a-f]{64}" id))
     (let [k [::bearer id]]
-      (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
-        (if (m/validate Credential entry)
-          (ledger/write-entry! credentials k revision {::revoked true})
-          true)))))
+      (grant/with-admission! grant-directory [(lock-id id)]
+        #(anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
+           (if (m/validate Credential entry)
+             (ledger/write-entry! credentials k revision {::revoked true})
+             true))))))
 
 (defn ^{:stratum 2} issue!
   [{:keys [credentials environment clock credential-ttl-seconds]} acting worker-binding profile]

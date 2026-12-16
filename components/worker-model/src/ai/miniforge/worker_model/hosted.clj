@@ -70,10 +70,18 @@
           (when bearer?
             (anomaly/let-ok [session (workload/session-grant options current)
                              provision (grant/current (:grant-directory options) provision-id)
-                             environment-expiry (check-provision! provision)]
-              (when (and session environment-expiry)
+                             environment-expiry (check-provision! provision)
+                             fresh (when environment-expiry (context/approved options scope))
+                             live (when fresh (credential/identify options token))]
+              (when (and session environment-expiry fresh (= current live)
+                         (= auth (context/authenticated auth fresh)))
                 {:admission/expires-at (first (sort [(:grant/expires-at session) environment-expiry
                                                      (:credential/expires-at current)]))}))))))))
+
+(defn ^{:stratum 0} write-controls!
+  [{:keys [grant-directory controls]} tenant revision entry]
+  (grant/with-admission! grant-directory [tenant]
+    #(ledger/write-entry! controls (context/policy-key tenant) revision entry)))
 
 (defn- ^{:stratum 0} call-result [value]
   (if (anomaly/anomaly? value)
@@ -96,7 +104,8 @@
         scope (select-keys proposal scope-keys)
         dispatch! (fn [provision-id check-provision!]
                     (let [permit #(permit! options token auth scope provision-id check-provision!)
-                          ids [provision-id (:worker/grant-id binding) invocation-grant-id]
+                          ids [provision-id (:worker/grant-id binding) invocation-grant-id
+                               (:worker/tenant-id binding) (credential/bearer-lock-id token)]
                           guarded (fn [claim!]
                                     (grant/with-admission! grant-directory ids
                                       #(anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory)

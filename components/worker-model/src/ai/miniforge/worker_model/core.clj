@@ -69,11 +69,13 @@
         :else
         (let [proposal (binding/proposal profile auth input)
               grant-id (:model/invocation-grant-id auth)
-              record (effect/read-record effect-directory effect-id)]
+              record (effect/read-record effect-directory effect-id)
+              pending (when (:model/context-sha256 auth) (binding/pending-effect record))]
           (cond
             (anomaly/anomaly? record) record
             (not (dispatch/exact? grant-id proposal record))
             (binding/refused :unauthorized :anomalies.worker-model/model-refused)
+            pending pending
             :else (commit! ports profile credential auth proposal input record)))))))
 
 (comment (invoke! {} {} nil {}))

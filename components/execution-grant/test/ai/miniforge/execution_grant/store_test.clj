@@ -96,7 +96,8 @@
 
 (deftest ^{:stratum 1} model-ownership-recovery-requires-the-correct-store-and-existing-lock-test
   (let [dir (tmp-dir)
-        store (grant/open-admission-store! dir)
+        store (binding [*print-length* 1 *print-level* 1]
+                (grant/open-admission-store! dir))
         other (grant/open-admission-store! (tmp-dir))
         mismatched (assoc other :store/id (:store/id store))
         id (random-uuid)

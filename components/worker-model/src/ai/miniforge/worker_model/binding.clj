@@ -45,6 +45,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} pending-effect [record]
+  (when (#{:committing :unknown-outcome} (:effect/state record))
+    (anomaly/sub-anomaly :conflict :anomalies.worker-model/model-refused
+                         (t :anomalies.worker-model/model-refused)
+                         (select-keys record [:effect/id :effect/state]))))
+
 (defn ^{:stratum 1} refused [type reason]
   (anomaly/sub-anomaly type reason (t reason) {}))
 

@@ -18,7 +18,8 @@ and the binding. A restart can resume using the same ledger.
   create `worker-model/hosted-authority` with that controller, a durable
   credential ledger, the effect directory, clock and
   trusted provider. Use `hosted-policy-key` to locate each tenant’s record.
-  Update its policy and active approvals together by ledger revision.
+  Publish policy and approval updates through `:write-controls!` with
+  the tenant ID and expected ledger revision.
   Each controller verifies the grant store identity before using an
   ownership lock and publishes operator revocations to that same store. Controllers sharing a lease ledger must share
   its grant
@@ -38,12 +39,13 @@ and the binding. A restart can resume using the same ledger.
   and model. It records lease admission and verifies that the environment
   still reports the expected UID, generation and readiness. The final lease
   update orders spend authorization against cancellation. The spend claim
-  holds the locks for the provision, session and invocation grants. It
+  holds the provision, session, invocation, tenant and bearer locks. It
   checks current tenant and bearer revisions and their earliest deadline.
   On release, the effect ownership lock distinguishes a live gateway
   callback from a stale admission. Teardown never replays the effect. The
-  gateway confirms the claim on disk before calling the provider. An
-  unconfirmed provider outcome returns the effect ID for reconciliation.
+  gateway confirms the claim on disk and rechecks the deadline before
+  calling the provider. An unconfirmed outcome or an authorized retry that
+  finds unresolved spend returns the effect ID for reconciliation.
   An authority outage before the spend claim leaves the proposal retryable.
   A refreshed approval can update the same invocation before its provider
   attempt is claimed.

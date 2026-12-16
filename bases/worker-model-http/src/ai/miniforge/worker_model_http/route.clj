@@ -35,27 +35,40 @@
       ::unavailable)
     (catch Exception _ ::unavailable)))
 
+(defn- ^{:stratum 0} effect-error [status code id]
+  (assoc-in (response/error status code) [:headers "x-miniforge-effect-id"] (str id)))
+
+(defn- ^{:stratum 0} pending-id [anomaly]
+  (let [{:effect/keys [id state]} (:anomaly/data anomaly)]
+    (when (and (= :conflict (:anomaly/type anomaly))
+               (uuid? id) (#{:committing :unknown-outcome} state))
+      id)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} dispatch! [ports prepare! profile token input]
   (let [prepared (guarded-prepare prepare! token profile input)
         id (if (uuid? prepared) prepared (:model/effect-id prepared))
-        resolved-profile (get prepared :model/profile profile)]
+        resolved-profile (get prepared :model/profile profile)
+        pending (pending-id prepared)]
     (cond
       (or (= ::unavailable prepared) (#{:unavailable :fault :timeout} (:anomaly/type prepared)))
       (response/error 503 "model_authority_unavailable")
+      pending (effect-error 409 "model_request_already_claimed" pending)
       (= :conflict (:anomaly/type prepared)) (response/error 409 "model_request_conflict")
       (not (uuid? id)) (response/error 403 "model_request_refused")
       :else
       (let [{:model/keys [provider-id output] :as result}
             (model/invoke! ports resolved-profile token {:model/effect-id id :model/input input})
-            reply (when (and provider-id output) (response/codex-response provider-id output))]
+            reply (when (and provider-id output) (response/codex-response provider-id output))
+            pending (pending-id result)]
         (cond
           reply reply
+          pending (effect-error 409 "model_request_already_claimed" pending)
           (= :conflict (:anomaly/type result)) (response/error 409 "model_request_already_claimed")
           (#{:unavailable :fault :timeout} (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
           (= :unknown-outcome (:effect/state result))
-          (assoc-in (response/error 502 "model_outcome_unknown") [:headers "x-miniforge-effect-id"] (str id))
+          (effect-error 502 "model_outcome_unknown" id)
           :else (response/error 403 "model_request_refused"))))))
 
 ;------------------------------------------------------------------------------ Layer 2

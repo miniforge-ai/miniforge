@@ -323,4 +323,37 @@
         (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
         (is (empty? @calls))))))
 
+(deftest ^{:stratum 2} test-authorized-retry-can-recover-the-effect-id
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options respond! calls] :as r} (runtime directory)
+            {:keys [credential acting] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            unavailable-receipt! (fn [_] (throw (ex-info "fixture receipt sink unavailable" {})))
+            original-emit! (get-in options [:environment :controller/emit!])
+            emit! (fn [receipt]
+                    (if (= :environment/model-dispatch (:receipt/operation receipt))
+                      (unavailable-receipt! receipt)
+                      (original-emit! receipt)))
+            gateway-authority (model/hosted-authority (assoc-in options [:environment :controller/emit!] emit!))
+            handler (gateway/hosted-handler gateway-authority profile)
+            token (:credential/token credential)
+            id (str (:effect/id scope))
+            tenant (:acting/tenant-id acting)
+            refreshed (assoc profile :model/policy-revision "fixture-r2")]
+        (reset! respond! (constantly nil))
+        (let [unknown (handler (fixture/post token fixture/turn))]
+          (is (= 502 (:status unknown)))
+          (is (= id (get-in unknown [:headers "x-miniforge-effect-id"]))))
+        (let [retry (handler (fixture/post token fixture/turn))]
+          (is (= 409 (:status retry)))
+          (is (= id (get-in retry [:headers "x-miniforge-effect-id"]))))
+        (update-control! (:controls r) tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+        (approve! r workload refreshed fixture/turn #{:fixture/public})
+        (let [renewed ((:issue-credential! authority) acting (:binding workload) refreshed)
+              retry (handler (fixture/post (:credential/token renewed) fixture/turn))]
+          (is (= 409 (:status retry)))
+          (is (= id (get-in retry [:headers "x-miniforge-effect-id"]))))
+        (is (= 1 (count @calls)))))))
+
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

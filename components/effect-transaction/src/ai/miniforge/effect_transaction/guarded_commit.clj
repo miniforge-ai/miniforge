@@ -30,10 +30,10 @@
       (reset! slot result)
       result)))
 
-(defn- ^{:stratum 0} confirmed-claim! [dir t now]
+(defn- ^{:stratum 0} confirmed-claim! [dir t now deadline]
   (anomaly/let-ok [claimed (record/advance! dir t {:effect/state :committing :effect/authority :granted} now)
                    _ (durability/confirm! (store/record-file dir (:effect/id t)))]
-    claimed))
+    {:claim/record claimed :claim/deadline deadline}))
 
 (defn- ^{:stratum 0} settle-dispatched! [dir claimed effect-fn]
   (let [settled (commit/settle! dir claimed (:effect/updated-at claimed) effect-fn)]
@@ -43,17 +43,28 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn]
+  (let [{:claim/keys [record deadline]} claimed
+        now (clock)]
+    (if (.isAfter ^Instant deadline ^Instant now)
+      (settle-dispatched! dir record effect-fn)
+      (record/advance! dir record {:effect/state :failed
+                                   :effect/failure (msg/t :grant/recheck-failed {:outcome "expired-before-dispatch"})}
+                       now))))
+
 (defn- ^{:stratum 1} claim! [dir t clock current permit!]
   (anomaly/let-ok [signed? (grant/check-signature current)
                    bound? (envelope/check-binding t)]
     (if (and signed? bound? (eligible? t current (clock)))
-      (anomaly/let-ok [allowed? (permit!)]
-        (let [now (clock)]
-          (if (and (or (true? allowed?)
-                       (let [deadline (:admission/expires-at allowed?)]
-                         (and (instance? Instant deadline) (.isAfter ^Instant deadline ^Instant now))))
+      (anomaly/let-ok [allowed (permit!)]
+        (let [now (clock)
+              permit-deadline (:admission/expires-at allowed)
+              grant-deadline (:grant/expires-at current)]
+          (if (and (or (true? allowed)
+                       (and (instance? Instant permit-deadline) (.isAfter ^Instant permit-deadline ^Instant now)))
                    (eligible? t current now))
-            (confirmed-claim! dir t now)
+            (let [deadline (if permit-deadline (first (sort [permit-deadline grant-deadline])) grant-deadline)]
+              (confirmed-claim! dir t now deadline))
             (denied t))))
       (denied t))))
 
@@ -68,8 +79,8 @@
             admitted (try (admit! claim) (finally (vreset! live? false)))
             claimed @slot]
         (cond
-          (= :committing (:effect/state claimed))
-          (settle-dispatched! dir claimed effect-fn)
+          (:claim/record claimed)
+          (deliver! dir claimed clock effect-fn)
           (anomaly/anomaly? claimed) claimed
           (anomaly/anomaly? admitted) admitted
           :else (denied t)))

@@ -42,13 +42,14 @@
         opts {:effect-id id :effect-class :effect/spend :grant-id grant-id
               :envelope-id envelope-id :envelope envelope :proposal proposal}]
     (anomaly/let-ok [prior (effect/read-record effect-directory id)]
-      (cond
-        (matching-proposal? prior proposal grant-id envelope-id) id
-        (or (nil? prior)
-            (and (= :proposed (:effect/state prior))
-                 (= (context/invocation-scope proposal) (context/invocation-scope (:effect/proposal prior)))))
-        (anomaly/let-ok [_ (effect/save-signed-proposal! effect-directory prior opts (clock))] id)
-        :else (binding/refused :conflict :anomalies.worker-model/model-refused)))))
+      (let [same? (= (context/invocation-scope proposal) (context/invocation-scope (:effect/proposal prior)))
+            pending (when same? (binding/pending-effect prior))]
+        (cond
+          pending pending
+          (matching-proposal? prior proposal grant-id envelope-id) id
+          (or (nil? prior) (and same? (= :proposed (:effect/state prior))))
+          (anomaly/let-ok [_ (effect/save-signed-proposal! effect-directory prior opts (clock))] id)
+          :else (binding/refused :conflict :anomalies.worker-model/model-refused))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

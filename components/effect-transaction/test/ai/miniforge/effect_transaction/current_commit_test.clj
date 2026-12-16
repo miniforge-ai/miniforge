@@ -88,6 +88,22 @@
     (is (empty? @received))
     (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
 
+(deftest ^{:stratum 1} expiry-during-claim-confirmation-fences-delivery-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        seen (atom [])
+        now (atom fixture/now)
+        confirm! durability/confirm!
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [durability/confirm! (fn [file]
+                                      (let [confirmed (confirm! file)]
+                                        (reset! now fixture/much-later)
+                                        confirmed))]
+      (is (= :failed (:effect/state (fx/commit-guarded! dir t #(deref now) admit!
+                                                         (partial capture-success! seen))))))
+    (is (empty? @seen))
+    (is (= :failed (:effect/state (fx/read-record dir (:effect/id t)))))))
+
 (deftest ^{:stratum 1} failed-settlement-reports-unknown-for-the-claimed-effect-test
   (let [dir (fixture/tmp-dir)
         {g :grant t :transaction} (fixture/merge-case! dir)

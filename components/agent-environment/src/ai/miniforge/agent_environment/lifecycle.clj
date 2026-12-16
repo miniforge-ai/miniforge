@@ -137,7 +137,11 @@
   (when (= grant-id (:grant/id current))
     (anomaly/let-ok [signed? (grant/check-signature current)
                      ready (when signed? (observed c lease target true))]
-      (when (get-in ready [:call/value :readiness/ready?])
+      (cond
+        (not signed?) nil
+        (not (get-in ready [:call/value :readiness/ready?]))
+        (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
+        :else
         (anomaly/let-ok [entry (support/authorize-model-claim! c acting lease admission-id)]
           (when-let [request (:entry/request entry)]
             (when (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
@@ -183,7 +187,8 @@
       refusal (controller/refuse! c subject operation refusal [])
       :else (let [run! (if model-info #(call % entry admission) call)
                   result (support/answered run! (controller/target entry))
-                  settle #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
+                  finish! (if model-info controller/finish-model! controller/finish!)
+                  settle #(let [finished (finish! c subject operation (support/cleared! c lease admission result))]
                             (when settled (settled))
                             finished)]
               (grant-check/rethrown-after! result #(support/uninterruptible settle))))))

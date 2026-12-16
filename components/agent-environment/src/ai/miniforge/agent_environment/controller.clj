@@ -250,3 +250,14 @@
     (ledger/change! (:controller/ledger controller)
                     (lease/request-key request)
                     (partial reserved-settled generation outcome))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} finish-model!
+  "Keep the effect result if receipt delivery fails after dispatch."
+  [controller subject operation result]
+  (try
+    (finish! controller subject operation result)
+    (catch Exception _
+      (telemetry-failed! controller :anomalies.agent-environment/model-receipt-undelivered)
+      (get result :call/value result))))

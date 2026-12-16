@@ -5,6 +5,7 @@
   "Identify the shared authority root before taking a model ownership lock."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.messages :as msg]
+            [ai.miniforge.execution-grant.store-codec :as codec]
             [ai.miniforge.execution-grant.store-lock :as lock]
             [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
@@ -33,7 +34,7 @@
         candidate {:store/kind :model-authority :store/id (random-uuid)}]
     (anomaly/let-ok [current (or (read-store file)
                                  (publication/publish-with-exception-handling!
-                                  file (pr-str candidate) candidate failure #(or (read-store file) (failure))))
+                                  file (codec/wire-text candidate) candidate failure #(or (read-store file) (failure))))
                      confirmed (publication/confirm! file current failure)]
       (assoc confirmed :store/directory absolute))))
 

@@ -74,7 +74,8 @@
    tenant-control ledgers, grant and effect directories, clock and provider.
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
-   retained grant ID and runtime-signed envelope. Publish updates by CAS."
+   retained grant ID and runtime-signed envelope. Publish policy and approval
+   updates through :write-controls! with the tenant and expected revision."
   [{:keys [environment clock effect-directory generate!] :as options}]
   (let [grant-directory (env/model-grant-directory environment)
         options (assoc options :grant-directory grant-directory)]
@@ -82,6 +83,7 @@
       {:issue-credential! (partial workload/issue! options)
        :revoke-credential! (partial credential/revoke! options)
        :prepare! (partial hosted/prepare! options)
+       :write-controls! (partial hosted/write-controls! options)
        :ports {:effect-directory effect-directory :clock clock :generate! generate!
                :authenticate! (partial hosted/authenticate! options)
                :admit! (partial hosted/admit! options)
