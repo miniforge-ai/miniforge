@@ -103,8 +103,10 @@ start it.
 
 - **Bursts**: only one release runs at a time. A release waiting to start is replaced by a newer one, so several merges
   in quick succession release only the newest green commit.
+- **Newest commit only**: a commit is released only while it is still the tip of `main`. CI runs can finish out of
+  order, so an older commit whose CI finishes later is left to the newer commit's release and never ships after it.
 - **Pausing**: while any open issue carries the `release-blocker` label, continuous releases are skipped (the run
-  passes and builds nothing). A failed label search also skips. Tag pushes and manual dispatches still release.
+  passes and builds nothing). A failed label lookup also skips. Tag pushes and manual dispatches still release.
 - **Already released**: a commit that a `v*` tag already names, for example one released with `bb release` before its
   CI run finished, is skipped.
 - **No manual checks**: a continuous release ships on CI alone. The dogfooding and known-P0/P1 checks below do not

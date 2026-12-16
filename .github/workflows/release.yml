@@ -21,12 +21,15 @@ on:
 # One release at a time, so two runs never take the same DateVer N. A
 # run waiting here is replaced by a newer one, so a burst of merges
 # releases only its newest green commit. Running releases are never
-# cancelled. A run for a failed CI run only skips, so it gets a group
-# of its own rather than displace a waiting release.
+# cancelled. A run the gate will skip (CI failed, or CI ran for anything
+# but a push to main, such as a pull request from a branch named main)
+# gets a group of its own rather than displace a waiting release.
 concurrency:
   group: >-
     ${{ github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion != 'success' &&
+        (github.event.workflow_run.conclusion != 'success' ||
+         github.event.workflow_run.event != 'push' ||
+         github.event.workflow_run.head_branch != 'main') &&
         format('release-skip-{0}', github.run_id) || 'release' }}
   cancel-in-progress: false
 
@@ -117,13 +120,24 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           proceed=true
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
-            blockers=$(gh api -X GET search/issues \
-              -f q="repo:$GITHUB_REPOSITORY is:issue is:open label:release-blocker" \
-              --jq .total_count) || blockers=unknown
+            # The issues list, not search: search lags behind a label
+            # just applied. Pull requests are listed too, so drop them.
+            blockers=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/issues" \
+              -f state=open -f labels=release-blocker -f per_page=100 \
+              --jq '.[] | select(.pull_request | not) | .number' | wc -l) || blockers=unknown
+            blockers=${blockers//[[:space:]]/}
+            tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1) || tip=""
             tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
               awk -v sha="$SHA" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || tagged=""
             if [[ "$blockers" != "0" ]]; then
               echo "::warning::Release blockers open (${blockers}); not releasing $SHA."
+              proceed=false
+            elif [[ "$tip" != "$SHA" ]]; then
+              # CI runs can finish out of order. Only main's newest commit
+              # is released, so an older one never takes a higher DateVer
+              # than code already published; the newer commit's own green
+              # run releases it.
+              echo "main is at ${tip:-unknown}, past $SHA; leaving the release to the newer commit."
               proceed=false
             elif [[ -n "$tagged" ]]; then
               echo "$SHA is already released as ${tagged#refs/tags/}; nothing to do."
@@ -163,7 +177,7 @@ jobs:
             n=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$day.*" |
               sed -nE "s#^[0-9a-f]+\trefs/tags/v${day//./\\.}\.([0-9]+)\$#\1#p" |
               sort -n | tail -n1)
-            VERSION="$day.$(( ${n:-0} + 1 ))"
+            VERSION="$day.$(( 10#${n:-0} + 1 ))"   # base 10: a tag may end in .08
             RELEASE_TAG="v${VERSION}"
           else
             VERSION="${GITHUB_REF#refs/tags/v}"
