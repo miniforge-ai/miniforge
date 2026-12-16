@@ -3,11 +3,15 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.store-path
   "Reject linked filesystem components before authority I/O."
+  (:require [clojure.java.io :as io])
   (:import [java.io File]
            [java.nio.file Files LinkOption]
            [java.nio.file.attribute BasicFileAttributes]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} model-effect-directory [{:store/keys [directory]}]
+  (when directory (str (io/file directory "grants" "model-effects"))))
 
 (def ^{:stratum 0} no-follow-options (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 

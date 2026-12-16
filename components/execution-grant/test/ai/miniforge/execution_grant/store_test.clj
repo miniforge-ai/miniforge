@@ -129,6 +129,18 @@
                (:anomaly/type (grant/with-model-owner! alias id true (constantly :owner)))))
         (is (not (.exists (io/file (:store/directory alias) "grants" (str id ".admission.lock")))))))))
 
+(deftest ^{:stratum 1} replaced-spend-directory-cannot-use-the-original-ownership-lock-test
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        effects (io/file (grant/model-effect-directory store))
+        old (io/file dir "old-effects")
+        id (random-uuid)]
+    (is (= :owned (grant/with-model-owner! store id true (constantly :owned))))
+    (is (.renameTo effects old))
+    (is (.mkdir effects))
+    (is (= :unavailable
+           (:anomaly/type (grant/with-model-owner! store id false (constantly :owner)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} fresh-directory-and-reload-test

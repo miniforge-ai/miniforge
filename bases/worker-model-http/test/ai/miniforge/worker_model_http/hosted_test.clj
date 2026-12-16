@@ -32,7 +32,8 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]])
-  (:import [java.time Instant]))
+  (:import [java.nio.file Files]
+           [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -52,7 +53,7 @@
         credentials (ledger/file-ledger (str directory "/credentials"))
         launches (ledger/file-ledger (str directory "/launches"))
         provider (env/fake-provider {})
-        pin (select-keys (grant/open-admission-store! directory) [:store/id :store/marker-file])
+        pin (select-keys (grant/open-admission-store! directory) [:store/id :store/backend])
         receipts (atom [])
         leases (env/memory-ledger)
         on-lease-read! (atom (fn [_] nil))
@@ -138,7 +139,7 @@
                       #(assoc-in % [:approvals (:effect/id scope)] {:approval approval :envelope envelope}))
      scope)))
 
-(deftest ^{:stratum 1} test-a-backup-copy-does-not-match-the-original-authority-pin
+(deftest ^{:stratum 1} test-a-different-root-with-the-original-marker-cannot-use-the-authority-pin
   (fixture/with-store
     (fn [directory]
       (let [{:keys [pin]} (runtime directory)
@@ -146,7 +147,7 @@
             marker (io/file directory "grants" ".admission-store.edn")
             copied (io/file copy-root "grants" ".admission-store.edn")]
         (io/make-parents copied)
-        (io/copy marker copied)
+        (Files/createLink (.toPath copied) (.toPath marker))
         (let [opened (env/create-controller
                       {:provider (env/fake-provider {}) :clock #(Instant/now)
                        :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)

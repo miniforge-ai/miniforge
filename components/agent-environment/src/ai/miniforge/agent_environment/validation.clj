@@ -74,7 +74,7 @@
     [:ledger [:fn ledger?]]
     [:current-grant {:optional true} fn?]
     [:model-grant-directory {:optional true} schema/NonBlank]
-    [:model-authority-pin {:optional true} [:map {:closed true} [:store/id :uuid] [:store/marker-file schema/NonBlank]]]
+    [:model-authority-pin {:optional true} grant/ModelAuthorityPin]
     [:verify-model-owner-gone! {:optional true} fn?]
     [:claim-ttl-ms {:optional true} pos-int?]
     [:sleep! {:optional true} fn?]

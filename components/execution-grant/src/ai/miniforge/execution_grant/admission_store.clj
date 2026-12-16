@@ -7,14 +7,24 @@
             [ai.miniforge.execution-grant.messages :as msg]
             [ai.miniforge.execution-grant.store-codec :as codec]
             [ai.miniforge.execution-grant.store-lock :as lock]
+            [ai.miniforge.execution-grant.store-path :as path]
             [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
-            [clojure.java.io :as io])
-  (:import [java.io File]
-           [java.nio.file Files LinkOption]
-           [java.nio.file.attribute BasicFileAttributes]))
+            [ai.miniforge.file-durability.interface :as durability]
+            [clojure.java.io :as io]
+            [malli.core :as m])
+  (:import [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Backend
+  [:map {:closed true}
+   [:store/marker-file :string]
+   [:store/lock-root :string]
+   [:store/effect-root :string]])
+
+(defn ^{:stratum 0} dispatch-backend [store]
+  (select-keys store [:store/backend :store/lock-domain]))
 
 (defn- ^{:stratum 0} marker [dir]
   (io/file dir "grants" ".admission-store.edn"))
@@ -22,35 +32,15 @@
 (defn- ^{:stratum 0} failure []
   (anomaly/anomaly :unavailable (msg/t :store/read-failed) {}))
 
-(defn- ^{:stratum 0} file-identity [^File marker]
-  (try
-    (let [^BasicFileAttributes attributes (Files/readAttributes
-                                           (.toPath marker) BasicFileAttributes
-                                           (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))]
-      (some-> (.fileKey attributes) str))
-    (catch Exception _ nil)))
-
 (defonce ^{:stratum 0 :private true} local-process (random-uuid))
-
-(defn ^{:stratum 0} recovery-allowed?
-  "Call under the existing ownership lock. A different lock domain needs
-   trusted operator evidence that the previous owner cannot run."
-  [store previous effect-id]
-  (let [verify! (:store/verify-owner-gone! store)
-        domain (:store/lock-domain previous)]
-    (and (uuid? domain)
-         (string? (:store/marker-file previous))
-         (or (= previous (select-keys store [:store/marker-file :store/lock-domain]))
-             (and verify!
-                  (true? (verify! {:effect/id effect-id :store/id (:store/id store)
-                                   :previous-backend previous
-                                   :current-backend (select-keys store [:store/marker-file :store/lock-domain])})))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} effect-directory [{:store/keys [directory]}]
-  (when directory
-    (str (io/file (.getParentFile ^File (marker directory)) "model-effects"))))
+(def ^{:stratum 1} AuthorityPin
+  [:map {:closed true} [:store/id :uuid] [:store/backend Backend]])
+
+(def ^{:stratum 1} DispatchBackend
+  [:map {:closed true} [:store/backend Backend] [:store/lock-domain :uuid]])
 
 (defn- ^{:stratum 1} lock-domain []
   ;; Linux exposes a kernel boot ID shared by processes on the same node.
@@ -64,7 +54,37 @@
                       [:map {:closed true} [:store/kind [:= :model-authority]] [:store/id :uuid]]
                       failure))
 
+(defn- ^{:stratum 1} prepare-effect-root! [dir]
+  (let [child (io/file (path/model-effect-directory {:store/directory dir}) ".ownership-root")]
+    (try
+      (if (path/safe? child)
+        (do (io/make-parents child)
+            (durability/sync-ancestry! (.getParentFile child)))
+        (failure))
+      (catch Exception _ (failure)))))
+
+(defn- ^{:stratum 1} physical-backend [dir]
+  (let [^File file (marker dir)
+        effect-root (io/file (path/model-effect-directory {:store/directory dir}))
+        locator {:store/marker-file (path/file-identity file false)
+                 :store/lock-root (path/file-identity (.getParentFile file) true)
+                 :store/effect-root (path/file-identity effect-root true)}]
+    (when (and (every? string? (vals locator)) (path/safe? file))
+      locator)))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} recovery-allowed?
+  "Call under the existing ownership lock. A different lock domain needs
+   trusted operator evidence that the previous owner cannot run."
+  [store previous effect-id]
+  (let [current (dispatch-backend store)
+        verify! (:store/verify-owner-gone! store)]
+    (and (m/validate DispatchBackend previous)
+         (or (= previous current)
+             (and verify!
+                  (true? (verify! {:effect/id effect-id :store/id (:store/id store)
+                                   :previous-backend previous :current-backend current})))))))
 
 (defn ^{:stratum 2} open! [dir]
   (let [absolute (str (.normalize (.toPath (.getAbsoluteFile (io/file dir)))))
@@ -73,15 +93,16 @@
     (anomaly/let-ok [current (or (read-store file)
                                  (publication/publish-with-exception-handling!
                                   file (codec/wire-text candidate) candidate failure #(or (read-store file) (failure))))
-                     confirmed (publication/confirm! file current failure)]
-      (assoc confirmed :store/directory absolute :store/marker-file (file-identity file)
-                       :store/lock-domain (lock-domain)))))
+                     confirmed (publication/confirm! file current failure)
+                     _ (prepare-effect-root! absolute)]
+      (if-let [backend (physical-backend absolute)]
+        (assoc confirmed :store/directory absolute :store/backend backend :store/lock-domain (lock-domain))
+        (failure)))))
 
-(defn ^{:stratum 2} with-owner! [{:store/keys [directory id marker-file]} effect-id create? run!]
-  (let [file (when directory (marker directory))
-        same? #(and file (uuid? id) (string? marker-file)
-                    (= marker-file (file-identity file))
-                    (= id (:store/id (read-store file))))]
+(defn ^{:stratum 2} with-owner! [{:store/keys [directory id backend]} effect-id create? run!]
+  (let [same? #(and directory (uuid? id) (some? backend)
+                    (= backend (physical-backend directory))
+                    (= id (:store/id (read-store (marker directory)))))]
     (if (same?)
       (lock/call! directory effect-id create? create? #(if (same?) (run!) (failure)))
       (failure))))

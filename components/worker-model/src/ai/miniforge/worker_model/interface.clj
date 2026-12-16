@@ -87,7 +87,7 @@
   (let [{:store/keys [directory] :as owner} (env/model-authority-store environment)
         spend-dir (grant/model-effect-directory owner)
         bound (assoc options :grant-directory directory :effect-directory spend-dir :authority-store owner)]
-    (when (and (string? (:store/marker-file owner))
+    (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)

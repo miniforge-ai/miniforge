@@ -49,7 +49,7 @@
             model-grant-directory model-authority-pin verify-model-owner-gone!]
     :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
   (anomaly/let-ok [opened (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
-    (if (and opened (not= model-authority-pin (select-keys opened [:store/id :store/marker-file])))
+    (if (and opened (not= model-authority-pin (select-keys opened [:store/id :store/backend])))
       (refusal/reason-anomaly :anomalies.agent-environment/model-store-unverified {})
       (let [store (when opened (assoc opened :store/verify-owner-gone! verify-model-owner-gone!))]
         (cond-> {:controller/id (random-uuid)

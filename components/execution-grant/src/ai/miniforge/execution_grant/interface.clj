@@ -40,6 +40,7 @@
    [ai.miniforge.execution-grant.schema :as schema]
    [ai.miniforge.execution-grant.signature :as signature]
    [ai.miniforge.execution-grant.store :as store]
+   [ai.miniforge.execution-grant.store-path :as path]
    [ai.miniforge.execution-grant.store-schema :as store-schema]
    [malli.core :as m])
   (:import
@@ -189,13 +190,25 @@
    require their explicit profile; this does not authenticate staging or ownership."
   issuance-boundary/issue-for-effect)
 
+(def ^{:stratum 0} ModelAuthorityPin
+  "Independently retained identity of a hosted lock and spend store."
+  admission-store/AuthorityPin)
+
+(def ^{:stratum 0} ModelDispatchBackend
+  "Physical store and lock domain recorded at hosted dispatch."
+  admission-store/DispatchBackend)
+
+(def ^{:stratum 0} model-dispatch-backend
+  "Backend identity retained when admitting a dispatch."
+  admission-store/dispatch-backend)
+
 (def ^{:stratum 0} open-admission-store!
   "Open the configured grant root and confirm its shared durable identity."
   admission-store/open!)
 
 (def ^{:stratum 0} model-effect-directory
   "Path for spend records beneath the shared authority and ownership locks."
-  admission-store/effect-directory)
+  path/model-effect-directory)
 
 (def ^{:stratum 0} with-model-owner!
   "Hold the effect's ownership lock on the verified store. Recovery passes

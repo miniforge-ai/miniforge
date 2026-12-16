@@ -15,8 +15,9 @@ and the binding. A restart can resume using the same ledger.
 ## Compose the hosted gateway
 
 - Open the authority store once and retain its `:store/id` and
-  `:store/marker-file` in trusted deployment configuration outside the
-  store. Pass both as `:model-authority-pin` with `:model-grant-directory`
+  `:store/backend` in trusted deployment configuration outside the store.
+  The backend identifies the physical marker, lock directory, and spend
+  directory. Pass the pin as `:model-authority-pin` with `:model-grant-directory`
   to the controller. A restored store needs an operator fence and verified
   spend history before it can be pinned. Create `worker-model/hosted-authority` with that controller, a durable
   credential ledger, launch ledger, clock and trusted provider. Use

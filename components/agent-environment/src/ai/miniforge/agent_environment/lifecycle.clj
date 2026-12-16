@@ -228,7 +228,7 @@
                      (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))))
                    (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))
         admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)
-                   :admission/model-backend (select-keys store [:store/marker-file :store/lock-domain])}]
+                   :admission/model-backend (grant/model-dispatch-backend store)}]
     (grant/with-model-owner! store effect-id true
       #(leased c :environment/model-dispatch acting lease run! nil admission))))
 

@@ -79,7 +79,7 @@
                   (when environment-expiry
                     {:admission/expires-at (first (sort [(:grant/expires-at session) environment-expiry
                                                          (:credential/expires-at current)]))
-                     :admission/backend (select-keys (:authority-store options) [:store/marker-file :store/lock-domain])}))))))))))
+                     :admission/backend (grant/model-dispatch-backend (:authority-store options))}))))))))))
 
 (defn ^{:stratum 0} write-controls!
   [{:keys [grant-directory controls]} tenant revision entry]
