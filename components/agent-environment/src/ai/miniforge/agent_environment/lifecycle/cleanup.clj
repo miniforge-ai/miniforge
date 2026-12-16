@@ -63,17 +63,22 @@
   (and (= :state/released (:entry/state entry)) (nil? (:entry/environment entry))))
 
 (defn- ^{:stratum 0} outcome-recorded
-  "The entry once `cleanup`'s deletes ran: released when they applied and
-   the UID is verified gone, which ends every call admitted in it, else
-   cleanup-uncertain to retry. Unchanged when it no longer holds `cleanup`,
-   as when a later release replaced it."
+  "Once deletion is verified, calls running inside the environment end.
+   Host model calls retain their admissions until the gateway settles them."
   [cleanup applied? verified? entry]
-  (let [state (if (and applied? verified?) :state/released :state/cleanup-uncertain)
+  (let [deleted? (and applied? verified?)
+        live (support/model-admissions entry)
+        state (if (and deleted? (empty? live)) :state/released :state/cleanup-uncertain)
         recorded (assoc cleanup :cleanup/applied? applied? :cleanup/verified? verified?)]
     (if (= cleanup (:entry/cleanup entry))
       (cond-> (assoc entry :entry/state state :entry/cleanup recorded)
-        (= :state/released state) (dissoc :entry/admissions))
+        deleted? (support/with-admissions live))
       entry)))
+
+(defn- ^{:stratum 0} cleanup-steps [steps recorded]
+  (cond-> steps
+    (seq (support/model-admissions (:ledger/after recorded)))
+    (conj (receipt/step :step/admitted-calls-ended :outcome/uncertain))))
 
 (defn- ^{:stratum 0} superseded
   "Nil when `recorded` holds this attempt's outcome or left the entry
@@ -149,7 +154,8 @@
                      _ (unowned cleanup changed lease now)]
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
             recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?))
-            settled (or (superseded cleanup recorded) recorded)]
+            settled (or (superseded cleanup recorded) recorded)
+            steps (cleanup-steps steps recorded)]
         (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))
 
 (defn ^{:stratum 2} cleaned-under!
@@ -171,6 +177,7 @@
       {:cleanup/receipt nil :cleanup/recorded changed}
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
             recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?))
+            steps (cleanup-steps steps recorded)
             outcome (receipt/steps-outcome steps)
             cleaned (controller/record! c subject :environment/release outcome steps reason)]
         {:cleanup/receipt cleaned :cleanup/recorded recorded}))))

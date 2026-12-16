@@ -199,7 +199,12 @@
 
 (defn ^{:stratum 2} model-dispatch!
   [c acting lease dispatch!]
-  (leased c :environment/model-dispatch acting lease (fn [_] (support/as-call (dispatch!)))))
+  (leased c :environment/model-dispatch acting lease
+          (fn [target]
+            (anomaly/let-ok [ready (observed c lease target)]
+              (if (get-in ready [:call/value :readiness/ready?])
+                (dispatch!)
+                (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))))
 
 (defn ^{:stratum 2} exec!
   [c acting lease command]

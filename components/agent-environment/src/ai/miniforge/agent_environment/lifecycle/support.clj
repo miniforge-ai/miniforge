@@ -127,6 +127,10 @@
   [refusal-of admission entry]
   (if (refusal-of entry) entry (assoc-in entry [:entry/admissions (:admission/id admission)] admission)))
 
+(defn ^{:stratum 0} model-admissions [entry]
+  (into {} (filter (fn [[_ admission]] (= :environment/model-dispatch (:admission/operation admission))))
+        (:entry/admissions entry)))
+
 (defn ^{:stratum 0} with-admissions
   "`entry` holding `admissions`, without the key once none are left."
   [entry admissions]
@@ -244,7 +248,12 @@
 
 (defn ^{:stratum 1} admission-cleared
   [id entry]
-  (with-admissions entry (dissoc (:entry/admissions entry) id)))
+  (let [remaining (dissoc (:entry/admissions entry) id)
+        cleanup (:entry/cleanup entry)]
+    (cond-> (with-admissions entry remaining)
+      (and (empty? remaining) (= :state/cleanup-uncertain (:entry/state entry))
+           (:cleanup/applied? cleanup) (:cleanup/verified? cleanup))
+      (assoc :entry/state :state/released))))
 
 (defn ^{:stratum 1} unseen-ended
   "`entry` without the admissions `ids`, whose end was unseen before a

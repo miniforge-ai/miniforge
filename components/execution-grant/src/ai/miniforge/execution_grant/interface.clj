@@ -114,6 +114,10 @@
   "Every axis on which a child fails to attenuate its parent."
   attenuation/violations)
 
+(def ^{:stratum 0} check-signature
+  "Verify an issued grant, propagating key access anomalies."
+  signature/check-signature)
+
 (def ^{:stratum 0} signed?
   "True only when a grant carries this runtime's signature over its issued
    fields. Effect commit refuses a grant for which this is false."
@@ -170,6 +174,15 @@
    Principal, ceilings, expiry and delegation are policy-owned. Staging experiments
    require their explicit profile; this does not authenticate staging or ownership."
   issuance-boundary/issue-for-effect)
+
+(defn ^{:stratum 0} with-admission!
+  "Run one short trusted admission under the same grant store lock as
+   revoke-stored!. The callback may read grants and claim durable work.
+   Run provider calls after this returns. Lock contention is retryable."
+  [dir admit!]
+  (if (and (string? dir) (not-empty dir) (fn? admit!))
+    (store/with-admission! dir admit!)
+    (anomaly/anomaly :invalid-input (msg/t :store/read-failed) {})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

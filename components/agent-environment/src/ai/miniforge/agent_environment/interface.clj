@@ -134,7 +134,9 @@
 (defn ^{:stratum 0} model-dispatch!
   "Admit one trusted synchronous model operation on the live lease and
    retain the admission until the operation returns. A concurrent cancel or
-   provision revocation either refuses admission or observes it in flight."
+   provision revocation either refuses admission or observes it in flight.
+   The callback returns an anomaly or a result with :call/value and
+   :call/steps. Its value flows through and its steps determine the receipt."
   [c acting lease dispatch!]
   (or (v/check v/Controller c v/Acting acting schema/Lease lease fn? dispatch!)
       (lifecycle/model-dispatch! c acting lease dispatch!)))

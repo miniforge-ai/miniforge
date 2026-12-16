@@ -340,5 +340,15 @@
         (is (= now (:grant/revoked-at current)))
         (is (every? #(or (= current %) (= :conflict (:anomaly/type %))) results))))))
 
+(deftest ^{:stratum 2} stored-revocation-cannot-overtake-a-locked-admission-test
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)]
+    (is (= g (grant/register! dir g)))
+    (is (= :conflict
+           (:anomaly/type (grant/with-admission! dir #(grant/revoke-stored! dir id :revocation/operator now)))))
+    (is (nil? (:grant/revoked-at (grant/current dir id))))
+    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))))
+
 (comment
   (clojure.test/run-tests 'ai.miniforge.execution-grant.store-test))
