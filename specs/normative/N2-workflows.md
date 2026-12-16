@@ -6,8 +6,8 @@
 
 # N2 — Workflow Execution Model
 
-**Version:** 0.7.0-draft
-**Date:** 2026-10-04
+**Version:** 0.8.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -1055,21 +1055,28 @@ workflow's evidence bundle (N6) describe a run that later continued.
 
 ### 8.2 Resume Protocol
 
+All resume paths (manual, automatic, rewind and controller restart) MUST verify N1 §2.34 identity, authenticated
+state and current authority before environment acquisition or client creation. Fresh and child workflows MUST
+receive distinct run identities; child constraints MUST NOT weaken applicable parent isolation or delegated authority.
+
 To resume workflow:
 
-1. **Load the most recent machine snapshot** from persistent storage
-2. **Verify the snapshot and workflow definition are compatible** by comparing
-   the recorded spec hash against the current spec. On mismatch, emit
+1. **Load and verify original run identity and current authority**, then select an authenticated, safe machine snapshot
+2. **Verify the restored inputs** against all signed digests including the resolved workflow definition and
+   execution contract. Compare the recorded spec hash against the current spec. On mismatch, emit
    `workflow/spec-hash-mismatch` (N3 §3.21) and apply
    N2-delta-phase-checkpoint-and-resume §4's disposition
 3. **Restore machine state, machine context, and completed phase artifacts**
 4. **Rebuild derived projections** such as `:workflow/status` and `:workflow/current-phase`
-5. **Resume execution** by dispatching the next legal machine event
-6. **Emit `workflow/resumed`** (N3 §3.21) recording the state and phase resumed
-   from and the phases skipped as already complete
+5. **Authorize ownership** under the unchanged identity, fencing the old attempt if ownership changes
+6. **Durably admit `workflow/resumed`** (N3 §3.21) recording the state and phase resumed
+   from and the phases skipped, before dispatching the next legal machine event
+7. **Dispatch** only after confirming the attempt still has current authority
 
-The resumed run retains its original identity and event sequence.
-`:workflow/id` is unchanged, sequence numbers do not reset, and
+The resumed run retains its original signed identity and event sequence. Rewind changes state, not claims.
+A terminal run retry requires a new run and a newly signed identity with explicit recovery provenance.
+The new run's constraints MUST be at least as restrictive as the source's. Full-stop recovery also follows N2-delta §11.
+For non-terminal continuation, `:workflow/id` is unchanged, sequence numbers do not reset, and
 `workflow/started` MUST NOT be re-emitted (N3 §3.21).
 
 ```clojure
@@ -1086,6 +1093,7 @@ Implementations MUST NOT resume if:
 - The machine snapshot fails its integrity check, or the workflow state is
   otherwise unreadable
 - The snapshot is **stale** per §8.4
+- Identity, checkpoint binding, current policy or attempt authority cannot be verified (N1 §2.34; N2-delta §4)
 
 ### 8.4 Snapshot Staleness
 
@@ -1282,6 +1290,9 @@ withdrawn requirement is marked withdrawn, not deleted.
 | N2.CH.5 | MUST | Propagate emission failure under N3 §9 without reporting false success (§14.4). |
 
 ### 10.5 Test Obligations
+
+Identity continuity tests MUST cover local and governed starts, manual and automatic resume, rewind, restart,
+child execution and terminal retries. Refusals MUST precede client creation, environment acquisition and dispatch.
 
 A conformance suite MUST cover, at minimum:
 
@@ -1823,6 +1834,9 @@ partly implemented already — the gap is naming, not capability.
 terminal run (N2.LC.6, N2.RS.2).
 
 **Version History:**
+
+- 0.8.0-draft (2026-12-12): Require identity continuity and current authorization across resume, rewind, retry and
+  nested workflows (§8).
 
 - 0.7.0-draft (2026-10-04): Reconciled chain execution and dependency provenance
   with N1 §2.32 and N3's chain-run scope and compatibility rules.
