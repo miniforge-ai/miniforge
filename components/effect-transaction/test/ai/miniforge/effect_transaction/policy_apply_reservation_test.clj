@@ -89,6 +89,7 @@
         resource (first (get-in binding resources-path))]
     (doseq [resources [[(assoc resource :namespace "foreign")]
                        [resource (assoc resource :resource-version "43")]
+                       [resource (assoc resource :api-version "apps/v1beta2" :uid "replacement-uid")]
                        [resource (assoc resource :name "other-service")]]]
       (check-proposal-refusal! :effect/policy-apply (assoc-in binding resources-path resources)))))
 
