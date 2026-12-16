@@ -98,7 +98,15 @@
       (read-entry [_ key]
         (grant/with-model-controls! owner #(read-acknowledged @shared key)))
       (write-entry! [_ key revision entry]
-        (with-publication-lock! owner key #(publish! dir shared key revision entry)))
+        (with-publication-lock! owner key
+          (fn []
+            (let [before @shared
+                  result (publish! dir shared key revision entry)]
+              ;; A peer may recover the shared fence while the file ledger's
+              ;; local refusal would otherwise last until process restart.
+              (when (get-in result [:anomaly/data :ledger/undo])
+                (compare-and-set! shared before (ledger/file-ledger dir)))
+              result))))
       (entries [_]
         (grant/with-model-controls! owner
           #(anomaly/let-ok [records (store/entries @shared)]

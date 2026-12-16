@@ -243,6 +243,7 @@
             allowed (update-in entry path conj :fixture/private)
             peer-authority (model/hosted-authority options)
             peer (gateway/hosted-handler peer-authority profile)
+            original (gateway/hosted-handler authority profile)
             request #(fixture/post (:credential/token credential) fixture/turn)
             publish! durability/publish-bytes!
             steps (atom 0)
@@ -258,10 +259,12 @@
         (let [raw (ledger/file-ledger (control-dir directory))]
           (is (= allowed (:ledger/entry (store/read-entry raw key)))))
         (is (= 503 (:status (peer (request)))))
+        (is (= 503 (:status (original (request)))))
         (is (empty? @calls))
         (is (= :unavailable (:anomaly/type ((:write-controls! peer-authority) tenant revision entry))))
         (is (map? ((:write-controls! peer-authority) tenant revision allowed)))
         (is (= 200 (:status (peer (request)))))
+        (is (= 409 (:status (original (request)))))
         (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-an-unapproved-payload-does-not-observe-the-provider
