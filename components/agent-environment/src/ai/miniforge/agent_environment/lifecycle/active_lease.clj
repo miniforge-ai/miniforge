@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
+   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,15 +37,17 @@
 
 (defn ^{:stratum 1} active-lease
   [c acting lease]
-  (anomaly/let-ok [status (lifecycle/readiness c acting lease)]
-    (when (true? (:readiness/ready? status))
-      (anomaly/let-ok [entry (admitted-entry c acting lease)]
-        (when entry
-          (anomaly/let-ok [denial (support/grant-record-refusal c (:entry/grant-id entry) acting (:entry/request entry))]
-            (when (nil? denial)
-              (anomaly/let-ok [live (admitted-entry c acting lease)]
-                (when live
-                  {:environment/lease lease
-                   :environment/expires-at (lease/->instant (get-in live [:entry/request :environment/expires-at]))})))))))))
+  (anomaly/let-ok [status (lifecycle/readiness c acting lease)
+                   entry (when (or (true? (:readiness/ready? status)) (:controller/model-authority c))
+                           (admitted-entry c acting lease))]
+    (when entry
+      (anomaly/let-ok [denial (support/grant-record-refusal c (:entry/grant-id entry) acting (:entry/request entry))]
+        (when (nil? denial)
+          (anomaly/let-ok [live (admitted-entry c acting lease)]
+            (when live
+              (if (true? (:readiness/ready? status))
+                {:environment/lease lease
+                 :environment/expires-at (lease/->instant (get-in live [:entry/request :environment/expires-at]))}
+                (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))))))))
 
 (comment ::active-lease)

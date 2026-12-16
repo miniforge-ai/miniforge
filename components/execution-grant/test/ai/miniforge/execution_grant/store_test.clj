@@ -115,6 +115,20 @@
       (is (anomaly/anomaly? (grant/with-model-owner! store (random-uuid) true #(reset! called? true)))))
     (is (false? @called?))))
 
+(deftest ^{:stratum 1} model-owner-excludes-a-second-path-to-the-same-store-identity-test
+  (let [store (grant/open-admission-store! (tmp-dir))
+        alias (assoc store :store/directory (tmp-dir))
+        marker (io/file (:store/directory store) "grants" ".admission-store.edn")
+        alias-marker (io/file (:store/directory alias) "grants" ".admission-store.edn")
+        id (random-uuid)]
+    (io/make-parents alias-marker)
+    (spit alias-marker (slurp marker))
+    (grant/with-model-owner! store id true
+      (fn []
+        (is (= :conflict
+               (:anomaly/type (grant/with-model-owner! alias id true (constantly :owner)))))
+        (is (not (.exists (io/file (:store/directory alias) "grants" (str id ".admission.lock")))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} fresh-directory-and-reload-test

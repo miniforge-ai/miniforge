@@ -28,6 +28,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} known-id [dir]
+  (anomaly/let-ok [stored (read-store (marker dir))]
+    (:store/id stored)))
+
 (defn ^{:stratum 2} open! [dir]
   (let [absolute (str (.normalize (.toPath (.getAbsoluteFile (io/file dir)))))
         file (marker absolute)
@@ -42,7 +46,7 @@
   (let [file (when directory (marker directory))
         same? #(and file (uuid? id) (= id (:store/id (read-store file))))]
     (if (same?)
-      (lock/call! directory effect-id create? create? #(if (same?) (run!) (failure)))
+      (lock/call! directory id effect-id create? create? #(if (same?) (run!) (failure)))
       (failure))))
 
 (comment (open! nil))

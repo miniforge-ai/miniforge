@@ -47,20 +47,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
-  ([dir id thunk] (call! dir id true false thunk))
-  ([dir id create? durable? thunk]
-   (let [file (io/file dir "grants" (str id ".admission.lock"))
-         k (.normalize (.toPath (.getAbsoluteFile file)))
-         [before _] (swap-vals! held-paths conj k)]
-     (if (contains? before k)
-       (busy)
-       (try
-         (anomaly/let-ok [opened (open-channel file create?)]
-           (with-open [^FileChannel channel opened]
-             (if (try-lock channel)
-               (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
-                 (thunk))
-               (busy))))
-         (finally (swap! held-paths disj k)))))))
+  [dir store-id id create? durable? thunk]
+  (let [file (io/file dir "grants" (str id ".admission.lock"))
+        k (if store-id [store-id id] (.normalize (.toPath (.getAbsoluteFile file))))
+        [before _] (swap-vals! held-paths conj k)]
+    (if (contains? before k)
+      (busy)
+      (try
+        (anomaly/let-ok [opened (open-channel file create?)]
+          (with-open [^FileChannel channel opened]
+            (if (try-lock channel)
+              (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
+                (thunk))
+              (busy))))
+        (finally (swap! held-paths disj k))))))
 
-(comment (call! nil nil identity))
+(comment (call! nil nil nil false false identity))

@@ -44,8 +44,9 @@ and the binding. A restart can resume using the same ledger.
   On release, the effect ownership lock distinguishes a live gateway
   callback from a stale admission. Teardown never replays the effect. The
   gateway confirms the claim on disk and rechecks the deadline before
-  calling the provider. An unconfirmed outcome or an authorized retry that
-  finds unresolved spend returns the effect ID for reconciliation.
+  calling the provider. It confirms settlement before acknowledging the
+  outcome. An unconfirmed outcome or an authorized retry that finds
+  unresolved spend returns the effect ID for reconciliation.
   An authority outage before the spend claim leaves the proposal retryable.
   A refreshed approval can update the same invocation before its provider
   attempt is claimed.

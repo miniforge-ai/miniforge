@@ -4,6 +4,7 @@
 (ns ai.miniforge.execution-grant.store
   "Compose immutable issuance and revocation records into current authority."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.execution-grant.admission-store :as admission-store]
             [ai.miniforge.execution-grant.core :as core]
             [ai.miniforge.execution-grant.messages :as msg]
             [ai.miniforge.execution-grant.store-codec :as codec]
@@ -37,9 +38,10 @@
     :else (merge grant-record marker)))
 
 (defn ^{:stratum 0} with-admission! [dir ids admit!]
-  ((reduce (fn [next! id] (partial lock/call! dir id next!))
-           admit!
-           (reverse (sort-by str (distinct ids))))))
+  (anomaly/let-ok [store-id (admission-store/known-id dir)]
+    ((reduce (fn [next! id] (partial lock/call! dir store-id id true false next!))
+             admit!
+             (reverse (sort-by str (distinct ids)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

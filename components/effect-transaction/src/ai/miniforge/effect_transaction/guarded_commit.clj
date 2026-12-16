@@ -36,10 +36,16 @@
     {:claim/record claimed :claim/deadline deadline}))
 
 (defn- ^{:stratum 0} settle-dispatched! [dir claimed effect-fn]
-  (let [settled (commit/settle! dir claimed (:effect/updated-at claimed) effect-fn)]
-    (if (anomaly/anomaly? settled)
-      {:effect/id (:effect/id claimed) :effect/state :unknown-outcome}
-      settled)))
+  (let [id (:effect/id claimed)
+        confirmed (anomaly/let-ok [settled (commit/settle! dir claimed (:effect/updated-at claimed) effect-fn)
+                                   _ (durability/confirm! (store/record-file dir id))]
+                    settled)]
+    (if (anomaly/anomaly? confirmed)
+      {:effect/id id :effect/state :unknown-outcome}
+      confirmed)))
+
+(defn- ^{:stratum 0} ->instant [value]
+  (if (instance? Instant value) value (Instant/ofEpochMilli (inst-ms value))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,7 +65,7 @@
       (anomaly/let-ok [allowed (permit!)]
         (let [now (clock)
               permit-deadline (:admission/expires-at allowed)
-              grant-deadline (:grant/expires-at current)]
+              grant-deadline (->instant (:grant/expires-at current))]
           (if (and (or (true? allowed)
                        (and (instance? Instant permit-deadline) (.isAfter ^Instant permit-deadline ^Instant now)))
                    (eligible? t current now))

@@ -74,6 +74,16 @@
       (is (= t (fx/read-record dir (:effect/id t)))))
     (is (= :succeeded (:effect/state (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!))))))))
 
+(deftest ^{:stratum 0} legacy-grant-expiry-can-admit-a-timed-model-claim-test
+  (doseq [permit [true {:admission/expires-at (.plusSeconds fixture/now 25)}]]
+    (let [dir (fixture/tmp-dir)
+          {g :grant t :transaction} (fixture/merge-case! dir)
+          dated (update g :grant/expires-at #(java.util.Date/from %))
+          admit! (fn [claim!] (claim! dated (constantly permit)))]
+      (is (= :succeeded
+             (:effect/state (fx/commit-guarded! dir t (constantly fixture/now) admit!
+                                                (fn [_] (fixture/succeed!)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} unconfirmed-claim-cannot-reach-the-provider-test
@@ -119,6 +129,22 @@
              (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
     (is (= 1 (count @received)))
     (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
+
+(deftest ^{:stratum 1} unconfirmed-settlement-reports-the-retained-effect-id-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        confirm! durability/confirm!
+        checked (atom 0)
+        received (atom [])
+        outage (anomaly/anomaly :fault "fixture settlement confirmation failed" {})
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [durability/confirm! (fn [file]
+                                      (if (= 2 (swap! checked inc))
+                                        outage
+                                        (confirm! file)))]
+      (is (= {:effect/id (:effect/id t) :effect/state :unknown-outcome}
+             (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
+    (is (= 1 (count @received)))))
 
 (deftest ^{:stratum 1} exact-claimed-record-reaches-executor-test
   (let [dir (fixture/tmp-dir)
