@@ -32,7 +32,8 @@
     (is (nil? (sut/parse-version "dev")))
     (is (nil? (sut/parse-version nil)))
     (is (nil? (sut/parse-version "2026.12.16")))
-    (is (nil? (sut/parse-version "main")))))
+    (is (nil? (sut/parse-version "main")))
+    (is (nil? (sut/parse-version "2026.12.17.9223372036854775808")))))
 
 (deftest ^{:stratum 0} release-version-test
   (testing "a published DateVer release yields its version without the v"
@@ -51,6 +52,9 @@
   (testing "an escaped path is decoded"
     (is (= "/Users/a b/miniforge.jar"
            (sut/jar-path "jar:file:/Users/a%20b/miniforge.jar!/miniforge/version.edn"))))
+  (testing "a path with an unescaped space, as Babashka gives it, is read"
+    (is (= "/Users/a b/miniforge.jar"
+           (sut/jar-path "jar:file:/Users/a b/miniforge.jar!/miniforge/version.edn"))))
   (testing "a resource on disk or no resource yields nil"
     (is (nil? (sut/jar-path "file:/src/miniforge/version.edn")))
     (is (nil? (sut/jar-path nil)))))
