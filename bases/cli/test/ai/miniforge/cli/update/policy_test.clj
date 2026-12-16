@@ -55,6 +55,11 @@
   (testing "a path with an unescaped space, as Babashka gives it, is read"
     (is (= "/Users/a b/miniforge.jar"
            (sut/jar-path "jar:file:/Users/a b/miniforge.jar!/miniforge/version.edn"))))
+  (testing "unescaped ? and # stay part of the path"
+    (is (= "/tmp/a?b/miniforge.jar"
+           (sut/jar-path "jar:file:/tmp/a?b/miniforge.jar!/miniforge/version.edn")))
+    (is (= "/tmp/a#b/miniforge.jar"
+           (sut/jar-path "jar:file:/tmp/a#b/miniforge.jar!/miniforge/version.edn"))))
   (testing "a resource on disk or no resource yields nil"
     (is (nil? (sut/jar-path "file:/src/miniforge/version.edn")))
     (is (nil? (sut/jar-path nil)))))
