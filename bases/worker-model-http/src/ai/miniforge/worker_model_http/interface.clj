@@ -91,7 +91,7 @@
      (partial provider/generate! api-key settings))))
 
 (defn ^{:stratum 2} hosted-handler
-  "Serve a pinned profile using worker-model's hosted-authority composition."
+  "Serve a pinned model using the authenticated tenant's policy revision."
   [{:keys [ports prepare!]} profile]
   (handler ports prepare! profile))
 

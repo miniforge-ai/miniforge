@@ -50,6 +50,7 @@
     (cond
       (anomaly/anomaly? record) record
       (exact-record? record proposal grant-id envelope-id) id
+      (some? record) (binding/refused :conflict :anomalies.worker-model/model-refused)
       :else (credential/denied))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -60,11 +61,12 @@
         proposal (binding/proposal profile auth input)
         principal (get-in auth [:model/acting :acting/principal-id])
         grant-id (:model/invocation-grant-id auth)
-        current (authority/resolve-grant (partial grant/current grant-directory) principal id grant-id)]
-    (when (and (= :effect/spend (:grant/effect-class current)) (grant/signed? current)
-               (grant/authorized? (grant/authorize current {:effect/scope (assoc proposal :effect/id id)
-                                                           :usage/count 1} (clock)))
-               (= identity (workload/current options token)))
-      (retain-effect! options id proposal approved))))
+        effect-scope (assoc proposal :effect/id id)]
+    (anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory) principal id grant-id)
+                     live (workload/current options token)]
+      (when (and (= identity live)
+                 (= :effect/spend (:grant/effect-class current)) (grant/signed? current)
+                 (grant/authorized? (grant/authorize current {:effect/scope effect-scope :usage/count 1} (clock))))
+        (retain-effect! options id proposal approved)))))
 
 (comment ::hosted-model-effect)

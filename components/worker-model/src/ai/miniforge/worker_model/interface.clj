@@ -46,7 +46,8 @@
    worker and loads the invocation grant ID independently from trusted state.
    That grant is separate from the one used to admit the worker session.
    current-lease! returns the live lease and expiry from the trusted controller.
-   A hosted invocation also passes the retained acting context as argument two.
+   Hosted calls use admit! to claim the lease and control-plane revisions
+   before the effect store claims the provider attempt.
    authorize! must affirm live policy, data eligibility and destination for the
    exact proposal and input at dispatch. generate! is the trusted provider adapter.
    Only confirmed text results are returned as text. Durable outcomes retain the
@@ -62,31 +63,27 @@
   "Digest to sign as :envelope/model-approval-sha256."
   context/approval-digest)
 
-(def ^{:stratum 0} hosted-ledger-sources
-  "Live context! and policy! lookups over a trusted LedgerStore. The runtime
-   publishes approvals at [:worker-model/context effect-id] and tenant policy
-   at [:worker-model/policy tenant-id], using the ledger's revision checks."
-  context/ledger-sources)
+(def ^{:stratum 0} hosted-policy-key
+  "The trusted tenant-control ledger key. Publish policy and exact signed
+   approvals together as {:policy policy :approvals {effect-id evidence}}."
+  context/policy-key)
 
 (defn ^{:stratum 0} hosted-authority
-  "Compose the opt-in gateway's trusted ports. Supply the environment controller,
-   durable credential ledger, grant and effect directories, clock and provider.
-   context! reads current trusted {:approval {:context/scope scope
-   :context/labels #{...} :context/grant-id id} :envelope signed-envelope}
-   for the exact scope. policy! reads the tenant's current revision and allowed
-   labels keyed by [destination model]. Use issue-credential! with the admitted
-   acting context, binding and pinned profile during trusted workload setup."
-  [{:keys [environment clock effect-directory grant-directory generate!] :as options}]
+  "Compose the hosted gateway with the environment controller, credential and
+   tenant-control ledgers, grant and effect directories, clock and provider.
+   Each tenant policy names the current revision and allowed labels keyed by
+   [destination model]. Each approval record carries a scope, label set,
+   retained grant ID and runtime-signed envelope. Publish updates by CAS."
+  [{:keys [clock effect-directory grant-directory generate!] :as options}]
   (when (m/validate hosted/Options options)
     {:issue-credential! (partial workload/issue! options)
      :revoke-credential! (partial credential/revoke! options)
      :prepare! (partial hosted/prepare! options)
      :ports {:effect-directory effect-directory :clock clock :generate! generate!
              :authenticate! (partial hosted/authenticate! options)
-             :current-credential! (partial workload/current options)
+             :admit! (partial hosted/admit! options)
              :current-grant! (partial grant/current grant-directory)
-             :current-lease! (fn [binding acting]
-                               (credential/current-lease environment acting binding))
-             :authorize! (partial hosted/authorize! options)}}))
+             :current-lease! (constantly nil)
+             :authorize! (constantly false)}}))
 
 (comment ::trusted-model-invocation)

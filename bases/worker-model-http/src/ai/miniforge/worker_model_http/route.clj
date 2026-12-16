@@ -38,19 +38,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} dispatch! [ports prepare! profile token input]
-  (let [effect-id (guarded-prepare prepare! token profile input)]
+  (let [prepared (guarded-prepare prepare! token profile input)
+        id (if (uuid? prepared) prepared (:model/effect-id prepared))
+        resolved-profile (get prepared :model/profile profile)]
     (cond
-      (or (= ::unavailable effect-id) (#{:unavailable :fault :timeout} (:anomaly/type effect-id)))
+      (or (= ::unavailable prepared) (#{:unavailable :fault :timeout} (:anomaly/type prepared)))
       (response/error 503 "model_authority_unavailable")
-      (not (uuid? effect-id)) (response/error 403 "model_request_refused")
+      (= :conflict (:anomaly/type prepared)) (response/error 409 "model_request_already_claimed")
+      (not (uuid? id)) (response/error 403 "model_request_refused")
       :else
       (let [{:model/keys [provider-id output] :as result}
-            (model/invoke! ports profile token {:model/effect-id effect-id :model/input input})
+            (model/invoke! ports resolved-profile token {:model/effect-id id :model/input input})
             reply (when (and provider-id output) (response/codex-response provider-id output))]
         (cond
           reply reply
           (= :conflict (:anomaly/type result)) (response/error 409 "model_request_already_claimed")
-          (= :unavailable (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
+          (#{:unavailable :fault :timeout} (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
           (= :unknown-outcome (:effect/state result)) (response/error 502 "model_outcome_unknown")
           :else (response/error 403 "model_request_refused"))))))
 

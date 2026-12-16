@@ -42,14 +42,13 @@
   [binding profile input]
   (let [intent {:model/binding binding :model/profile profile
                 :model/audience :worker/codex-model :model/input-sha256 (hash/content-hash input)}]
-    (assoc intent :effect/id (effect/attempt-id [:worker/codex-model (hash/content-hash intent)] 0))))
+    (assoc intent :effect/id (effect/attempt-id [:worker/codex-model (hash/content-hash (update intent :model/profile select-keys [:model/destination :model/id]))] 0))))
 
 (defn ^{:stratum 0} approval-digest [approval]
   (hash/content-hash approval))
 
-(defn- ^{:stratum 0} ledger-value [store key]
-  (anomaly/let-ok [entry (ledger/read-entry store key)]
-    (:ledger/entry entry)))
+(defn ^{:stratum 0} policy-key [tenant]
+  [:worker-model/tenant tenant])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -58,30 +57,37 @@
          :model/invocation-grant-id (:context/grant-id approval)
          :model/context-sha256 (approval-digest [approval (:envelope/id envelope)])))
 
-(defn- ^{:stratum 1} eligible? [scope approval policy]
+(defn- ^{:stratum 1} signed-approval [scope {:keys [policy approvals]}]
   (let [{:model/keys [destination id policy-revision]} (:model/profile scope)
+        {:keys [approval envelope] :as evidence} (get approvals (:effect/id scope))
         allowed (get-in policy [:policy/destinations [destination id]])]
-    (and (m/validate Approval approval) (= scope (:context/scope approval))
-         (m/validate Policy policy) (= policy-revision (:policy/revision policy))
-         (every? #(contains? allowed %) (:context/labels approval)))))
-
-(defn ^{:stratum 1} ledger-sources [store]
-  {:context! (fn [scope] (ledger-value store [:worker-model/context (:effect/id scope)]))
-   :policy! (fn [tenant] (ledger-value store [:worker-model/policy tenant]))})
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} approved
-  "An approval only when the exact bytes and every label are still eligible.
-   The runtime-signed envelope must name the digest of the whole approval."
-  [{:keys [context! policy!]} scope]
-  (anomaly/let-ok [{:keys [approval envelope]} (context! scope)
-                   policy (policy! (get-in scope [:model/binding :worker/tenant-id]))]
-    (when (and (eligible? scope approval policy)
+    (when (and (m/validate Approval approval)
+               (= scope (:context/scope approval))
+               (m/validate Policy policy)
+               (= policy-revision (:policy/revision policy))
+               (every? #(contains? allowed %) (:context/labels approval))
                (uuid? (:envelope/id envelope))
                (= :allow (:envelope/decision envelope))
                (= (approval-digest approval) (:envelope/model-approval-sha256 envelope))
                (effect/envelope-signed? envelope))
-      {:approval approval :envelope envelope})))
+      evidence)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} approved [{:keys [controls]} scope]
+  (let [key (policy-key (get-in scope [:model/binding :worker/tenant-id]))]
+    (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry controls key)]
+      (signed-approval scope entry))))
+
+(defn ^{:stratum 2} admit!
+  "Use the same tenant revision for policy, approval and admission. Writers
+   change that revision through the ledger. A lost CAS admits nothing."
+  [{:keys [controls]} scope auth]
+  (let [key (policy-key (get-in scope [:model/binding :worker/tenant-id]))]
+    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry controls key)]
+      (when-let [evidence (signed-approval scope entry)]
+        (when (= auth (authenticated auth evidence))
+          (let [result (ledger/write-entry! controls key revision (assoc entry :last-admitted-effect-id (:effect/id scope)))]
+            (if (anomaly/anomaly? result) result true)))))))
 
 (comment ::hosted-context-policy)

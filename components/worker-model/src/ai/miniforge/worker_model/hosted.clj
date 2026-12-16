@@ -35,38 +35,63 @@
   [:map {:closed true}
    [:environment env/Controller]
    [:credentials [:fn #(satisfies? ledger/LedgerStore %)]]
+   [:controls [:fn #(satisfies? ledger/LedgerStore %)]]
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
    [:grant-directory schema/nonblank]
    [:clock fn?]
-   [:context! fn?]
-   [:policy! fn?]
    [:generate! fn?]])
 
 (def ^{:stratum 0} ^:private scope-keys [:model/binding :model/profile :model/audience :model/input-sha256 :effect/id])
 
 (defn ^{:stratum 0} prepare!
-  [{:keys [environment clock] :as options} token profile input]
+  [{:keys [environment clock] :as options} token gateway-profile input]
   (anomaly/let-ok [identity (workload/current options token)]
-    (when (= profile (:model/profile identity))
-      (anomaly/let-ok [lease (credential/current-lease environment (:model/acting identity) (:model/binding identity))]
-        (when (binding/live? identity lease (clock))
-          (let [scope (context/scope (:model/binding identity) profile input)]
-            (anomaly/let-ok [approved (context/approved options scope)]
-              (when approved
-                (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)))))))))
+    (let [{:model/keys [profile acting binding]} identity]
+      (when (and identity (= (dissoc gateway-profile :model/policy-revision)
+                              (dissoc profile :model/policy-revision)))
+        (anomaly/let-ok [lease (credential/current-lease environment acting binding)]
+          (when (binding/live? identity lease (clock))
+            (let [scope (context/scope binding profile input)]
+              (anomaly/let-ok [approved (context/approved options scope)]
+                (when approved
+                  (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
+                    (when id {:model/effect-id id :model/profile profile})))))))))))
+
+(defn- ^{:stratum 0} invoke-admitted! [options token auth scope commit!]
+  (anomaly/let-ok [current (workload/current options token)]
+    (if (= (select-keys current [:model/acting :model/binding :model/audience :model/profile])
+           (assoc (select-keys auth [:model/acting :model/binding :model/audience])
+                  :model/profile (:model/profile scope)))
+      (let [admitted (context/admit! options scope auth)]
+        (cond
+          (= :conflict (:anomaly/type admitted))
+          (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
+          (anomaly/anomaly? admitted) admitted
+          (true? admitted)
+          (anomaly/let-ok [live (workload/current options token)]
+            (if (= current live) (commit!) (credential/denied)))
+          :else (credential/denied)))
+      (credential/denied))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} lookup-scope [record id]
   (assoc (select-keys (:effect/proposal record) scope-keys) :effect/id id))
 
-(defn ^{:stratum 1} authorize! [options proposal input]
-  (let [scope (context/scope (:model/binding proposal) (:model/profile proposal) input)]
-    (when (= scope (select-keys proposal scope-keys))
-      (when-let [{:keys [approval envelope]} (context/approved options scope)]
-        (and (= (:model/invocation-grant-id proposal) (:context/grant-id approval))
-             (= (:model/context-sha256 proposal) (context/approval-digest [approval (:envelope/id envelope)])))))))
+(defn ^{:stratum 1} admit!
+  [{:keys [environment] :as options} token auth proposal commit!]
+  (let [{:model/keys [acting binding]} auth
+        scope (select-keys proposal scope-keys)
+        run! (partial invoke-admitted! options token auth scope commit!)
+        result (env/model-dispatch! environment acting (credential/lease-for binding) run!)]
+    (cond
+      (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+      (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
+      (and (= :conflict (:anomaly/type result))
+           (= "anomalies.agent-environment" (some-> result anomaly/subtype namespace)))
+      (credential/denied)
+      :else result)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
