@@ -84,6 +84,18 @@
              (:effect/state (fx/commit-guarded! dir t (constantly fixture/now) admit!
                                                 (fn [_] (fixture/succeed!)))))))))
 
+(deftest ^{:stratum 0} thrown-admission-before-claim-propagates
+  (let [dir (fixture/tmp-dir)
+        {t :transaction} (fixture/merge-case! dir)
+        failure (ex-info "fixture failed before claiming" {})
+        result (try
+                 (fx/commit-guarded! dir t (constantly fixture/now)
+                                     (fn [_] (throw failure))
+                                     (fn [_] (throw (AssertionError. "effect should not run"))))
+                 (catch Exception e e))]
+    (is (identical? failure result))
+    (is (= :proposed (:effect/state (fx/read-record dir (:effect/id t)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} unconfirmed-claim-cannot-reach-the-provider-test
@@ -120,6 +132,21 @@
       (is (= :failed (:effect/state result)))
       (is (= result (fx/read-record dir (:effect/id t))))
       (is (empty? @calls)))))
+
+(deftest ^{:stratum 1} thrown-admission-after-claim-settles-unsent-and-preserves-interruption
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        calls (atom [])
+        failure (InterruptedException. "fixture interrupted after claiming")
+        admit! (fn [claim!] (claim! g (constantly true)) (throw failure))]
+    (try
+      (let [result (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! calls))]
+        (is (Thread/interrupted))
+        (is (= (:effect/id t) (:effect/id result)))
+        (is (= :failed (:effect/state result)))
+        (is (= result (fx/read-record dir (:effect/id t))))
+        (is (empty? @calls)))
+      (finally (Thread/interrupted)))))
 
 (deftest ^{:stratum 1} expiry-during-claim-confirmation-fences-delivery-test
   (let [dir (fixture/tmp-dir)

@@ -69,15 +69,20 @@
             (denied t))))
       (denied t))))
 
-(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn refused?]
-  (let [{:claim/keys [record deadline current?]} claimed]
-    (if (current-claim? dir record current?)
-      (let [now (clock)]
-        (cond
-          refused? (commit/unsent! dir record now "admission-failed-before-dispatch" current?)
-          (.isAfter ^Instant deadline ^Instant now) (commit/settle-guarded! dir record effect-fn current?)
-          :else (commit/unsent! dir record now "expired-before-dispatch" current?)))
-      (unknown record))))
+(defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn admitted]
+  (let [{:claim/keys [record deadline current?]} claimed
+        refused? (not (identical? claimed admitted))
+        interrupted? (when refused? (or (Thread/interrupted) (instance? InterruptedException admitted)))]
+    (try
+      (if (current-claim? dir record current?)
+        (let [now (clock)]
+          (cond
+            refused? (commit/unsent! dir record now "admission-failed-before-dispatch" current?)
+            (.isAfter ^Instant deadline ^Instant now) (commit/settle-guarded! dir record effect-fn current?)
+            :else (commit/unsent! dir record now "expired-before-dispatch" current?)))
+        (unknown record))
+      (finally
+        (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -87,11 +92,15 @@
       (let [slot (atom nil)
             live? (volatile! true)
             claim (partial claim-once! (Thread/currentThread) live? slot (partial claim! dir t clock))
-            admitted (try (admit! claim) (finally (vreset! live? false)))
+            admitted (try
+                       (admit! claim)
+                       (catch Exception failure
+                         (if (:claim/record @slot) failure (throw failure)))
+                       (finally (vreset! live? false)))
             claimed @slot]
         (cond
           (:claim/record claimed)
-          (deliver! dir claimed clock effect-fn (not (identical? claimed admitted)))
+          (deliver! dir claimed clock effect-fn admitted)
           (anomaly/anomaly? claimed) claimed
           (anomaly/anomaly? admitted) admitted
           :else (denied t)))
