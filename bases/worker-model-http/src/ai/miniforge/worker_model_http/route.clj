@@ -38,10 +38,10 @@
 (defn- ^{:stratum 0} effect-error [status code id]
   (assoc-in (response/error status code) [:headers "x-miniforge-effect-id"] (str id)))
 
-(defn- ^{:stratum 0} pending-id [anomaly]
+(defn- ^{:stratum 0} retained-id [anomaly]
   (let [{:effect/keys [id state]} (:anomaly/data anomaly)]
     (when (and (= :conflict (:anomaly/type anomaly))
-               (uuid? id) (#{:committing :unknown-outcome} state))
+               (uuid? id) (#{:committing :unknown-outcome :succeeded} state))
       id)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -50,7 +50,7 @@
   (let [prepared (guarded-prepare prepare! token profile input)
         id (if (uuid? prepared) prepared (:model/effect-id prepared))
         resolved-profile (get prepared :model/profile profile)
-        pending (pending-id prepared)]
+        pending (retained-id prepared)]
     (cond
       (or (= ::unavailable prepared) (#{:unavailable :fault :timeout} (:anomaly/type prepared)))
       (response/error 503 "model_authority_unavailable")
@@ -61,7 +61,7 @@
       (let [{:model/keys [provider-id output] :as result}
             (model/invoke! ports resolved-profile token {:model/effect-id id :model/input input})
             reply (when (and provider-id output) (response/codex-response provider-id output))
-            pending (pending-id result)]
+            pending (retained-id result)]
         (cond
           reply reply
           pending (effect-error 409 "model_request_already_claimed" pending)

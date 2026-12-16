@@ -19,6 +19,7 @@
   "API surface class 1. A trusted service dispatches a prepared native Codex model call."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.core :as core]
    [ai.miniforge.worker-model.hosted :as hosted]
@@ -69,25 +70,33 @@
    approvals together as {:policy policy :approvals {effect-id evidence}}."
   context/policy-key)
 
+(def ^{:stratum 0} hosted-launch-key
+  "Key for the host-owned admitted launch record, with :launch/state,
+   :launch/binding and :launch/profile."
+  workload/launch-key)
+
 (defn ^{:stratum 0} hosted-authority
-  "Compose the hosted gateway with the environment controller, credential and
-   tenant-control ledgers, grant and effect directories, clock and provider.
+  "Compose the hosted gateway with the environment controller, credential,
+   launch, and tenant-control ledgers, clock and provider. Use the controller's
+   verified authority root for both grants and effects.
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
    updates through :write-controls! with the tenant and expected revision."
   [{:keys [environment clock effect-directory generate!] :as options}]
-  (let [grant-directory (env/model-grant-directory environment)
-        options (assoc options :grant-directory grant-directory)]
-    (when (m/validate hosted/Options options)
-      {:issue-credential! (partial workload/issue! options)
-       :revoke-credential! (partial credential/revoke! options)
-       :prepare! (partial hosted/prepare! options)
-       :write-controls! (partial hosted/write-controls! options)
-       :ports {:effect-directory effect-directory :clock clock :generate! generate!
-               :authenticate! (partial hosted/authenticate! options)
-               :admit! (partial hosted/admit! options)
-               :current-grant! (partial grant/current grant-directory)
+  (let [{:store/keys [id directory] :as owner} (env/model-authority-store environment)
+        bound (assoc options :grant-directory directory :effect-directory directory :owner-store-id id)]
+    (when (and (or (nil? effect-directory) (= effect-directory directory))
+               (m/validate hosted/Options bound))
+      {:issue-credential! (partial workload/issue! bound)
+       :revoke-credential! (partial credential/revoke! bound)
+       :prepare! (partial hosted/prepare! bound)
+       :reconcile! (partial effect/reconcile-owned! owner)
+       :write-controls! (partial hosted/write-controls! bound)
+       :ports {:effect-directory directory :clock clock :generate! generate!
+               :authenticate! (partial hosted/authenticate! bound)
+               :admit! (partial hosted/admit! bound)
+               :current-grant! (partial grant/current directory)
                :current-lease! (constantly nil)
                :authorize! (constantly false)}})))
 

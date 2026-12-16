@@ -18,9 +18,14 @@
 (ns ai.miniforge.worker-model.hosted-workload
   "The live worker-session grant and the credential bound to it."
   (:require
+   [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.worker-model.workload-credential :as credential]))
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.worker-model.schema :as schema]
+   [ai.miniforge.worker-model.workload-credential :as credential]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,16 +42,34 @@
                  (grant/authorized? (grant/authorize record {:effect/scope scope :usage/count 1} (clock))))
         record))))
 
+(def ^{:stratum 0} Launch
+  [:map {:closed true} [:launch/state [:= :launch/admitted]]
+   [:launch/binding worker/Binding] [:launch/profile schema/profile]])
+
+(defn ^{:stratum 0} launch-key [binding]
+  [:worker-model/launch (hash/content-hash binding)])
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} current [options token]
+(defn- ^{:stratum 1} launch-matches? [{:keys [launches]} binding profile]
+  (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry launches (launch-key binding))]
+    (and (m/validate Launch entry)
+         (= binding (:launch/binding entry))
+         (= (dissoc profile :model/policy-revision)
+            (dissoc (:launch/profile entry) :model/policy-revision)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} current [options token]
   (anomaly/let-ok [identity (credential/identify options token)]
     (when identity
-      (anomaly/let-ok [allowed? (session-grant options identity)]
-        (when allowed? (credential/identify options token))))))
+      (anomaly/let-ok [allowed? (session-grant options identity)
+                       launched? (launch-matches? options (:model/binding identity) (:model/profile identity))]
+        (when (and allowed? launched?) (credential/identify options token))))))
 
-(defn ^{:stratum 1} issue! [options acting binding profile]
-  (anomaly/let-ok [allowed? (session-grant options {:model/binding binding})]
+(defn ^{:stratum 2} issue! [options acting binding profile]
+  (anomaly/let-ok [launched? (launch-matches? options binding profile)
+                   allowed? (when launched? (session-grant options {:model/binding binding}))]
     (if allowed?
       (credential/issue! options acting binding profile)
       (credential/denied))))

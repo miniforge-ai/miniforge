@@ -38,6 +38,8 @@
    [:environment env/Controller]
    [:credentials [:fn #(satisfies? ledger/LedgerStore %)]]
    [:controls [:fn #(satisfies? ledger/LedgerStore %)]]
+   [:launches [:fn #(satisfies? ledger/LedgerStore %)]]
+   [:owner-store-id :uuid]
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
    [:grant-directory schema/nonblank]

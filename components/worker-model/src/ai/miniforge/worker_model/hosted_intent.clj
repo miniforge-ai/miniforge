@@ -35,15 +35,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} retain-effect! [{:keys [effect-directory clock]} id proposal
+(defn- ^{:stratum 1} retain-effect! [{:keys [effect-directory clock owner-store-id]} id proposal
                                     {:keys [approval envelope]}]
   (let [grant-id (:context/grant-id approval)
         envelope-id (:envelope/id envelope)
-        opts {:effect-id id :effect-class :effect/spend :grant-id grant-id
+        opts {:effect-id id :effect-class :effect/spend :grant-id grant-id :owner-store-id owner-store-id
               :envelope-id envelope-id :envelope envelope :proposal proposal}]
     (anomaly/let-ok [prior (effect/read-record effect-directory id)]
       (let [same? (= (context/invocation-scope proposal) (context/invocation-scope (:effect/proposal prior)))
-            pending (when same? (binding/pending-effect prior))]
+            pending (when same? (binding/retained-effect-conflict prior))]
         (cond
           pending pending
           (matching-proposal? prior proposal grant-id envelope-id) id

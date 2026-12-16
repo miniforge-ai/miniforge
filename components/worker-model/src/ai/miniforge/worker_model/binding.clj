@@ -45,8 +45,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} pending-effect [record]
-  (when (#{:committing :unknown-outcome} (:effect/state record))
+(defn ^{:stratum 1} retained-effect-conflict [record]
+  (when (#{:committing :unknown-outcome :succeeded} (:effect/state record))
     (anomaly/sub-anomaly :conflict :anomalies.worker-model/model-refused
                          (t :anomalies.worker-model/model-refused)
                          (select-keys record [:effect/id :effect/state]))))

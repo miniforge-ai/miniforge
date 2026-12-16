@@ -45,6 +45,7 @@
 (defn- ^{:stratum 0} runtime [directory]
   (let [now (atom (Instant/parse "2026-12-15T12:00:00Z"))
         credentials (ledger/file-ledger (str directory "/credentials"))
+        launches (ledger/file-ledger (str directory "/launches"))
         provider (env/fake-provider {})
         receipts (atom [])
         environment (env/create-controller
@@ -64,9 +65,9 @@
         respond! (atom (fn [_] (fixture/answer "resp_hosted")))
         options {:environment environment :credentials credentials :credential-ttl-seconds 30
                  :grant-directory directory :effect-directory directory :clock #(deref now)
-                 :controls observed-controls
+                 :controls observed-controls :launches launches
                  :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
-    {:options options :now now :controls controls :before-read! before-control-read!
+    {:options options :now now :controls controls :launches launches :before-read! before-control-read!
      :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
      :calls calls :authority (model/hosted-authority options)}))
 
@@ -77,7 +78,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} workload [{:keys [options now controls authority]} & [session-ttl]]
+(defn- ^{:stratum 1} workload [{:keys [options now controls authority launches]} & [session-ttl]]
   (let [{:keys [environment grant-directory]} options
         tenant (random-uuid) run (random-uuid) task (random-uuid)
         acting {:acting/tenant-id tenant :acting/principal-id (random-uuid) :acting/established-at (str @now)}
@@ -98,6 +99,8 @@
                                   :environment/expires-at (.plusSeconds ^Instant @now 90)})
           lease (:environment/lease acquired)
           binding (worker/bind acting lease spend config 1)
+          _ (store/write-entry! launches (model/hosted-launch-key binding) nil
+                                {:launch/state :launch/admitted :launch/binding binding :launch/profile profile})
           credential ((:issue-credential! authority) acting binding profile)]
       (update-control! controls tenant
                        #(assoc % :policy {:policy/revision (:model/policy-revision profile)
@@ -243,7 +246,9 @@
               token (:credential/token refreshed)
               retry-scope (approve! r a v2 fixture/turn #{:fixture/public})]
           (is (= (:effect/id first-scope) (:effect/id retry-scope)))
-          (is (= 409 (:status (handler (fixture/post token fixture/turn)))))
+          (let [retry (handler (fixture/post token fixture/turn))]
+            (is (= 409 (:status retry)))
+            (is (= (str (:effect/id first-scope)) (get-in retry [:headers "x-miniforge-effect-id"]))))
           (approve! r a v2 next-body #{:fixture/public})
           (is (= 200 (:status (handler (fixture/post token next-body))))))
         (approve! r b fixture/turn #{:fixture/public})
@@ -355,5 +360,35 @@
           (is (= 409 (:status retry)))
           (is (= id (get-in retry [:headers "x-miniforge-effect-id"]))))
         (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-bearers-require-an-admitted-launch-and-the-shared-effect-store
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options] :as r} (runtime directory)
+            {:keys [acting binding]} (workload r)
+            issue! (:issue-credential! authority)]
+        (is (nil? (model/hosted-authority (assoc options :effect-directory (str directory "/split-effects")))))
+        (is (= :unauthorized (:anomaly/type (issue! acting (update binding :worker/attempt inc) profile))))
+        (is (= :unauthorized (:anomaly/type (issue! acting binding (assoc profile :model/id "other-fixture-model")))))))))
+
+(deftest ^{:stratum 2} test-reconciliation-waits-for-the-dispatch-owner
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority respond! now] :as r} (runtime directory)
+            {:keys [credential] :as workload} (workload r)
+            id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
+            reconcile! (:reconcile! authority)
+            probes (atom 0)
+            probe! (fn [_] (swap! probes inc) {:effect/observed {:model/provider-id "resp_hosted"} :effect/matched? true})
+            handler (gateway/hosted-handler authority profile)]
+        (reset! respond!
+                (fn [_]
+                  (is (= :conflict (:anomaly/type (reconcile! id probe! @now))))
+                  (is (= :conflict (:anomaly/type (effect/reconcile! directory {:effect/id id} probe! @now))))
+                  nil))
+        (is (= 502 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (= 0 @probes))
+        (is (= :reconciled (:effect/state (reconcile! id probe! @now))))
+        (is (= 1 @probes))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))
