@@ -18,6 +18,7 @@
 (ns ai.miniforge.worker-model-http.hosted-test
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.protocol :as environment-protocol]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
@@ -43,9 +44,11 @@
 (defn- ^{:stratum 0} runtime [directory]
   (let [now (atom (Instant/parse "2026-12-15T12:00:00Z"))
         credentials (ledger/file-ledger (str directory "/credentials"))
+        provider (env/fake-provider {})
+        receipts (atom [])
         environment (env/create-controller
-                     {:provider (env/fake-provider {}) :clock #(deref now)
-                      :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
+                     {:provider provider :clock #(deref now)
+                      :emit! #(swap! receipts conj %) :persist! (constantly nil) :ledger (env/memory-ledger)
                       :current-grant (partial grant/current directory)})
         controls (ledger/file-ledger (str directory "/controls"))
         before-control-read! (atom (fn [_] nil))
@@ -57,12 +60,13 @@
                               (store/write-entry! controls k revision entry))
                             (entries [_] (store/entries controls)))
         calls (atom [])
+        respond! (atom (fn [_] (fixture/answer "resp_hosted")))
         options {:environment environment :credentials credentials :credential-ttl-seconds 30
                  :grant-directory directory :effect-directory directory :clock #(deref now)
                  :controls observed-controls
-                 :generate! (fn [call] (swap! calls conj call) (fixture/answer "resp_hosted"))}]
+                 :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
     {:options options :now now :controls controls :before-read! before-control-read!
-     :before-write! before-control-write!
+     :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
      :calls calls :authority (model/hosted-authority options)}))
 
 (defn- ^{:stratum 0} update-control! [ledger tenant f]
@@ -98,7 +102,9 @@
                        #(assoc % :policy {:policy/revision (:model/policy-revision profile)
                                          :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}}))
       (is (string? (:credential/token credential)))
-      {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision})))
+      {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision
+       :target {:target/namespace (:environment/namespace acquired) :target/uid (:lease/environment-uid lease)
+                :target/generation (:lease/generation lease)}})))
 
 (defn- ^{:stratum 1} approve!
   ([r workload body labels] (approve! r workload profile body labels))
@@ -168,10 +174,10 @@
         (is (empty? @calls))))))
 
 (deftest ^{:stratum 2} test-live-revocation-cancellation-and-expiry-fence-dispatch
-  (doseq [fence [:revocation :lease :expiry :launch-grant :provision-grant]]
+  (doseq [fence [:revocation :lease :expiry :launch-grant :provision-grant :invocation-grant :provider-target]]
     (fixture/with-store
       (fn [directory]
-        (let [{:keys [authority options calls before-read! now] :as r} (runtime directory)
+        (let [{:keys [authority options calls before-read! now provider] :as r} (runtime directory)
               {:keys [credential acting lease spend provision] :as workload} (workload r)
               scope (approve! r workload fixture/turn #{:fixture/public})
               handler (gateway/hosted-handler authority profile)
@@ -185,7 +191,10 @@
                         :lease (env/cancel! (:environment options) acting lease)
                         :expiry (swap! now #(.plusSeconds ^Instant % 30))
                         :launch-grant (grant/revoke-stored! directory (:grant/id spend) :revocation/operator @now)
-                        :provision-grant (grant/revoke-stored! directory (:grant/id provision) :revocation/operator @now)))))
+                        :provision-grant (grant/revoke-stored! directory (:grant/id provision) :revocation/operator @now)
+                        :invocation-grant (let [record (effect/read-record directory (:effect/id scope))]
+                                            (grant/revoke-stored! directory (:effect/grant-id record) :revocation/operator @now))
+                        :provider-target (environment-protocol/deprovision! provider (:target workload))))))
           (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
           (is (empty? @calls)))))))
@@ -208,7 +217,11 @@
         (is (empty? @calls))
         (reset! before-write! (fn [_] nil))
         (update-control! controls tenant (constantly original))
-        (let [renewed ((:issue-credential! authority) acting (:binding workload) profile)]
+        (let [v2 (assoc profile :model/policy-revision "fixture-r2")
+              _ (update-control! controls tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+              refreshed (approve! r workload v2 fixture/turn #{:fixture/public})
+              renewed ((:issue-credential! authority) acting (:binding workload) v2)]
+          (is (= (:effect/id scope) (:effect/id refreshed)))
           (is (= 200 (:status (handler (fixture/post (:credential/token renewed) fixture/turn))))))
         (is (= 1 (count @calls)))))))
 
@@ -235,5 +248,25 @@
         (approve! r b fixture/turn #{:fixture/public})
         (is (= 200 (:status (handler (fixture/post (get-in b [:credential :credential/token]) fixture/turn)))))
         (is (= 3 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-release-keeps-dispatch-until-settlement
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options calls respond! receipts] :as r} (runtime directory)
+            {:keys [credential acting lease] :as workload} (workload r)
+            token (:credential/token credential)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)]
+        (reset! respond!
+                (fn [_]
+                  (is (= :outcome/uncertain (:call/outcome (env/release! (:environment options) acting lease))))
+                  (is (= :committing (:effect/state (effect/read-record directory (:effect/id scope)))))
+                  nil))
+        (is (= 502 (:status (handler (fixture/post token fixture/turn)))))
+        (is (= :unknown-outcome (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (some #(and (= :environment/model-dispatch (:receipt/operation %))
+                        (= :outcome/uncertain (:receipt/outcome %))) @receipts))
+        (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
+        (is (= 1 (count @calls)))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

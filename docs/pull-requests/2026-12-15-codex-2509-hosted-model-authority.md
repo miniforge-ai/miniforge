@@ -30,20 +30,25 @@ and the binding. A restart can resume using the same ledger.
   `hosted-handler`. The host owns the audience-specific token delivery
   and supplies the live policy and approval records. The gateway checks
   every label against the tenant's policy for the selected destination
-  and model. It records lease admission and claims the exact tenant ledger
-  revision before claiming spend. Grant and credential checks also run at
-  admission. An unavailable authority leaves undispatched spend retryable.
+  and model. It records lease admission and verifies that the environment
+  still reports the expected UID and readiness. The spend claim runs under
+  the grant-store lock and checks the current tenant and bearer ledger
+  revisions. A release holds the admission until the gateway settles.
+  An authority outage before the spend claim leaves the proposal retryable.
+  A refreshed approval can update the same invocation before its provider
+  attempt is claimed.
   The hosted profile refuses spend grants with token or cost ceilings.
 
 ## Verification
 
-Run `clojure -M:poly test brick:agent-environment:worker-model:worker-model-http`.
+Run `clojure -M:poly test brick:agent-environment:worker-model:worker-model-http:effect-transaction:execution-grant`.
 The HTTP fixture uses the actual environment controller, a durable
 credential ledger, signed approvals, durable grants and a recording
 provider. It covers independent tenant credentials, exact payloads,
 label and policy denials, replay, expiry, cancellation and grant revocation.
 It also verifies that a concurrent approval withdrawal prevents dispatch and
-that a policy revision cannot reopen a completed spend.
+that a policy revision cannot reopen a completed spend. The grant and
+effect tests cover revocation ordering and recovery after a signing outage.
 
 ## Related issues
 
