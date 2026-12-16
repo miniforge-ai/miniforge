@@ -7,6 +7,26 @@ from evaluation.interface import evaluate
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_resolution_uses_all_ranked_cards_but_gap_rate_uses_only_decided_audits(self):
+        ranked = ["first", "second", "present", "unsure", "unlabeled"]
+        keys = ranked + ["deferred", "stale"]
+        cards = [dict(key=key, commit="s") for key in keys]
+        assessments = [dict(id=key, target_commit="t", source_commit="s", stale=key == "stale",
+                            disposition="defer" if key == "deferred" else "review",
+                            category="unknown" if key == "deferred" else "new_capability")
+                       for key in keys]
+        packet = dict(commit="t", assessments=assessments, review_ids=ranked)
+        labels = {"first": "gap", "second": "gap", "present": "existing", "unsure": "uncertain",
+                  "deferred": "gap", "stale": "gap"}
+        audits = [dict(card_key=key, target_commit="t", source_commit="s", label=label, evidence="source")
+                  for key, label in labels.items()]
+        result = evaluate({"cards": cards}, packet, {"attempts": []}, audits)
+        self.assertEqual((7, 6, 5), (result["cards"], result["fresh"], result["ranked"]))
+        self.assertEqual({"new_capability": 5, "unknown": 1}, result["model_categories"])
+        self.assertEqual(audits[:4], result["audits"])
+        self.assertEqual({"count": 3, "total": 5, "rate": 3 / 5}, result["resolved_per_ranked"])
+        self.assertEqual({"count": 2, "total": 3, "rate": 2 / 3}, result["gap_per_resolved"])
+
     def test_only_identical_revisions_can_resolve_a_recommendation(self):
         catalog = {"cards": [dict(key="a", commit="s")]}
         row = dict(id="a", target_commit="t", source_commit="s", disposition="review", stale=False)
@@ -51,8 +71,11 @@ class EvaluationTest(unittest.TestCase):
             ledger = {"attempts": [record, dict(card_key="a", status="failed")]}
             return evaluate({"cards": []}, {"assessments": []}, ledger, [])["lifetime"]
 
-        self.assertEqual(0.5, lifetime()["adopted_per_attempt"]["rate"])
-        self.assertEqual(1, lifetime()["improved_per_comparison"]["rate"])
+        totals = lifetime()
+        self.assertEqual((2, 1, 1), (totals["attempts"], totals["distinct_cards"], totals["unmeasured_attempts"]))
+        self.assertEqual({"count": 1, "total": 2, "rate": 0.5}, totals["reviewed_pr_per_attempt"])
+        self.assertEqual({"count": 1, "total": 2, "rate": 0.5}, totals["adopted_per_attempt"])
+        self.assertEqual({"count": 1, "total": 1, "rate": 1.0}, totals["improved_per_comparison"])
         for invalid in [None, "bad", {"candidate": [1]}, {"baseline": baseline, "candidate": dict(candidate, counts=1)},
                         {"baseline": baseline, "candidate": dict(candidate, schema_version=True)}]:
             with self.subTest(invalid=invalid):
