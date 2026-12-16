@@ -30,6 +30,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defprotocol ^{:stratum 0} PendingPublication
+  (resume-pending! [ledger key entry]
+    "Confirm an exact pending update under the publication lock."))
+
 (defn- ^{:stratum 0} fence-key [key]
   (into [::publication] key))
 
@@ -53,6 +57,11 @@
         (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} with-publication-lock! [owner key run!]
+  (grant/with-model-controls! owner
+    #(grant/with-model-admission! owner [(effect/attempt-id (fence-key key) 0)]
+       (fn [_] (run!)))))
 
 (defn- ^{:stratum 1} read-acknowledged [shared key]
   (let [fence (fence-key key)]
@@ -89,15 +98,24 @@
       (read-entry [_ key]
         (grant/with-model-controls! owner #(read-acknowledged @shared key)))
       (write-entry! [_ key revision entry]
-        (grant/with-model-controls! owner
-          #(grant/with-model-admission! owner [(effect/attempt-id (fence-key key) 0)]
-             (fn [_] (publish! dir shared key revision entry)))))
+        (with-publication-lock! owner key #(publish! dir shared key revision entry)))
       (entries [_]
         (grant/with-model-controls! owner
           #(anomaly/let-ok [records (store/entries @shared)]
              (let [keys (remove (fn [key] (= ::publication (first key))) (map :ledger/key records))
                    checked (mapv (fn [key] (anomaly/let-ok [row (read-acknowledged @shared key)]
                                               (assoc row :ledger/key key))) keys)]
-               (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked))))))))
+               (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked)))))
+      PendingPublication
+      (resume-pending! [_ key entry]
+        (with-publication-lock! owner key
+          (fn []
+            (let [reopened (atom (ledger/file-ledger dir))]
+              (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                (when-let [intent (:ledger/entry fence)]
+                  (when (= (:publication/digest intent) (hash/content-hash entry))
+                    (anomaly/let-ok [done (publish! dir reopened key (:publication/revision intent) entry)]
+                      (reset! shared @reopened)
+                      done)))))))))))
 
 (comment ::shared-model-authority)

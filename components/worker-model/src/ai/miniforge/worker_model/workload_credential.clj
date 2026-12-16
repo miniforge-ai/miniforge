@@ -27,6 +27,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.tenancy.interface :as tenancy]
    [ai.miniforge.worker-model.binding :as binding]
+   [ai.miniforge.worker-model.control-ledger :as control-ledger]
    [ai.miniforge.worker-model.schema :as schema]
    [malli.core :as m])
   (:import
@@ -115,10 +116,14 @@
     (let [k [::bearer id]]
       (grant/with-model-admission! authority-store [(lock-id id)]
         (fn [_]
-          (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger k)]
-            (if (m/validate Credential entry)
-              (ledger/write-entry! authority-ledger k revision {::revoked true})
-              true)))))))
+          (let [result (ledger/read-entry authority-ledger k)
+                tombstone {::revoked true}]
+            (cond
+              (anomaly/anomaly? result)
+              (or (control-ledger/resume-pending! authority-ledger k tombstone) result)
+              (m/validate Credential (:ledger/entry result))
+              (ledger/write-entry! authority-ledger k (:ledger/revision result) tombstone)
+              :else true)))))))
 
 (defn ^{:stratum 2} issue!
   [{:keys [authority-ledger environment clock credential-ttl-seconds]} acting worker-binding profile]

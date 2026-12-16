@@ -264,6 +264,46 @@
         (is (= 200 (:status (peer (request)))))
         (is (= 1 (count @calls)))))))
 
+(deftest ^{:stratum 2} test-an-unapproved-payload-does-not-observe-the-provider
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority observe-model! calls] :as r} (runtime directory)
+            {:keys [credential] :as workload} (workload r)
+            token (:credential/token credential)
+            handler (gateway/hosted-handler authority profile)
+            observations (atom 0)]
+        (reset! observe-model! (fn [seen _] (swap! observations inc) seen))
+        (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
+        (is (zero? @observations))
+        (approve! r workload fixture/turn #{:fixture/public})
+        (is (= 200 (:status (handler (fixture/post token fixture/turn)))))
+        (is (pos? @observations))
+        (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-peer-confirms-pending-credential-revocation
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options calls] :as r} (runtime directory)
+            {:keys [credential] :as workload} (workload r)
+            id (:credential/id credential)
+            token (:credential/token credential)
+            _ (approve! r workload fixture/turn #{:fixture/public})
+            publish! durability/publish-bytes!
+            steps (atom 0)
+            outage (anomaly/anomaly :fault "fixture credential revocation sync failed" {})]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (case (swap! steps inc)
+                                                   2 (do (publish! tmp bytes place!) outage)
+                                                   3 outage
+                                                   (publish! tmp bytes place!)))]
+          (is (some? (get-in ((:revoke-credential! authority) id) [:anomaly/data :ledger/undo]))))
+        (let [peer (model/hosted-authority options)
+              handler (gateway/hosted-handler peer profile)]
+          (is (= 503 (:status (handler (fixture/post token fixture/turn)))))
+          (is (map? ((:revoke-credential! peer) id)))
+          (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
+          (is (empty? @calls)))))))
+
 (deftest ^{:stratum 2} test-hosted-policy-refuses-restricted-unknown-mixed-and-stale-approvals
   (fixture/with-store
     (fn [directory]

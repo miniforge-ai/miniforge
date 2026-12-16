@@ -52,13 +52,12 @@
     (let [{:model/keys [profile acting binding]} identity]
       (when (and identity (= (dissoc gateway-profile :model/policy-revision)
                               (dissoc profile :model/policy-revision)))
-        (anomaly/let-ok [lease (credential/current-lease environment acting binding)]
-          (when (binding/live? identity lease (clock))
-            (let [scope (context/scope binding profile input)]
-              (anomaly/let-ok [approved (context/approved options scope)]
-                (when approved
-                  (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
-                    (when id {:model/effect-id id :model/profile profile})))))))))))
+        (let [scope (context/scope binding profile input)]
+          (anomaly/let-ok [approved (context/approved options scope)
+                           lease (when approved (credential/current-lease environment acting binding))]
+            (when (and approved (binding/live? identity lease (clock)))
+              (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
+                (when id {:model/effect-id id :model/profile profile})))))))))
 
 (defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision! backend current? invocation-expiry]
   (anomaly/let-ok [current (workload/current options token)]
