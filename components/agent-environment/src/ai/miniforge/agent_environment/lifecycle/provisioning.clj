@@ -36,6 +36,16 @@
   "Step outcomes after which something may exist to recover."
   #{:outcome/applied :outcome/uncertain})
 
+(defn ^{:stratum 0} refuse-before-dispatch!
+  "No provider received this claim. Release its exact reservation and
+   record why it was not dispatched."
+  [c subject request generation refusal]
+  (let [settled (controller/settle-provision! c request generation :state/released nil)]
+    (cond
+      (anomaly/anomaly? settled) (controller/refuse-anomaly! c subject :environment/acquire settled)
+      (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject :environment/acquire refusal)
+      :else (controller/refuse! c subject :environment/acquire refusal []))))
+
 (defn- ^{:stratum 0} uncleaned!
   "Record a failed provision nothing is deleted for: released when every
    step failed, so nothing exists, else cleanup-uncertain."

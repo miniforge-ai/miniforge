@@ -29,6 +29,7 @@
   {:unauthorized #{:anomalies.agent-environment/forged-tenant :anomalies.agent-environment/forged-principal
                    :anomalies.agent-environment/foreign-principal
                    :anomalies.agent-environment/grant-absent :anomalies.agent-environment/grant-inactive
+                   :anomalies.agent-environment/grant-not-revoked
                    :anomalies.agent-environment/grant-scope-mismatch :anomalies.agent-environment/grant-exceeded
                    :anomalies.agent-environment/grant-wrong-effect :anomalies.agent-environment/grant-wrong-principal
                    :anomalies.agent-environment/grant-denied :anomalies.agent-environment/namespace-key-ungranted}
@@ -47,6 +48,7 @@
                :anomalies.agent-environment/ledger-restore-conflict}
    :unavailable #{:anomalies.agent-environment/key-revocation-uncertain
                  :anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
+                 :anomalies.agent-environment/revocation-publisher-unavailable
                  :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted
                  :anomalies.agent-environment/provider-interrupted}
    :timeout #{:anomalies.agent-environment/observe-timeout}})

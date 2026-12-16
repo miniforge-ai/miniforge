@@ -29,10 +29,13 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
+   [ai.miniforge.agent-environment.lifecycle.revocation-publisher :as revocation]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -122,7 +125,8 @@
 (defn ^{:stratum 0} active-lease
   "The live, ready lease and its expiry. Verify the provider UID and reread
    the controller ledger for the acquiring principal, generation and active
-   state. Returns nil or an anomaly when the lease cannot authorize new work."
+   state. Recheck the provision grant and the ledger after that lookup.
+   Returns nil or an anomaly when the lease cannot authorize new work."
   [c acting lease]
   (or (v/check v/Controller c v/Acting acting schema/Lease lease)
       (active-lease/active-lease c acting lease)))
@@ -203,6 +207,18 @@
    is revoked."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/cancel! c acting lease)))
+
+(defn ^{:stratum 0} revoke-provision-grant!
+  "Trusted control-plane entry point for the authenticated grant owner.
+   Pass their established context and the grant id after authorizing
+   the intervention; do not substitute another principal's context.
+   Commit operator revocation, then enforce it against this controller's
+   retained leases for that grant, without waiting for workload traffic.
+   Results distinguish a committed revocation from confirmed stops. Retry
+   the same grant id to reconcile uncertainty; the original fact is kept.
+   This does not release environments or implement N8 full stop."
+  [c acting grant-id]
+  (or (v/check v/Acting acting :uuid grant-id) (revocation/publish! c acting grant-id)))
 
 (defn ^{:stratum 0} release!
   "Deprovision the environment. `{:call/outcome :outcome/applied}` only when
@@ -370,3 +386,14 @@
    typed and worded as the controller's own anomalies for that reason."
   [reason data]
   (refusal/reason-anomaly reason data))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} create-stored-controller
+  "Create a controller for a trusted canonical grant directory. Both
+   grant reads and operator revocation use this same store, never a
+   caller-selected port. Use the ledger shared by the running workloads."
+  [dir opts]
+  (anomaly/let-ok [_ (v/check v/LocalPath dir)
+                   c (create-controller (assoc opts :current-grant (partial grant/current dir)))]
+    (assoc c :controller/revoke-grant! (partial grant/revoke-stored! dir))))

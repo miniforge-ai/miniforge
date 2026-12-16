@@ -37,20 +37,13 @@
    inside the 63-character label limit."
   24)
 
-(def ^{:stratum 0} admitted-states
-  "Ledger states in which each leased operation may run."
-  {:environment/readiness #{:state/provisioned :state/cancelled}
-   :environment/exec #{:state/provisioned}
-   :environment/copy #{:state/provisioned}
-   :environment/persist-artifacts #{:state/provisioned :state/cancelled}
-   :environment/artifacts #{:state/provisioned :state/cancelled}
-   :environment/judge #{:state/provisioned}
-   :environment/cancel #{:state/provisioned :state/cancelled}
-   :environment/release #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing}})
+(def ^{:stratum 0 :private true} retained-cleanup-states
+  #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing})
 
 (def ^{:stratum 0} cleanup-operations
   "Calls still admitted after an environment expires: audit and cleanup."
-  #{:environment/persist-artifacts :environment/artifacts :environment/cancel :environment/release})
+  #{:environment/persist-artifacts :environment/artifacts :environment/cancel
+    :environment/enforce-revocation :environment/release})
 
 (def ^{:stratum 0} state->refusal
   "Why a call is refused when the ledger entry is in this state."
@@ -131,6 +124,18 @@
     (assoc entry :entry/state :state/released :entry/claim nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} admitted-states
+  "Ledger states in which each leased operation may run."
+  {:environment/readiness #{:state/provisioned :state/cancelled}
+   :environment/exec #{:state/provisioned}
+   :environment/copy #{:state/provisioned}
+   :environment/persist-artifacts #{:state/provisioned :state/cancelled}
+   :environment/artifacts #{:state/provisioned :state/cancelled}
+   :environment/judge #{:state/provisioned}
+   :environment/cancel #{:state/provisioned :state/cancelled}
+   :environment/enforce-revocation retained-cleanup-states
+   :environment/release retained-cleanup-states})
 
 (defn ^{:stratum 1} orphan?
   "True when `observed`, what the provider holds at `entry`'s namespace, is

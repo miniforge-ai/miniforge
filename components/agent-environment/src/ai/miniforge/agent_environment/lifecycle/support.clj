@@ -217,6 +217,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} provision-revoked
+  "Fence grant-governed admissions on this exact lease, keeping any
+   already-recorded release intent."
+  [lease now entry]
+  (if (lease/lease-refusal entry :environment/enforce-revocation lease now)
+    entry
+    (assoc (cancelled lease now entry) :entry/provision-revoked? true)))
+
 ;; Plain try: this component has no slingshot dependency (rule 211). The provider call is the
 ;; boundary where a throw becomes data.
 (defn ^{:stratum 1} answered
@@ -265,18 +273,19 @@
    the lease and the entry's state first, then the acquiring principal."
   [c operation acting lease entry]
   (or (lease/lease-refusal entry operation lease (now c))
-      (admission/principal-refusal acting (:entry/request entry))))
+      (admission/principal-refusal acting (:entry/request entry))
+      (when (and (:entry/provision-revoked? entry) (contains? admission/operation-effects operation))
+        :anomalies.agent-environment/grant-inactive)))
 
 (defn ^{:stratum 1} grant-record-refusal
   "Nil when, at the time read after the lookup, `request` has not expired
-   and the grant authority's own record of the grant whose id `grant` names
+   and the grant authority's own record of `grant-id`
    authorizes `acting` to provision it; else the refusal reason,
    `grant-absent` when the authority holds no record, or the anomaly when
    it cannot be read. The lookup can block, so both are judged after it.
-   The copy a caller presents only names the grant, so a copy with a
-   broader scope gains nothing."
-  [c grant acting request]
-  (let [current (live-grant c (:grant/id grant))
+   A broader caller copy of the grant gains nothing."
+  [c grant-id acting request]
+  (let [current (live-grant c grant-id)
         at (now c)]
     (if (anomaly/anomaly? current)
       current
@@ -304,9 +313,12 @@
 
 (defn ^{:stratum 1} cancel-stops
   "Ids of the calls admitted on `entry` that a cancel refuses: the work a
-   cancel must see end before it confirms the environment stopped."
-  [entry]
-  (into #{} (comp (remove survives-cancel?) (map :admission/id)) (vals (:entry/admissions entry))))
+   cancel must see end before it confirms the environment stopped.
+   Revocation fences every grant-governed admission, including exports."
+  [entry revoked?]
+  (let [admitted (vals (:entry/admissions entry))
+        stops (if revoked? admitted (remove survives-cancel? admitted))]
+    (into #{} (map :admission/id) stops)))
 
 (defn ^{:stratum 1} persist-one
   [c lease target path]

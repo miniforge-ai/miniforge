@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as content-hash]
    [ai.miniforge.phase-opsv.interface :as opsv-phase]
+   [ai.miniforge.phase-opsv.interface.plan :as plan]
    [ai.miniforge.phase-opsv.risk :as risk]
    [ai.miniforge.phase-opsv.test-support :as support]))
 
@@ -38,6 +39,21 @@
                  (assoc-in [:experiment-pack/guardrails :blast-radius :replica-delta]
                            Double/NaN))]
     (is (= 0.25 (:contribution (second (risk/factors pack nil)))))))
+
+(deftest ^{:stratum 0} read-only-plan-requires-a-valid-pack-and-risk-policy
+  (let [input (:execution/input (support/execution-context nil))
+        pack (:opsv/experiment-pack input)
+        preview (plan/assess input)]
+    (is (= #{:opsv/experiment-pack :opsv/experiment-pack-hash :opsv/risk-result}
+           (set (keys preview))))
+    (is (= pack (:opsv/experiment-pack preview)))
+    (is (= (content-hash/content-hash pack) (:opsv/experiment-pack-hash preview)))
+    (is (seq (get-in preview [:opsv/risk-result :factors])))
+    (doseq [invalid [nil [] [:opsv/experiment-pack] 1]]
+      (is (= :invalid-input (:anomaly/type (plan/assess invalid)))))
+    (doseq [field [:opsv/experiment-pack :opsv/risk-thresholds]
+            invalid [(dissoc input field) (assoc input field {})]]
+      (is (= :invalid-input (:anomaly/type (plan/assess invalid))) (pr-str field)))))
 
 (deftest ^{:stratum 0} seven-phase-value-flow-test
   (let [result (reduce support/run-transformation
@@ -57,6 +73,8 @@
              (get-in convergence [:opsv/convergence-result :terminal-reason])))
       (is (= 2 (get-in convergence [:opsv/convergence-result :iterations]))))
     (testing "risk and verification evidence derive from the experiment"
+      (let [preview (plan/assess (:execution/input result))]
+        (is (= preview (select-keys planning (keys preview)))))
       (is (= ["staging"] (get-in planning [:opsv/risk-result :factors 0 :input])))
       (is (= :low (get-in verification [:opsv/verification-result :confidence]))))
     (testing "synthesis returns interoperable scaling recommendations"

@@ -25,15 +25,26 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} active-lease
+(defn- ^{:stratum 0} admitted-entry [c acting lease]
+  (let [{:keys [entry refusal]} (support/entry-check c :environment/exec acting lease)]
+    (cond
+      (anomaly/anomaly? refusal) refusal
+      refusal nil
+      :else entry)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} active-lease
   [c acting lease]
   (anomaly/let-ok [status (lifecycle/readiness c acting lease)]
     (when (true? (:readiness/ready? status))
-      (let [{:keys [entry refusal]} (support/entry-check c :environment/exec acting lease)]
-        (cond
-          (anomaly/anomaly? refusal) refusal
-          refusal nil
-          :else {:environment/lease lease
-                 :environment/expires-at (lease/->instant (get-in entry [:entry/request :environment/expires-at]))})))))
+      (anomaly/let-ok [entry (admitted-entry c acting lease)]
+        (when entry
+          (anomaly/let-ok [denial (support/grant-record-refusal c (:entry/grant-id entry) acting (:entry/request entry))]
+            (when (nil? denial)
+              (anomaly/let-ok [live (admitted-entry c acting lease)]
+                (when live
+                  {:environment/lease lease
+                   :environment/expires-at (lease/->instant (get-in live [:entry/request :environment/expires-at]))})))))))))
 
 (comment ::active-lease)

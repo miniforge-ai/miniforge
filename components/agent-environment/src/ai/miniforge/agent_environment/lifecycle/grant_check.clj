@@ -47,7 +47,7 @@
   [^Throwable t failure]
   (when-not (identical? t failure) (.addSuppressed t failure)))
 
-(defn- ^{:stratum 0} withdrawn?
+(defn ^{:stratum 0} withdrawn?
   "True when the provider confirms it withdrew `entry`'s namespace key."
   [c entry]
   (let [withdraw (partial protocol/revoke-key! (support/provider c))
