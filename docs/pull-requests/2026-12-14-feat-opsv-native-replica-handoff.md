@@ -41,9 +41,10 @@ The provider diagnostics are API surface class 1 (internal EDN).
 Use mocked transport and retained transactions to verify durable
 refusal and fatal-error propagation. Check stop reporting at proposal
 audit, after the grant recheck, during response observation, and
-before final audit. A separate worker must return from stop while the
-trial's reply is still pending. Then one reply is released and the
-effect settles. A separate test verifies restoration's callback can
+before final audit. Assert that admission has returned when response
+observation begins. A separate worker must return from stop while the
+reply is still pending. Then one reply is released and the effect
+settles. A separate test verifies restoration's callback can
 inspect the observed result. Run both supported runtimes and normal gates.
 
 ## Deployment plan

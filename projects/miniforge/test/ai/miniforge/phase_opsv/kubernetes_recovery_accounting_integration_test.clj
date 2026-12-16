@@ -3,6 +3,7 @@
 (ns ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
@@ -23,9 +24,19 @@
         record (effect/read-record (:effects-directory runtime) (:effect/id request))]
     {:settled? (:effects-settled? report) :state (:effect/state record)}))
 
-(defn- ^{:stratum 0} signal-observer! [observing observe! & args]
+(defn- ^{:stratum 0} confirm-admission-return! [returned dispatch! & args]
+  (let [result (apply dispatch! args)]
+    (deliver returned true)
+    result))
+
+(defn- ^{:stratum 0} signal-observer! [returned observing observe! & args]
+  (is (realized? returned) "trial admission has already returned at observation entry")
   (deliver observing true)
   (apply observe! args))
+
+(defn- ^{:stratum 0} run-until-finished! [finished invoke!]
+  (try (invoke!)
+       (finally (deliver finished true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -52,6 +63,19 @@
         (is (= 1 (count (recovery/mutations calls))))
         (is (= unsettled-commit @observed))))))
 
+(defn- ^{:stratum 1} run-trial-while-stopping! [stop! ^CompletableFuture pending observing invoke!]
+  (let [finished (promise)
+        worker (future (run-until-finished! finished invoke!))]
+    (try
+      (is (true? (deref observing worker-timeout-ms false)))
+      (stop! pending)
+      (deref worker worker-timeout-ms nil)
+      (finally
+        (.cancel pending true)
+        (let [finished? (deref finished worker-timeout-ms false)]
+          (is (true? finished?))
+          (when-not finished? (future-cancel worker)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} safe-mode-does-not-report-in-flight-restoration-as-settled
@@ -60,19 +84,16 @@
 (deftest ^{:stratum 2} stop-does-not-report-a-handed-off-replica-effect-as-settled
   (trial/with-executable
     (fn [scenario]
-      (let [observing (promise)
+      (let [returned (promise)
+            observing (promise)
             pending (CompletableFuture.)]
-        (with-redefs [http/observe! (partial signal-observer! observing http/observe!)]
-          (let [worker (future (trial/execute-response scenario pending (constantly nil)))]
-            (try
-              (is (true? (deref observing worker-timeout-ms nil)))
-              (stop-and-release! scenario pending)
-              (let [[result calls] (deref worker worker-timeout-ms [nil []])]
-                (is (= :succeeded (:effect/state result)))
-                (is (= 1 (count (trial/mutations calls))))
-                (is (true? (:effects-settled? (trial/change! :stop scenario)))))
-              (finally
-                (.cancel pending true)
-                (future-cancel worker)))))))))
+        (with-redefs [dispatch/dispatch! (partial confirm-admission-return! returned dispatch/dispatch!)
+                      http/observe! (partial signal-observer! returned observing http/observe!)]
+          (let [stop! (partial stop-and-release! scenario)
+                [result calls] (trial/with-pending-response scenario pending
+                                  (partial run-trial-while-stopping! stop! pending observing))]
+            (is (= :succeeded (:effect/state result)))
+            (is (= 1 (count (trial/mutations calls))))
+            (is (true? (:effects-settled? (trial/change! :stop scenario))))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test))
