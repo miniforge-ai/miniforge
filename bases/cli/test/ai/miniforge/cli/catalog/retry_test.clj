@@ -45,6 +45,11 @@
 (defn ^{:stratum 0} fresh-validation-window [test-fn]
   (with-redefs [runtime/expired? (constantly false)] (test-fn)))
 
+(defn ^{:stratum 0} fresh-snapshot [failed]
+  (let [[catalog packet] (f/snapshot [(f/card) (f/card :id "other" :key "other")]
+                                     [(f/assessment :category "new_capability") (f/assessment :id "other")])]
+    {:catalog catalog :packet packet :ledger {:schema_version 1 :attempts [failed]}}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} failed-record []
@@ -54,6 +59,9 @@
 
 (defn ^{:stratum 1} operations [seen]
   {:now now :find-pr no-pr :checkpoint (partial checkpoint! seen) :execute (partial enqueue! seen)})
+
+(defn ^{:stratum 1} new-plan [_config choice timestamp]
+  (attempt/attempt choice {:id "new" :baseline_commit f/merged-sha :branch "mf/new" :run_url retry-run} timestamp))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -116,5 +124,60 @@
                       sut/original-request! (constantly artifact)]
           (is (thrown? Exception (sut/retry! effects (state/configuration) {:ledger {:attempts [record]}} opts)))
           (is (empty? @seen)))))))
+
+(deftest ^{:stratum 2} test-fresh-dispatch-preserves-history-and-uses-new-plan
+  (let [failed (failed-record)
+        seen (atom [])
+        opts {:fresh-after-id (:id failed) :source "/tmp/source" :run-url retry-run}
+        effects (assoc (operations seen) :now (constantly "2026-12-14T00:00:00Z") :plan new-plan)]
+    (with-redefs [runtime/expired? (constantly true) runtime/previous-run-completed? (constantly true)]
+      (let [result (sut/fresh! effects (state/configuration) (fresh-snapshot failed) opts)]
+        (is (= [:checkpoint :enqueue :checkpoint] (mapv first @seen)))
+        (is (= [failed result] (get-in (last @seen) [1 :attempts])))
+        (is (= ["new" "idea" f/merged-sha] ((juxt :id :card_key :baseline_commit) result)))))))
+
+(deftest ^{:stratum 2} test-active-lane-refuses-fresh-plan-with-daily-budget-available
+  (let [config (state/configuration)
+        failed (failed-record)
+        busy (f/record :id "other" :card_key "busy" :branch "mf/busy"
+                       :started_at started :baseline_commit f/source-sha)
+        snapshot (update-in (fresh-snapshot failed) [:ledger :attempts] conj busy)
+        ledger (state/checked state/Ledger (:ledger snapshot))
+        today "2026-12-14T00:00:00Z"
+        seen (atom [])
+        effects (assoc (operations seen) :now (constantly today) :plan new-plan)
+        opts {:fresh-after-id (:id failed) :source "/tmp/source" :run-url retry-run}]
+    (is (cycle/daily-budget-available? config ledger today))
+    (is (= busy (attempt/active-attempt ledger)))
+    (is (nil? (sut/fresh-candidate (:policy config) snapshot failed)))
+    (with-redefs [runtime/expired? (constantly true) runtime/previous-run-completed? (constantly true)]
+      (is (thrown? clojure.lang.ExceptionInfo (sut/fresh! effects config snapshot opts))))
+    (is (empty? @seen))))
+
+(deftest ^{:stratum 2} test-fresh-never-falls-back-to-other-work
+  (let [failed (failed-record)
+        snapshot (fresh-snapshot failed)
+        seen (atom [])
+        opts {:fresh-after-id (:id failed) :source "/tmp/source" :run-url retry-run}
+        effects (assoc (operations seen) :now (constantly "2026-12-14T00:00:00Z") :plan new-plan)
+        run (fn [effects snapshot opts] (sut/fresh! effects (state/configuration) snapshot opts))]
+    (with-redefs [runtime/previous-run-completed? (constantly true)]
+      (is (thrown? Exception (run effects snapshot opts)))
+      (with-redefs [runtime/expired? (constantly true)]
+        (doseq [change [{:pr_number 1} {:head_commit f/source-sha} {:reason "other"} {:status "tabled"}
+                        {:source_commit f/target-sha} {:started_at "2026-12-14T00:00:00Z"}]]
+          (is (thrown? Exception (run effects (fresh-snapshot (merge failed change)) opts))))
+        (doseq [invalid [(assoc snapshot :decisions {:idea {:decision "table"}})
+                         (assoc-in snapshot [:packet :review_ids] ["other"])
+                         (assoc-in snapshot [:packet :commit] "old")
+                         (assoc-in snapshot [:packet :assessments 0 :stale] true)
+                         (assoc-in snapshot [:packet :assessments 0 :category] "already_present")
+                         (update-in snapshot [:ledger :attempts] conj (assoc failed :id "later"))]]
+          (is (thrown? Exception (run effects invalid opts))))
+        (is (thrown? Exception (run effects snapshot (assoc opts :retry-id (:id failed)))))
+        (is (thrown? Exception (run (assoc effects :find-pr (constantly (f/pull-request))) snapshot opts)))
+        (with-redefs [runtime/previous-run-completed? (constantly false)]
+          (is (thrown? Exception (run effects snapshot opts)))))
+      (is (empty? @seen)))))
 
 (use-fixtures :each fresh-validation-window)
