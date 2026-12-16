@@ -304,17 +304,22 @@
           (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
           (is (empty? @calls)))))))
 
-(deftest ^{:stratum 2} test-dispatch-rechecks-the-target-after-the-control-write
-  (fixture/with-store
-    (fn [directory]
-      (let [{:keys [authority provider calls before-write!] :as r} (runtime directory)
-            {:keys [credential target] :as workload} (workload r)
-            scope (approve! r workload fixture/turn #{:fixture/public})
-            handler (gateway/hosted-handler authority profile)]
-        (reset! before-write! (fn [_] (environment-protocol/deprovision! provider target)))
-        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
-        (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
-        (is (empty? @calls))))))
+(deftest ^{:stratum 2} test-dispatch-rechecks-the-target-after-its-final-control-read
+  (doseq [hook [:write :final-read]]
+    (fixture/with-store
+      (fn [directory]
+        (let [{:keys [authority provider calls before-read! before-write!] :as r} (runtime directory)
+              {:keys [credential target] :as workload} (workload r)
+              scope (approve! r workload fixture/turn #{:fixture/public})
+              handler (gateway/hosted-handler authority profile)
+              reads (atom 0)
+              delete! #(environment-protocol/deprovision! provider target)]
+          (case hook
+            :write (reset! before-write! (fn [_] (delete!)))
+            :final-read (reset! before-read! (fn [_] (when (= 4 (swap! reads inc)) (delete!)))))
+          (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+          (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+          (is (empty? @calls)))))))
 
 (deftest ^{:stratum 2} test-cancel-fences-the-durable-model-claim
   (fixture/with-store
@@ -388,7 +393,9 @@
                   nil))
         (is (= 502 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= 0 @probes))
-        (is (= :reconciled (:effect/state (reconcile! id probe! @now))))
+        (let [settled (reconcile! id probe! @now)]
+          (is (= :reconciled (:effect/state settled)))
+          (is (= settled (reconcile! id probe! @now))))
         (is (= 1 @probes))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

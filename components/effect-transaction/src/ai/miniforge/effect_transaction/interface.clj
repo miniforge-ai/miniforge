@@ -145,11 +145,17 @@
 
 (defn ^{:stratum 0} reconcile-owned!
   "Reload and probe an owned effect only under its existing ownership lock.
-   A busy lock returns a conflict while the dispatcher is still active."
+   A busy lock returns a conflict while the dispatcher is still active.
+   Retry confirmation for a retained reconciliation without another probe."
   [owner id probe! now]
-  (let [dir (:store/directory owner)]
+  (let [dir (:store/directory owner)
+        owner-id (:store/id owner)]
     (grant/with-model-owner! owner id false
-      #(anomaly/let-ok [settled (reconcile/reconcile! dir {:effect/id id} probe! now (:store/id owner))
+      #(anomaly/let-ok [current (store/read-record dir id)
+                       settled (if (and (= owner-id (:effect/owner-store-id current))
+                                        (= :reconciled (:effect/state current)))
+                                 current
+                                 (reconcile/reconcile! dir {:effect/id id} probe! now owner-id))
                        _ (durability/confirm! (store/record-file dir id))]
          settled))))
 

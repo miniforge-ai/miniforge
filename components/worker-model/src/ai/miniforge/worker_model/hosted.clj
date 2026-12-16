@@ -72,13 +72,13 @@
           (when bearer?
             (anomaly/let-ok [session (workload/session-grant options current)
                              provision (grant/current (:grant-directory options) provision-id)
-                             environment-expiry (check-provision! provision)
-                             fresh (when environment-expiry (context/approved options scope))
+                             fresh (context/approved options scope)
                              live (when fresh (credential/identify options token))]
-              (when (and session environment-expiry fresh (= current live)
-                         (= auth (context/authenticated auth fresh)))
-                {:admission/expires-at (first (sort [(:grant/expires-at session) environment-expiry
-                                                     (:credential/expires-at current)]))}))))))))
+              (when (and session fresh (= current live) (= auth (context/authenticated auth fresh)))
+                (anomaly/let-ok [environment-expiry (check-provision! provision)]
+                  (when environment-expiry
+                    {:admission/expires-at (first (sort [(:grant/expires-at session) environment-expiry
+                                                         (:credential/expires-at current)]))}))))))))))
 
 (defn ^{:stratum 0} write-controls!
   [{:keys [grant-directory controls]} tenant revision entry]
