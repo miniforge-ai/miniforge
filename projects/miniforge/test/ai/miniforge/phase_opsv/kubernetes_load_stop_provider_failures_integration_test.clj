@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.kubernetes-load-stop-provider-failures-integration-test
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.effect-transaction.provider-dispatch-fixtures :as dispatch]
+            [ai.miniforge.phase-opsv.kubernetes-load-recovery-provider-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-load-stop-provider-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [cheshire.core :as json]
@@ -35,7 +36,7 @@
 
 (defn- ^{:stratum 0} check-timeout [{:keys [runtime] :as fixture}]
   (let [pending (CompletableFuture.)
-        [result calls] (fixtures/execute-response fixture pending fixtures/timeout-dispatch!)
+        [result calls] (recovery/execute-timed-observation! fixtures/execute-response fixture pending)
         [retried retried-calls] (fixtures/execute fixture)]
     (is (= :unknown-outcome (:effect/state result)))
     (is (= result (effect/read-record (:effects-directory runtime) (:effect/id (:recovery/record fixture)))))

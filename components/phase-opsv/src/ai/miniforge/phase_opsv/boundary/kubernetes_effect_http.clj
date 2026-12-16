@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-effect-http
   "One bounded native request; uncertain responses never trigger a retry."
   (:require [ai.miniforge.phase-opsv.boundary.bounded-io :as io]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.http-transport :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-http :as kubernetes]
             [ai.miniforge.phase-opsv.boundary.kubernetes-response :as response]
@@ -54,6 +55,12 @@
        ::pending (http/start! (assoc options :timeout (min remaining (:timeout options))))})))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} handoff! [settings record dispatch accepted-statuses confirm diagnostics]
+  (effect/call-with-provider-handoff! dispatch
+    #(start! (prepare settings record))
+    #(confirm record (observe! settings % accepted-statuses))
+    diagnostics))
 
 (defn ^{:stratum 2} send! [settings record accepted-statuses report refused]
   (if-let [submitted (start! (prepare settings record))]

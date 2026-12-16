@@ -19,16 +19,17 @@
 (def ^{:stratum 0 :private true} valid-arguments? (m/validator schema/Arguments))
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :load/cleanup-unconfirmed) (msg/ts :load/invalid-cleanup-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :load/cleanup-unconfirmed)
+                                        (msg/ts :load/invalid-cleanup-provider)
+                                        (msg/ts :load/cleanup-submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} delete! [runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-cleanup-provider)
                   _canonical (admission/reconstruct! runtime record cleanup/prepare! :load/cleanup-request-refused)]
-    (effect/call-with-provider-dispatch! dispatch
-      (partial http/send! configured record #{transport/success-status transport/accepted-status}
-               outcome/report outcome/refused) (diagnostics))))
+    (http/handoff! configured record dispatch #{transport/success-status transport/accepted-status}
+                   outcome/report (diagnostics))))
 
 (comment
   (delete! {} {} identity))
