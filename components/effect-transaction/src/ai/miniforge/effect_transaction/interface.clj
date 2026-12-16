@@ -30,8 +30,7 @@
    [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
    [ai.miniforge.effect-transaction.store :as store]
-   [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.file-durability.interface :as durability]))
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -179,6 +178,6 @@
               (anomaly/let-ok [settled (if (terminal-states (:effect/state current))
                                          current
                                          (reconcile/reconcile! dir {:effect/id id} probe! now owner-id current?))
-                               _ (durability/confirm! (store/record-file dir id))]
+                               _ (store/confirm-exact! dir settled)]
                 (if (current?) settled unavailable))
               unavailable)))))))

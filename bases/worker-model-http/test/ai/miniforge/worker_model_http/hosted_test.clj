@@ -611,6 +611,27 @@
         (is (= :succeeded (:effect/state ((:reconcile! authority) id probe! @now))))
         (is (= 1 (count @calls)))))))
 
+(deftest ^{:stratum 2} test-hosted-confirmation-requires-the-exact-spend-record
+  (doseq [[state status expected-calls] [[:committing 409 0] [:succeeded 502 1]]]
+    (fixture/with-store
+      (fn [directory]
+        (let [{:keys [authority calls] :as r} (runtime directory)
+              {:keys [credential] :as workload} (workload r)
+              id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
+              handler (gateway/hosted-handler authority profile)
+              confirm! durability/confirm!
+              spend-file (io/file (effect-dir directory) (str id ".edn"))]
+          (with-redefs [durability/confirm! (fn [file]
+                                             (let [result (confirm! file)]
+                                               (when (and (= spend-file file)
+                                                          (= state (:effect/state (effect/read-record (effect-dir directory) id))))
+                                                 (spit file (str/replace (slurp file) (str ":effect/state " state)
+                                                                         ":effect/state :unknown-outcome")))
+                                               result))]
+            (is (= status (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
+          (is (= :unknown-outcome (:effect/state (effect/read-record (effect-dir directory) id))))
+          (is (= expected-calls (count @calls))))))))
+
 (deftest ^{:stratum 2} test-a-restored-proposal-cannot-switch-authority-stores
   (fixture/with-store
     (fn [directory]

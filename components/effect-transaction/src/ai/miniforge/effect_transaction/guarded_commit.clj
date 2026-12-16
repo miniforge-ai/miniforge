@@ -9,8 +9,7 @@
             [ai.miniforge.effect-transaction.messages :as msg]
             [ai.miniforge.effect-transaction.record :as record]
             [ai.miniforge.effect-transaction.store :as store]
-            [ai.miniforge.execution-grant.interface :as grant]
-            [ai.miniforge.file-durability.interface :as durability])
+            [ai.miniforge.execution-grant.interface :as grant])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,7 +33,7 @@
   (let [changes (cond-> {:effect/state :committing :effect/authority :granted}
                   backend (assoc :effect/dispatch-backend backend))]
     (anomaly/let-ok [claimed (record/advance! dir t changes now)
-                   _ (durability/confirm! (store/record-file dir (:effect/id t)))]
+                   _ (store/confirm-exact! dir claimed)]
       {:claim/record claimed :claim/deadline deadline
        :claim/current? (if (current?) current? (constantly false))})))
 
@@ -69,7 +68,7 @@
 
 (defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn]
   (let [{:claim/keys [record deadline current?]} claimed]
-    (if (current?)
+    (if (and (current?) (= record (store/read-record dir (:effect/id record))))
       (let [now (clock)]
         (if (.isAfter ^Instant deadline ^Instant now)
           (commit/settle-guarded! dir record effect-fn current?)

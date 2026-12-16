@@ -24,8 +24,7 @@
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.store :as store]
-   [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.file-durability.interface :as durability])
+   [ai.miniforge.execution-grant.interface :as grant])
   (:import
    [java.time Instant]))
 
@@ -37,7 +36,7 @@
         changes (call/changes (call/result (partial effect-fn claimed)))
         confirmed (when (current?)
                     (anomaly/let-ok [settled (record/advance! dir claimed changes (:effect/updated-at claimed))
-                                     _ (durability/confirm! (store/record-file dir id))]
+                                     _ (store/confirm-exact! dir settled)]
                       (when (current?) settled)))]
     (if (or (nil? confirmed) (anomaly/anomaly? confirmed))
       {:effect/id id :effect/state :unknown-outcome}
