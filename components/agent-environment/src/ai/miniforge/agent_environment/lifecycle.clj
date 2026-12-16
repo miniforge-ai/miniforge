@@ -138,8 +138,11 @@
     (anomaly/let-ok [signed? (grant/check-signature current)
                      entry (when signed? (support/authorize-model-claim! c acting lease admission-id))]
       (when-let [request (:entry/request entry)]
-        (anomaly/let-ok [ready (observed c lease target true)]
+        (anomaly/let-ok [ready (observed c lease target true)
+                         live (support/entry-check c :environment/model-dispatch acting lease)]
           (cond
+            (anomaly/anomaly? (:refusal live)) (:refusal live)
+            (:refusal live) nil
             (not (get-in ready [:call/value :readiness/ready?]))
             (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
             (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
@@ -224,7 +227,8 @@
                    (let [id (:entry/grant-id entry)]
                      (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))))
                    (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))
-        admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)}]
+        admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)
+                   :admission/model-backend (select-keys store [:store/marker-file :store/lock-domain])}]
     (grant/with-model-owner! store effect-id true
       #(leased c :environment/model-dispatch acting lease run! nil admission))))
 

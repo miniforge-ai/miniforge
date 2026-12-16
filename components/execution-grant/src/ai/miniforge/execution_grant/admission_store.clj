@@ -30,7 +30,16 @@
       (some-> (.fileKey attributes) str))
     (catch Exception _ nil)))
 
+(defonce ^{:stratum 0 :private true} local-process (random-uuid))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} lock-domain []
+  ;; Linux exposes a kernel boot ID shared by processes on the same node.
+  ;; On other platforms prove recovery ownership only within this process.
+  (try
+    (java.util.UUID/fromString (.trim ^String (slurp "/proc/sys/kernel/random/boot_id")))
+    (catch Exception _ local-process)))
 
 (defn- ^{:stratum 1} read-store [marker]
   (reader/read-record marker :store/kind :model-authority
@@ -51,7 +60,8 @@
                                  (publication/publish-with-exception-handling!
                                   file (codec/wire-text candidate) candidate failure #(or (read-store file) (failure))))
                      confirmed (publication/confirm! file current failure)]
-      (assoc confirmed :store/directory absolute :store/marker-file (file-identity file)))))
+      (assoc confirmed :store/directory absolute :store/marker-file (file-identity file)
+                       :store/lock-domain (lock-domain)))))
 
 (defn ^{:stratum 2} with-owner! [{:store/keys [directory id marker-file]} effect-id create? run!]
   (let [file (when directory (marker directory))

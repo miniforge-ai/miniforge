@@ -28,6 +28,7 @@
    [ai.miniforge.worker-model-http.handler-test :as fixture]
    [ai.miniforge.worker-model-http.interface :as gateway]
    [ai.miniforge.worker-model.interface :as model]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]])
   (:import [java.time Instant]))
@@ -286,9 +287,10 @@
             lost (anomaly/anomaly :timeout "fixture response lost" {:call/may-still-run? true})]
         (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _] lost))))
         (is (= :outcome/uncertain (:call/outcome (env/cancel! environment acting lease))))
-        (let [other (assoc environment :controller/id (random-uuid))]
-          (is (= :outcome/uncertain (:call/outcome (env/release! other acting lease)))))
-        (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
+        (let [other (assoc-in environment [:controller/model-authority :store/lock-domain] (random-uuid))
+              replacement (assoc environment :controller/id (random-uuid))]
+          (is (= :outcome/uncertain (:call/outcome (env/release! other acting lease))))
+          (is (= :outcome/applied (:call/outcome (env/release! replacement acting lease)))))
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
         (is (nil? (effect/read-record directory id)))))))
 
@@ -399,5 +401,28 @@
           (is (= :reconciled (:effect/state settled)))
           (is (= settled (reconcile! id probe! @now))))
         (is (= 1 @probes))))))
+
+(deftest ^{:stratum 2} test-a-restored-proposal-cannot-switch-authority-stores
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority now calls] :as r} (runtime directory)
+            {:keys [credential] :as workload} (workload r)
+            token (:credential/token credential)
+            id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
+            input (gateway/normalize-request profile fixture/turn)
+            handler (gateway/hosted-handler authority profile)
+            source (str directory "/different-store")
+            filename (str id ".edn")]
+        ((:prepare! authority) token profile input)
+        (let [{:effect/keys [grant-id envelope-id envelope proposal]} (effect/read-record directory id)]
+          (is (= id (:effect/id (effect/save-signed-proposal! source nil
+                                   {:effect-id id :effect-class :effect/spend :grant-id grant-id
+                                    :owner-store-id (random-uuid) :envelope-id envelope-id
+                                    :envelope envelope :proposal proposal} @now)))))
+        (io/copy (io/file source filename) (io/file directory filename))
+        (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
+        (is (nil? ((get-in authority [:ports :authenticate!]) token id)))
+        (is (= :proposed (:effect/state (effect/read-record directory id))))
+        (is (empty? @calls))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

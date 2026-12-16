@@ -45,6 +45,8 @@
       (let [same? (= (context/invocation-scope proposal) (context/invocation-scope (:effect/proposal prior)))
             pending (when same? (binding/retained-effect-conflict prior))]
         (cond
+          (and prior (not= (:store/id authority-store) (:effect/owner-store-id prior)))
+          (binding/refused :unauthorized :anomalies.worker-model/model-refused)
           pending pending
           (matching-proposal? prior proposal grant-id envelope-id) id
           (or (nil? prior) (and same? (= :proposed (:effect/state prior))))

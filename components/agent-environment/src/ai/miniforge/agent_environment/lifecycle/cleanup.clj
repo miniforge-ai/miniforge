@@ -64,13 +64,13 @@
   (and (= :state/released (:entry/state entry)) (nil? (:entry/environment entry))))
 
 (defn- ^{:stratum 0} ended-model-calls [c entry]
-  ;; A controller can check its own verified local lock backend. A different
-  ;; controller cannot establish shared locking from a copied marker, so it
-  ;; retains the pending admission. Never replay the effect during release.
+  ;; The original physical marker and local lock domain must match.
+  ;; A copied marker or an unqualified remote lock domain proves no drain.
   (let [store (:controller/model-authority c)]
-    (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id controller-id]}]]
-                      (when (and (= (:controller/id c) controller-id)
-                                 (uuid? model-store-id) (= model-store-id (:store/id store))
+    (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id model-backend]}]]
+                      (when (and (uuid? model-store-id) (= model-store-id (:store/id store))
+                                 (uuid? (:store/lock-domain model-backend))
+                                 (= model-backend (select-keys store [:store/marker-file :store/lock-domain]))
                                  (true? (grant/with-model-owner! store model-effect-id false (constantly true))))
                         id)))
           (support/model-admissions entry))))

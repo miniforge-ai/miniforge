@@ -128,8 +128,9 @@
     (when identity
       (anomaly/let-ok [record (effect/read-record effect-directory id)]
         (let [scope (lookup-scope record id)]
-          (when (= (select-keys identity [:model/audience :model/binding :model/profile])
-                   (select-keys scope [:model/audience :model/binding :model/profile]))
+          (when (and (= (:store/id (:authority-store options)) (:effect/owner-store-id record))
+                     (= (select-keys identity [:model/audience :model/binding :model/profile])
+                        (select-keys scope [:model/audience :model/binding :model/profile])))
             (anomaly/let-ok [approved (context/approved options scope)]
               (when approved (context/authenticated identity approved)))))))))
 

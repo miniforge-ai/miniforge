@@ -40,10 +40,10 @@ and the binding. A restart can resume using the same ledger.
   update orders spend authorization against cancellation. The spend claim
   holds the provision, session, invocation, tenant and bearer locks. It
   checks current tenant and bearer revisions and their earliest deadline.
-  On release, the admitting controller verifies the local ownership lock
-  before clearing a stale admission. Another controller keeps the
-  admission pending when shared locking remains unqualified. Teardown
-  never replays the effect. The
+  On release, a controller verifies the original physical store and local
+  lock domain before clearing a stale admission. A replacement on the
+  same verified backend can recover it. Other backends leave it pending.
+  Teardown never replays the effect. The
   gateway confirms the claim on disk and rechecks the deadline before
   calling the provider. It confirms settlement before acknowledging the
   outcome. An unconfirmed outcome or an authorized retry that finds
