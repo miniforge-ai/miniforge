@@ -23,6 +23,7 @@
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.schema :as schema]
    [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.execution-grant.interface :as grant]
    [malli.core :as m]
    [malli.error :as me])
   (:import
@@ -79,6 +80,10 @@
    :effect/envelope-id envelope-id
    :effect/proposal (or proposal {})})
 
+(defn- ^{:stratum 0} proposal-allowed? [{:keys [effect/class effect/id effect/proposal]}]
+  (or (not (grant/policy-apply-authority-required? class proposal))
+      (grant/valid-policy-apply-proposal? class id proposal)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} advance!
@@ -107,6 +112,8 @@
          t (cond-> t envelope (-> (assoc :effect/envelope envelope) envelope-signature/bind))]
      (cond
        (anomaly/anomaly? t) t
+       (not (proposal-allowed? t))
+       (anomaly/anomaly :invalid-input (msg/t :proposal/policy-apply-binding-required) {:effect/id (:effect/id t)})
        (valid? t) (store/create! dir t)
        :else (invalid (msg/t :record/input-invalid) t)))))
 
@@ -127,6 +134,8 @@
                        bound? (envelope-signature/check-binding signed)]
         (cond
           (not bound?) (anomaly/anomaly :unauthorized (msg/t :grant/recheck-failed {:outcome "envelope-unsigned"}) {})
+          (not (proposal-allowed? signed))
+          (anomaly/anomaly :invalid-input (msg/t :proposal/policy-apply-binding-required) {:effect/id (:effect/id signed)})
           (not (valid? signed)) (invalid (msg/t :record/input-invalid) signed)
           expected (store/transition! dir expected signed)
           :else (store/create! dir signed))))))
