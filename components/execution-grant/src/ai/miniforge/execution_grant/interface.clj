@@ -32,6 +32,7 @@
    [ai.miniforge.execution-grant.messages :as msg]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
    [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
+   [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
    [ai.miniforge.execution-grant.revocation :as revocation]
    [ai.miniforge.execution-grant.run-authority :as run-authority]
    [ai.miniforge.execution-grant.run-schema :as run-schema]
@@ -72,6 +73,10 @@
 (def ^{:stratum 0} policy-apply-authority-required?
   "Classify a permanent policy effect; neither the class nor the binding grants authority."
   apply-reservation/required?)
+
+(def ^{:stratum 0} valid-policy-apply-proposal?
+  "Check exact N10 intent bindings before journal admission, not authority to apply."
+  apply-scope/valid-proposal?)
 
 (defn ^{:stratum 0} valid?
   "Validate a value against the closed grant schema."
