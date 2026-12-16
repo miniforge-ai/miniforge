@@ -107,6 +107,13 @@
     (is (anomaly/anomaly? (grant/with-model-owner! mismatched id true done)))
     (is (= :owned (grant/with-model-owner! store id false done)))))
 
+(deftest ^{:stratum 1} model-ownership-requires-a-durable-lock-test
+  (let [store (grant/open-admission-store! (tmp-dir))
+        called? (atom false)]
+    (with-redefs [durability/sync-ancestry! sync-failure!]
+      (is (anomaly/anomaly? (grant/with-model-owner! store (random-uuid) true #(reset! called? true)))))
+    (is (false? @called?))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} fresh-directory-and-reload-test

@@ -41,7 +41,7 @@
   (let [file (when directory (marker directory))
         same? #(and file (uuid? id) (= id (:store/id (read-store file))))]
     (if (same?)
-      (lock/call! directory effect-id create? #(if (same?) (run!) (failure)))
+      (lock/call! directory effect-id create? create? #(if (same?) (run!) (failure)))
       (failure))))
 
 (comment (open! nil))

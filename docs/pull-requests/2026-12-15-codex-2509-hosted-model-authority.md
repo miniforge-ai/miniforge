@@ -20,7 +20,8 @@ and the binding. A restart can resume using the same ledger.
   trusted provider. Use `hosted-policy-key` to locate each tenant’s record.
   Update its policy and active approvals together by ledger revision.
   Each controller verifies the grant store identity before using an
-  ownership lock. Controllers sharing a lease ledger must share its grant
+  ownership lock and publishes operator revocations to that same store. Controllers sharing a lease ledger must share
+  its grant
   and effect stores on filesystems that support cross-process locking.
 - Issue the credential through `:issue-credential!` and pass the bearer
   to the admitted native process as `MINIFORGE_MODEL_TOKEN`. Fence it
@@ -35,7 +36,8 @@ and the binding. A restart can resume using the same ledger.
   and supplies the live policy and approval records. The gateway checks
   every label against the tenant's policy for the selected destination
   and model. It records lease admission and verifies that the environment
-  still reports the expected UID, generation and readiness. The spend claim
+  still reports the expected UID, generation and readiness. The final lease
+  update orders spend authorization against cancellation. The spend claim
   holds the locks for the provision, session and invocation grants. It
   checks current tenant and bearer revisions and their earliest deadline.
   On release, the effect ownership lock distinguishes a live gateway

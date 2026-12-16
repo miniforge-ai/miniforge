@@ -36,6 +36,7 @@
    [ai.miniforge.agent-environment.validation :as v]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
+   [clojure.java.io :as io]
    [ai.miniforge.ledger-store.interface :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -413,6 +414,13 @@
    grant reads and operator revocation use this same store, never a
    caller-selected port. Use the ledger shared by the running workloads."
   [dir opts]
-  (anomaly/let-ok [_ (v/check v/LocalPath dir)
-                   c (create-controller (assoc opts :current-grant (partial grant/current dir)))]
-    (assoc c :controller/revoke-grant! (partial grant/revoke-stored! dir))))
+  (anomaly/let-ok [_ (v/check v/LocalPath dir)]
+    (let [hosted-dir (:model-grant-directory opts)
+          path (fn [d] (.normalize (.toPath (.getAbsoluteFile (io/file d)))))]
+      (cond
+        (nil? hosted-dir)
+        (anomaly/let-ok [c (create-controller (assoc opts :current-grant (partial grant/current dir)))]
+          (assoc c :controller/revoke-grant! (partial grant/revoke-stored! dir)))
+        (and (string? hosted-dir) (= (path dir) (path hosted-dir)))
+        (create-controller opts)
+        :else (refusal/reason-anomaly :anomalies.agent-environment/invalid-input {})))))

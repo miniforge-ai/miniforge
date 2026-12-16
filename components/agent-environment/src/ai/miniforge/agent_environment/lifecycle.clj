@@ -133,18 +133,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} model-deadline [c acting lease target grant-id current]
-  (let [{:keys [entry refusal]} (support/entry-check c :environment/model-dispatch acting lease)
-        request (:entry/request entry)]
-    (cond
-      (anomaly/anomaly? refusal) refusal
-      refusal nil
-      (not= grant-id (:entry/grant-id entry) (:grant/id current)) nil
-      :else (anomaly/let-ok [signed? (grant/check-signature current)
-                             ready (when signed? (observed c lease target true))]
-              (when (and (get-in ready [:call/value :readiness/ready?])
-                         (nil? (admission/grant-refusal :effect/provision current acting request (support/now c))))
-                (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)]))))))))
+(defn- ^{:stratum 1} model-deadline [c acting lease target grant-id admission-id current]
+  (when (= grant-id (:grant/id current))
+    (anomaly/let-ok [signed? (grant/check-signature current)
+                     ready (when signed? (observed c lease target true))]
+      (when (get-in ready [:call/value :readiness/ready?])
+        (anomaly/let-ok [entry (support/authorize-model-claim! c acting lease admission-id)]
+          (when-let [request (:entry/request entry)]
+            (when (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
+              (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)]))))))))))
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
@@ -184,7 +181,7 @@
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
-      :else (let [run! (if model-info #(call % entry) call)
+      :else (let [run! (if model-info #(call % entry admission) call)
                   result (support/answered run! (controller/target entry))
                   settle #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
                             (when settled (settled))
@@ -218,11 +215,11 @@
 (defn ^{:stratum 2} model-dispatch!
   [c acting lease effect-id dispatch!]
   (let [store (:controller/model-authority c)
-        run! (fn [target entry]
+        run! (fn [target entry admitted]
                (anomaly/let-ok [ready (observed c lease target true)]
                  (if (get-in ready [:call/value :readiness/ready?])
                    (let [id (:entry/grant-id entry)]
-                     (dispatch! id (partial model-deadline c acting lease target id)))
+                     (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))))
                    (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))
         admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)}]
     (grant/with-model-owner! store effect-id true

@@ -145,9 +145,12 @@
       (true? (:call/may-still-run? result))))
 
 (defn ^{:stratum 0} unseen-ids
-  "Ids of the admissions on `entry` already returned with their end unseen."
+  "In-environment admissions that returned without observing their end."
   [entry]
-  (into #{} (comp (filter :admission/end-unseen?) (map :admission/id)) (vals (:entry/admissions entry))))
+  (into #{} (comp (filter :admission/end-unseen?)
+                  (remove #(= :environment/model-dispatch (:admission/operation %)))
+                  (map :admission/id))
+        (vals (:entry/admissions entry))))
 
 (defn ^{:stratum 0} admission-end-unseen
   [id entry]
@@ -336,6 +339,22 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} authorize-model-claim!
+  "Order the model spend permit against cancellation using the same lease
+   record. A fence that wins leaves the spend unauthorized."
+  [c acting lease id]
+  (let [refusal-of (partial call-refusal c :environment/model-dispatch acting lease)
+        permit (fn [entry]
+                 (let [path [:entry/admissions id]]
+                   (if (and (get-in entry path) (nil? (refusal-of entry)))
+                     (assoc-in entry (conj path :admission/spend-authorized?) true)
+                     entry)))]
+    (anomaly/let-ok [changed (controller/settle! c lease permit)]
+      (let [{:ledger/keys [before after]} changed
+            marker [:entry/admissions id :admission/spend-authorized?]]
+        (when (and (not (get-in before marker)) (get-in after marker))
+          after)))))
+
 (defn ^{:stratum 2} cleared!
   "Clear `admission` from `lease`'s entry once the provider answered, and
    return `result`, or `uncleared`'s when the ledger did not clear it. A
@@ -345,13 +364,19 @@
   (cond
     (nil? admission) result
     (may-still-run? result) (kept-unseen! c lease admission result)
-    :else (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)))
+    :else (let [cleared (controller/settle! c lease (partial admission-cleared (:admission/id admission)))]
+            (if (and (= :environment/model-dispatch (:admission/operation admission))
+                     (contains? result :call/value) (anomaly/anomaly? cleared))
+              (-> result
+                  (assoc :call/reason (anomaly/subtype cleared))
+                  (update :call/steps conj (receipt/step :step/call-end-recorded :outcome/uncertain)))
+              (uncleared cleared result)))))
 
 (defn ^{:stratum 2} stop-steps
   "A cancel's steps once the provider's stop answered `reported`. A stop
    that applied ended the calls `unseen`, those already returned with their
-   end unseen when the cancel was recorded, whatever their operation, so
-   they leave the entry first; a call marked only after may have started
+   end unseen when the cancel was recorded, so they leave the entry first.
+   A call marked only after may have started
    after the stop, and stays. Then, when the cancel refuses calls `ids`
    admitted before it, `drained-step` says whether they ended."
   [c lease ids unseen reported]

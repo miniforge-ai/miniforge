@@ -192,7 +192,7 @@
                         :lease (env/cancel! (:environment options) acting lease)
                         :expiry (swap! now #(.plusSeconds ^Instant % 30))
                         :launch-grant (grant/revoke-stored! directory (:grant/id spend) :revocation/operator @now)
-                        :provision-grant (grant/revoke-stored! directory (:grant/id provision) :revocation/operator @now)
+                        :provision-grant (env/revoke-provision-grant! (:environment options) acting (:grant/id provision))
                         :invocation-grant (let [record (effect/read-record directory (:effect/id scope))]
                                             (grant/revoke-stored! directory (:effect/grant-id record) :revocation/operator @now))
                         :provider-target (environment-protocol/deprovision! provider (:target workload))))))
@@ -281,6 +281,7 @@
             id (random-uuid)
             lost (anomaly/anomaly :timeout "fixture response lost" {:call/may-still-run? true})]
         (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _] lost))))
+        (is (= :outcome/uncertain (:call/outcome (env/cancel! environment acting lease))))
         (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
         (is (nil? (effect/read-record directory id)))))))
@@ -306,6 +307,18 @@
             scope (approve! r workload fixture/turn #{:fixture/public})
             handler (gateway/hosted-handler authority profile)]
         (reset! before-write! (fn [_] (environment-protocol/deprovision! provider target)))
+        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (empty? @calls))))))
+
+(deftest ^{:stratum 2} test-cancel-fences-the-durable-model-claim
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options calls before-write!] :as r} (runtime directory)
+            {:keys [acting lease credential] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)]
+        (reset! before-write! (fn [_] (env/cancel! (:environment options) acting lease)))
         (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
         (is (empty? @calls))))))

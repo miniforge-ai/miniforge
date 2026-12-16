@@ -6,6 +6,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.messages :as msg]
             [ai.miniforge.execution-grant.store-path :as path]
+            [ai.miniforge.file-durability.interface :as durability]
             [clojure.java.io :as io])
   (:import [java.io File]
            [java.nio.channels FileChannel]
@@ -37,11 +38,17 @@
       (unavailable))
     (catch Exception _ (unavailable))))
 
+(defn- ^{:stratum 1} sync-lock! [^FileChannel channel ^File file]
+  (try
+    (.force channel true)
+    (durability/sync-ancestry! (.getParentFile file))
+    (catch Exception _ (unavailable))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
-  ([dir id thunk] (call! dir id true thunk))
-  ([dir id create? thunk]
+  ([dir id thunk] (call! dir id true false thunk))
+  ([dir id create? durable? thunk]
    (let [file (io/file dir "grants" (str id ".admission.lock"))
          k (.normalize (.toPath (.getAbsoluteFile file)))
          [before _] (swap-vals! held-paths conj k)]
@@ -50,7 +57,10 @@
        (try
          (anomaly/let-ok [opened (open-channel file create?)]
            (with-open [^FileChannel channel opened]
-             (if (try-lock channel) (thunk) (busy))))
+             (if (try-lock channel)
+               (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
+                 (thunk))
+               (busy))))
          (finally (swap! held-paths disj k)))))))
 
 (comment (call! nil nil identity))
