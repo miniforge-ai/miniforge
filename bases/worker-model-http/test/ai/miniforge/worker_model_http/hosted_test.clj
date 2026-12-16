@@ -58,12 +58,15 @@
         receipts (atom [])
         leases (env/memory-ledger)
         on-lease-read! (atom (fn [_] nil))
+        on-lease-write! (atom (fn [_] nil))
         observed-leases (reify store/LedgerStore
                           (read-entry [_ k]
                             (let [result (store/read-entry leases k)]
                               (@on-lease-read! (:ledger/entry result))
                               result))
-                          (write-entry! [_ k revision entry] (store/write-entry! leases k revision entry))
+                          (write-entry! [_ k revision entry]
+                            (@on-lease-write! entry)
+                            (store/write-entry! leases k revision entry))
                           (entries [_] (store/entries leases)))
         environment (env/create-controller
                      {:provider provider :clock #(deref now)
@@ -86,7 +89,8 @@
                  :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
     {:options options :now now :controls controls :launches launches :pin pin :before-read! before-control-read!
      :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
-     :calls calls :on-lease-read! on-lease-read! :observe-model! observe-model! :authority (model/hosted-authority options)}))
+     :calls calls :on-lease-read! on-lease-read! :on-lease-write! on-lease-write!
+     :observe-model! observe-model! :authority (model/hosted-authority options)}))
 
 (defn- ^{:stratum 0} update-control! [ledger tenant f]
   (let [k (model/hosted-policy-key tenant)
@@ -349,10 +353,10 @@
           (is (empty? @calls)))))))
 
 (deftest ^{:stratum 2} test-dispatch-rechecks-the-target-after-its-final-control-read
-  (doseq [hook [:write :final-read :lease-read]]
+  (doseq [hook [:write :final-read :lease-read :lease-write]]
     (fixture/with-store
       (fn [directory]
-        (let [{:keys [authority provider calls before-read! before-write! on-lease-read!] :as r} (runtime directory)
+        (let [{:keys [authority provider calls before-read! before-write! on-lease-read! on-lease-write!] :as r} (runtime directory)
               {:keys [credential target] :as workload} (workload r)
               scope (approve! r workload fixture/turn #{:fixture/public})
               handler (gateway/hosted-handler authority profile)
@@ -364,7 +368,11 @@
             :lease-read (reset! before-read!
                           (fn [_]
                             (when (= 4 (swap! reads inc))
-                              (reset! on-lease-read! (fn [_] (delete!)))))))
+                              (reset! on-lease-read! (fn [_] (delete!))))))
+            :lease-write (reset! on-lease-write!
+                           (fn [entry]
+                             (when (some :admission/spend-authorized? (vals (:entry/admissions entry)))
+                               (delete!)))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
@@ -455,6 +463,7 @@
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen _]
                                  (when (= 4 @reads)
+                                   (reset! observe-model! (fn [result _] result))
                                    (is (.renameTo (io/file (effect-dir directory)) original))
                                    (is (.mkdir (io/file (effect-dir directory)))))
                                  seen))
@@ -475,6 +484,7 @@
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen _]
                                  (when (= 4 @reads)
+                                   (reset! observe-model! (fn [result _] result))
                                    (is (.renameTo lock (io/file directory "original-provision-lock")))
                                    (spit lock ""))
                                  seen))

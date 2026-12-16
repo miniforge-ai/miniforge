@@ -151,10 +151,15 @@
             (if-not (get-in ready [:call/value :readiness/ready?])
               (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
               (anomaly/let-ok [entry (support/authorize-model-claim! c acting lease admission-id)]
-                (let [now (support/now c)]
-                  (when (and entry (.isAfter deadline now)
+                (when entry
+                  (anomaly/let-ok [confirmed (observed c lease target deadline)]
+                    (let [now (support/now c)]
+                      (cond
+                        (not (get-in confirmed [:call/value :readiness/ready?]))
+                        (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
+                        (and (.isAfter deadline now)
                              (nil? (admission/grant-refusal :effect/provision current acting request now)))
-                    deadline))))))))))
+                        deadline))))))))))))
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
