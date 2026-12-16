@@ -111,8 +111,8 @@
   "Reload the durable proposal, authorize its scope and one-operation count,
    atomically mark :committing, run the effect, and record what it reported.
    Caller usage is ignored. An Exception is :unknown-outcome, never :failed;
-   a JVM Error propagates after the durable claim. Experiment effects require
-   commit-current!; legacy snapshots and unenforced markers are refused."
+   a JVM Error propagates after the durable claim. Governed OPSV effects
+   refuse legacy snapshots and unenforced markers."
   core/commit!)
 
 (def ^{:stratum 0} reconcile!

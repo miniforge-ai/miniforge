@@ -31,6 +31,7 @@
    [ai.miniforge.execution-grant.lineage :as lineage]
    [ai.miniforge.execution-grant.messages :as msg]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
+   [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
    [ai.miniforge.execution-grant.revocation :as revocation]
    [ai.miniforge.execution-grant.run-authority :as run-authority]
    [ai.miniforge.execution-grant.run-schema :as run-schema]
@@ -68,12 +69,19 @@
   "Whether an effect class/proposal requires explicit experiment authority; classification only, not permission."
   opsv-schema/experiment-effect?)
 
+(def ^{:stratum 0} policy-apply-authority-required?
+  "Classify a permanent policy effect; neither the class nor the binding grants authority."
+  apply-reservation/required?)
+
 (defn ^{:stratum 0} valid?
   "Validate a value against the closed grant schema."
   [grant]
   (m/validate schema/ExecutionGrant grant))
 
 (def ^{:stratum 0 :private true} invalid result/invalid)
+
+(defn- ^{:stratum 0} policy-apply-unavailable []
+  (anomaly/anomaly :unauthorized (msg/t :grant/policy-apply-reserved) {}))
 
 (defn- ^{:stratum 0} valid-input?
   "True when `value` satisfies its component-boundary schema."
@@ -262,9 +270,14 @@
   ([opts] (issue opts (Instant/now)))
   ([opts now]
    (let [arguments [opts now]]
-     (if (valid-input? schema/IssueArguments arguments)
-       (signature/sign (core/issue opts now))
-       (invalid :grant/input-invalid schema/IssueArguments arguments)))))
+     (cond
+       (not (valid-input? schema/IssueArguments arguments))
+       (invalid :grant/input-invalid schema/IssueArguments arguments)
+
+       (apply-reservation/required? (:effect-class opts) (:scope opts))
+       (policy-apply-unavailable)
+
+       :else (signature/sign (core/issue opts now))))))
 
 (defn ^{:stratum 1} delegate
   "Cut an attenuated child grant from a runtime-signed parent, or refuse
@@ -284,6 +297,10 @@
        (not (signature/signed? parent))
        (anomaly/anomaly :unauthorized (msg/t :grant/parent-unsigned)
                         {:grant/id (:grant/id parent)})
+
+       (or (apply-reservation/required? (:grant/effect-class parent) (:grant/scope parent))
+           (apply-reservation/required? (:grant/effect-class parent) (:scope opts)))
+       (policy-apply-unavailable)
 
        :else (let [child (core/delegate parent opts now)]
                (if (anomaly/anomaly? child) child (signature/sign child)))))))
