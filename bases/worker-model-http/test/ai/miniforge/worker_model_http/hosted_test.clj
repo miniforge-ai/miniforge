@@ -83,13 +83,11 @@
         controls (ledger/file-ledger (control-dir directory))
         policy-key? #(= :worker-model/tenant (first %))
         before-control-read! (atom (fn [_] nil))
-        before-control-write! (atom (fn [_] nil))
         observed-controls (reify store/LedgerStore
                             (read-entry [_ k]
                               (when (policy-key? k) (@before-control-read! k))
                               (store/read-entry controls k))
                             (write-entry! [_ k revision entry]
-                              (when (policy-key? k) (@before-control-write! k))
                               (store/write-entry! controls k revision entry))
                             (entries [_] (store/entries controls))
                             store/ConfirmEntry
@@ -104,7 +102,7 @@
                                                      observed-controls)]
                     (model/hosted-authority options))]
     {:options options :now now :controls controls :pin pin :before-read! before-control-read!
-     :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
+     :respond! respond! :provider provider :receipts receipts
      :calls calls :on-lease-read! on-lease-read! :on-lease-write! on-lease-write!
      :observe-model! observe-model! :authority authority}))
 
@@ -387,7 +385,7 @@
         (is (empty? @calls))))))
 
 (deftest ^{:stratum 2} test-live-revocation-cancellation-and-expiry-fence-dispatch
-  (doseq [fence [:revocation :lease :expiry :launch-grant :provision-grant :invocation-grant :provider-target]]
+  (doseq [fence [:revocation :lease :expiry :launch-grant :provision-grant :invocation-grant :provider-target :policy]]
     (fixture/with-store
       (fn [directory]
         (let [{:keys [authority options calls before-read! now provider] :as r} (runtime directory)
@@ -407,37 +405,40 @@
                         :provision-grant (env/revoke-provision-grant! (:environment options) acting (:grant/id provision))
                         :invocation-grant (let [record (effect/read-record (effect-dir directory) (:effect/id scope))]
                                             (grant/revoke-stored! directory (:effect/grant-id record) :revocation/operator @now))
-                        :provider-target (environment-protocol/deprovision! provider (:target workload))))))
-          (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
+                        :provider-target (environment-protocol/deprovision! provider (:target workload))
+                        :policy (publish-controls! r (:acting/tenant-id acting)
+                                                   #(update % :approvals dissoc (:effect/id scope)))))))
+          (is (= (if (= :policy fence) 503 403) (:status (handler (fixture/post token fixture/turn)))))
+          (when (= :policy fence)
+            (is (= 403 (:status (handler (fixture/post token fixture/turn))))))
           (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
 
-(deftest ^{:stratum 2} test-policy-write-fences-dispatch-without-claiming-the-effect
+(deftest ^{:stratum 2} test-dispatch-locks-withdrawals-without-changing-authority-records
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority controls calls before-write!] :as r} (runtime directory)
+      (let [{:keys [authority controls calls before-read!] :as r} (runtime directory)
             {:keys [credential acting] :as workload} (workload r)
             scope (approve! r workload fixture/turn #{:fixture/public})
             handler (gateway/hosted-handler authority profile)
-            token (:credential/token credential)
+            request #(fixture/post (:credential/token credential) fixture/turn)
             tenant (:acting/tenant-id acting)
-            key (model/hosted-policy-key tenant)
-            {:ledger/keys [revision entry]} (store/read-entry controls key)]
-        (reset! before-write!
+            {:ledger/keys [revision entry]} (store/read-entry controls (model/hosted-policy-key tenant))
+            withdrawn (update entry :approvals dissoc (:effect/id scope))
+            withdraw! #((:write-controls! authority) tenant revision withdrawn)
+            revoke! #((:revoke-credential! authority) (:credential/id credential))
+            reads (atom 0)
+            writes (atom nil)
+            original (store/entries controls)]
+        (reset! before-read!
                 (fn [_]
-                  (store/write-entry! controls key revision
-                                      (update entry :approvals dissoc (:effect/id scope)))))
-        (is (= 503 (:status (handler (fixture/post token fixture/turn)))))
-        (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
-        (is (empty? @calls))
-        (reset! before-write! (fn [_] nil))
-        (publish-controls! r tenant (constantly entry))
-        (let [v2 (assoc profile :model/policy-revision "fixture-r2")
-              _ (publish-controls! r tenant #(assoc-in % [:policy :policy/revision] "fixture-r2"))
-              refreshed (approve! r workload v2 fixture/turn #{:fixture/public})
-              renewed ((:issue-credential! authority) acting (:binding workload) v2)]
-          (is (= (:effect/id scope) (:effect/id refreshed)))
-          (is (= 200 (:status (handler (fixture/post (:credential/token renewed) fixture/turn))))))
+                  (when (= 3 (swap! reads inc))
+                    (reset! writes (deref (future [(withdraw!) (revoke!)]) 2000 [])))))
+        (is (= 200 (:status (handler (request)))))
+        (is (= (repeat 2 :anomalies.execution-grant/admission-busy) (map anomaly/subtype @writes)))
+        (is (= original (store/entries controls)))
+        (is (= {:ledger/revision (inc revision)} (withdraw!)))
+        (is (= 403 (:status (handler (request)))))
         (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-a-policy-refresh-cannot-reopen-a-spend
@@ -514,35 +515,37 @@
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
         (is (nil? (effect/read-record (effect-dir directory) id)))))))
 
-(deftest ^{:stratum 2} test-admission-rechecks-deadlines-after-the-ledger-write
+(deftest ^{:stratum 2} test-admission-rechecks-deadlines-after-the-final-policy-read
   (doseq [[session-ttl elapsed] [[10 11] [180 31]]]
     (fixture/with-store
       (fn [directory]
-        (let [{:keys [authority now calls before-write!] :as r} (runtime directory)
+        (let [{:keys [authority now calls before-read!] :as r} (runtime directory)
               {:keys [credential] :as workload} (workload r session-ttl)
               scope (approve! r workload fixture/turn #{:fixture/public})
-              handler (gateway/hosted-handler authority profile)]
-          (reset! before-write! (fn [_] (swap! now (fn [^Instant at] (.plusSeconds at elapsed)))))
+              handler (gateway/hosted-handler authority profile)
+              reads (atom 0)]
+          (reset! before-read! (fn [_]
+                                 (when (= 3 (swap! reads inc))
+                                   (swap! now #(.plusSeconds ^Instant % elapsed)))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
 
 (deftest ^{:stratum 2} test-dispatch-rechecks-the-target-after-its-final-control-read
-  (doseq [hook [:write :final-read :lease-read :lease-write]]
+  (doseq [hook [:final-read :lease-read :lease-write]]
     (fixture/with-store
       (fn [directory]
-        (let [{:keys [authority provider calls before-read! before-write! on-lease-read! on-lease-write!] :as r} (runtime directory)
+        (let [{:keys [authority provider calls before-read! on-lease-read! on-lease-write!] :as r} (runtime directory)
               {:keys [credential target] :as workload} (workload r)
               scope (approve! r workload fixture/turn #{:fixture/public})
               handler (gateway/hosted-handler authority profile)
               reads (atom 0)
               delete! #(environment-protocol/deprovision! provider target)]
           (case hook
-            :write (reset! before-write! (fn [_] (delete!)))
-            :final-read (reset! before-read! (fn [_] (when (= 4 (swap! reads inc)) (delete!))))
+            :final-read (reset! before-read! (fn [_] (when (= 3 (swap! reads inc)) (delete!))))
             :lease-read (reset! before-read!
                           (fn [_]
-                            (when (= 4 (swap! reads inc))
+                            (when (= 3 (swap! reads inc))
                               (reset! on-lease-read! (fn [_] (delete!))))))
             :lease-write (reset! on-lease-write!
                            (fn [entry]
@@ -555,11 +558,14 @@
 (deftest ^{:stratum 2} test-cancel-fences-the-durable-model-claim
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority options calls before-write!] :as r} (runtime directory)
+      (let [{:keys [authority options calls before-read!] :as r} (runtime directory)
             {:keys [acting lease credential] :as workload} (workload r)
             scope (approve! r workload fixture/turn #{:fixture/public})
-            handler (gateway/hosted-handler authority profile)]
-        (reset! before-write! (fn [_] (env/cancel! (:environment options) acting lease)))
+            handler (gateway/hosted-handler authority profile)
+            reads (atom 0)]
+        (reset! before-read! (fn [_]
+                               (when (= 3 (swap! reads inc))
+                                 (env/cancel! (:environment options) acting lease))))
         (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))))))
@@ -575,7 +581,7 @@
             permit-reads (atom 0)]
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen timeout-ms]
-                                 (when (and (= 4 @reads) (= 2 (swap! permit-reads inc)))
+                                 (when (and (= 3 @reads) (= 2 (swap! permit-reads inc)))
                                    (is (<= 1 timeout-ms 5000))
                                    (env/cancel! (:environment options) acting lease))
                                  seen))
@@ -596,7 +602,7 @@
             finish-cleanup (promise)]
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen timeout-ms]
-                                 (when (= 4 @reads)
+                                 (when (= 3 @reads)
                                    (is (<= 1 timeout-ms 1000))
                                    (try (Thread/sleep 5000)
                                         (catch InterruptedException _
@@ -657,7 +663,7 @@
             original (io/file directory "original-model-effects")]
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen _]
-                                 (when (= 4 @reads)
+                                 (when (= 3 @reads)
                                    (reset! observe-model! (fn [result _] result))
                                    (is (.renameTo (io/file (effect-dir directory)) original))
                                    (is (.mkdir (io/file (effect-dir directory)))))
@@ -678,7 +684,7 @@
             lock (io/file directory "grants" (str (:grant/id provision) ".admission.lock"))]
         (reset! before-read! (fn [_] (swap! reads inc)))
         (reset! observe-model! (fn [seen _]
-                                 (when (= 4 @reads)
+                                 (when (= 3 @reads)
                                    (reset! observe-model! (fn [result _] result))
                                    (is (.renameTo lock (io/file directory "original-provision-lock")))
                                    (spit lock ""))

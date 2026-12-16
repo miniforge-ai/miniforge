@@ -57,7 +57,8 @@ and the binding. A restart can resume using the same ledger.
   authorizes spend only after the observations and orders it against
   cancellation. The spend claim
   holds the provision, session, invocation, tenant and bearer locks. It
-  checks current tenant and bearer revisions and their earliest deadline.
+  verifies the published policy and bearer under those locks and uses
+  their earliest deadline. Admission leaves the authority records intact.
   On release, a controller verifies the original physical store and local
   lock domain before clearing a stale admission. A replacement on the
   same verified backend can recover it. Recovery across lock domains
@@ -74,8 +75,9 @@ and the binding. A restart can resume using the same ledger.
   include the effect ID to join them to the corresponding spend record.
   An authority outage before the spend claim leaves the proposal retryable.
   If admission fails after the claim and before dispatch, the gateway
-  settles the spend as unsent under the same effect ID. A refreshed approval can update the same invocation before its provider
-  attempt is claimed.
+  settles the spend as unsent under the same effect ID. A refreshed
+  approval can update the same invocation before its provider attempt
+  is claimed.
   The hosted profile refuses spend grants with token or cost ceilings.
 
 ## Verification

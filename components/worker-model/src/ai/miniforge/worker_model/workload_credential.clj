@@ -99,16 +99,6 @@
                    (.isAfter ^Instant (:credential/expires-at record) ^Instant now))
           record)))))
 
-(defn ^{:stratum 2} admit!
-  "Order dispatch authorization for this bearer against its revocation."
-  [{:keys [authority-ledger clock]} token expected]
-  (when-let [k (credential-key token)]
-    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger k)]
-      (when (and (= expected entry) (m/validate Credential entry)
-                 (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))
-        (anomaly/let-ok [_ (ledger/write-entry! authority-ledger k revision entry)]
-          (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))))))
-
 (defn ^{:stratum 2} revoke!
   "Fence one credential by its retained ID. A subsequent read refuses the tombstone."
   [{:keys [authority-ledger authority-store]} id]

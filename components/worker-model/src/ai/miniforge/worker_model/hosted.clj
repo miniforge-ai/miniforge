@@ -59,26 +59,25 @@
               (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
                 (when id {:model/effect-id id :model/profile profile})))))))))
 
-(defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision! backend current? invocation-expiry]
+(defn- ^{:stratum 0} permit!
+  [{:keys [clock] :as options} token auth scope provision-id check-provision! backend current? invocation-expiry]
   (anomaly/let-ok [current (workload/current options token)]
     (let [expected (assoc (select-keys auth [:model/acting :model/binding :model/audience])
                           :model/profile (:model/profile scope))]
       (when (= expected (select-keys current (keys expected)))
-        (anomaly/let-ok [eligible? (context/admit! options scope auth)
-                         bearer? (when eligible? (credential/admit! options token current))]
-          (when bearer?
-            (anomaly/let-ok [session (workload/session-grant options current)
-                             provision ((:current-grant! options) provision-id)
-                             fresh (context/approved options scope)
-                             live (when fresh (workload/current options token))]
-              (when (and session fresh (= current live) (= auth (context/authenticated auth fresh)))
-                (let [ceiling (first (sort [(:grant/expires-at session) (:credential/expires-at current)
-                                             invocation-expiry]))]
-                  (anomaly/let-ok [deadline (check-provision! provision ceiling)]
-                    (when (and deadline (current?))
-                      {:admission/expires-at deadline
-                       :admission/backend backend
-                       :admission/current? current?})))))))))))
+        ;; The same tenant and bearer locks order withdrawals and the spend claim.
+        (anomaly/let-ok [session (workload/session-grant options current)
+                         provision ((:current-grant! options) provision-id)
+                         fresh (context/approved options scope)]
+          (when (and session fresh (= auth (context/authenticated auth fresh)))
+            (let [ceiling (first (sort [(:grant/expires-at session) (:credential/expires-at current)
+                                       invocation-expiry]))]
+              (anomaly/let-ok [deadline (when (pos? (compare ceiling (clock)))
+                                           (check-provision! provision ceiling))]
+                (when (and deadline (current?))
+                  {:admission/expires-at deadline
+                   :admission/backend backend
+                   :admission/current? current?})))))))))
 
 (defn ^{:stratum 0} write-controls!
   [{:keys [authority-store authority-ledger]} tenant revision entry]
