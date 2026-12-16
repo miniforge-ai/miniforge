@@ -45,6 +45,15 @@ class EvaluationTest(unittest.TestCase):
                 self.assertIsNone(lifetime()["improved_per_comparison"]["rate"])
                 self.assertEqual(0, lifetime()["adopted_per_attempt"]["count"])
                 record["experiment"] = prior
+        for receipt, invalid_exit in [(baseline, 137), (candidate, 137), (baseline, 0), (candidate, 1)]:
+            with self.subTest(variant=receipt["variant"], exit=invalid_exit):
+                original_exit = receipt["exit"]
+                receipt["exit"] = invalid_exit
+                totals = lifetime()
+                self.assertEqual(2, totals["unmeasured_attempts"])
+                self.assertEqual(0, totals["improved_per_comparison"]["total"])
+                self.assertEqual(0, totals["adopted_per_attempt"]["count"])
+                receipt["exit"] = original_exit
         record["adoption_head"] = "changed"
         self.assertEqual(0, lifetime()["adopted_per_attempt"]["rate"])
         candidate["test_digest"] = "b" * 64

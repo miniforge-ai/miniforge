@@ -17,7 +17,8 @@ A factory failure gives no evidence about the value of an idea. A model ranking 
 ## Changes in detail
 
 Separate product judgments, independently labeled recommendations, completed comparisons and observed merges. Preserve
-attempts that predate the current assessment.
+attempts that predate the current assessment. Exclude interrupted processes and exit codes that disagree with
+the reported assertion counts from the comparison denominator.
 
 ## Testing plan
 

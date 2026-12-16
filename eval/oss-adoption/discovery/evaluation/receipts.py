@@ -24,7 +24,8 @@ def _counts(row: Record, variant: str, commit: str | None) -> Record | None:
             and isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
             and type(receipt.get("exit")) is int and counts.get("error") == 0
             and all(type(counts.get(k)) is int and counts[k] >= 0 for k in ("test", "pass", "fail", "error"))
-            and counts["test"] > 0):
+            and counts["test"] > 0
+            and receipt["exit"] == (1 if counts["fail"] else 0)):
         return counts
     return None
 
