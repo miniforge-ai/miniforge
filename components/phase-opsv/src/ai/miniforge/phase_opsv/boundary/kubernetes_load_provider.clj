@@ -27,7 +27,9 @@
   (anomaly/anomaly :invalid-input (msg/ts :load/invalid-provider) {}))
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :load/unconfirmed) (msg/ts :load/invalid-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :load/unconfirmed)
+                                        (msg/ts :load/invalid-provider)
+                                        (msg/ts :load/submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -43,8 +45,10 @@
   (anomaly/let-ok [configured (admit runtime record dispatch)]
     (let [input (binding/input record)]
       (if (and (valid-load? [(:limits input) (:runtime input)]) (binding/matches? configured record input))
-        (effect/call-with-provider-dispatch! dispatch
-          (partial http/send! configured record #{transport/created-status} outcome/report outcome/refused) (diagnostics))
+        (effect/call-with-provider-handoff! dispatch
+          #(http/start! (http/prepare configured record))
+          #(outcome/report record (http/observe! configured % #{transport/created-status}))
+          (diagnostics))
         (invalid)))))
 
 (comment ::required-trusted-dispatch-no-auto-retry-release-or-reconciliation-by-name)
