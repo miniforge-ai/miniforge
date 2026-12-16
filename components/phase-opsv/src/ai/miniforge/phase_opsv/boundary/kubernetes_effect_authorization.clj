@@ -4,11 +4,12 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.interface :as grant]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]))
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} call! [current-context! runtime issued ready record operation]
+(defn- ^{:stratum 0} check-current! [current-context! runtime issued ready record]
   (anomaly/let-ok [ctx (current-context! runtime)
                   current (grant/current (:authority-directory runtime) (:grant/id issued))]
     (if (and (= (admission/snapshot ctx) (admission/snapshot (:context ready)))
@@ -16,7 +17,14 @@
              (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record)
                                                         :usage/count 1}
                                                 ((:clock runtime)))))
-      (operation)
+      current
       (admission/refused))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} call! [current-context! runtime issued ready record operation]
+  (let [admitted (try+ (check-current! current-context! runtime issued ready record)
+                       (catch clojure.lang.ArityException _ (admission/refused)))]
+    (anomaly/let-ok [_admitted admitted] (operation))))
 
 (comment ::one-exact-authority-check-with-code-owned-current-admission)

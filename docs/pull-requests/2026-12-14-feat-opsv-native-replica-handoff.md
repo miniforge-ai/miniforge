@@ -27,9 +27,10 @@ a refusal without dispatch. Release the in-flight counter before
 propagating failures to the existing cleanup. Preserve the distinction
 between known refusal and a launch whose outcome is unconfirmed.
 An authority exception before the launch callback records a
-non-submission diagnostic rather than asking for reconciliation,
-including an arity error during the authority recheck. Callers that
-do not supply that diagnostic retain their invalid-callback result.
+non-submission or authority-refusal diagnostic rather than asking
+for reconciliation. The authority recheck handles its own arity
+error before invoking the operation; a malformed caller callback
+still returns invalid input.
 The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan
