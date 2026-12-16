@@ -6,8 +6,8 @@
 
 # N11 — Task Capsule Isolation
 
-**Version:** 0.4.0-draft
-**Date:** 2026-11-15
+**Version:** 0.5.0-draft
+**Date:** 2026-12-13
 **Status:** Draft
 **Conformance:** MUST
 **Amends:** N2-workflows §13.4, N10-governed-tool-execution §7
@@ -265,6 +265,10 @@ commands MUST NOT be restored from the checkpoint or revived by a late result.
 
 ### 5.1 Schema
 
+The signed runtime classes are `:docker`, `:k8s`, `:vm`, `:wasm` and `:worktree`.
+For local execution the signed allowlist MUST be exactly `#{:worktree}`. This class runs on the host
+without a capsule. A governed allowlist MUST contain only capsule classes and MUST be nonempty.
+
 Each task capsule is created from a **runtime specification**:
 
 ```clojure
@@ -407,12 +411,11 @@ Local mode is for developer iteration. It is explicitly non-governed.
 - Worktree-only execution is allowed.
 - Agent runs on host.
 - Class A and B actions tolerated without capsule.
-- Marked in evidence as `:execution/mode :local`.
+- Recorded as `:evidence/execution-mode :local` in evidence.
 
-Local mode MAY be enabled by:
-
-- Absence of a Docker or K8s executor in the registry.
-- Explicit `:execution/mode :local` in the workflow spec or invocation opts.
+Fresh admission defaults to governed mode. The issuer MAY select local mode only on an explicit request
+that current policy and the admitted task permit. The signed identity MUST then record `:local` and `:host`
+(N1 §2.34). Executor absence MUST NOT select local mode.
 
 ### 7.2 Governed Mode
 
@@ -424,7 +427,7 @@ Governed mode is required for Class B+ actions and all production runs.
 - Evidence bundle MUST be recorded.
 - Class B+ network access MUST be policy-declared.
 
-Governed mode is activated by:
+The following conditions require governed mode even if the caller requests local execution.
 
 - `:execution/mode :governed` in the workflow spec.
 - Any task declaring `:task/class :B+` or `:C`.
@@ -435,6 +438,13 @@ Governed mode is activated by:
 
 **Implementations MUST NOT silently downgrade governed tasks to host or
 worktree-only execution.**
+
+The verified `:execution/mode` claim, minimum isolation and runtime constraints govern every attempt. Manual
+resume, rewind, automatic recovery, provider fallback and controller restart MUST NOT weaken them. Invocation
+flags and current configuration cannot override identity. Missing, invalid or conflicting identity, nonconformant
+substrate or unsupported governed restore MUST refuse before any host workload/client launch or environment
+acquisition. Provider switching MAY select only an admitted class that satisfies the identity and current policy.
+The authority issuer, signing keys, protected identity and fence state MUST remain outside workload reach.
 
 If governed mode is required and no conformant capsule substrate is available, the
 task MUST fail with `:execution/error :no-conformant-capsule`. The failure MUST be
@@ -580,7 +590,7 @@ Implementations MUST provide these methods:
      Returns:
        {:environment-id uuid
         :workdir        string             ; absolute path inside capsule
-        :runtime-class  keyword            ; matches executor-type
+        :runtime-class  keyword            ; canonical class (§10.3)
         :image-digest   string             ; OPTIONAL for container substrates
         :acquired-at    inst}
      MUST fail (not downgrade) if the requested substrate is unavailable.")
@@ -708,9 +718,14 @@ Implementations MUST provide an executor registry and selection API:
 ;; Returns a TaskExecutor or throws :no-conformant-executor
 ```
 
-Selection MUST respect N11.MD.1 (no silent downgrade): in `:governed` mode,
-`:worktree` is NEVER selected unless explicitly preferred AND the execution
-mode permits it.
+Before selection the controller MUST derive mode and allowed classes from the verified identity.
+It MUST map executor type `:kubernetes` to `:k8s` and `:worktree` to `:worktree`.
+Executor types `:docker`, `:vm` and `:wasm` map to the identically named classes.
+The controller MUST reject unknown mappings and exclude any candidate outside the signed allowlist,
+isolation constraints or current policy. A preference can order eligible candidates only.
+An empty selection MUST fail before acquisition (§7.3). The controller MUST check the acquired
+class against the selected class before use and record the canonical class in evidence.
+A governed run MUST never select `:worktree`, even on explicit request.
 
 ### 10.4 Evidence Emissions
 
@@ -781,20 +796,15 @@ and `:resources`. The `:workspace` key from the runtime specification MUST be ad
 
 ### 11.3 Runner Execution Mode Selection
 
+This example illustrates the selection checks in §10.3.
+
 ```clojure
-(defn- acquire-execution-environment! [workflow-id {:keys [execution-mode repo-url commit] :as opts}]
-  (let [governed? (= :governed execution-mode)
-        registry  (if governed?
-                    (create-registry {:kubernetes {:image "miniforge/task-runner:latest"}
-                                      :docker     {:image "miniforge/task-runner:latest"}
-                                      :worktree   {}}) ; worktree registered but not preferred
-                    (create-registry {:worktree {}}))
-        preferred (if governed? nil :worktree) ; nil = use priority order
-        executor  (select-executor registry :preferred preferred)]
-    (when (and governed? (= :worktree (executor-type executor)))
-      (throw (ex-info "No conformant capsule available for governed execution"
-                      {:execution/error :no-conformant-capsule})))
-    ...))
+(defn- acquire-execution-environment! [verified-attempt registry]
+  (let [eligible (eligible-executors registry verified-attempt)
+        executor (select-conformant-executor eligible verified-attempt)]
+    (if executor
+      (acquire-with-current-authority! verified-attempt executor)
+      (refuse-unavailable-runtime verified-attempt))))
 ```
 
 ### 11.4 Phase Context Keys
@@ -842,6 +852,7 @@ The following are already conformant with this spec or are in the right directio
 | N11.PS.2 | MUST | Concurrent tasks MUST execute in separate capsules |
 | N11.MD.1 | MUST | Governed tasks MUST fail, not downgrade, when no conformant capsule is available |
 | N11.MD.2 | MUST | Evidence records MUST include `:evidence/execution-mode` |
+| N11.MD.3 | MUST | Verify signed mode and isolation claims for every attempt before execution; refuse unsupported recovery or downgrade (§7.3). |
 | N11.RT.1 | MUST | Runtime specification MUST declare network policy for governed tasks |
 | N11.RT.2 | MUST | Runtime specification MUST declare all required secrets by name and scope |
 | N11.EV.1 | SHOULD | Evidence records SHOULD include `:evidence/image-digest` for container substrates |
@@ -850,6 +861,13 @@ The following are already conformant with this spec or are in the right directio
 Full-stop conformance tests MUST cover unresponsive capsules, partial failures,
 UID/name reuse, sibling survival, and late responses. They MUST verify no export
 or workload compensation runs during shutdown.
+Test that a signed `:k8s` allowance admits the Kubernetes executor and excludes unknown types.
+Test that only a signed local run allowing `:worktree` can select the worktree executor.
+Tests MUST distinguish an omitted mode at fresh admission (sign governed) from a missing mode in a
+signed identity (reject). Test an explicit eligible local request and a policy that disallows it.
+Identity-mode tests MUST cover governed start and crash, both manual resume spellings, rewind, automatic retry,
+conflicting flags, legacy histories, provider loss and a controller restart. Assert zero host agent/worktree
+launches on refusal; actual provider conformance remains distinct from unit tests.
 Provider conformance MUST exercise actual containment controls; a fake-provider
 pass alone MUST NOT establish deployment isolation or credential revocation.
 
@@ -939,6 +957,9 @@ protocol and three implementations: `worktree.clj`, `host_guarded.clj`, and
 ---
 
 **Version History:**
+
+- 0.5.0-draft (2026-12-13): Bind execution mode and minimum isolation to the signed workflow identity; prohibit
+  restart downgrade (§7).
 
 - 0.4.0-draft (2026-11-15): Operator-approved full-stop containment and
   run-owned destruction; bypass normal export gates, retain uncertainty, and
