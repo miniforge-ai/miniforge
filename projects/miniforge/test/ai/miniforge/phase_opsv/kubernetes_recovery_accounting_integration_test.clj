@@ -14,41 +14,43 @@
 (def ^{:stratum 0 :private true} unsettled-commit
   {:settled? false :state :committing})
 
-(defn- ^{:stratum 0} observe-during-stop! [observed observe! {:keys [host/supervisor host/runtime host/clock request]} & args]
+(def ^{:stratum 0 :private true} worker-timeout-ms 15000)
+
+(def ^{:stratum 0 :private true} stop-while-pending-timeout-ms 3000)
+
+(defn- ^{:stratum 0} stop-status! [{:keys [host/supervisor host/runtime host/clock request]}]
   (let [report (phase/stop-supervised-runs! supervisor @clock)
         record (effect/read-record (:effects-directory runtime) (:effect/id request))]
-    (reset! observed {:settled? (:effects-settled? report) :state (:effect/state record)})
-    (apply observe! args)))
+    {:settled? (:effects-settled? report) :state (:effect/state record)}))
 
-(defn- ^{:stratum 0} release-replica-response! [observe! scenario ^CompletableFuture pending & args]
-  ;; The delegate runs after the stop report: the one submitted PATCH
-  ;; must still lack a reply, and stop cannot recall that submission.
-  (is (not (.isDone pending)))
-  (is (some? (:grant/revoked-at (trial/current-grant scenario))))
-  (is (.complete pending (trial/response scenario)))
+(defn- ^{:stratum 0} signal-observer! [observing observe! & args]
+  (deliver observing true)
   (apply observe! args))
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} stop-and-release! [scenario ^CompletableFuture pending]
+  (let [stop-worker (future (stop-status! scenario))]
+    (try
+      ;; Keep the reply incomplete until a different thread has returned from stop.
+      (is (= unsettled-commit (deref stop-worker stop-while-pending-timeout-ms ::timeout)))
+      (is (not (.isDone pending)))
+      (is (some? (:grant/revoked-at (trial/current-grant scenario))))
+      (finally
+        (.complete pending (trial/response scenario))
+        (future-cancel stop-worker)))))
+
 (defn- ^{:stratum 1} check-restoration! [scenario]
   (let [stopped (->> scenario (recovery/stop! :cancelled) recovery/safe-mode!)
-        observed (atom nil)]
-    (with-redefs [http/observe! (partial observe-during-stop! observed http/observe! stopped)]
+        observed (atom nil)
+        observe! http/observe!]
+    (with-redefs [http/observe! (fn [& args]
+                                 (reset! observed (stop-status! stopped))
+                                 (apply observe! args))]
       (let [[result calls] (recovery/execute stopped)]
         (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (recovery/mutations calls))))
         (is (= unsettled-commit @observed))))))
-
-(defn- ^{:stratum 1} check-replica-handoff! [scenario]
-  (let [observed (atom nil)
-        pending (CompletableFuture.)
-        release-response! (partial release-replica-response! http/observe! scenario pending)]
-    (with-redefs [http/observe! (partial observe-during-stop! observed release-response! scenario)]
-      (let [[result calls] (trial/execute-response scenario pending (constantly nil))]
-        (is (= :succeeded (:effect/state result)))
-        (is (= 1 (count (trial/mutations calls))))
-        (is (= unsettled-commit @observed))
-        (is (true? (:effects-settled? (trial/change! :stop scenario))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -56,6 +58,21 @@
   (recovery/with-input check-restoration!))
 
 (deftest ^{:stratum 2} stop-does-not-report-a-handed-off-replica-effect-as-settled
-  (trial/with-executable check-replica-handoff!))
+  (trial/with-executable
+    (fn [scenario]
+      (let [observing (promise)
+            pending (CompletableFuture.)]
+        (with-redefs [http/observe! (partial signal-observer! observing http/observe!)]
+          (let [worker (future (trial/execute-response scenario pending (constantly nil)))]
+            (try
+              (is (true? (deref observing worker-timeout-ms nil)))
+              (stop-and-release! scenario pending)
+              (let [[result calls] (deref worker worker-timeout-ms [nil []])]
+                (is (= :succeeded (:effect/state result)))
+                (is (= 1 (count (trial/mutations calls))))
+                (is (true? (:effects-settled? (trial/change! :stop scenario)))))
+              (finally
+                (.cancel pending true)
+                (future-cancel worker)))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test))

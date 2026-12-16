@@ -32,18 +32,26 @@
 (defn- ^{:stratum 1} admit [runtime record dispatch]
   (anomaly/let-ok [_bounded (reporting/admit [runtime record])]
     (if (valid-arguments? [runtime record dispatch])
-      (settings/load-settings runtime native/Settings [:kubernetes/node-pool-label :kubernetes/max-resources])
+      (anomaly/let-ok [configured (settings/load-settings
+                                   runtime native/Settings [:kubernetes/node-pool-label :kubernetes/max-resources])]
+        (if (binding/matches? configured record) configured (invalid)))
       (invalid))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} patch! [runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
-    (if (binding/matches? configured record)
-      (effect/call-with-provider-handoff! dispatch
-        #(http/start! (http/prepare configured record))
-        #(outcome/report record (http/observe! configured % #{transport/success-status}))
-        (diagnostics))
-      (invalid))))
+    (effect/call-with-provider-dispatch! dispatch
+      (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused)
+      (diagnostics))))
+
+(defn ^{:stratum 2} handoff!
+  "Use only with the trial's code-owned admission callback, which relays the launch marker."
+  [runtime record dispatch]
+  (anomaly/let-ok [configured (admit runtime record dispatch)]
+    (effect/call-with-provider-handoff! dispatch
+      #(http/start! (http/prepare configured record))
+      #(outcome/report record (http/observe! configured % #{transport/success-status}))
+      (diagnostics))))
 
 (comment ::required-trusted-dispatch-no-default-admission-or-experiment-activation)

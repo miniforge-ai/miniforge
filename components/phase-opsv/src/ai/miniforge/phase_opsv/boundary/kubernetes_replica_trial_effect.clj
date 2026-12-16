@@ -13,7 +13,7 @@
 
 (defn- ^{:stratum 0} submit! [input record dispatch]
   (anomaly/let-ok [configured (settings/load! (:trial/provider input))]
-    (native/patch! configured record dispatch)))
+    (native/handoff! configured record dispatch)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
