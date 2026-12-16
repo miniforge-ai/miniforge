@@ -30,19 +30,23 @@
 
 (defn ^{:stratum 0} parse-version
   "A DateVer string (`2026.12.16.1`, with or without a leading `v`) as a
-   vector of four longs, or nil for anything else (`dev`, nil, junk)."
+   vector of four longs, or nil for anything else (`dev`, nil, junk, or a
+   part too large for a long)."
   [s]
   (when (string? s)
     (when-let [[_ & parts] (re-matches #"^v?(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$" (str/trim s))]
-      (mapv parse-long parts))))
+      (let [version (mapv parse-long parts)]
+        (when (every? some? version) version)))))
 
 (defn ^{:stratum 0} jar-path
   "The decoded path of the jar file a `jar:file:` resource URL points
-   into, or nil when the resource is not inside a jar (a source checkout)."
+   into, or nil when the resource is not inside a jar (a source checkout).
+   Babashka leaves spaces in these URLs unescaped, so they are escaped
+   before decoding; existing `%` escapes are kept."
   [resource-url]
   (when-let [[_ file-uri] (some->> resource-url str
                                    (re-matches #"^jar:(file:.+?)!/.*$"))]
-    (.getPath (java.net.URI. file-uri))))
+    (.getPath (java.net.URI. (str/replace file-uri " " "%20")))))
 
 (defn ^{:stratum 0} env-set?
   "True when `env` (a map of name to value) has a non-blank value for `k`."
