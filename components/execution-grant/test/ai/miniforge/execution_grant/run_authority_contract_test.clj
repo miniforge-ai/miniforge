@@ -48,6 +48,14 @@
                                              (fixture/reply :missing nil))]
       (is (anomaly/anomaly? (grant/full-stop-run-authority! fixture/root request))))))
 
+(deftest ^{:stratum 0} identified-stop-refuses-missing-or-malformed-digest-before-storage
+  (let [request (fixture/stop-request (random-uuid))]
+    (with-redefs [durability/operate-record! (fn [& _] (throw (AssertionError.)))]
+      (doseq [digest [nil "" (str fixture/identity-digest "\n")]]
+        (is (= :invalid-input
+               (:anomaly/type (grant/full-stop-identified-run-authority!
+                               fixture/root (assoc request :workflow/identity-digest digest)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-stop-compares-against-the-exact-observed-checksum-or-explicit-absence

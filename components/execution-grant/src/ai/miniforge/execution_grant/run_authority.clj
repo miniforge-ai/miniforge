@@ -16,17 +16,25 @@
     record
     (storage/failure (:workflow-run/id record) :fault :run/write-failed)))
 
-(defn- ^{:stratum 0} active-record [id now]
-  {:workflow-run/id id :authority/state :active :authority/created-at now})
+(defn- ^{:stratum 0} active-record [id digest now]
+  (cond-> {:workflow-run/id id :authority/state :active :authority/created-at now}
+    digest (assoc :workflow/identity-digest digest)))
 
-(defn ^{:stratum 0} current [root id]
-  (anomaly/let-ok [observed (storage/observe! root id)]
-    (or (:authority/record observed) (storage/failure id :unauthorized :run/not-registered))))
+(defn- ^{:stratum 0} exact-identity [id digest record]
+  (if (and (some? record) (not= digest (:workflow/identity-digest record)))
+    (storage/failure id :unauthorized :run/identity-mismatch)
+    record))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} registered [id reply]
-  (anomaly/let-ok [record (storage/decode id reply)]
+(defn ^{:stratum 1} current [root id digest]
+  (anomaly/let-ok [observed (storage/observe! root id)
+                  record (exact-identity id digest (:authority/record observed))]
+    (or record (storage/failure id :unauthorized :run/not-registered))))
+
+(defn- ^{:stratum 1} registered [id digest reply]
+  (anomaly/let-ok [retained (storage/decode id reply)
+                  record (exact-identity id digest retained)]
     (if (stopped? record) (storage/failure id :unauthorized :run/stopped) record)))
 
 (defn- ^{:stratum 1} stop-at! [root request observed]
@@ -39,19 +47,19 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} register! [root id now]
-  (let [record (codec/normalize (active-record id now))]
+(defn ^{:stratum 2} register! [root id digest now]
+  (let [record (codec/normalize (active-record id digest now))]
     (anomaly/let-ok [content (storage/encode record)
                     reply (storage/reserve! root id content)]
       (case (:record/status reply)
         :created (acknowledged record :created content reply)
-        :observed (registered id reply)
+        :observed (registered id digest reply)
         :reserved (storage/failure id :unauthorized :run/not-registered)
         (storage/failure id :fault :run/write-failed)))))
 
-(defn ^{:stratum 2} stop! [root request]
-  (anomaly/let-ok [observed (storage/observe! root (:workflow-run/id request))]
-    (let [record (:authority/record observed)]
-      (if (stopped? record) record (stop-at! root request observed)))))
+(defn ^{:stratum 2} stop! [root {:keys [workflow-run/id workflow/identity-digest] :as request}]
+  (anomaly/let-ok [observed (storage/observe! root id)
+                  record (exact-identity id identity-digest (:authority/record observed))]
+    (if (stopped? record) record (stop-at! root request observed))))
 
 (comment (stopped? nil))

@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.run-authority-fixtures :as fixture]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
             [ai.miniforge.file-durability.interface :as durability]
+            [ai.miniforge.file-durability.qualification-fixtures :as qualification]
             [clojure.test :refer [deftest is]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute PosixFilePermissions]))
@@ -101,6 +102,28 @@
     (is (= :full-stop (:authority/state (grant/full-stop-run-authority! root (fixture/stop-request id)))))
     (is (= :full-stop (:authority/state (grant/read-run-authority root id))))))
 
+(defn- ^{:stratum 0} verify-identified-stop [root]
+  (let [id (random-uuid)
+        digest fixture/identity-digest
+        request (assoc (fixture/stop-request id) :workflow/identity-digest digest)
+        directory (native/directory root)
+        active (grant/register-identified-run-authority! root id digest fixture/now)]
+    (is (= :active (:authority/state active)))
+    (is (= digest (:workflow/identity-digest active)))
+    (is (anomaly/anomaly? (grant/register-run-authority! root id fixture/now)))
+    (is (anomaly/anomaly? (grant/read-run-authority root id)))
+    (is (anomaly/anomaly? (grant/full-stop-run-authority! root (fixture/stop-request id))))
+    (is (anomaly/anomaly? (grant/full-stop-identified-run-authority!
+                            root (assoc request :workflow/identity-digest fixture/other-identity-digest))))
+    (is (= active (grant/read-identified-run-authority root id digest)))
+    (let [stopped (grant/full-stop-identified-run-authority! root request)]
+      (is (= (assoc request :authority/state :full-stop) stopped))
+      (is (= :qualified-root-released (durability/release-qualified-root! root)))
+      (let [reopened (qualification/qualify! directory)]
+        (is (= stopped (grant/read-identified-run-authority reopened id digest)))
+        (is (anomaly/anomaly? (grant/register-identified-run-authority! reopened id digest fixture/now)))
+        (is (anomaly/anomaly? (grant/read-identified-run-authority reopened id fixture/other-identity-digest)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} verify-durable-stop [root]
@@ -133,6 +156,9 @@
 (deftest ^{:stratum 1} linked-state-cannot-be-used-or-overwritten (native/call-with-root verify-linked-state))
 
 (deftest ^{:stratum 1} simultaneous-stop-and-admission-cannot-reopen (native/call-with-root verify-parallel-admission))
+
+(deftest ^{:stratum 1} exact-identity-stop-survives-reopening-the-retained-authority-root
+  (native/call-with-root verify-identified-stop))
 
 ;------------------------------------------------------------------------------ Layer 2
 
