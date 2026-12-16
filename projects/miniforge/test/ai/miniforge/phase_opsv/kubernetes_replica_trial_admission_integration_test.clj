@@ -20,8 +20,8 @@
 (defn- ^{:stratum 0} armed-clock [armed? failure clock]
   (if @armed? (throw+ failure) (clock)))
 
-(defn- ^{:stratum 0} unavailable-authority! [& _]
-  (throw+ (IllegalStateException.)))
+(defn- ^{:stratum 0} unavailable-authority! [failure & _]
+  (throw+ failure))
 
 (defn- ^{:stratum 0} retained-record [{:keys [host/runtime request]}]
   (effect/read-record (:effects-directory runtime) (:effect/id request)))
@@ -49,8 +49,8 @@
         (is (zero? (:in-flight status)))
         (is (some? (:grant/revoked-at (trial/current-grant scenario))))))))
 
-(defn- ^{:stratum 1} check-closed-authority! [scenario]
-  (with-redefs [authority/call! unavailable-authority!]
+(defn- ^{:stratum 1} check-closed-authority! [failure scenario]
+  (with-redefs [authority/call! (partial unavailable-authority! failure)]
     (let [[_ calls] (trial/execute scenario)
           record (retained-record scenario)]
       (is (= :failed (:effect/state record)))
@@ -66,6 +66,7 @@
   (trial/with-executable check-fatal-clock!))
 
 (deftest ^{:stratum 2} authority-exception-before-launch-is-not-a-reconciliation-request
-  (trial/with-executable check-closed-authority!))
+  (doseq [failure [(IllegalStateException.) (clojure.lang.ArityException. 0 (str #'authority/call!))]]
+    (trial/with-executable (partial check-closed-authority! failure))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-replica-trial-admission-integration-test))

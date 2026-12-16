@@ -44,7 +44,10 @@
     (try
       (dispatch-result state messages (dispatch #(invoke-once! owner state operation)))
       (catch clojure.lang.ArityException _
-        (if (:invoked? @state) (fallback state messages) (invalid messages)))
+        ;; An authority check can throw before it ever invokes the launch callback.
+        (if (or (:invoked? @state) (contains? messages :dispatch/not-submitted-message))
+          (fallback state messages)
+          (invalid messages)))
       (catch InterruptedException _
         (let [result (fallback state messages)] (.interrupt (Thread/currentThread)) result))
       (catch Throwable _ (fallback state messages))
