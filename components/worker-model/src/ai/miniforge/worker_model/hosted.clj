@@ -104,8 +104,7 @@
                                                                                         (:effect/id scope) invocation-grant-id)]
                                          (claim! current permit))))]
                       (call-result (commit! guarded))))
-        details {:grant-directory grant-directory :effect-id (:effect/id scope)}
-        result (env/model-dispatch! environment acting (credential/lease-for binding) details dispatch!)]
+        result (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope) dispatch!)]
     (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
       (credential/lease-result result))))

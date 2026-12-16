@@ -50,7 +50,7 @@
         environment (env/create-controller
                      {:provider provider :clock #(deref now)
                       :emit! #(swap! receipts conj %) :persist! (constantly nil) :ledger (env/memory-ledger)
-                      :current-grant (partial grant/current directory)})
+                      :model-grant-directory directory})
         controls (ledger/file-ledger (str directory "/controls"))
         before-control-read! (atom (fn [_] nil))
         before-control-write! (atom (fn [_] nil))
@@ -263,7 +263,9 @@
                   (is (= :outcome/uncertain (:call/outcome (env/release! (:environment options) acting lease))))
                   (is (= :committing (:effect/state (effect/read-record directory (:effect/id scope)))))
                   nil))
-        (is (= 502 (:status (handler (fixture/post token fixture/turn)))))
+        (let [unknown (handler (fixture/post token fixture/turn))]
+          (is (= 502 (:status unknown)))
+          (is (= (str (:effect/id scope)) (get-in unknown [:headers "x-miniforge-effect-id"]))))
         (is (= :unknown-outcome (:effect/state (effect/read-record directory (:effect/id scope)))))
         (is (some #(and (= :environment/model-dispatch (:receipt/operation %))
                         (= :outcome/uncertain (:receipt/outcome %))) @receipts))
@@ -277,9 +279,8 @@
             {:keys [acting lease]} (workload r)
             environment (:environment options)
             id (random-uuid)
-            details {:effect-id id :grant-directory directory}
             lost (anomaly/anomaly :timeout "fixture response lost" {:call/may-still-run? true})]
-        (is (= lost (env/model-dispatch! environment acting lease details (fn [_ _] lost))))
+        (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _] lost))))
         (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
         (is (nil? (effect/read-record directory id)))))))
@@ -296,5 +297,17 @@
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
           (is (empty? @calls)))))))
+
+(deftest ^{:stratum 2} test-dispatch-rechecks-the-target-after-the-control-write
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority provider calls before-write!] :as r} (runtime directory)
+            {:keys [credential target] :as workload} (workload r)
+            scope (approve! r workload fixture/turn #{:fixture/public})
+            handler (gateway/hosted-handler authority profile)]
+        (reset! before-write! (fn [_] (environment-protocol/deprovision! provider target)))
+        (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
+        (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (empty? @calls))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

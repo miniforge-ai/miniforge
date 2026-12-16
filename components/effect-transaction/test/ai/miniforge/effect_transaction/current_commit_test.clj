@@ -5,7 +5,9 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.fixtures :as fixture]
             [ai.miniforge.effect-transaction.interface :as fx]
+            [ai.miniforge.effect-transaction.record :as record]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.runtime-signing.interface :as signing]
             [clojure.test :refer [deftest is testing]])
   (:import [java.io File]))
@@ -73,6 +75,34 @@
     (is (= :succeeded (:effect/state (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} unconfirmed-claim-cannot-reach-the-provider-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        received (atom [])
+        outage (anomaly/anomaly :fault "fixture claim confirmation failed" {})
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [durability/confirm! (constantly outage)]
+      (is (= outage (fx/commit-guarded! dir t (constantly fixture/now) admit!
+                                        (partial capture-success! received)))))
+    (is (empty? @received))
+    (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
+
+(deftest ^{:stratum 1} failed-settlement-reports-unknown-for-the-claimed-effect-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        received (atom [])
+        advance! record/advance!
+        outage (anomaly/anomaly :fault "fixture settlement write failed" {})
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (with-redefs [record/advance! (fn [root expected changes now]
+                                  (if (= :committing (:effect/state expected))
+                                    outage
+                                    (advance! root expected changes now)))]
+      (is (= {:effect/id (:effect/id t) :effect/state :unknown-outcome}
+             (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
+    (is (= 1 (count @received)))
+    (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
 
 (deftest ^{:stratum 1} exact-claimed-record-reaches-executor-test
   (let [dir (fixture/tmp-dir)

@@ -18,6 +18,7 @@
 (ns ai.miniforge.worker-model.interface
   "API surface class 1. A trusted service dispatches a prepared native Codex model call."
   (:require
+   [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.core :as core]
    [ai.miniforge.worker-model.hosted :as hosted]
@@ -74,16 +75,18 @@
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish updates by CAS."
-  [{:keys [clock effect-directory grant-directory generate!] :as options}]
-  (when (m/validate hosted/Options options)
-    {:issue-credential! (partial workload/issue! options)
-     :revoke-credential! (partial credential/revoke! options)
-     :prepare! (partial hosted/prepare! options)
-     :ports {:effect-directory effect-directory :clock clock :generate! generate!
-             :authenticate! (partial hosted/authenticate! options)
-             :admit! (partial hosted/admit! options)
-             :current-grant! (partial grant/current grant-directory)
-             :current-lease! (constantly nil)
-             :authorize! (constantly false)}}))
+  [{:keys [environment clock effect-directory generate!] :as options}]
+  (let [grant-directory (env/model-grant-directory environment)
+        options (assoc options :grant-directory grant-directory)]
+    (when (m/validate hosted/Options options)
+      {:issue-credential! (partial workload/issue! options)
+       :revoke-credential! (partial credential/revoke! options)
+       :prepare! (partial hosted/prepare! options)
+       :ports {:effect-directory effect-directory :clock clock :generate! generate!
+               :authenticate! (partial hosted/authenticate! options)
+               :admit! (partial hosted/admit! options)
+               :current-grant! (partial grant/current grant-directory)
+               :current-lease! (constantly nil)
+               :authorize! (constantly false)}})))
 
 (comment ::trusted-model-invocation)

@@ -14,12 +14,14 @@ and the binding. A restart can resume using the same ledger.
 
 ## Compose the hosted gateway
 
-- Create `worker-model/hosted-authority` with the environment controller,
-  durable credential ledger, grant and effect directories, clock and
+- Configure the environment controller with `:model-grant-directory`, then
+  create `worker-model/hosted-authority` with that controller, a durable
+  credential ledger, the effect directory, clock and
   trusted provider. Use `hosted-policy-key` to locate each tenant’s record.
   Update its policy and active approvals together by ledger revision.
-  Controllers sharing a lease ledger must share the protected grant and
-  effect stores on filesystems that support cross-process locking.
+  Each controller verifies the grant store identity before using an
+  ownership lock. Controllers sharing a lease ledger must share its grant
+  and effect stores on filesystems that support cross-process locking.
 - Issue the credential through `:issue-credential!` and pass the bearer
   to the admitted native process as `MINIFORGE_MODEL_TOKEN`. Fence it
   through `:revoke-credential!` when workload setup revokes access.
@@ -37,7 +39,9 @@ and the binding. A restart can resume using the same ledger.
   holds the locks for the provision, session and invocation grants. It
   checks current tenant and bearer revisions and their earliest deadline.
   On release, the effect ownership lock distinguishes a live gateway
-  callback from a stale admission. Teardown never replays the effect.
+  callback from a stale admission. Teardown never replays the effect. The
+  gateway confirms the claim on disk before calling the provider. An
+  unconfirmed provider outcome returns the effect ID for reconciliation.
   An authority outage before the spend claim leaves the proposal retryable.
   A refreshed approval can update the same invocation before its provider
   attempt is claimed.

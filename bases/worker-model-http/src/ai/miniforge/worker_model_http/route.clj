@@ -54,7 +54,8 @@
           reply reply
           (= :conflict (:anomaly/type result)) (response/error 409 "model_request_already_claimed")
           (#{:unavailable :fault :timeout} (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
-          (= :unknown-outcome (:effect/state result)) (response/error 502 "model_outcome_unknown")
+          (= :unknown-outcome (:effect/state result))
+          (assoc-in (response/error 502 "model_outcome_unknown") [:headers "x-miniforge-effect-id"] (str id))
           :else (response/error 403 "model_request_refused"))))))
 
 ;------------------------------------------------------------------------------ Layer 2

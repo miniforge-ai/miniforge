@@ -8,7 +8,9 @@
             [ai.miniforge.effect-transaction.envelope-signature :as envelope]
             [ai.miniforge.effect-transaction.messages :as msg]
             [ai.miniforge.effect-transaction.record :as record]
-            [ai.miniforge.execution-grant.interface :as grant])
+            [ai.miniforge.effect-transaction.store :as store]
+            [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.file-durability.interface :as durability])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,6 +30,17 @@
       (reset! slot result)
       result)))
 
+(defn- ^{:stratum 0} confirmed-claim! [dir t now]
+  (anomaly/let-ok [claimed (record/advance! dir t {:effect/state :committing :effect/authority :granted} now)
+                   _ (durability/confirm! (store/record-file dir (:effect/id t)))]
+    claimed))
+
+(defn- ^{:stratum 0} settle-dispatched! [dir claimed effect-fn]
+  (let [settled (commit/settle! dir claimed (:effect/updated-at claimed) effect-fn)]
+    (if (anomaly/anomaly? settled)
+      {:effect/id (:effect/id claimed) :effect/state :unknown-outcome}
+      settled)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} claim! [dir t clock current permit!]
@@ -40,7 +53,7 @@
                        (let [deadline (:admission/expires-at allowed?)]
                          (and (instance? Instant deadline) (.isAfter ^Instant deadline ^Instant now))))
                    (eligible? t current now))
-            (record/advance! dir t {:effect/state :committing :effect/authority :granted} now)
+            (confirmed-claim! dir t now)
             (denied t))))
       (denied t))))
 
@@ -56,7 +69,7 @@
             claimed @slot]
         (cond
           (= :committing (:effect/state claimed))
-          (commit/settle! dir claimed (:effect/updated-at claimed) effect-fn)
+          (settle-dispatched! dir claimed effect-fn)
           (anomaly/anomaly? claimed) claimed
           (anomaly/anomaly? admitted) admitted
           :else (denied t)))
