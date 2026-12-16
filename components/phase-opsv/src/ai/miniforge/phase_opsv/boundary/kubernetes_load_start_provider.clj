@@ -19,15 +19,19 @@
 (def ^{:stratum 0 :private true} valid-arguments? (m/validator schema/Arguments))
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :load/start-unconfirmed) (msg/ts :load/invalid-start-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :load/start-unconfirmed)
+                                        (msg/ts :load/invalid-start-provider)
+                                        (msg/ts :load/start-submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} patch! [runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-start-provider)
                   _canonical (admission/reconstruct! runtime record start/prepare! :load/start-request-refused)]
-    (effect/call-with-provider-dispatch! dispatch
-      (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))))
+    (effect/call-with-provider-handoff! dispatch
+      #(http/start! (http/prepare configured record))
+      #(outcome/report record (http/observe! configured % #{transport/success-status}))
+      (diagnostics))))
 
 (comment
   (patch! {} {} identity))

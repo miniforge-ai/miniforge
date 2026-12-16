@@ -45,10 +45,5 @@
                  ((:invoke kind) runtime issued ready record operation))]
     (if (anomaly/anomaly? result) (refused result) result)))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} invoke! [runtime issued ready record operation]
-  (control/at-boundary! (:control runtime) (partial invoke-tracked! runtime issued ready record operation)))
-
 (comment
   (admission/snapshot {}))

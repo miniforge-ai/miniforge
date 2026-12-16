@@ -30,7 +30,8 @@
     :prepare prepare!
     :native patch!
     :issue authority/issue!
-    :invoke dispatch/invoke!
+    :invoke dispatch/invoke-tracked!
+    :track-transaction dispatch/track-transaction!
     :material [:native-load-start-readiness :opsv-verification-report :opsv/native-load-start-readiness]
     :observation-key :ownership/observation))
 
