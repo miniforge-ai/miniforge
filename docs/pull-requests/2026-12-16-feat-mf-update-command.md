@@ -26,6 +26,8 @@ After: `mf update` brings the install up to the latest release.
   beside the installed jar, and swaps it in only when the digest matches. The old jar is kept as
   `miniforge.jar.previous`, and `mf update --rollback` moves it back.
 - **Source checkout:** it says to update with `git pull`.
+- **Local build:** a jar built without a release version, such as `bb install:local` makes, is not replaced. It says
+  to rebuild from source.
 
 ## Motivation
 
@@ -60,7 +62,6 @@ command. This is that command. The once-a-day notice that points at it comes in 
 - Windows direct installs are not handled: the release has no direct-install asset for Windows, and Windows installs
   through Scoop.
 - Rollback keeps one earlier version. Homebrew and Scoop keep their own, so `--rollback` points users there.
-- A jar built without a stamped version (`dev`) never counts as behind, so `mf update` reports it as current.
 
 ## Testing Plan
 
@@ -68,8 +69,8 @@ command. This is that command. The once-a-day notice that points at it comes in 
   format, a matching swap that keeps the old jar, a mismatch that leaves the jar alone, cleanup, rollback and a missing
   program.
 - `update_test.clj`: stubs the install lookup, GitHub and the file swap, and covers each install method, an up-to-date
-  install, no platform asset, no answer from GitHub, a bad checksum and both rollback outcomes. It needs the CLI's
-  Clojars dependencies, which this environment cannot reach, so CI runs it.
+  install, a local build, no platform asset, no answer from GitHub, a bad checksum and both rollback outcomes. It needs
+  the CLI's Clojars dependencies, which this environment cannot reach, so CI runs it.
 - clj-kondo: no findings. The message catalog parses as EDN.
 - Commits carry the documented hook-bypass block (Clojars unreachable). CI runs the full suite.
 

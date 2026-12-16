@@ -82,6 +82,15 @@
     (is (empty? commands))
     (is (str/includes? out "git pull"))))
 
+(deftest ^{:stratum 2} local-build-test
+  (testing "a jar without a release version is not replaced"
+    (let [replaced (atom false)
+          {:keys [exit out]} (run-update (assoc direct :version "dev") {}
+                                         {#'install/replace-jar! (fn [& _] (reset! replaced true))})]
+      (is (= :no-exit exit))
+      (is (not @replaced))
+      (is (str/includes? out "local build")))))
+
 (deftest ^{:stratum 2} direct-install-test
   (testing "a newer release replaces the jar"
     (let [{:keys [exit out]} (run-update direct {} {})]

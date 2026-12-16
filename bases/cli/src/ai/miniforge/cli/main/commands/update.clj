@@ -5,7 +5,8 @@
   "`mf update`: bring this install up to the latest release. A Homebrew or
    Scoop install runs its package manager. A direct install downloads the
    new jar, checks it against its published sha256 and keeps the old jar,
-   which `mf update --rollback` puts back. A source checkout is left to git.
+   which `mf update --rollback` puts back. A source checkout, or a jar
+   built locally without a release version, is left to its builder.
 
    Layer 0: the install this copy runs from, failing, package managers
    Layer 1: updating and rolling back a direct install
@@ -94,6 +95,9 @@
     (cond
       (= :none action)
       (display/print-info (messages/t :update/source-checkout {}))
+
+      (and (= :direct method) (nil? (policy/parse-version (:version install))))
+      (display/print-info (messages/t :update/local-build {:version (:version install)}))
 
       (and rollback (not= :direct method))
       (fail! :update/rollback-unsupported {})

@@ -146,6 +146,7 @@
   :update/no-previous "No earlier version is kept, so there is nothing to put back."
   :update/rollback-unsupported "--rollback works for a direct install. Homebrew and Scoop keep earlier versions themselves."
   :update/source-checkout "This copy runs from source. Update it with git pull."
+  :update/local-build "This copy is a local build ({version}), not a release. Rebuild it from source to update."
   :doctor/summary-failed "{count} required check(s) failed."
 
   ;; Runtime adapter (N11-delta Phase 3)
