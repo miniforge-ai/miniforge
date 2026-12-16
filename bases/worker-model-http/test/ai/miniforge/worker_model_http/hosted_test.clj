@@ -230,6 +230,35 @@
         (is (nil? (model/hosted-authority options)))
         (is (= 503 (:status (handler (fixture/post (get-in b [:credential :credential/token]) fixture/turn)))))))))
 
+(deftest ^{:stratum 2} test-peer-refuses-policy-when-publication-and-rollback-fail
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options controls calls] :as r} (runtime directory)
+            {:keys [acting credential] :as workload} (workload r)
+            tenant (:acting/tenant-id acting)
+            _ (approve! r workload fixture/turn #{:fixture/private})
+            key (model/hosted-policy-key tenant)
+            {:ledger/keys [revision entry]} (store/read-entry controls key)
+            path [:policy :policy/destinations [:openai/responses (:model/id profile)]]
+            allowed (update-in entry path conj :fixture/private)
+            peer (gateway/hosted-handler (model/hosted-authority options) profile)
+            request #(fixture/post (:credential/token credential) fixture/turn)
+            publish! durability/publish-bytes!
+            steps (atom 0)
+            outage (anomaly/anomaly :fault "fixture policy publication could not be confirmed" {})]
+        (is (= 403 (:status (peer (request)))))
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (case (swap! steps inc)
+                                                   2 (do (publish! tmp bytes place!) outage)
+                                                   3 outage
+                                                   (publish! tmp bytes place!)))]
+          (let [failed ((:write-controls! authority) tenant revision allowed)]
+            (is (some? (get-in failed [:anomaly/data :ledger/undo])))))
+        (let [raw (ledger/file-ledger (control-dir directory))]
+          (is (= allowed (:ledger/entry (store/read-entry raw key)))))
+        (is (= 503 (:status (peer (request)))))
+        (is (empty? @calls))))))
+
 (deftest ^{:stratum 2} test-hosted-policy-refuses-restricted-unknown-mixed-and-stale-approvals
   (fixture/with-store
     (fn [directory]

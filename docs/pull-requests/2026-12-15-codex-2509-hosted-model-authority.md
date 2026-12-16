@@ -23,7 +23,10 @@ and the binding. A restart can resume using the same ledger.
   an operator fence and verified history before it can be pinned. Create
   `worker-model/hosted-authority` with that controller and trusted provider.
   It opens the same pinned ledger for credentials, launch records and
-  tenant policy for every gateway using that authority store. Use
+  tenant policy for every gateway using that authority store. Every ledger
+  update records a durable publication fence before replacing live data.
+  If publication and rollback both fail, all gateways refuse that key
+  pending operator verification of the authoritative revision. Use
   `hosted-policy-key` to locate each tenant’s record. Publish policy and
   approval updates through `:write-controls!` with the tenant ID and
   expected ledger revision. The controller and gateway use the verified
