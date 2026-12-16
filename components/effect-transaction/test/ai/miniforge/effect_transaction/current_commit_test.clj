@@ -6,6 +6,7 @@
             [ai.miniforge.effect-transaction.fixtures :as fixture]
             [ai.miniforge.effect-transaction.interface :as fx]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.runtime-signing.interface :as signing]
             [clojure.test :refer [deftest is testing]])
   (:import [java.io File]))
 
@@ -53,6 +54,23 @@
                  [identity identity {}]]]
     (let [arguments (concat [(fixture/tmp-dir) (random-uuid)] ports)]
       (is (= :invalid-input (:anomaly/type (apply fx/commit-current! arguments)))))))
+
+(deftest ^{:stratum 0} signing-outage-leaves-durable-intent-retryable-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        id (random-uuid)
+        opts {:effect-id id :effect-class (:effect/class t) :grant-id (:grant/id g)
+              :envelope-id (:effect/envelope-id t) :envelope (:effect/envelope t)
+              :proposal (:effect/proposal t)}
+        outage (anomaly/anomaly :unavailable "fixture key outage" {})
+        admit! (fn [claim!] (claim! g (constantly true)))
+        clock (constantly fixture/now)]
+    (with-redefs [signing/load-or-create-key! (constantly outage)]
+      (is (= outage (fx/save-signed-proposal! dir nil opts fixture/now)))
+      (is (nil? (fx/read-record dir id)))
+      (is (= outage (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!)))))
+      (is (= t (fx/read-record dir (:effect/id t)))))
+    (is (= :succeeded (:effect/state (fx/commit-guarded! dir t clock admit! (fn [_] (fixture/succeed!))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

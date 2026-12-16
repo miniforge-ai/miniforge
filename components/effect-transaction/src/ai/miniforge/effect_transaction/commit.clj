@@ -30,6 +30,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} settle!
+  [dir claimed now effect-fn]
+  (record/advance! dir claimed (call/changes (call/result (partial effect-fn claimed))) now))
+
 (defn- ^{:stratum 0} execute!
   "Persist the authority result, then perform and record the effect."
   [dir t authority ^Instant now effect-fn]

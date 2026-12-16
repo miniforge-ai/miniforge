@@ -23,6 +23,8 @@
    [ai.miniforge.effect-transaction.boundary.current-commit :as current]
    [ai.miniforge.effect-transaction.core :as core]
    [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
+   [ai.miniforge.effect-transaction.guarded-commit :as guarded]
+   [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.schema :as schema]
    [ai.miniforge.effect-transaction.store :as store]))
 
@@ -91,6 +93,22 @@
 (def ^{:stratum 0} envelope-signed?
   "True only when an envelope carries this runtime's signature."
   envelope-signature/signed?)
+
+(def ^{:stratum 0} check-envelope-signature
+  "Verify the runtime envelope, propagating key access anomalies."
+  envelope-signature/check-signature)
+
+(def ^{:stratum 0} save-signed-proposal!
+  "Publish or compare-and-set a still-proposed signed effect. The host owns
+   the stable invocation identity and verifies it before replacing authority."
+  record/save-signed-proposal!)
+
+(def ^{:stratum 0} commit-guarded!
+  "Claim the exact expected proposal in a trusted, synchronous admission.
+   The admission calls claim! with the locked current grant and a final
+   permit! check. Refusal leaves the proposal intact. The provider runs
+   only after the host releases admission locks."
+  guarded/commit!)
 
 (def ^{:stratum 0} attempt-id
   "The deterministic effect id of attempt n at an effect basis:

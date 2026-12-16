@@ -71,6 +71,14 @@
     (.toInstant ^Date value)
     value))
 
+(defn- ^{:stratum 0} proposal-fields
+  [{:keys [effect-id effect-class grant-id envelope-id proposal]}]
+  {:effect/id (or effect-id (random-uuid))
+   :effect/class effect-class
+   :effect/grant-id grant-id
+   :effect/envelope-id envelope-id
+   :effect/proposal (or proposal {})})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} advance!
@@ -93,19 +101,31 @@
                           (msg/t :proposal/no-store)
                           {})
      (propose! dir opts (Instant/now))))
-  ([dir {:keys [effect-id effect-class grant-id envelope-id envelope proposal]} ^Instant now]
+  ([dir {:keys [envelope] :as opts} ^Instant now]
    (let [at (normalize-instant now)
-         t {:effect/id (if (some? effect-id) effect-id (random-uuid))
-            :effect/class effect-class
-            :effect/grant-id grant-id
-            :effect/envelope-id envelope-id
-            :effect/proposal (if proposal proposal {})
-            :effect/state :proposed
-            :effect/at at
-            :effect/updated-at at}
-         t (cond-> t envelope (-> (assoc :effect/envelope envelope)
-                                  envelope-signature/bind))]
+         t (assoc (proposal-fields opts) :effect/state :proposed :effect/at at :effect/updated-at at)
+         t (cond-> t envelope (-> (assoc :effect/envelope envelope) envelope-signature/bind))]
      (cond
        (anomaly/anomaly? t) t
        (valid? t) (store/create! dir t)
        :else (invalid (msg/t :record/input-invalid) t)))))
+
+(defn ^{:stratum 1} save-signed-proposal!
+  "Publish a signed proposal, or replace the exact supplied proposed record.
+   The trusted caller verifies that a replacement describes the same work."
+  [dir expected {:keys [envelope] :as opts} now]
+  (let [at (normalize-instant now)
+        fields (proposal-fields opts)
+        t (assoc fields :effect/state :proposed :effect/at (get expected :effect/at at)
+                        :effect/updated-at at :effect/envelope envelope)]
+    (if (and expected
+             (not= [(:effect/id expected) (:effect/class expected) (:effect/state expected)]
+                   [(:effect/id t) (:effect/class t) :proposed]))
+      (wrong-state (msg/t :commit/not-proposed) (lifecycle-position expected))
+      (anomaly/let-ok [signed (envelope-signature/bind t true)
+                       bound? (envelope-signature/check-binding signed)]
+        (cond
+          (not bound?) (anomaly/anomaly :unauthorized (msg/t :grant/recheck-failed {:outcome "envelope-unsigned"}) {})
+          (not (valid? signed)) (invalid (msg/t :record/input-invalid) signed)
+          expected (store/transition! dir expected signed)
+          :else (store/create! dir signed))))))
