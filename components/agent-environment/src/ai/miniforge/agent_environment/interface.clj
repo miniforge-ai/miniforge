@@ -135,11 +135,14 @@
   "Admit one trusted synchronous model operation on the live lease and
    retain the admission until the operation returns. A concurrent cancel or
    provision revocation either refuses admission or observes it in flight.
-   The callback returns an anomaly or a result with :call/value and
-   :call/steps. Its value flows through and its steps determine the receipt."
-  [c acting lease dispatch!]
-  (or (v/check v/Controller c v/Acting acting schema/Lease lease fn? dispatch!)
-      (lifecycle/model-dispatch! c acting lease dispatch!)))
+   Persist the effect ID under its recovery lock. Call dispatch! with the
+   retained provision grant ID and a function that verifies the grant under
+   the live lease and returns the earliest expiry. The callback returns an
+   anomaly or :call/value and :call/steps for the operation receipt."
+  [c acting lease details dispatch!]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease
+               [:map {:closed true} [:grant-directory schema/NonBlank] [:effect-id :uuid]] details fn? dispatch!)
+      (lifecycle/model-dispatch! c acting lease details dispatch!)))
 
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.

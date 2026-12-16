@@ -29,7 +29,8 @@
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -62,12 +63,20 @@
   [entry]
   (and (= :state/released (:entry/state entry)) (nil? (:entry/environment entry))))
 
+(defn- ^{:stratum 0} ended-model-calls [entry]
+  ;; Once the ledger fences new admissions, successfully taking this lock
+  ;; proves the old dispatcher no longer owns the callback. Never replay it.
+  (into #{} (keep (fn [[id {:admission/keys [model-effect-id grant-directory]}]]
+                    (when (true? (grant/with-admission! grant-directory [model-effect-id] (constantly true)))
+                      id)))
+        (support/model-admissions entry)))
+
 (defn- ^{:stratum 0} outcome-recorded
   "Once deletion is verified, calls running inside the environment end.
    Host model calls retain their admissions until the gateway settles them."
-  [cleanup applied? verified? entry]
+  [cleanup applied? verified? ended entry]
   (let [deleted? (and applied? verified?)
-        live (support/model-admissions entry)
+        live (apply dissoc (support/model-admissions entry) ended)
         state (if (and deleted? (empty? live)) :state/released :state/cleanup-uncertain)
         recorded (assoc cleanup :cleanup/applied? applied? :cleanup/verified? verified?)]
     (if (= cleanup (:entry/cleanup entry))
@@ -153,7 +162,8 @@
     (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now cleanup))
                      _ (unowned cleanup changed lease now)]
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
-            recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?))
+            recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
+                                                (ended-model-calls (:ledger/after changed))))
             settled (or (superseded cleanup recorded) recorded)
             steps (cleanup-steps steps recorded)]
         (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))
@@ -176,7 +186,8 @@
     (if (or (anomaly/anomaly? changed) (not (owns? cleanup changed)))
       {:cleanup/receipt nil :cleanup/recorded changed}
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
-            recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?))
+            recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?
+                                                (ended-model-calls (:ledger/after changed))))
             steps (cleanup-steps steps recorded)
             outcome (receipt/steps-outcome steps)
             cleaned (controller/record! c subject :environment/release outcome steps reason)]

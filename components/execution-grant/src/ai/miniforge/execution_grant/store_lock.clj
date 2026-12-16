@@ -40,8 +40,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} call! [dir thunk]
-  (let [file (io/file dir "grants" ".admission.lock")
+(defn ^{:stratum 2} call! [dir id thunk]
+  (let [file (io/file dir "grants" (str id ".admission.lock"))
         k (.normalize (.toPath (.getAbsoluteFile file)))
         [before _] (swap-vals! held-paths conj k)]
     (if (contains? before k)
@@ -52,4 +52,4 @@
             (if (try-lock channel) (thunk) (busy))))
         (finally (swap! held-paths disj k))))))
 
-(comment (call! nil identity))
+(comment (call! nil nil identity))

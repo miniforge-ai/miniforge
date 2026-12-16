@@ -36,7 +36,10 @@
                        {:grant/id id :record/kind :revocation}))
     :else (merge grant-record marker)))
 
-(def ^{:stratum 0} with-admission! lock/call!)
+(defn ^{:stratum 0} with-admission! [dir ids admit!]
+  ((reduce (fn [next! id] (partial lock/call! dir id next!))
+           admit!
+           (reverse (sort-by str (distinct ids))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,7 +62,7 @@
   [dir id reason now]
   (anomaly/let-ok [existing (current dir id)]
     (if existing
-      (with-admission! dir
+      (with-admission! dir [id]
         #(anomaly/let-ok [latest (current dir id)]
            (cond
              (nil? latest) (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id})

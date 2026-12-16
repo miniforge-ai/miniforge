@@ -33,7 +33,8 @@
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,13 +47,15 @@
     env))
 
 (defn- ^{:stratum 0} observed
-  [c lease target]
+  [c lease target & [require-generation?]]
   (let [seen (protocol/observe (support/provider c) target)]
     (cond
       (anomaly/anomaly? seen) (support/as-call seen)
-      (= (:lease/environment-uid lease) (:observed/uid seen))
-      (support/as-call {:readiness/ready? (:observed/ready? seen)})
-      :else (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch {:observed/uid (:observed/uid seen)}))))
+      (not= (:lease/environment-uid lease) (:observed/uid seen))
+      (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch {:observed/uid (:observed/uid seen)})
+      (and require-generation? (not= (:lease/generation lease) (:observed/generation seen)))
+      (refusal/reason-anomaly :anomalies.agent-environment/stale-lease {:observed/generation (:observed/generation seen)})
+      :else (support/as-call {:readiness/ready? (:observed/ready? seen)}))))
 
 (defn- ^{:stratum 0} persisted
   "Persist every path, then record each reference the store accepted on the
@@ -118,14 +121,26 @@
   "The entry check, then for exec, copy, export and judge the live grant, then the
    call's admission recorded in the ledger: the grant lookup can block, and a
    cancel or release that lands meanwhile must refuse the call."
-  [c operation acting lease]
+  [c operation acting lease model-info]
   (let [checked (support/entry-check c operation acting lease)
         authority (when-not (:refusal checked) (grant-check/authority-refusal c operation acting (:entry checked)))]
     (cond
       (:refusal checked) checked
       authority (assoc checked :refusal authority)
-      (contains? admission/operation-effects operation) (support/admitted! c operation acting lease)
+      (contains? admission/operation-effects operation)
+      (if model-info (support/admitted! c operation acting lease model-info) (support/admitted! c operation acting lease))
       :else checked)))
+
+(defn- ^{:stratum 0} model-deadline [c acting lease grant-id current]
+  (let [{:keys [entry refusal]} (support/entry-check c :environment/model-dispatch acting lease)
+        request (:entry/request entry)]
+    (cond
+      (anomaly/anomaly? refusal) refusal
+      refusal nil
+      (not= grant-id (:entry/grant-id entry) (:grant/id current)) nil
+      :else (anomaly/let-ok [signed? (grant/check-signature current)]
+              (when (and signed? (nil? (admission/grant-refusal :effect/provision current acting request (support/now c))))
+                (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)]))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -159,15 +174,16 @@
    provider's answer or a pause cut short, or one that lands meanwhile, is
    set again after. `settled` runs after the receipt, on the same thread,
    its value ignored: telemetry that never delays or fails the receipt."
-  [c operation acting lease call & [settled]]
+  [c operation acting lease call & [settled model-info]]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
-        {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
+        {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease model-info))]
     (cond
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
-      :else (let [result (support/answered call (controller/target entry))
+      :else (let [run! (if model-info #(call % entry) call)
+                  result (support/answered run! (controller/target entry))
                   settle #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
                             (when settled (settled))
                             finished)]
@@ -198,13 +214,16 @@
   (leased c :environment/readiness acting lease #(observed c lease %)))
 
 (defn ^{:stratum 2} model-dispatch!
-  [c acting lease dispatch!]
-  (leased c :environment/model-dispatch acting lease
-          (fn [target]
-            (anomaly/let-ok [ready (observed c lease target)]
-              (if (get-in ready [:call/value :readiness/ready?])
-                (dispatch!)
-                (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))))
+  [c acting lease {:keys [grant-directory effect-id]} dispatch!]
+  (let [run! (fn [target entry]
+               (anomaly/let-ok [ready (observed c lease target true)]
+                 (if (get-in ready [:call/value :readiness/ready?])
+                   (let [id (:entry/grant-id entry)]
+                     (dispatch! id (partial model-deadline c acting lease id)))
+                   (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))
+        admission {:admission/model-effect-id effect-id :admission/grant-directory grant-directory}]
+    (grant/with-admission! grant-directory [effect-id]
+      #(leased c :environment/model-dispatch acting lease run! nil admission))))
 
 (defn ^{:stratum 2} exec!
   [c acting lease command]

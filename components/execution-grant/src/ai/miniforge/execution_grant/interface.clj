@@ -177,11 +177,12 @@
 
 (defn ^{:stratum 0} with-admission!
   "Run one short trusted admission under the same grant store lock as
-   revoke-stored!. The callback may read grants and claim durable work.
-   Run provider calls after this returns. Lock contention is retryable."
-  [dir admit!]
-  (if (and (string? dir) (not-empty dir) (fn? admit!))
-    (store/with-admission! dir admit!)
+   revoke-stored!. Lock the supplied UUIDs in deterministic order, and
+   release them when the callback returns. Hosted dispatch also uses a
+   distinct effect UUID as its recovery lock, held through settlement."
+  [dir ids admit!]
+  (if (and (string? dir) (not-empty dir) (vector? ids) (seq ids) (every? uuid? ids) (fn? admit!))
+    (store/with-admission! dir ids admit!)
     (anomaly/anomaly :invalid-input (msg/t :store/read-failed) {})))
 
 ;------------------------------------------------------------------------------ Layer 1
