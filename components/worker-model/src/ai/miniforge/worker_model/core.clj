@@ -36,21 +36,21 @@
        (schema/utf8-text? (:model/input request))))
 
 (defn- ^{:stratum 0} commit!
-  [{:keys [effect-directory admit! current-grant! clock] :as ports} profile credential auth proposal input id]
-  (let [grant-id (:model/invocation-grant-id auth)
+  [{:keys [effect-directory admit! current-grant! clock] :as ports} profile credential auth proposal input record]
+  (let [id (:effect/id record)
+        grant-id (:model/invocation-grant-id auth)
         principal (get-in auth [:model/acting :acting/principal-id])
         hosted? (some? (:model/context-sha256 auth))
         output (volatile! nil)
-        commit (fn []
-                 (effect/commit-current! effect-directory id grant-id
-                                         (partial authority/resolve-grant current-grant! principal id)
-                                         clock
-                                         (partial dispatch/execute-claimed! ports profile hosted? auth proposal input id output)))
+        run! (partial dispatch/execute-claimed! ports profile hosted? auth proposal input id output)
         answer (if hosted?
                  (if admit!
-                   (authority/port-call admit! credential auth (assoc proposal :effect/id id) commit)
+                   (let [commit #(effect/commit-guarded! effect-directory record clock % run!)]
+                     (authority/port-call admit! credential auth (assoc proposal :effect/id id) commit))
                    (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
-                 (commit))]
+                 (effect/commit-current! effect-directory id grant-id
+                                         (partial authority/resolve-grant current-grant! principal id)
+                                         clock run!))]
     (if (= :succeeded (:effect/state answer)) (assoc @output :model/effect-id id) answer)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -74,6 +74,6 @@
             (anomaly/anomaly? record) record
             (not (dispatch/exact? grant-id proposal record))
             (binding/refused :unauthorized :anomalies.worker-model/model-refused)
-            :else (commit! ports profile credential auth proposal input effect-id)))))))
+            :else (commit! ports profile credential auth proposal input record)))))))
 
 (comment (invoke! {} {} nil {}))

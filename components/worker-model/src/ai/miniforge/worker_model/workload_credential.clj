@@ -52,6 +52,15 @@
 (defn ^{:stratum 0} denied []
   (binding/refused :unauthorized :anomalies.worker-model/model-refused))
 
+(defn ^{:stratum 0} lease-result [result]
+  (cond
+    (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+    (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
+    (and (= :conflict (:anomaly/type result))
+         (= "anomalies.agent-environment" (some-> result anomaly/subtype namespace)))
+    (binding/refused :unauthorized :anomalies.worker-model/model-refused)
+    :else result))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Credential
@@ -64,7 +73,7 @@
 
 (defn ^{:stratum 1} current-lease
   [controller acting worker-binding]
-  (anomaly/let-ok [current (env/active-lease controller acting (lease-for worker-binding))]
+  (anomaly/let-ok [current (lease-result (env/active-lease controller acting (lease-for worker-binding)))]
     (when current
       {:model/lease (:environment/lease current)
        :model/expires-at (:environment/expires-at current)})))
@@ -80,6 +89,16 @@
         (when (and (m/validate Credential record)
                    (.isAfter ^Instant (:credential/expires-at record) ^Instant now))
           record)))))
+
+(defn ^{:stratum 2} admit!
+  "Order dispatch authorization for this bearer against its revocation."
+  [{:keys [credentials clock]} token expected]
+  (when-let [k (credential-key token)]
+    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry credentials k)]
+      (when (and (= expected entry) (m/validate Credential entry)
+                 (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))
+        (let [written (ledger/write-entry! credentials k revision entry)]
+          (if (anomaly/anomaly? written) written true))))))
 
 (defn ^{:stratum 2} revoke!
   "Fence one credential by its retained ID. A subsequent read refuses the tombstone."

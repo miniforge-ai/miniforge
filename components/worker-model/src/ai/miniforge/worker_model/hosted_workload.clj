@@ -27,10 +27,11 @@
 (defn- ^{:stratum 0} session-authorized? [{:keys [clock grant-directory]} {:model/keys [binding]}]
   (let [id (:worker/grant-id binding)
         scope (select-keys binding [:worker/tenant-id :worker/run-id :worker/task-id])]
-    (anomaly/let-ok [record (grant/current grant-directory id)]
+    (anomaly/let-ok [record (grant/current grant-directory id)
+                     signed? (grant/check-signature record)]
       (and (= id (:grant/id record)) (= :effect/spend (:grant/effect-class record))
            (= (str (:worker/principal-id binding)) (:grant/principal record))
-           (grant/signed? record)
+           signed?
            (not-any? #(contains? (:grant/constraints record) %) [:constraint/max-cost-usd :constraint/max-tokens])
            (grant/authorized? (grant/authorize record {:effect/scope scope :usage/count 1} (clock)))))))
 

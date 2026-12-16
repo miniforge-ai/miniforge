@@ -73,7 +73,7 @@
 
 (defn- ^{:stratum 0} proposal-fields
   [{:keys [effect-id effect-class grant-id envelope-id proposal]}]
-  {:effect/id (or effect-id (random-uuid))
+  {:effect/id (if (some? effect-id) effect-id (random-uuid))
    :effect/class effect-class
    :effect/grant-id grant-id
    :effect/envelope-id envelope-id

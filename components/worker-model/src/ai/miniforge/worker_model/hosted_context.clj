@@ -37,12 +37,10 @@
    [:policy/revision :string]
    [:policy/destinations [:map-of [:tuple :keyword :string] [:set :keyword]]]])
 
-(defn ^{:stratum 0} scope
-  "The exact provider-bound digest and authority the trusted host evaluates."
-  [binding profile input]
-  (let [intent {:model/binding binding :model/profile profile
-                :model/audience :worker/codex-model :model/input-sha256 (hash/content-hash input)}]
-    (assoc intent :effect/id (effect/attempt-id [:worker/codex-model (hash/content-hash (update intent :model/profile select-keys [:model/destination :model/id]))] 0))))
+(defn ^{:stratum 0} invocation-scope [intent]
+  (-> intent
+      (select-keys [:model/binding :model/profile :model/audience :model/input-sha256])
+      (update :model/profile select-keys [:model/destination :model/id])))
 
 (defn ^{:stratum 0} approval-digest [approval]
   (hash/content-hash approval))
@@ -51,6 +49,13 @@
   [:worker-model/tenant tenant])
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} scope
+  "The exact provider-bound digest and authority the trusted host evaluates."
+  [binding profile input]
+  (let [intent {:model/binding binding :model/profile profile
+                :model/audience :worker/codex-model :model/input-sha256 (hash/content-hash input)}]
+    (assoc intent :effect/id (effect/attempt-id [:worker/codex-model (hash/content-hash (invocation-scope intent))] 0))))
 
 (defn ^{:stratum 1} authenticated [identity {:keys [approval envelope]}]
   (assoc (select-keys identity [:model/acting :model/audience :model/binding])
@@ -68,9 +73,9 @@
                (every? #(contains? allowed %) (:context/labels approval))
                (uuid? (:envelope/id envelope))
                (= :allow (:envelope/decision envelope))
-               (= (approval-digest approval) (:envelope/model-approval-sha256 envelope))
-               (effect/envelope-signed? envelope))
-      evidence)))
+               (= (approval-digest approval) (:envelope/model-approval-sha256 envelope)))
+      (anomaly/let-ok [signed? (effect/check-envelope-signature envelope)]
+        (when signed? evidence)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -85,8 +90,8 @@
   [{:keys [controls]} scope auth]
   (let [key (policy-key (get-in scope [:model/binding :worker/tenant-id]))]
     (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry controls key)]
-      (when-let [evidence (signed-approval scope entry)]
-        (when (= auth (authenticated auth evidence))
+      (anomaly/let-ok [evidence (signed-approval scope entry)]
+        (when (and evidence (= auth (authenticated auth evidence)))
           (let [result (ledger/write-entry! controls key revision (assoc entry :last-admitted-effect-id (:effect/id scope)))]
             (if (anomaly/anomaly? result) result true)))))))
 

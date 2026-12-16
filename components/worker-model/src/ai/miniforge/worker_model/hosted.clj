@@ -21,6 +21,8 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.worker-model.authority :as authority]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.hosted-context :as context]
@@ -58,21 +60,23 @@
                   (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
                     (when id {:model/effect-id id :model/profile profile})))))))))))
 
-(defn- ^{:stratum 0} invoke-admitted! [options token auth scope commit!]
+(defn- ^{:stratum 0} permit! [options token auth scope]
   (anomaly/let-ok [current (workload/current options token)]
-    (if (= (select-keys current [:model/acting :model/binding :model/audience :model/profile])
-           (assoc (select-keys auth [:model/acting :model/binding :model/audience])
-                  :model/profile (:model/profile scope)))
-      (let [admitted (context/admit! options scope auth)]
-        (cond
-          (= :conflict (:anomaly/type admitted))
-          (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
-          (anomaly/anomaly? admitted) admitted
-          (true? admitted)
-          (anomaly/let-ok [live (workload/current options token)]
-            (if (= current live) (commit!) (credential/denied)))
-          :else (credential/denied)))
-      (credential/denied))))
+    (let [expected (assoc (select-keys auth [:model/acting :model/binding :model/audience])
+                          :model/profile (:model/profile scope))]
+      (when (= expected (select-keys current (keys expected)))
+        (anomaly/let-ok [eligible? (context/admit! options scope auth)]
+          (when eligible? (credential/admit! options token current)))))))
+
+(defn- ^{:stratum 0} call-result [value]
+  (if (anomaly/anomaly? value)
+    value
+    {:call/value value
+     :call/steps [{:step/name :step/model-dispatch
+                   :step/outcome (case (:effect/state value)
+                                   :succeeded :outcome/applied
+                                   :failed :outcome/failed
+                                   :outcome/uncertain)}]}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -80,18 +84,21 @@
   (assoc (select-keys (:effect/proposal record) scope-keys) :effect/id id))
 
 (defn ^{:stratum 1} admit!
-  [{:keys [environment] :as options} token auth proposal commit!]
-  (let [{:model/keys [acting binding]} auth
+  [{:keys [environment grant-directory] :as options} token auth proposal commit!]
+  (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
-        run! (partial invoke-admitted! options token auth scope commit!)
-        result (env/model-dispatch! environment acting (credential/lease-for binding) run!)]
-    (cond
-      (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+        permit #(permit! options token auth scope)
+        guarded (fn [claim!]
+                  (grant/with-admission! grant-directory
+                    #(anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory)
+                                                                      (:acting/principal-id acting)
+                                                                      (:effect/id scope) invocation-grant-id)]
+                       (claim! current permit))))
+        result (env/model-dispatch! environment acting (credential/lease-for binding)
+                                    #(call-result (commit! guarded)))]
+    (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
-      (and (= :conflict (:anomaly/type result))
-           (= "anomalies.agent-environment" (some-> result anomaly/subtype namespace)))
-      (credential/denied)
-      :else result)))
+      (credential/lease-result result))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -24,34 +24,31 @@
    [ai.miniforge.worker-model.authority :as authority]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.hosted-context :as context]
-   [ai.miniforge.worker-model.hosted-workload :as workload]
-   [ai.miniforge.worker-model.workload-credential :as credential]))
+   [ai.miniforge.worker-model.hosted-workload :as workload]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} exact-record? [record proposal grant-id envelope-id]
-  (= [:effect/spend proposal grant-id envelope-id]
-     ((juxt :effect/class :effect/proposal :effect/grant-id :effect/envelope-id) record)))
+(defn- ^{:stratum 0} matching-proposal? [record proposal grant-id envelope-id]
+  (and (:effect/signature record)
+       (= [:effect/spend proposal grant-id envelope-id]
+          ((juxt :effect/class :effect/proposal :effect/grant-id :effect/envelope-id) record))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} retain-effect!
-  [{:keys [effect-directory clock]} id proposal {:keys [approval envelope]}]
+(defn- ^{:stratum 1} retain-effect! [{:keys [effect-directory clock]} id proposal
+                                    {:keys [approval envelope]}]
   (let [grant-id (:context/grant-id approval)
         envelope-id (:envelope/id envelope)
-        existing (effect/read-record effect-directory id)
-        written (if (some? existing)
-                  existing
-                  (effect/propose! effect-directory {:effect-id id :effect-class :effect/spend :grant-id grant-id
-                                                     :envelope-id envelope-id :envelope envelope :proposal proposal} (clock)))
-        record (if (= :conflict (:anomaly/type written))
-                 (effect/read-record effect-directory id)
-                 written)]
-    (cond
-      (anomaly/anomaly? record) record
-      (exact-record? record proposal grant-id envelope-id) id
-      (some? record) (binding/refused :conflict :anomalies.worker-model/model-refused)
-      :else (credential/denied))))
+        opts {:effect-id id :effect-class :effect/spend :grant-id grant-id
+              :envelope-id envelope-id :envelope envelope :proposal proposal}]
+    (anomaly/let-ok [prior (effect/read-record effect-directory id)]
+      (cond
+        (matching-proposal? prior proposal grant-id envelope-id) id
+        (or (nil? prior)
+            (and (= :proposed (:effect/state prior))
+                 (= (context/invocation-scope proposal) (context/invocation-scope (:effect/proposal prior)))))
+        (anomaly/let-ok [_ (effect/save-signed-proposal! effect-directory prior opts (clock))] id)
+        :else (binding/refused :conflict :anomalies.worker-model/model-refused)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -63,9 +60,10 @@
         grant-id (:model/invocation-grant-id auth)
         effect-scope (assoc proposal :effect/id id)]
     (anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory) principal id grant-id)
+                     signed? (grant/check-signature current)
                      live (workload/current options token)]
       (when (and (= identity live)
-                 (= :effect/spend (:grant/effect-class current)) (grant/signed? current)
+                 (= :effect/spend (:grant/effect-class current)) signed?
                  (grant/authorized? (grant/authorize current {:effect/scope effect-scope :usage/count 1} (clock))))
         (retain-effect! options id proposal approved)))))
 
