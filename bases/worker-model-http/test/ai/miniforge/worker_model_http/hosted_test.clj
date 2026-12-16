@@ -23,6 +23,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model-http.handler-test :as fixture]
@@ -43,6 +44,9 @@
                 :expires-at (.plusSeconds now (or ttl-seconds 180))}
                now))
 
+(defn- ^{:stratum 0} effect-dir [directory]
+  (str (io/file directory "grants" "model-effects")))
+
 (defn- ^{:stratum 0} runtime [directory]
   (let [now (atom (Instant/parse "2026-12-15T12:00:00Z"))
         credentials (ledger/file-ledger (str directory "/credentials"))
@@ -50,9 +54,18 @@
         provider (env/fake-provider {})
         pin (select-keys (grant/open-admission-store! directory) [:store/id :store/marker-file])
         receipts (atom [])
+        leases (env/memory-ledger)
+        on-lease-read! (atom (fn [_] nil))
+        observed-leases (reify store/LedgerStore
+                          (read-entry [_ k]
+                            (let [result (store/read-entry leases k)]
+                              (@on-lease-read! (:ledger/entry result))
+                              result))
+                          (write-entry! [_ k revision entry] (store/write-entry! leases k revision entry))
+                          (entries [_] (store/entries leases)))
         environment (env/create-controller
                      {:provider provider :clock #(deref now)
-                      :emit! #(swap! receipts conj %) :persist! (constantly nil) :ledger (env/memory-ledger)
+                      :emit! #(swap! receipts conj %) :persist! (constantly nil) :ledger observed-leases
                       :model-grant-directory directory :model-authority-pin pin})
         controls (ledger/file-ledger (str directory "/controls"))
         before-control-read! (atom (fn [_] nil))
@@ -66,12 +79,12 @@
         calls (atom [])
         respond! (atom (fn [_] (fixture/answer "resp_hosted")))
         options {:environment environment :credentials credentials :credential-ttl-seconds 30
-                 :grant-directory directory :effect-directory directory :clock #(deref now)
+                 :grant-directory directory :clock #(deref now)
                  :controls observed-controls :launches launches
                  :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
     {:options options :now now :controls controls :launches launches :pin pin :before-read! before-control-read!
      :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
-     :calls calls :authority (model/hosted-authority options)}))
+     :calls calls :on-lease-read! on-lease-read! :authority (model/hosted-authority options)}))
 
 (defn- ^{:stratum 0} update-control! [ledger tenant f]
   (let [k (model/hosted-policy-key tenant)
@@ -158,7 +171,7 @@
           (is (= 403 (:status (handler req)))))
         (is (empty? @calls))
         (is (= 200 (:status (handler (fixture/post token body)))))
-        (let [record (effect/read-record directory (:effect/id scope))]
+        (let [record (effect/read-record (effect-dir directory) (:effect/id scope))]
           (is (= :succeeded (:effect/state record)))
           (is (= {:model/provider-id "resp_hosted"} (:effect/observed record)))
           (is (not (str/includes? (pr-str record) "fixture context"))))
@@ -212,11 +225,11 @@
                         :expiry (swap! now #(.plusSeconds ^Instant % 30))
                         :launch-grant (grant/revoke-stored! directory (:grant/id spend) :revocation/operator @now)
                         :provision-grant (env/revoke-provision-grant! (:environment options) acting (:grant/id provision))
-                        :invocation-grant (let [record (effect/read-record directory (:effect/id scope))]
+                        :invocation-grant (let [record (effect/read-record (effect-dir directory) (:effect/id scope))]
                                             (grant/revoke-stored! directory (:effect/grant-id record) :revocation/operator @now))
                         :provider-target (environment-protocol/deprovision! provider (:target workload))))))
           (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
-          (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+          (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
 
 (deftest ^{:stratum 2} test-policy-write-fences-dispatch-without-claiming-the-effect
@@ -233,7 +246,7 @@
                                (update-control! controls (:acting/tenant-id acting)
                                                 #(update % :approvals dissoc (:effect/id scope)))))
         (is (= 503 (:status (handler (fixture/post token fixture/turn)))))
-        (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))
         (reset! before-write! (fn [_] nil))
         (update-control! controls tenant (constantly original))
@@ -282,14 +295,15 @@
         (reset! respond!
                 (fn [_]
                   (is (= :outcome/uncertain (:call/outcome (env/release! (:environment options) acting lease))))
-                  (is (= :committing (:effect/state (effect/read-record directory (:effect/id scope)))))
+                  (is (= :committing (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
                   nil))
         (let [unknown (handler (fixture/post token fixture/turn))]
           (is (= 502 (:status unknown)))
           (is (= (str (:effect/id scope)) (get-in unknown [:headers "x-miniforge-effect-id"]))))
-        (is (= :unknown-outcome (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (= :unknown-outcome (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (some #(and (= :environment/model-dispatch (:receipt/operation %))
-                        (= :outcome/uncertain (:receipt/outcome %))) @receipts))
+                        (= :outcome/uncertain (:receipt/outcome %))
+                        (= (:effect/id scope) (:receipt/effect-id %))) @receipts))
         (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
         (is (= 1 (count @calls)))))))
 
@@ -309,7 +323,7 @@
           (is (= :outcome/uncertain (:call/outcome (env/release! other acting lease))))
           (is (= :outcome/applied (:call/outcome (env/release! replacement acting lease)))))
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
-        (is (nil? (effect/read-record directory id)))))))
+        (is (nil? (effect/read-record (effect-dir directory) id)))))))
 
 (deftest ^{:stratum 2} test-admission-rechecks-deadlines-after-the-ledger-write
   (doseq [[session-ttl elapsed] [[10 11] [180 31]]]
@@ -321,14 +335,14 @@
               handler (gateway/hosted-handler authority profile)]
           (reset! before-write! (fn [_] (swap! now (fn [^Instant at] (.plusSeconds at elapsed)))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
-          (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+          (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
 
 (deftest ^{:stratum 2} test-dispatch-rechecks-the-target-after-its-final-control-read
-  (doseq [hook [:write :final-read]]
+  (doseq [hook [:write :final-read :lease-read]]
     (fixture/with-store
       (fn [directory]
-        (let [{:keys [authority provider calls before-read! before-write!] :as r} (runtime directory)
+        (let [{:keys [authority provider calls before-read! before-write! on-lease-read!] :as r} (runtime directory)
               {:keys [credential target] :as workload} (workload r)
               scope (approve! r workload fixture/turn #{:fixture/public})
               handler (gateway/hosted-handler authority profile)
@@ -336,9 +350,13 @@
               delete! #(environment-protocol/deprovision! provider target)]
           (case hook
             :write (reset! before-write! (fn [_] (delete!)))
-            :final-read (reset! before-read! (fn [_] (when (= 4 (swap! reads inc)) (delete!)))))
+            :final-read (reset! before-read! (fn [_] (when (= 4 (swap! reads inc)) (delete!))))
+            :lease-read (reset! on-lease-read!
+                          (fn [entry]
+                            (when (some :admission/spend-authorized? (vals (:entry/admissions entry)))
+                              (delete!)))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
-          (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+          (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
 
 (deftest ^{:stratum 2} test-cancel-fences-the-durable-model-claim
@@ -350,7 +368,7 @@
             handler (gateway/hosted-handler authority profile)]
         (reset! before-write! (fn [_] (env/cancel! (:environment options) acting lease)))
         (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
-        (is (= :proposed (:effect/state (effect/read-record directory (:effect/id scope)))))
+        (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
         (is (empty? @calls))))))
 
 (deftest ^{:stratum 2} test-authorized-retry-can-recover-the-effect-id
@@ -393,6 +411,7 @@
             {:keys [acting binding]} (workload r)
             issue! (:issue-credential! authority)]
         (is (nil? (model/hosted-authority (assoc options :effect-directory (str directory "/split-effects")))))
+        (is (= (effect-dir directory) (get-in authority [:ports :effect-directory])))
         (is (= :conflict (:anomaly/type ((:record-launch! authority) binding (assoc profile :model/id "other-fixture-model")))))
         (is (= :unauthorized (:anomaly/type (issue! acting (update binding :worker/attempt inc) profile))))
         (is (= :unauthorized (:anomaly/type (issue! acting binding (assoc profile :model/id "other-fixture-model")))))))))
@@ -410,7 +429,7 @@
         (reset! respond!
                 (fn [_]
                   (is (= :conflict (:anomaly/type (reconcile! id probe! @now))))
-                  (is (= :conflict (:anomaly/type (effect/reconcile! directory {:effect/id id} probe! @now))))
+                  (is (= :conflict (:anomaly/type (effect/reconcile! (effect-dir directory) {:effect/id id} probe! @now))))
                   nil))
         (is (= 502 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= 0 @probes))
@@ -421,7 +440,31 @@
         (let [settled (reconcile! id probe! @now)]
           (is (= :reconciled (:effect/state settled)))
           (is (= settled (reconcile! id probe! @now))))
+        (let [retried (handler (fixture/post (:credential/token credential) fixture/turn))]
+          (is (= 409 (:status retried)))
+          (is (= (str id) (get-in retried [:headers "x-miniforge-effect-id"]))))
         (is (= 1 @probes))))))
+
+(deftest ^{:stratum 2} test-reconciliation-confirms-a-saved-provider-answer
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority calls now] :as r} (runtime directory)
+            {:keys [credential] :as workload} (workload r)
+            id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
+            handler (gateway/hosted-handler authority profile)
+            confirm! durability/confirm!
+            spend-file (io/file (effect-dir directory) (str id ".edn"))
+            probe! (fn [_] (throw (ex-info "provider answer is already stored" {})))]
+        (with-redefs [durability/confirm! (fn [file]
+                                           (if (and (= spend-file file)
+                                                    (= :succeeded (:effect/state (effect/read-record (effect-dir directory) id))))
+                                             (anomaly/anomaly :fault "fixture confirmation unavailable" {})
+                                             (confirm! file)))]
+          (let [response (handler (fixture/post (:credential/token credential) fixture/turn))]
+            (is (= 502 (:status response)))
+            (is (= (str id) (get-in response [:headers "x-miniforge-effect-id"])))))
+        (is (= :succeeded (:effect/state ((:reconcile! authority) id probe! @now))))
+        (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-a-restored-proposal-cannot-switch-authority-stores
   (fixture/with-store
@@ -435,15 +478,15 @@
             source (str directory "/different-store")
             filename (str id ".edn")]
         ((:prepare! authority) token profile input)
-        (let [{:effect/keys [grant-id envelope-id envelope proposal]} (effect/read-record directory id)]
+        (let [{:effect/keys [grant-id envelope-id envelope proposal]} (effect/read-record (effect-dir directory) id)]
           (is (= id (:effect/id (effect/save-signed-proposal! source nil
                                    {:effect-id id :effect-class :effect/spend :grant-id grant-id
                                     :owner-store-id (random-uuid) :envelope-id envelope-id
                                     :envelope envelope :proposal proposal} @now)))))
-        (io/copy (io/file source filename) (io/file directory filename))
+        (io/copy (io/file source filename) (io/file (effect-dir directory) filename))
         (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
         (is (nil? ((get-in authority [:ports :authenticate!]) token id)))
-        (is (= :proposed (:effect/state (effect/read-record directory id))))
+        (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) id))))
         (is (empty? @calls))))))
 
 (comment (test-hosted-workload-and-context-run-through-the-http-boundary))

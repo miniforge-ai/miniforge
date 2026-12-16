@@ -23,7 +23,9 @@ and the binding. A restart can resume using the same ledger.
   `hosted-policy-key` to locate each tenant’s record. Publish policy and
   approval updates through `:write-controls!` with the tenant ID and
   expected ledger revision. The controller and gateway use the verified
-  authority root for grants, effects and cross-process ownership locks.
+  authority tree for grants and cross-process ownership locks. Keep the
+  entire `grants/` directory, including `grants/model-effects/`, on the
+  same authority storage.
 - After the host admits a launch, retain its binding and profile through
   the create-only `:record-launch!` port. Issue a credential through `:issue-credential!`
   and pass it to the admitted native process as `MINIFORGE_MODEL_TOKEN`.
@@ -54,8 +56,9 @@ and the binding. A restart can resume using the same ledger.
   outcome. An unconfirmed outcome or an authorized retry that finds
   an existing spend returns its effect ID. Reconcile unknown outcomes
   through the hosted `:reconcile!` port, which takes the dispatcher's
-  ownership lock before probing. The verified grant root is also the
-  hosted effect store, so all gateways see the same spend records.
+  ownership lock before probing. If a terminal answer is already saved,
+  reconciliation confirms it without probing again. Model-dispatch receipts
+  include the effect ID to join them to the corresponding spend record.
   An authority outage before the spend claim leaves the proposal retryable.
   A refreshed approval can update the same invocation before its provider
   attempt is claimed.

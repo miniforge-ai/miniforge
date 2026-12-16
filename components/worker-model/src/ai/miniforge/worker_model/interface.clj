@@ -78,16 +78,17 @@
 (defn ^{:stratum 0} hosted-authority
   "Compose the hosted gateway with the environment controller, credential,
    launch, and tenant-control ledgers, clock and provider. Use the controller's
-   verified authority root for both grants and effects.
+   verified authority tree for both grants and effects.
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
    updates through :write-controls! with the tenant and expected revision."
   [{:keys [environment clock effect-directory generate!] :as options}]
   (let [{:store/keys [directory] :as owner} (env/model-authority-store environment)
-        bound (assoc options :grant-directory directory :effect-directory directory :authority-store owner)]
+        spend-dir (grant/model-effect-directory owner)
+        bound (assoc options :grant-directory directory :effect-directory spend-dir :authority-store owner)]
     (when (and (string? (:store/marker-file owner))
-               (or (nil? effect-directory) (= effect-directory directory))
+               (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
@@ -95,7 +96,7 @@
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)
        :write-controls! (partial hosted/write-controls! bound)
-       :ports {:effect-directory directory :clock clock :generate! generate!
+       :ports {:effect-directory spend-dir :clock clock :generate! generate!
                :authenticate! (partial hosted/authenticate! bound)
                :admit! (partial hosted/admit! bound)
                :current-grant! (partial grant/current directory)

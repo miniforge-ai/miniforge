@@ -193,6 +193,10 @@
   "Open the configured grant root and confirm its shared durable identity."
   admission-store/open!)
 
+(def ^{:stratum 0} model-effect-directory
+  "Path for spend records beneath the shared authority and ownership locks."
+  admission-store/effect-directory)
+
 (def ^{:stratum 0} with-model-owner!
   "Hold the effect's ownership lock on the verified store. Recovery passes
    false for create? so a missing ownership file cannot prove a drain."

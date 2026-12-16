@@ -144,24 +144,6 @@
    and record the answer, mismatch included."
   core/reconcile!)
 
-(defn ^{:stratum 0} reconcile-owned!
-  "Reload and probe an owned effect only under its existing ownership lock.
-   A busy lock returns a conflict while the dispatcher is still active.
-   Retry confirmation for a retained reconciliation without another probe."
-  [owner id probe! now]
-  (let [dir (:store/directory owner)
-        owner-id (:store/id owner)]
-    (grant/with-model-owner! owner id false
-      #(anomaly/let-ok [current (store/read-record dir id)]
-         (if (and (= owner-id (:effect/owner-store-id current))
-                  (grant/model-recovery-allowed? owner (:effect/dispatch-backend current) id))
-           (anomaly/let-ok [settled (if (= :reconciled (:effect/state current))
-                                      current
-                                      (reconcile/reconcile! dir {:effect/id id} probe! now owner-id))
-                            _ (durability/confirm! (store/record-file dir id))]
-             settled)
-           (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id}))))))
-
 (def ^{:stratum 0} commit-current!
   "API surface class 1: trusted-process runtime commit, returning EDN or anomaly.
    Load by UUID, resolve its named grant, then read the clock and authorize.
@@ -176,3 +158,23 @@
    reloaded transaction. The five-argument form retains its existing behavior.
    This recheck does not lock the grant store against subsequent revocation."
   current/commit!)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} reconcile-owned!
+  "Reload and probe an owned effect only under its existing ownership lock.
+   A busy lock returns a conflict while the dispatcher is still active.
+   Retry confirmation for a saved terminal outcome without another probe."
+  [owner id probe! now]
+  (let [dir (grant/model-effect-directory owner)
+        owner-id (:store/id owner)]
+    (grant/with-model-owner! owner id false
+      #(anomaly/let-ok [current (store/read-record dir id)]
+         (if (and (= owner-id (:effect/owner-store-id current))
+                  (grant/model-recovery-allowed? owner (:effect/dispatch-backend current) id))
+           (anomaly/let-ok [settled (if (terminal-states (:effect/state current))
+                                      current
+                                      (reconcile/reconcile! dir {:effect/id id} probe! now owner-id))
+                            _ (durability/confirm! (store/record-file dir id))]
+             settled)
+           (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id}))))))

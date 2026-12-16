@@ -48,6 +48,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} effect-directory [{:store/keys [directory]}]
+  (when directory
+    (str (io/file (.getParentFile ^File (marker directory)) "model-effects"))))
+
 (defn- ^{:stratum 1} lock-domain []
   ;; Linux exposes a kernel boot ID shared by processes on the same node.
   ;; On other platforms prove recovery ownership only within this process.

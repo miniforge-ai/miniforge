@@ -149,6 +149,7 @@
    [:receipt/task-id :uuid]
    [:receipt/environment-uid [:maybe NonBlank]]
    [:receipt/lease-generation [:maybe pos-int?]]
+   [:receipt/effect-id {:optional true} :uuid]
    [:receipt/steps [:vector Step]]
    [:receipt/reason [:maybe :keyword]]
    [:receipt/at inst?]])

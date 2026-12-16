@@ -138,15 +138,14 @@
     (anomaly/let-ok [signed? (grant/check-signature current)
                      entry (when signed? (support/authorize-model-claim! c acting lease admission-id))]
       (when-let [request (:entry/request entry)]
-        (anomaly/let-ok [ready (observed c lease target true)
-                         live (support/entry-check c :environment/model-dispatch acting lease)]
-          (cond
-            (anomaly/anomaly? (:refusal live)) (:refusal live)
-            (:refusal live) nil
-            (not (get-in ready [:call/value :readiness/ready?]))
-            (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
-            (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
-            (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)])))))))))
+        (anomaly/let-ok [refused (:refusal (support/entry-check c :environment/model-dispatch acting lease))]
+          (when-not refused
+            (anomaly/let-ok [ready (observed c lease target true)]
+              (cond
+                (not (get-in ready [:call/value :readiness/ready?]))
+                (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
+                (nil? (admission/grant-refusal :effect/provision current acting request (support/now c)))
+                (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)])))))))))))
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
@@ -179,7 +178,8 @@
    set again after. `settled` runs after the receipt, on the same thread,
    its value ignored: telemetry that never delays or fails the receipt."
   [c operation acting lease call & [settled model-info]]
-  (let [subject (receipt/lease-subject acting lease)
+  (let [subject (cond-> (receipt/lease-subject acting lease)
+                  model-info (assoc :receipt/effect-id (:admission/model-effect-id model-info)))
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
         {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease model-info))]
     (cond
