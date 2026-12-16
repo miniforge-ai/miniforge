@@ -17,10 +17,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} unconfirmed [messages invoked?]
-  (failure (if invoked? :unknown-outcome :failed) (:dispatch/unconfirmed-message messages)))
-
 (defn ^{:stratum 1} not-submitted [messages]
   (failure :failed (get messages :dispatch/not-submitted-message (:dispatch/unconfirmed-message messages))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} unconfirmed [messages invoked?]
+  (if invoked?
+    (failure :unknown-outcome (:dispatch/unconfirmed-message messages))
+    (not-submitted messages)))
 
 (comment (unconfirmed {} true))

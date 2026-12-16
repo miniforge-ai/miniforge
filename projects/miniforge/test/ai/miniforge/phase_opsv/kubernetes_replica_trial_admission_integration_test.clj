@@ -4,7 +4,9 @@
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authority]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
+            [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]
             [slingshot.slingshot :refer [try+ throw+]]))
 
@@ -18,12 +20,18 @@
 (defn- ^{:stratum 0} armed-clock [armed? failure clock]
   (if @armed? (throw+ failure) (clock)))
 
+(defn- ^{:stratum 0} unavailable-authority! [& _]
+  (throw+ (IllegalStateException.)))
+
+(defn- ^{:stratum 0} retained-record [{:keys [host/runtime request]}]
+  (effect/read-record (:effects-directory runtime) (:effect/id request)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check-stop-after-proposal! [{:keys [host/runtime request] :as scenario}]
+(defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
   (with-redefs [audit/record! (partial after-proposal! audit/record! (partial trial/change! :stop scenario))]
     (let [[_ calls] (trial/execute scenario)
-          record (effect/read-record (:effects-directory runtime) (:effect/id request))]
+          record (retained-record scenario)]
       (is (= :failed (:effect/state record)))
       (is (empty? (trial/mutations calls))))))
 
@@ -41,6 +49,14 @@
         (is (zero? (:in-flight status)))
         (is (some? (:grant/revoked-at (trial/current-grant scenario))))))))
 
+(defn- ^{:stratum 1} check-closed-authority! [scenario]
+  (with-redefs [authority/call! unavailable-authority!]
+    (let [[_ calls] (trial/execute scenario)
+          record (retained-record scenario)]
+      (is (= :failed (:effect/state record)))
+      (is (= (msg/ts :replicas/submission-refused) (:effect/failure record)))
+      (is (empty? (trial/mutations calls))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} stop-after-proposal-audit-persistently-refuses-the-replica-patch
@@ -48,5 +64,8 @@
 
 (deftest ^{:stratum 2} fatal-replica-commit-clock-error-releases-the-slot-and-rethrows
   (trial/with-executable check-fatal-clock!))
+
+(deftest ^{:stratum 2} authority-exception-before-launch-is-not-a-reconciliation-request
+  (trial/with-executable check-closed-authority!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-replica-trial-admission-integration-test))

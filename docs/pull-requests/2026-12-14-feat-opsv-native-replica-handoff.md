@@ -26,6 +26,8 @@ after proposal audit but before submission, the commit recheck records
 a refusal without dispatch. Release the in-flight counter before
 propagating failures to the existing cleanup. Preserve the distinction
 between known refusal and a launch whose outcome is unconfirmed.
+An authority exception before the launch callback records a
+non-submission diagnostic rather than asking for reconciliation.
 The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan
