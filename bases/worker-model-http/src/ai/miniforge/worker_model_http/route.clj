@@ -40,7 +40,8 @@
 (defn- ^{:stratum 1} dispatch! [ports prepare! profile token input]
   (let [effect-id (guarded-prepare prepare! token profile input)]
     (cond
-      (= ::unavailable effect-id) (response/error 503 "model_authority_unavailable")
+      (or (= ::unavailable effect-id) (#{:unavailable :fault :timeout} (:anomaly/type effect-id)))
+      (response/error 503 "model_authority_unavailable")
       (not (uuid? effect-id)) (response/error 403 "model_request_refused")
       :else
       (let [{:model/keys [provider-id output] :as result}

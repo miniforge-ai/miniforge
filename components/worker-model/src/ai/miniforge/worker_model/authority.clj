@@ -60,23 +60,26 @@
 
 (defn ^{:stratum 2} allowed?
   [{:keys [current-credential! current-lease! current-grant! clock authorize!]} credential auth proposal input id]
-  (let [scope (assoc proposal :effect/id id)]
+  (let [scope (assoc proposal :effect/id id)
+        hosted? (some? (:model/context-sha256 auth))]
     (when (true? (port-call authorize! scope input))
       (let [worker (:model/binding auth)
-            current (if (:model/context-sha256 auth)
+            current (if hosted?
                       (port-call current-lease! worker (:model/acting auth))
-                      (port-call current-lease! worker))
-            principal (get-in auth [:model/acting :acting/principal-id])
-            grant-id (:model/invocation-grant-id auth)
-            current-grant (resolve-grant current-grant! principal id grant-id)
-            held (when (and current-credential! (:model/context-sha256 auth))
-                   (port-call current-credential! credential))
-            now (port-call clock)]
-        (and (credential-live? auth held now)
-             (binding/live? auth current now)
-             (= grant-id (:grant/id current-grant))
-             (= :effect/spend (:grant/effect-class current-grant))
-             (grant/signed? current-grant)
-             (grant/authorized? (grant/authorize current-grant {:effect/scope scope :usage/count 1} now)))))))
+                      (port-call current-lease! worker))]
+        ;; Hosted readiness can wait on the provider. Read policy again
+        ;; after observation, before the final grant and credential reads.
+        (when (or (not hosted?) (true? (port-call authorize! scope input)))
+          (let [principal (get-in auth [:model/acting :acting/principal-id])
+                grant-id (:model/invocation-grant-id auth)
+                current-grant (resolve-grant current-grant! principal id grant-id)
+                held (when (and current-credential! hosted?) (port-call current-credential! credential))
+                now (port-call clock)]
+            (and (credential-live? auth held now)
+                 (binding/live? auth current now)
+                 (= grant-id (:grant/id current-grant))
+                 (= :effect/spend (:grant/effect-class current-grant))
+                 (grant/signed? current-grant)
+                 (grant/authorized? (grant/authorize current-grant {:effect/scope scope :usage/count 1} now)))))))))
 
 (comment ::trusted-model-authority)
