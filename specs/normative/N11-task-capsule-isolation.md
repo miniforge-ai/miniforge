@@ -265,6 +265,10 @@ commands MUST NOT be restored from the checkpoint or revived by a late result.
 
 ### 5.1 Schema
 
+The signed runtime classes are `:docker`, `:k8s`, `:vm`, `:wasm` and `:worktree`.
+For local execution the signed allowlist MUST be exactly `#{:worktree}`. This class runs on the host
+without a capsule. A governed allowlist MUST contain only capsule classes and MUST be nonempty.
+
 Each task capsule is created from a **runtime specification**:
 
 ```clojure
@@ -586,7 +590,7 @@ Implementations MUST provide these methods:
      Returns:
        {:environment-id uuid
         :workdir        string             ; absolute path inside capsule
-        :runtime-class  keyword            ; matches executor-type
+        :runtime-class  keyword            ; canonical class (§10.3)
         :image-digest   string             ; OPTIONAL for container substrates
         :acquired-at    inst}
      MUST fail (not downgrade) if the requested substrate is unavailable.")
@@ -714,9 +718,14 @@ Implementations MUST provide an executor registry and selection API:
 ;; Returns a TaskExecutor or throws :no-conformant-executor
 ```
 
-Selection MUST respect N11.MD.1 (no silent downgrade): in `:governed` mode,
-`:worktree` is NEVER selected unless explicitly preferred AND the execution
-mode permits it.
+Before selection the controller MUST derive mode and allowed classes from the verified identity.
+It MUST map executor type `:kubernetes` to `:k8s` and `:worktree` to `:worktree`.
+Executor types `:docker`, `:vm` and `:wasm` map to the identically named classes.
+The controller MUST reject unknown mappings and exclude any candidate outside the signed allowlist,
+isolation constraints or current policy. A preference can order eligible candidates only.
+An empty selection MUST fail before acquisition (§7.3). The controller MUST check the acquired
+class against the selected class before use and record the canonical class in evidence.
+A governed run MUST never select `:worktree`, even on explicit request.
 
 ### 10.4 Evidence Emissions
 
@@ -787,10 +796,7 @@ and `:resources`. The `:workspace` key from the runtime specification MUST be ad
 
 ### 11.3 Runner Execution Mode Selection
 
-The controller MUST derive execution mode from verified claims and filter executors by admitted runtime
-classes, constraints and current policy. Compare the canonical runtime class (§5) after mapping executor
-identifiers such as `:kubernetes` to `:k8s`. Reject unknown mappings and empty selections.
-The following pseudocode illustrates the order of checks.
+This example illustrates the selection checks in §10.3.
 
 ```clojure
 (defn- acquire-execution-environment! [verified-attempt registry]
@@ -855,6 +861,8 @@ The following are already conformant with this spec or are in the right directio
 Full-stop conformance tests MUST cover unresponsive capsules, partial failures,
 UID/name reuse, sibling survival, and late responses. They MUST verify no export
 or workload compensation runs during shutdown.
+Test that a signed `:k8s` allowance admits the Kubernetes executor and excludes unknown types.
+Test that only a signed local run allowing `:worktree` can select the worktree executor.
 Tests MUST distinguish an omitted mode at fresh admission (sign governed) from a missing mode in a
 signed identity (reject). Test an explicit eligible local request and a policy that disallows it.
 Identity-mode tests MUST cover governed start and crash, both manual resume spellings, rewind, automatic retry,
