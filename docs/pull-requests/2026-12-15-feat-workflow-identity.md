@@ -19,10 +19,16 @@ The runner needs to distinguish the admitted workflow from mutable resume option
 Expose the existing strict canonical bytes in runtime signing. Check closed claims, recovery links
 and runtime classes. A local identity allows only the worktree class.
 
+The controller signs an identity and verifies it against the expected run, tenant, authority root
+and protected digest. Record verification rebuilds the binding from the expected owner, kind, ID
+and actual content. Callers must validate the record schema before signing and supply the expected
+scope independently on read. The evidence adapter must check its outer seals separately.
+
 ## Testing Plan
 
 Check dropped fields, extra fields, malformed digests, mode changes and invalid recovery links.
-Check the signed fixture from the design against the v1 encoding.
+Reproduce both published digests and HMACs from the v1 identity and event fixtures.
+Check wrong keys, subject substitution, changed content, extra fields and stale generations.
 
 ## Deployment Plan
 

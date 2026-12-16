@@ -4,7 +4,8 @@
 (ns ai.miniforge.workflow-identity.interface
   "API surface class 1. Trusted controller operations on v1 workflow identities."
   (:require [ai.miniforge.workflow-identity.schema :as schema]
-            [ai.miniforge.workflow-identity.seal :as seal]))
+            [ai.miniforge.workflow-identity.seal :as seal]
+            [ai.miniforge.workflow-identity.binding :as binding]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -19,5 +20,13 @@
 (def ^{:stratum 0} verified-claims
   "Verify the pinned subject and digest. Return claims or nil."
   seal/verified-claims)
+
+(def ^{:stratum 0} bind-record
+  "Bind a final trusted record to the verified run or attempt. Nil on refusal."
+  binding/bind-record)
+
+(def ^{:stratum 0} record-valid?
+  "Verify the content, owner, kind, ID and signature of a stored record."
+  binding/record-valid?)
 
 (comment (claims? {}))
