@@ -45,23 +45,27 @@
       false)))
 
 (defn ^{:stratum 0} create
-  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge model-grant-directory]
+  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge
+            model-grant-directory model-authority-pin verify-model-owner-gone!]
     :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
-  (anomaly/let-ok [store (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
-    (cond-> {:controller/id (random-uuid)
-             :controller/provider provider
-             :controller/clock clock
-             :controller/sleep! sleep!
-             :controller/spans! spans!
-             :controller/emit! emit!
-             :controller/persist! persist!
-             :controller/ledger ledger
-             :controller/current-grant (if store (partial grant/current (:store/directory store)) current-grant)
-             :controller/model-authority store
-             :controller/claim-ttl-ms claim-ttl-ms
-             :controller/judge (judge-settings/resolved judge)
-             :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}
-      store (assoc :controller/revoke-grant! (partial grant/revoke-stored! (:store/directory store))))))
+  (anomaly/let-ok [opened (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
+    (if (and opened (not= model-authority-pin (select-keys opened [:store/id :store/marker-file])))
+      (refusal/reason-anomaly :anomalies.agent-environment/model-store-unverified {})
+      (let [store (when opened (assoc opened :store/verify-owner-gone! verify-model-owner-gone!))]
+        (cond-> {:controller/id (random-uuid)
+                 :controller/provider provider
+                 :controller/clock clock
+                 :controller/sleep! sleep!
+                 :controller/spans! spans!
+                 :controller/emit! emit!
+                 :controller/persist! persist!
+                 :controller/ledger ledger
+                 :controller/current-grant (if store (partial grant/current (:store/directory store)) current-grant)
+                 :controller/model-authority store
+                 :controller/claim-ttl-ms claim-ttl-ms
+                 :controller/judge (judge-settings/resolved judge)
+                 :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}
+          store (assoc :controller/revoke-grant! (partial grant/revoke-stored! (:store/directory store))))))))
 
 (defn ^{:stratum 0} telemetry-failed!
   "Count `failure` in the controller's telemetry failures and keep it as the last one. Returns nil."

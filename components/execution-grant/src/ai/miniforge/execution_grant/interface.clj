@@ -198,6 +198,11 @@
    false for create? so a missing ownership file cannot prove a drain."
   admission-store/with-owner!)
 
+(def ^{:stratum 0} model-recovery-allowed?
+  "Verify the original lock domain or trusted evidence of owner cessation
+   while holding the existing ownership lock."
+  admission-store/recovery-allowed?)
+
 (defn ^{:stratum 0} with-admission!
   "Run one short trusted admission under the same grant store lock as
    revoke-stored!. Lock the supplied UUIDs in deterministic order, and

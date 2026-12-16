@@ -25,6 +25,7 @@
    [ai.miniforge.effect-transaction.core :as core]
    [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
    [ai.miniforge.effect-transaction.guarded-commit :as guarded]
+   [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
@@ -151,13 +152,15 @@
   (let [dir (:store/directory owner)
         owner-id (:store/id owner)]
     (grant/with-model-owner! owner id false
-      #(anomaly/let-ok [current (store/read-record dir id)
-                       settled (if (and (= owner-id (:effect/owner-store-id current))
-                                        (= :reconciled (:effect/state current)))
-                                 current
-                                 (reconcile/reconcile! dir {:effect/id id} probe! now owner-id))
-                       _ (durability/confirm! (store/record-file dir id))]
-         settled))))
+      #(anomaly/let-ok [current (store/read-record dir id)]
+         (if (and (= owner-id (:effect/owner-store-id current))
+                  (grant/model-recovery-allowed? owner (:effect/dispatch-backend current) id))
+           (anomaly/let-ok [settled (if (= :reconciled (:effect/state current))
+                                      current
+                                      (reconcile/reconcile! dir {:effect/id id} probe! now owner-id))
+                            _ (durability/confirm! (store/record-file dir id))]
+             settled)
+           (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id}))))))
 
 (def ^{:stratum 0} commit-current!
   "API surface class 1: trusted-process runtime commit, returning EDN or anomaly.

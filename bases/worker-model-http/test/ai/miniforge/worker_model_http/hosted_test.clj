@@ -48,11 +48,12 @@
         credentials (ledger/file-ledger (str directory "/credentials"))
         launches (ledger/file-ledger (str directory "/launches"))
         provider (env/fake-provider {})
+        pin (select-keys (grant/open-admission-store! directory) [:store/id :store/marker-file])
         receipts (atom [])
         environment (env/create-controller
                      {:provider provider :clock #(deref now)
                       :emit! #(swap! receipts conj %) :persist! (constantly nil) :ledger (env/memory-ledger)
-                      :model-grant-directory directory})
+                      :model-grant-directory directory :model-authority-pin pin})
         controls (ledger/file-ledger (str directory "/controls"))
         before-control-read! (atom (fn [_] nil))
         before-control-write! (atom (fn [_] nil))
@@ -68,7 +69,7 @@
                  :grant-directory directory :effect-directory directory :clock #(deref now)
                  :controls observed-controls :launches launches
                  :generate! (fn [call] (swap! calls conj call) (@respond! call))}]
-    {:options options :now now :controls controls :launches launches :before-read! before-control-read!
+    {:options options :now now :controls controls :launches launches :pin pin :before-read! before-control-read!
      :before-write! before-control-write! :respond! respond! :provider provider :receipts receipts
      :calls calls :authority (model/hosted-authority options)}))
 
@@ -123,6 +124,21 @@
      (update-control! controls (:acting/tenant-id acting)
                       #(assoc-in % [:approvals (:effect/id scope)] {:approval approval :envelope envelope}))
      scope)))
+
+(deftest ^{:stratum 1} test-a-backup-copy-does-not-match-the-original-authority-pin
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [pin]} (runtime directory)
+            copy-root (str directory "/stale-copy")
+            marker (io/file directory "grants" ".admission-store.edn")
+            copied (io/file copy-root "grants" ".admission-store.edn")]
+        (io/make-parents copied)
+        (io/copy marker copied)
+        (let [opened (env/create-controller
+                      {:provider (env/fake-provider {}) :clock #(Instant/now)
+                       :emit! (constantly nil) :persist! (constantly nil) :ledger (env/memory-ledger)
+                       :model-grant-directory copy-root :model-authority-pin pin})]
+          (is (= :unavailable (:anomaly/type opened))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -288,7 +304,8 @@
         (is (= lost (env/model-dispatch! environment acting lease id (fn [_ _] lost))))
         (is (= :outcome/uncertain (:call/outcome (env/cancel! environment acting lease))))
         (let [other (assoc-in environment [:controller/model-authority :store/lock-domain] (random-uuid))
-              replacement (assoc environment :controller/id (random-uuid))]
+              replacement (assoc-in other [:controller/model-authority :store/verify-owner-gone!]
+                                    #(= id (:effect/id %)))]
           (is (= :outcome/uncertain (:call/outcome (env/release! other acting lease))))
           (is (= :outcome/applied (:call/outcome (env/release! replacement acting lease)))))
         (is (= :outcome/applied (:receipt/outcome (last @receipts))))
@@ -383,7 +400,7 @@
 (deftest ^{:stratum 2} test-reconciliation-waits-for-the-dispatch-owner
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority respond! now] :as r} (runtime directory)
+      (let [{:keys [authority respond! now options] :as r} (runtime directory)
             {:keys [credential] :as workload} (workload r)
             id (:effect/id (approve! r workload fixture/turn #{:fixture/public}))
             reconcile! (:reconcile! authority)
@@ -397,6 +414,10 @@
                   nil))
         (is (= 502 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= 0 @probes))
+        (let [away (model/hosted-authority
+                     (assoc-in options [:environment :controller/model-authority :store/lock-domain] (random-uuid)))]
+          (is (= :unavailable (:anomaly/type ((:reconcile! away) id probe! @now))))
+          (is (= 0 @probes)))
         (let [settled (reconcile! id probe! @now)]
           (is (= :reconciled (:effect/state settled)))
           (is (= settled (reconcile! id probe! @now))))

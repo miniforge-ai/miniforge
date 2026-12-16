@@ -25,6 +25,7 @@
   :anomalies.agent-environment/namespace-key-unavailable "The provider does not offer a namespace key"
   :anomalies.agent-environment/namespace-key-ungranted "The provision grant does not allow a namespace key"
   :anomalies.agent-environment/preflight-failed "The provider cannot supply this environment"
+  :anomalies.agent-environment/model-store-unverified "The model authority store does not match its configured pin"
   :anomalies.agent-environment/environment-not-ready "The environment is not ready for a model dispatch"
   :anomalies.agent-environment/readiness-unsupported "The provider cannot judge readiness"
   :anomalies.agent-environment/observe-timeout

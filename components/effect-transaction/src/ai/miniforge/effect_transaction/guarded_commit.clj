@@ -30,10 +30,12 @@
       (reset! slot result)
       result)))
 
-(defn- ^{:stratum 0} confirmed-claim! [dir t now deadline]
-  (anomaly/let-ok [claimed (record/advance! dir t {:effect/state :committing :effect/authority :granted} now)
+(defn- ^{:stratum 0} confirmed-claim! [dir t now deadline backend]
+  (let [changes (cond-> {:effect/state :committing :effect/authority :granted}
+                  backend (assoc :effect/dispatch-backend backend))]
+    (anomaly/let-ok [claimed (record/advance! dir t changes now)
                    _ (durability/confirm! (store/record-file dir (:effect/id t)))]
-    {:claim/record claimed :claim/deadline deadline}))
+      {:claim/record claimed :claim/deadline deadline})))
 
 (defn- ^{:stratum 0} settle-dispatched! [dir claimed effect-fn]
   (let [id (:effect/id claimed)
@@ -65,12 +67,15 @@
       (anomaly/let-ok [allowed (permit!)]
         (let [now (clock)
               permit-deadline (:admission/expires-at allowed)
-              grant-deadline (->instant (:grant/expires-at current))]
-          (if (and (or (true? allowed)
+              grant-deadline (->instant (:grant/expires-at current))
+              backend (:admission/backend allowed)]
+          (if (and (.isAfter ^Instant grant-deadline ^Instant now)
+                   (or (not (:effect/owner-store-id t)) backend)
+                   (or (true? allowed)
                        (and (instance? Instant permit-deadline) (.isAfter ^Instant permit-deadline ^Instant now)))
                    (eligible? t current now))
             (let [deadline (if permit-deadline (first (sort [permit-deadline grant-deadline])) grant-deadline)]
-              (confirmed-claim! dir t now deadline))
+              (confirmed-claim! dir t now deadline backend))
             (denied t))))
       (denied t))))
 

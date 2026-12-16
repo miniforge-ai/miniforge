@@ -14,8 +14,11 @@ and the binding. A restart can resume using the same ledger.
 
 ## Compose the hosted gateway
 
-- Configure the environment controller with `:model-grant-directory`, then
-  create `worker-model/hosted-authority` with that controller, a durable
+- Open the authority store once and retain its `:store/id` and
+  `:store/marker-file` in trusted deployment configuration outside the
+  store. Pass both as `:model-authority-pin` with `:model-grant-directory`
+  to the controller. A restored store needs an operator fence and verified
+  spend history before it can be pinned. Create `worker-model/hosted-authority` with that controller, a durable
   credential ledger, launch ledger, clock and trusted provider. Use
   `hosted-policy-key` to locate each tenant’s record. Publish policy and
   approval updates through `:write-controls!` with the tenant ID and
@@ -42,7 +45,9 @@ and the binding. A restart can resume using the same ledger.
   checks current tenant and bearer revisions and their earliest deadline.
   On release, a controller verifies the original physical store and local
   lock domain before clearing a stale admission. A replacement on the
-  same verified backend can recover it. Other backends leave it pending.
+  same verified backend can recover it. Recovery across lock domains
+  requires the trusted `:verify-model-owner-gone!` port to verify that
+  the original owner is gone. Otherwise the admission stays pending.
   Teardown never replays the effect. The
   gateway confirms the claim on disk and rechecks the deadline before
   calling the provider. It confirms settlement before acknowledging the

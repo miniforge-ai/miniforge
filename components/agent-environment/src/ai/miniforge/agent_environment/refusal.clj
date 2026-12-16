@@ -47,6 +47,7 @@
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
    :unavailable #{:anomalies.agent-environment/environment-not-ready
+                 :anomalies.agent-environment/model-store-unverified
                  :anomalies.agent-environment/key-revocation-uncertain
                  :anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
                  :anomalies.agent-environment/revocation-publisher-unavailable

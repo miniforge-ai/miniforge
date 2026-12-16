@@ -32,6 +32,20 @@
 
 (defonce ^{:stratum 0 :private true} local-process (random-uuid))
 
+(defn ^{:stratum 0} recovery-allowed?
+  "Call under the existing ownership lock. A different lock domain needs
+   trusted operator evidence that the previous owner cannot run."
+  [store previous effect-id]
+  (let [verify! (:store/verify-owner-gone! store)
+        domain (:store/lock-domain previous)]
+    (and (uuid? domain)
+         (string? (:store/marker-file previous))
+         (or (= previous (select-keys store [:store/marker-file :store/lock-domain]))
+             (and verify!
+                  (true? (verify! {:effect/id effect-id :store/id (:store/id store)
+                                   :previous-backend previous
+                                   :current-backend (select-keys store [:store/marker-file :store/lock-domain])})))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} lock-domain []

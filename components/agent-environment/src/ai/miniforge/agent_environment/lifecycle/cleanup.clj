@@ -69,9 +69,8 @@
   (let [store (:controller/model-authority c)]
     (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id model-backend]}]]
                       (when (and (uuid? model-store-id) (= model-store-id (:store/id store))
-                                 (uuid? (:store/lock-domain model-backend))
-                                 (= model-backend (select-keys store [:store/marker-file :store/lock-domain]))
-                                 (true? (grant/with-model-owner! store model-effect-id false (constantly true))))
+                                 (true? (grant/with-model-owner! store model-effect-id false
+                                          #(grant/model-recovery-allowed? store model-backend model-effect-id))))
                         id)))
           (support/model-admissions entry))))
 

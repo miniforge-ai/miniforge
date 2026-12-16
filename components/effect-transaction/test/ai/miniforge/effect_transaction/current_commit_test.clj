@@ -98,6 +98,17 @@
     (is (empty? @received))
     (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
 
+(deftest ^{:stratum 1} exact-grant-expiry-leaves-the-proposal-unclaimed-test
+  (let [dir (fixture/tmp-dir)
+        {g :grant t :transaction} (fixture/merge-case! dir)
+        received (atom [])
+        admit! (fn [claim!] (claim! g (constantly true)))]
+    (is (= :unauthorized
+           (:anomaly/type (fx/commit-guarded! dir t (constantly (:grant/expires-at g)) admit!
+                                               (partial capture-success! received)))))
+    (is (empty? @received))
+    (is (= :proposed (:effect/state (fx/read-record dir (:effect/id t)))))))
+
 (deftest ^{:stratum 1} expiry-during-claim-confirmation-fences-delivery-test
   (let [dir (fixture/tmp-dir)
         {g :grant t :transaction} (fixture/merge-case! dir)

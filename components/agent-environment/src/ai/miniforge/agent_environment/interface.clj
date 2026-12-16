@@ -77,8 +77,10 @@
    holds before submitting anything new. `:current-grant` is the trusted
    grant authority: `(current-grant grant-id)` returns that grant as it
    stands now, revocation included, nil when absent, or an anomaly. Hosted
-   controllers supply :model-grant-directory as the shared grant authority.
-   The configured store supplies grant reads for every controller operation. The
+   controllers supply :model-grant-directory and an independently retained
+   :model-authority-pin. That store supplies every grant read and write.
+   An optional trusted :verify-model-owner-gone! port authorizes recovery
+   across lock domains after the original process has been fenced. The
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy, export and judge also need the acquire's grant to still authorize
