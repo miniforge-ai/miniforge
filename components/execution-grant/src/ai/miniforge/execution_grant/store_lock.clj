@@ -27,29 +27,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} open-channel [^File file]
+(defn- ^{:stratum 1} open-channel [^File file create?]
   (try
     (if (path/safe? file)
-      (do (io/make-parents file)
-          (FileChannel/open (.toPath file)
-                            (into-array OpenOption [StandardOpenOption/CREATE
-                                                    StandardOpenOption/WRITE
-                                                    LinkOption/NOFOLLOW_LINKS])))
+      (let [options (cond-> [StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS]
+                      create? (conj StandardOpenOption/CREATE))]
+        (when create? (io/make-parents file))
+        (FileChannel/open (.toPath file) (into-array OpenOption options)))
       (unavailable))
     (catch Exception _ (unavailable))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} call! [dir id thunk]
-  (let [file (io/file dir "grants" (str id ".admission.lock"))
-        k (.normalize (.toPath (.getAbsoluteFile file)))
-        [before _] (swap-vals! held-paths conj k)]
-    (if (contains? before k)
-      (busy)
-      (try
-        (anomaly/let-ok [opened (open-channel file)]
-          (with-open [^FileChannel channel opened]
-            (if (try-lock channel) (thunk) (busy))))
-        (finally (swap! held-paths disj k))))))
+(defn ^{:stratum 2} call!
+  ([dir id thunk] (call! dir id true thunk))
+  ([dir id create? thunk]
+   (let [file (io/file dir "grants" (str id ".admission.lock"))
+         k (.normalize (.toPath (.getAbsoluteFile file)))
+         [before _] (swap-vals! held-paths conj k)]
+     (if (contains? before k)
+       (busy)
+       (try
+         (anomaly/let-ok [opened (open-channel file create?)]
+           (with-open [^FileChannel channel opened]
+             (if (try-lock channel) (thunk) (busy))))
+         (finally (swap! held-paths disj k)))))))
 
 (comment (call! nil nil identity))

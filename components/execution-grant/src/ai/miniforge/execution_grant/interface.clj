@@ -19,6 +19,7 @@
   "API surface class 1: internal EDN bounded effect authority, with current scope and liveness checks."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.admission-store :as admission-store]
    [ai.miniforge.execution-grant.attenuation :as attenuation]
    [ai.miniforge.execution-grant.breach :as breach]
    [ai.miniforge.execution-grant.boundary.issuance :as issuance-boundary]
@@ -174,6 +175,15 @@
    Principal, ceilings, expiry and delegation are policy-owned. Staging experiments
    require their explicit profile; this does not authenticate staging or ownership."
   issuance-boundary/issue-for-effect)
+
+(def ^{:stratum 0} open-admission-store!
+  "Open the configured grant root and confirm its shared durable identity."
+  admission-store/open!)
+
+(def ^{:stratum 0} with-model-owner!
+  "Hold the effect's ownership lock on the verified store. Recovery passes
+   false for create? so a missing ownership file cannot prove a drain."
+  admission-store/with-owner!)
 
 (defn ^{:stratum 0} with-admission!
   "Run one short trusted admission under the same grant store lock as

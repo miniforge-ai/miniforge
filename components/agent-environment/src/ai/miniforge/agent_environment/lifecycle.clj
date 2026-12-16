@@ -131,18 +131,20 @@
       (if model-info (support/admitted! c operation acting lease model-info) (support/admitted! c operation acting lease))
       :else checked)))
 
-(defn- ^{:stratum 0} model-deadline [c acting lease grant-id current]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} model-deadline [c acting lease target grant-id current]
   (let [{:keys [entry refusal]} (support/entry-check c :environment/model-dispatch acting lease)
         request (:entry/request entry)]
     (cond
       (anomaly/anomaly? refusal) refusal
       refusal nil
       (not= grant-id (:entry/grant-id entry) (:grant/id current)) nil
-      :else (anomaly/let-ok [signed? (grant/check-signature current)]
-              (when (and signed? (nil? (admission/grant-refusal :effect/provision current acting request (support/now c))))
+      :else (anomaly/let-ok [signed? (grant/check-signature current)
+                             ready (when signed? (observed c lease target true))]
+              (when (and (get-in ready [:call/value :readiness/ready?])
+                         (nil? (admission/grant-refusal :effect/provision current acting request (support/now c))))
                 (first (sort (map lease/->instant [(:grant/expires-at current) (:environment/expires-at request)]))))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
@@ -214,15 +216,16 @@
   (leased c :environment/readiness acting lease #(observed c lease %)))
 
 (defn ^{:stratum 2} model-dispatch!
-  [c acting lease {:keys [grant-directory effect-id]} dispatch!]
-  (let [run! (fn [target entry]
+  [c acting lease effect-id dispatch!]
+  (let [store (:controller/model-authority c)
+        run! (fn [target entry]
                (anomaly/let-ok [ready (observed c lease target true)]
                  (if (get-in ready [:call/value :readiness/ready?])
                    (let [id (:entry/grant-id entry)]
-                     (dispatch! id (partial model-deadline c acting lease id)))
+                     (dispatch! id (partial model-deadline c acting lease target id)))
                    (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))
-        admission {:admission/model-effect-id effect-id :admission/grant-directory grant-directory}]
-    (grant/with-admission! grant-directory [effect-id]
+        admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)}]
+    (grant/with-model-owner! store effect-id true
       #(leased c :environment/model-dispatch acting lease run! nil admission))))
 
 (defn ^{:stratum 2} exec!

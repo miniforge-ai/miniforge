@@ -1,0 +1,47 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.execution-grant.admission-store
+  "Identify the shared authority root before taking a model ownership lock."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.execution-grant.messages :as msg]
+            [ai.miniforge.execution-grant.store-lock :as lock]
+            [ai.miniforge.execution-grant.store-publication :as publication]
+            [ai.miniforge.execution-grant.store-read :as reader]
+            [clojure.java.io :as io]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} marker [dir]
+  (io/file dir "grants" ".admission-store.edn"))
+
+(defn- ^{:stratum 0} failure []
+  (anomaly/anomaly :unavailable (msg/t :store/read-failed) {}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} read-store [marker]
+  (reader/read-record marker :store/kind :model-authority
+                      [:map {:closed true} [:store/kind [:= :model-authority]] [:store/id :uuid]]
+                      failure))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} open! [dir]
+  (let [absolute (str (.normalize (.toPath (.getAbsoluteFile (io/file dir)))))
+        file (marker absolute)
+        candidate {:store/kind :model-authority :store/id (random-uuid)}]
+    (anomaly/let-ok [current (or (read-store file)
+                                 (publication/publish-with-exception-handling!
+                                  file (pr-str candidate) candidate failure #(or (read-store file) (failure))))
+                     confirmed (publication/confirm! file current failure)]
+      (assoc confirmed :store/directory absolute))))
+
+(defn ^{:stratum 2} with-owner! [{:store/keys [directory id]} effect-id create? run!]
+  (let [file (when directory (marker directory))
+        same? #(and file (uuid? id) (= id (:store/id (read-store file))))]
+    (if (same?)
+      (lock/call! directory effect-id create? #(if (same?) (run!) (failure)))
+      (failure))))
+
+(comment (open! nil))

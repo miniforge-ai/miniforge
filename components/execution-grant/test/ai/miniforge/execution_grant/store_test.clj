@@ -94,6 +94,19 @@
       (is (zero? (.waitFor (.start (ProcessBuilder. ["mkfifo" (str file)])))))
       (is (false? (path/safe? file))))))
 
+(deftest ^{:stratum 1} model-ownership-recovery-requires-the-correct-store-and-existing-lock-test
+  (let [dir (tmp-dir)
+        store (grant/open-admission-store! dir)
+        other (grant/open-admission-store! (tmp-dir))
+        mismatched (assoc other :store/id (:store/id store))
+        id (random-uuid)
+        done (constantly :owned)]
+    (is (= store (grant/open-admission-store! dir)))
+    (is (anomaly/anomaly? (grant/with-model-owner! store id false done)))
+    (is (= :owned (grant/with-model-owner! store id true done)))
+    (is (anomaly/anomaly? (grant/with-model-owner! mismatched id true done)))
+    (is (= :owned (grant/with-model-owner! store id false done)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} fresh-directory-and-reload-test

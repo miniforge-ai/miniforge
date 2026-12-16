@@ -27,7 +27,8 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,9 +45,9 @@
       false)))
 
 (defn ^{:stratum 0} create
-  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge]
+  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge model-grant-directory]
     :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
-  (let [judge-bounds (judge-settings/resolved judge)]
+  (anomaly/let-ok [store (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
     {:controller/id (random-uuid)
      :controller/provider provider
      :controller/clock clock
@@ -55,9 +56,10 @@
      :controller/emit! emit!
      :controller/persist! persist!
      :controller/ledger ledger
-     :controller/current-grant current-grant
+     :controller/current-grant (if store (partial grant/current (:store/directory store)) current-grant)
+     :controller/model-authority store
      :controller/claim-ttl-ms claim-ttl-ms
-     :controller/judge judge-bounds
+     :controller/judge (judge-settings/resolved judge)
      :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}))
 
 (defn ^{:stratum 0} telemetry-failed!

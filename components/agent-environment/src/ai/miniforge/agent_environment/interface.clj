@@ -75,7 +75,9 @@
    of the same request reconciles the reservation with what the provider
    holds before submitting anything new. `:current-grant` is the trusted
    grant authority: `(current-grant grant-id)` returns that grant as it
-   stands now, revocation included, nil when absent, or an anomaly. The
+   stands now, revocation included, nil when absent, or an anomaly. Hosted
+   controllers supply :model-grant-directory as the shared grant authority.
+   The configured store supplies grant reads for every controller operation. The
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy, export and judge also need the acquire's grant to still authorize
@@ -131,6 +133,11 @@
   (or (v/check v/Controller c v/Acting acting schema/Lease lease)
       (active-lease/active-lease c acting lease)))
 
+(defn ^{:stratum 0} model-grant-directory
+  "The verified local path of this hosted controller's authoritative grant store."
+  [c]
+  (get-in c [:controller/model-authority :store/directory]))
+
 (defn ^{:stratum 0} model-dispatch!
   "Admit one trusted synchronous model operation on the live lease and
    retain the admission until the operation returns. A concurrent cancel or
@@ -139,10 +146,9 @@
    retained provision grant ID and a function that verifies the grant under
    the live lease and returns the earliest expiry. The callback returns an
    anomaly or :call/value and :call/steps for the operation receipt."
-  [c acting lease details dispatch!]
-  (or (v/check v/Controller c v/Acting acting schema/Lease lease
-               [:map {:closed true} [:grant-directory schema/NonBlank] [:effect-id :uuid]] details fn? dispatch!)
-      (lifecycle/model-dispatch! c acting lease details dispatch!)))
+  [c acting lease effect-id dispatch!]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease :uuid effect-id fn? dispatch!)
+      (lifecycle/model-dispatch! c acting lease effect-id dispatch!)))
 
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.

@@ -63,13 +63,15 @@
   [entry]
   (and (= :state/released (:entry/state entry)) (nil? (:entry/environment entry))))
 
-(defn- ^{:stratum 0} ended-model-calls [entry]
+(defn- ^{:stratum 0} ended-model-calls [c entry]
   ;; Once the ledger fences new admissions, successfully taking this lock
   ;; proves the old dispatcher no longer owns the callback. Never replay it.
-  (into #{} (keep (fn [[id {:admission/keys [model-effect-id grant-directory]}]]
-                    (when (true? (grant/with-admission! grant-directory [model-effect-id] (constantly true)))
-                      id)))
-        (support/model-admissions entry)))
+  (let [store (:controller/model-authority c)]
+    (into #{} (keep (fn [[id {:admission/keys [model-effect-id model-store-id]}]]
+                      (when (and (uuid? model-store-id) (= model-store-id (:store/id store))
+                                 (true? (grant/with-model-owner! store model-effect-id false (constantly true))))
+                        id)))
+          (support/model-admissions entry))))
 
 (defn- ^{:stratum 0} outcome-recorded
   "Once deletion is verified, calls running inside the environment end.
@@ -84,9 +86,10 @@
         deleted? (support/with-admissions live))
       entry)))
 
-(defn- ^{:stratum 0} cleanup-steps [steps recorded]
+(defn- ^{:stratum 0} cleanup-steps [steps recorded before]
   (cond-> steps
-    (seq (support/model-admissions (:ledger/after recorded)))
+    (or (seq (support/model-admissions (:ledger/after recorded)))
+        (and (anomaly/anomaly? recorded) (seq (support/model-admissions before))))
     (conj (receipt/step :step/admitted-calls-ended :outcome/uncertain))))
 
 (defn- ^{:stratum 0} superseded
@@ -163,9 +166,9 @@
                      _ (unowned cleanup changed lease now)]
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
             recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
-                                                (ended-model-calls (:ledger/after changed))))
+                                                (ended-model-calls c (:ledger/after changed))))
             settled (or (superseded cleanup recorded) recorded)
-            steps (cleanup-steps steps recorded)]
+            steps (cleanup-steps steps recorded (:ledger/after changed))]
         (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))
 
 (defn ^{:stratum 2} cleaned-under!
@@ -187,8 +190,8 @@
       {:cleanup/receipt nil :cleanup/recorded changed}
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
             recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?
-                                                (ended-model-calls (:ledger/after changed))))
-            steps (cleanup-steps steps recorded)
+                                                (ended-model-calls c (:ledger/after changed))))
+            steps (cleanup-steps steps recorded (:ledger/after changed))
             outcome (receipt/steps-outcome steps)
             cleaned (controller/record! c subject :environment/release outcome steps reason)]
         {:cleanup/receipt cleaned :cleanup/recorded recorded}))))
