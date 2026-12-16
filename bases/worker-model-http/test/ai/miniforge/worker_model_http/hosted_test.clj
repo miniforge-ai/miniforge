@@ -268,7 +268,9 @@
           (is (= 503 (:status (original (request)))))
           (is (empty? @calls))
           (is (= :unavailable (:anomaly/type ((:write-controls! peer-authority) tenant revision entry))))
-          (is (map? ((:write-controls! peer-authority) tenant revision allowed)))
+          (is (= {:ledger/revision (inc revision)} ((:write-controls! peer-authority) tenant revision allowed)))
+          (let [reopened (ledger/file-ledger (control-dir directory))]
+            (is (= (inc revision) (:ledger/revision (store/read-entry reopened key)))))
           (is (= 200 (:status (peer (request)))))
           (is (= 409 (:status (original (request)))))
           (is (= 1 (count @calls))))))))
@@ -846,7 +848,7 @@
         (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-hosted-confirmation-requires-the-exact-spend-record
-  (doseq [[state status expected-calls] [[:committing 409 0] [:succeeded 502 1]]]
+  (doseq [[state expected-calls] [[:committing 0] [:succeeded 1]]]
     (fixture/with-store
       (fn [directory]
         (let [{:keys [authority calls] :as r} (runtime directory)
@@ -862,7 +864,9 @@
                                                  (spit file (str/replace (slurp file) (str ":effect/state " state)
                                                                          ":effect/state :unknown-outcome")))
                                                result))]
-            (is (= status (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
+            (let [response (handler (fixture/post (:credential/token credential) fixture/turn))]
+              (is (= 502 (:status response)))
+              (is (= (str id) (get-in response [:headers "x-miniforge-effect-id"])))))
           (is (= :unknown-outcome (:effect/state (effect/read-record (effect-dir directory) id))))
           (is (= expected-calls (count @calls))))))))
 

@@ -53,14 +53,17 @@
       (anomaly/anomaly? result) cleared
       :else (assoc-in cleared [:anomaly/data :publication/committed-revision] (:ledger/revision result)))))
 
-(defn- ^{:stratum 0} retry-revision [shared key intent]
-  (anomaly/let-ok [{:ledger/keys [revision entry]} (store/read-entry shared key)]
-    (let [base (:publication/revision intent)]
-      (if (or (= revision base)
-              (and (> (or revision 0) (or base 0))
-                   (= (:publication/digest intent) (hash/content-hash entry))))
-        {:revision revision}
-        (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)))))
+(defn- ^{:stratum 0} resume-value! [shared key intent entry]
+  (anomaly/let-ok [current (store/read-entry shared key)]
+    (let [revision (:ledger/revision current)
+          base (:publication/revision intent)]
+      (cond
+        (= revision base) (store/write-entry! shared key base entry)
+        (and (= revision (inc (or base 0)))
+             (= (:publication/digest intent) (hash/content-hash (:ledger/entry current))))
+        (anomaly/let-ok [_ (store/confirm-entry! shared key current)]
+          {:ledger/revision revision})
+        :else (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)))))
 
 (defn- ^{:stratum 0} receipt-matches? [receipt value]
   (= [(:publication/committed-revision receipt) (:publication/digest receipt)]
@@ -110,9 +113,9 @@
                                           (anomaly/let-ok [current (store/read-entry writer key)]
                                             (if (= revision (:ledger/revision current))
                                               (store/write-entry! writer fence (:ledger/revision before) intent)
-                                              (revision-conflict))))
-                             applicable (if recovering? (retry-revision writer key intent) {:revision revision})]
-              (let [result (store/write-entry! writer key (:revision applicable) entry)]
+                                              (revision-conflict))))]
+              (let [result (if recovering? (resume-value! writer key intent entry)
+                             (store/write-entry! writer key revision entry))]
                 (if (and (anomaly/anomaly? result) (or recovering? (get-in result [:anomaly/data :ledger/undo])))
                   result
                   (let [published (release-fence! writer fence pending retained intent result)]

@@ -111,9 +111,11 @@
   "Claim the exact expected proposal in a trusted, synchronous admission.
    Admission calls claim! with the locked current grant and a final
    permit! check. permit! returns true or a live :admission/expires-at
-   deadline. Admission must return claim!'s result itself to authorize
-   delivery. A refusal after claiming settles it as unsent. The provider
-   runs after the host releases the grant locks."
+   deadline. Delivery requires the exact claim! result and a durable
+   claim. A refusal or unconfirmed publication settles the claim as
+   unsent if it is still owned. An unconfirmed settlement returns an
+   unknown outcome with the effect ID. The provider runs after the
+   host releases the grant locks."
   guarded/commit!)
 
 (def ^{:stratum 0} attempt-id

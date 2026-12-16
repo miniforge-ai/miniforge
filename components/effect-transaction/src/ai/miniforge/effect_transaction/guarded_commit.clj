@@ -29,12 +29,12 @@
       (reset! slot result)
       result)))
 
-(defn- ^{:stratum 0} confirmed-claim! [dir t now deadline backend current?]
+(defn- ^{:stratum 0} publish-claim! [dir t now deadline backend current?]
   (let [changes (cond-> {:effect/state :committing :effect/authority :granted}
                   backend (assoc :effect/dispatch-backend backend))]
-    (anomaly/let-ok [claimed (record/advance! dir t changes now)
-                   _ (store/confirm-exact! dir claimed)]
+    (anomaly/let-ok [claimed (record/advance! dir t changes now)]
       {:claim/record claimed :claim/deadline deadline
+       :claim/confirmed? (= claimed (store/confirm-exact! dir claimed))
        :claim/current? (if (current?) current? (constantly false))})))
 
 (defn- ^{:stratum 0} unknown [record]
@@ -65,13 +65,13 @@
                        (and (instance? Instant permit-deadline) (.isAfter ^Instant permit-deadline ^Instant now)))
                    (eligible? t current now))
             (let [deadline (if permit-deadline (first (sort [permit-deadline grant-deadline])) grant-deadline)]
-              (confirmed-claim! dir t now deadline backend current?))
+              (publish-claim! dir t now deadline backend current?))
             (denied t))))
       (denied t))))
 
 (defn- ^{:stratum 1} deliver! [dir claimed clock effect-fn admitted]
-  (let [{:claim/keys [record deadline current?]} claimed
-        refused? (not (identical? claimed admitted))
+  (let [{:claim/keys [record deadline current? confirmed?]} claimed
+        refused? (or (not confirmed?) (not (identical? claimed admitted)))
         interrupted? (when refused? (or (Thread/interrupted) (instance? InterruptedException admitted)))]
     (try
       (if (current-claim? dir record current?)

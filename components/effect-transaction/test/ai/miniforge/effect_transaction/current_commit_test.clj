@@ -99,16 +99,25 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} unconfirmed-claim-cannot-reach-the-provider-test
-  (let [dir (fixture/tmp-dir)
-        {g :grant t :transaction} (fixture/merge-case! dir)
-        received (atom [])
-        outage (anomaly/anomaly :fault "fixture claim confirmation failed" {})
-        admit! (fn [claim!] (claim! g (constantly true)))]
-    (with-redefs [durability/confirm! (constantly outage)]
-      (is (= outage (fx/commit-guarded! dir t (constantly fixture/now) admit!
-                                        (partial capture-success! received)))))
-    (is (empty? @received))
-    (is (= :committing (:effect/state (fx/read-record dir (:effect/id t)))))))
+  (doseq [confirm-settlement? [true false]]
+    (let [dir (fixture/tmp-dir)
+          {g :grant t :transaction} (fixture/merge-case! dir)
+          received (atom [])
+          outage (anomaly/anomaly :fault "fixture claim confirmation failed" {})
+          confirm! durability/confirm!
+          confirmations (atom 0)
+          admit! (fn [claim!] (claim! g (constantly true)))]
+      (with-redefs [durability/confirm! (fn [file]
+                                        (if (and (> (swap! confirmations inc) 1) confirm-settlement?)
+                                          (confirm! file)
+                                          outage))]
+        (let [result (fx/commit-guarded! dir t (constantly fixture/now) admit!
+                                         (partial capture-success! received))]
+          (is (= (:effect/id t) (:effect/id result)))
+          (is (= (if confirm-settlement? :failed :unknown-outcome) (:effect/state result)))))
+      (is (= 2 @confirmations))
+      (is (empty? @received))
+      (is (= :failed (:effect/state (fx/read-record dir (:effect/id t))))))))
 
 (deftest ^{:stratum 1} exact-grant-expiry-leaves-the-proposal-unclaimed-test
   (let [dir (fixture/tmp-dir)
