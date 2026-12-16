@@ -45,7 +45,7 @@
    :cleanup/applied? false
    :cleanup/verified? false})
 
-(defn- ^{:stratum 0} verified-cleanup? [entry lease]
+(defn ^{:stratum 0} verified-cleanup? [entry lease]
   (let [{:cleanup/keys [uid generation applied? verified?]} (:entry/cleanup entry)]
     (and applied? verified?
          (= [uid generation] [(:lease/environment-uid lease) (:lease/generation lease)]))))
@@ -147,16 +147,17 @@
                             {})))
 
 (defn ^{:stratum 1} deleted
-  "Send the deletes for `uid` at `target` and verify them: the steps, with
-   whether the deletes applied and whether the UID is gone."
-  [c target uid]
-  (let [at (assoc target :target/uid uid)
-        steps (support/reported-steps (protocol/deprovision! (support/provider c) at) :deprovision/steps)
-        verified? (gone? c at uid)
-        verify-outcome (if verified? :outcome/applied :outcome/uncertain)]
-    {:steps (conj steps (receipt/step :step/verified verify-outcome))
-     :applied? (= :outcome/applied (receipt/steps-outcome steps))
-     :verified? verified?}))
+  "Reuse verified deletion evidence or send and verify the deletes for uid."
+  [c target uid & [cleanup]]
+  (if (and (:cleanup/applied? cleanup) (:cleanup/verified? cleanup))
+    {:steps [(receipt/step :step/verified :outcome/applied)] :applied? true :verified? true}
+    (let [at (assoc target :target/uid uid)
+          steps (support/reported-steps (protocol/deprovision! (support/provider c) at) :deprovision/steps)
+          verified? (gone? c at uid)
+          verify-outcome (if verified? :outcome/applied :outcome/uncertain)]
+      {:steps (conj steps (receipt/step :step/verified verify-outcome))
+       :applied? (= :outcome/applied (receipt/steps-outcome steps))
+       :verified? verified?})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -171,10 +172,7 @@
             verified? (verified-cleanup? entry lease)
             cleanup (if verified? (:entry/cleanup entry) fresh)]
         (anomaly/let-ok [_ (unowned cleanup changed lease now)]
-          (let [{:keys [steps applied? verified?]}
-                (if verified?
-                  {:steps [(receipt/step :step/verified :outcome/applied)] :applied? true :verified? true}
-                  (deleted c target (:cleanup/uid cleanup)))
+          (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup) cleanup)
                 recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
                                                     (ended-model-calls c entry)))
                 settled (or (superseded cleanup recorded) recorded)
@@ -195,11 +193,17 @@
         now (support/now c)
         cleanup (intent (random-uuid) (:environment/uid environment) (:target/generation target) now)
         claim (controller/claim-for c now)
-        changed (controller/change-entry! c k (partial requested environment cleanup claim))]
-    (if (or (anomaly/anomaly? changed) (not (owns? cleanup changed)))
+        requested! (fn [entry]
+                     (let [retained (cond-> cleanup
+                                      (verified-cleanup? entry (:environment/lease environment))
+                                      (assoc :cleanup/applied? true :cleanup/verified? true))]
+                       (requested environment retained claim entry)))
+        changed (controller/change-entry! c k requested!)
+        retained (get-in changed [:ledger/after :entry/cleanup])]
+    (if (not= (:cleanup/attempt cleanup) (:cleanup/attempt retained))
       {:cleanup/receipt nil :cleanup/recorded changed}
-      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
-            recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?
+      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid retained) retained)
+            recorded (controller/change-entry! c k (partial outcome-recorded retained applied? verified?
                                                 (ended-model-calls c (:ledger/after changed))))
             steps (cleanup-steps steps recorded (:ledger/after changed))
             outcome (receipt/steps-outcome steps)

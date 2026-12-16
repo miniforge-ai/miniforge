@@ -109,10 +109,11 @@
 
 (def ^{:stratum 0} commit-guarded!
   "Claim the exact expected proposal in a trusted, synchronous admission.
-   The admission calls claim! with the locked current grant and a final
-   permit! check. It returns true or an :admission/expires-at deadline
-   that must remain live at the claim time. Refusal leaves the proposal
-   intact. The provider runs after the host releases the grant locks."
+   Admission calls claim! with the locked current grant and a final
+   permit! check. permit! returns true or a live :admission/expires-at
+   deadline. Admission must return claim!'s result itself to authorize
+   delivery. A refusal after claiming settles it as unsent. The provider
+   runs after the host releases the grant locks."
   guarded/commit!)
 
 (def ^{:stratum 0} attempt-id

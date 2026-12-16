@@ -91,7 +91,7 @@
             claimed @slot]
         (cond
           (:claim/record claimed)
-          (deliver! dir claimed clock effect-fn (anomaly/anomaly? admitted))
+          (deliver! dir claimed clock effect-fn (not (identical? claimed admitted)))
           (anomaly/anomaly? claimed) claimed
           (anomaly/anomaly? admitted) admitted
           :else (denied t)))

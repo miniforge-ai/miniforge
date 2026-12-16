@@ -109,18 +109,17 @@
     (is (empty? @received))
     (is (= :proposed (:effect/state (fx/read-record dir (:effect/id t)))))))
 
-(deftest ^{:stratum 1} returned-admission-failure-settles-without-delivering-the-claim
-  (let [dir (fixture/tmp-dir)
-        {g :grant t :transaction} (fixture/merge-case! dir)
-        calls (atom [])
-        admit! (fn [claim!]
-                 (claim! g (constantly true))
-                 (anomaly/anomaly :unavailable "fixture admission failed after the claim" {}))
-        result (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! calls))]
-    (is (= (:effect/id t) (:effect/id result)))
-    (is (= :failed (:effect/state result)))
-    (is (= result (fx/read-record dir (:effect/id t))))
-    (is (empty? @calls))))
+(deftest ^{:stratum 1} missing-claim-return-settles-without-delivering
+  (doseq [refused [false nil (anomaly/anomaly :unavailable "fixture admission failed after the claim" {})]]
+    (let [dir (fixture/tmp-dir)
+          {g :grant t :transaction} (fixture/merge-case! dir)
+          calls (atom [])
+          admit! (fn [claim!] (claim! g (constantly true)) refused)
+          result (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! calls))]
+      (is (= (:effect/id t) (:effect/id result)))
+      (is (= :failed (:effect/state result)))
+      (is (= result (fx/read-record dir (:effect/id t))))
+      (is (empty? @calls)))))
 
 (deftest ^{:stratum 1} expiry-during-claim-confirmation-fences-delivery-test
   (let [dir (fixture/tmp-dir)

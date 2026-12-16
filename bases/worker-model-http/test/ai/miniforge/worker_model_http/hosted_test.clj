@@ -116,15 +116,15 @@
         config {:config/worker :worker/codex :config/workdir "/fixture" :config/model (:model/id profile)}]
     (is (= (:grant/id provision) (:grant/id (grant/register! grant-directory provision))))
     (is (= (:grant/id spend) (:grant/id (grant/register! grant-directory spend))))
-    (let [acquired (env/acquire! environment acting provision
-                                 {:environment/contract-version env/contract-version :environment/tenant-id tenant
-                                  :environment/principal-id (:acting/principal-id acting)
-                                  :environment/run-id run :environment/task-id task
-                                  :environment/template-hash digest :environment/policy-hash digest
-                                  :environment/isolation :isolation/shared-kernel
-                                  :environment/limits {:limits/cpu-millicores 500 :limits/memory-mib 512
-                                                       :limits/ephemeral-storage-mib 1024}
-                                  :environment/expires-at (.plusSeconds ^Instant @now 90)})
+    (let [request {:environment/contract-version env/contract-version :environment/tenant-id tenant
+                   :environment/principal-id (:acting/principal-id acting)
+                   :environment/run-id run :environment/task-id task
+                   :environment/template-hash digest :environment/policy-hash digest
+                   :environment/isolation :isolation/shared-kernel
+                   :environment/limits {:limits/cpu-millicores 500 :limits/memory-mib 512
+                                        :limits/ephemeral-storage-mib 1024}
+                   :environment/expires-at (.plusSeconds ^Instant @now 90)}
+          acquired (env/acquire! environment acting provision request)
           lease (:environment/lease acquired)
           binding (worker/bind acting lease spend config 1)
           _ ((:record-launch! authority) binding profile)
@@ -133,7 +133,7 @@
                        #(assoc % :policy {:policy/revision (:model/policy-revision profile)
                                          :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}}))
       (is (string? (:credential/token credential)))
-      {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision
+      {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision :request request
        :target {:target/namespace (:environment/namespace acquired) :target/uid (:lease/environment-uid lease)
                 :target/generation (:lease/generation lease)}})))
 
@@ -241,7 +241,8 @@
             {:ledger/keys [revision entry]} (store/read-entry controls key)
             path [:policy :policy/destinations [:openai/responses (:model/id profile)]]
             allowed (update-in entry path conj :fixture/private)
-            peer (gateway/hosted-handler (model/hosted-authority options) profile)
+            peer-authority (model/hosted-authority options)
+            peer (gateway/hosted-handler peer-authority profile)
             request #(fixture/post (:credential/token credential) fixture/turn)
             publish! durability/publish-bytes!
             steps (atom 0)
@@ -257,7 +258,11 @@
         (let [raw (ledger/file-ledger (control-dir directory))]
           (is (= allowed (:ledger/entry (store/read-entry raw key)))))
         (is (= 503 (:status (peer (request)))))
-        (is (empty? @calls))))))
+        (is (empty? @calls))
+        (is (= :unavailable (:anomaly/type ((:write-controls! peer-authority) tenant revision entry))))
+        (is (map? ((:write-controls! peer-authority) tenant revision allowed)))
+        (is (= 200 (:status (peer (request)))))
+        (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-hosted-policy-refuses-restricted-unknown-mixed-and-stale-approvals
   (fixture/with-store
@@ -363,7 +368,7 @@
   (fixture/with-store
     (fn [directory]
       (let [{:keys [authority options calls respond! receipts] :as r} (runtime directory)
-            {:keys [credential acting lease] :as workload} (workload r)
+            {:keys [credential acting lease provision request] :as workload} (workload r)
             token (:credential/token credential)
             scope (approve! r workload fixture/turn #{:fixture/public})
             handler (gateway/hosted-handler authority profile)]
@@ -373,6 +378,9 @@
                   (is (= :outcome/uncertain (:call/outcome (env/release! (:environment options) acting lease))))
                   (is (= [:step/verified :step/admitted-calls-ended]
                          (mapv :step/name (:receipt/steps (last @receipts)))))
+                  (is (anomaly/anomaly? (env/acquire! (:environment options) acting provision request)))
+                  (let [released (last (filter #(= :environment/release (:receipt/operation %)) @receipts))]
+                    (is (= [:step/verified :step/admitted-calls-ended] (mapv :step/name (:receipt/steps released)))))
                   (is (= :committing (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
                   nil))
         (let [unknown (handler (fixture/post token fixture/turn))]
@@ -521,8 +529,8 @@
 (deftest ^{:stratum 2} test-replaced-grant-directory-cannot-acknowledge-hosted-withdrawals
   (fixture/with-store
     (fn [directory]
-      (let [{:keys [authority controls options] :as r} (runtime directory)
-            {:keys [acting credential] :as workload} (workload r)
+      (let [{:keys [authority controls] :as r} (runtime directory)
+            {:keys [acting credential]} (workload r)
             tenant (:acting/tenant-id acting)
             key (model/hosted-policy-key tenant)
             {:ledger/keys [revision entry]} (store/read-entry controls key)
