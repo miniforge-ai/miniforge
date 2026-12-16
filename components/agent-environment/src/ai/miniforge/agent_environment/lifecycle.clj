@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.lifecycle.cancellation :as cancellation]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.lifecycle.grant-check :as grant-check]
    [ai.miniforge.agent-environment.lifecycle.judge :as judge]
@@ -76,31 +77,19 @@
       refusal (refusal/reason-anomaly refusal {})
       :else (support/as-call (get-in entry (lease/artifacts-path entry) [])))))
 
-(defn- ^{:stratum 0} stopped
-  "Cancel in the ledger first, so no call is admitted while the provider
-   stops running work. A cancel the ledger did not record for this lease
-   never reaches the provider. Calls it refuses that were admitted before it
-   must have ended once the provider stopped, or the cancel is uncertain."
-  [c lease target]
-  (let [now (support/now c)]
-    (anomaly/let-ok [changed (controller/settle! c lease (partial support/cancelled lease now))
-                     _ (support/lost-lease changed lease :environment/cancel now)]
-      (let [stopping (support/cancel-stops (:ledger/after changed))
-            unseen (support/unseen-ids (:ledger/after changed))
-            reported (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)
-            steps (support/stop-steps c lease stopping unseen reported)]
-        {:call/value {:call/outcome (receipt/steps-outcome steps)} :call/steps steps}))))
-
 (defn- ^{:stratum 0} provisioned
   "Provision the reserved `generation` only while this controller still
-   holds it: the reservation is re-read just before the provider call, and
-   when that read fails or another controller may have reconciled it,
-   nothing is sent."
+   holds it and the retained grant still admits the request. The claim
+   exists before the fresh grant read, so a concurrent revocation either
+   denies this call or can see the in-flight claim in the ledger."
   [c acting subject request generation]
-  (let [entry (controller/entry c (lease/request-key request))]
+  (let [entry (controller/entry c (lease/request-key request))
+        refused (when-not (anomaly/anomaly? entry)
+                  (support/grant-record-refusal c (:entry/grant-id entry) acting request))]
     (cond
       (anomaly/anomaly? entry) (controller/refuse-anomaly! c subject :environment/acquire entry)
       (not (lease/claim-held? entry (:controller/id c) generation (support/now c))) (controller/refuse! c subject :environment/acquire :anomalies.agent-environment/claim-lost [])
+      refused (provisioning/refuse-before-dispatch! c subject request generation refused)
       :else (provisioning/provision c acting request generation))))
 
 (defn- ^{:stratum 0} once
@@ -188,11 +177,11 @@
   [c acting grant request]
   (let [subject (receipt/request-subject acting request)
         at (support/now c)
+        grant-id (:grant/id grant)
         refused (or (admission/identity-refusal acting request)
                     (admission/expiry-refusal request at)
-                    (support/grant-record-refusal c grant acting request))
+                    (support/grant-record-refusal c grant-id acting request))
         failures (when-not refused (support/preflight-failures c request))
-        grant-id (:grant/id grant)
         decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
       (anomaly/anomaly? refused) (controller/refuse-anomaly! c subject :environment/acquire refused)
@@ -239,7 +228,7 @@
 
 (defn ^{:stratum 2} cancel!
   [c acting lease]
-  (leased c :environment/cancel acting lease #(stopped c lease %)))
+  (leased c :environment/cancel acting lease (fn [_] (cancellation/stop! c lease false))))
 
 (defn ^{:stratum 2} release!
   [c acting lease]
