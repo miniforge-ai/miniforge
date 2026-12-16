@@ -13,6 +13,7 @@ import shutil
 
 from assessment import assess
 from collect import write_json
+from evaluation.interface import evaluate
 from intake import shortlist
 from portal import render
 from portal import project_implementations
@@ -132,6 +133,8 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
                    "target_commit": packet.get("commit"), "citation_validation": "passed",
                    "run_url": os.environ.get("OSS_RUN_URL", "https://github.com/miniforge-ai/miniforge/actions"),
                    "scope": "Public OSS catalog and separate public Miniforge adapter; no local/private input"}
+    audits = json.loads(Path(__file__).with_name("capability-audits.json").read_text())
+    artifacts["products/miniforge/evaluation.json"] = evaluate(catalog, packet, implementations, audits)
     artifacts.update({"catalog.json": catalog, "receipt.json": receipt,
                       "products/miniforge/assessment.json": packet})
     for name, value in artifacts.items():
@@ -144,6 +147,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         for name in ("catalog.json", "sources.json", "receipt.json", "rejections.json"):
             shutil.copyfile(site / name, archive / name)
         shutil.copyfile(site / "products/miniforge/assessment.json", archive / "miniforge-assessment.json")
+        shutil.copyfile(site / "products/miniforge/evaluation.json", archive / "miniforge-evaluation.json")
         promote(archive, state / "history" / os.environ["OSS_DISCOVERY_RUN"])
     promote(site, published)
     if action == "refresh":
