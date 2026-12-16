@@ -113,14 +113,15 @@
 (defn ^{:stratum 1} save-signed-proposal!
   "Publish a signed proposal, or replace the exact supplied proposed record.
    The trusted caller verifies that a replacement describes the same work."
-  [dir expected {:keys [envelope] :as opts} now]
+  [dir expected {:keys [envelope owner-store-id] :as opts} now]
   (let [at (normalize-instant now)
         fields (proposal-fields opts)
-        t (assoc fields :effect/state :proposed :effect/at (get expected :effect/at at)
-                        :effect/updated-at at :effect/envelope envelope)]
+        t (cond-> (assoc fields :effect/state :proposed :effect/at (get expected :effect/at at)
+                                :effect/updated-at at :effect/envelope envelope)
+            owner-store-id (assoc :effect/owner-store-id owner-store-id))]
     (if (and expected
-             (not= [(:effect/id expected) (:effect/class expected) (:effect/state expected)]
-                   [(:effect/id t) (:effect/class t) :proposed]))
+             (not= [(:effect/id expected) (:effect/class expected) (:effect/state expected) (:effect/owner-store-id expected)]
+                   [(:effect/id t) (:effect/class t) :proposed owner-store-id]))
       (wrong-state (msg/t :commit/not-proposed) (lifecycle-position expected))
       (anomaly/let-ok [signed (envelope-signature/bind t true)
                        bound? (envelope-signature/check-binding signed)]

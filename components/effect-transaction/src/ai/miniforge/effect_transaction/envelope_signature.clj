@@ -34,7 +34,7 @@
 
 (def ^{:stratum 0} binding-keys
   "The record fields the runtime signs when it proposes an effect."
-  [:effect/id :effect/class :effect/grant-id :effect/envelope-id
+  [:effect/id :effect/class :effect/grant-id :effect/owner-store-id :effect/envelope-id
    :effect/envelope :effect/proposal])
 
 (defn- ^{:stratum 0} normalize-at

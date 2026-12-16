@@ -18,6 +18,7 @@
 (ns ai.miniforge.effect-transaction.interface
   "API surface class 1: internal EDN durable effect transactions and commit-time authority."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.attempt :as attempt]
    [ai.miniforge.effect-transaction.boundary.provider-dispatch :as dispatch]
    [ai.miniforge.effect-transaction.boundary.current-commit :as current]
@@ -25,8 +26,11 @@
    [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
    [ai.miniforge.effect-transaction.guarded-commit :as guarded]
    [ai.miniforge.effect-transaction.record :as record]
+   [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
-   [ai.miniforge.effect-transaction.store :as store]))
+   [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.file-durability.interface :as durability]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -138,6 +142,16 @@
   "Reload a durable unsettled record, ask the external system what happened,
    and record the answer, mismatch included."
   core/reconcile!)
+
+(defn ^{:stratum 0} reconcile-owned!
+  "Reload and probe an owned effect only under its existing ownership lock.
+   A busy lock returns a conflict while the dispatcher is still active."
+  [owner id probe! now]
+  (let [dir (:store/directory owner)]
+    (grant/with-model-owner! owner id false
+      #(anomaly/let-ok [settled (reconcile/reconcile! dir {:effect/id id} probe! now (:store/id owner))
+                       _ (durability/confirm! (store/record-file dir id))]
+         settled))))
 
 (def ^{:stratum 0} commit-current!
   "API surface class 1: trusted-process runtime commit, returning EDN or anomaly.

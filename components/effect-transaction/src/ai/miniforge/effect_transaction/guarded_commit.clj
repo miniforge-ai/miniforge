@@ -77,7 +77,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} commit! [dir expected clock admit! effect-fn]
-  (anomaly/let-ok [t (commit/read-proposed dir (:effect/id expected))]
+  (anomaly/let-ok [t (commit/read-proposed dir (:effect/id expected) (:effect/owner-store-id expected))]
     (if (= expected t)
       (let [slot (atom nil)
             live? (volatile! true)

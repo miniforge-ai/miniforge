@@ -320,6 +320,7 @@
         g (issued)
         id (:grant/id g)]
     (grant/register! dir g)
+    (is (uuid? (:store/id (grant/open-admission-store! dir))))
     (with-redefs [durability/sync-ancestry! sync-failure!
                   durability/confirm! sync-failure!]
       (is (= :fault (:anomaly/type (grant/revoke-stored! dir id :revocation/operator now))))

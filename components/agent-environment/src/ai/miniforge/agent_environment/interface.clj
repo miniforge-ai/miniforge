@@ -134,10 +134,10 @@
   (or (v/check v/Controller c v/Acting acting schema/Lease lease)
       (active-lease/active-lease c acting lease)))
 
-(defn ^{:stratum 0} model-grant-directory
-  "The verified local path of this hosted controller's authoritative grant store."
+(defn ^{:stratum 0} model-authority-store
+  "The verified store identity and path used by the hosted controller."
   [c]
-  (get-in c [:controller/model-authority :store/directory]))
+  (:controller/model-authority c))
 
 (defn ^{:stratum 0} model-dispatch!
   "Admit one trusted synchronous model operation on the live lease and

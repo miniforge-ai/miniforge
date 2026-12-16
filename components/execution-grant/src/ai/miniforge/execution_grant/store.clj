@@ -38,7 +38,9 @@
     :else (merge grant-record marker)))
 
 (defn ^{:stratum 0} with-admission! [dir ids admit!]
-  (anomaly/let-ok [store-id (admission-store/known-id dir)]
+  (anomaly/let-ok [store-id (or (admission-store/known-id dir)
+                                (anomaly/let-ok [opened (admission-store/open! dir)]
+                                  (:store/id opened)))]
     ((reduce (fn [next! id] (partial lock/call! dir store-id id true false next!))
              admit!
              (reverse (sort-by str (distinct ids)))))))

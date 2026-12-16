@@ -54,18 +54,16 @@
 (defn ^{:stratum 2} reconcile!
   "Reload a durable transaction and, when it remains unsettled, ask the world
    to settle its committing or unknown outcome."
-  [dir candidate probe-fn ^Instant now]
-  (let [id (:effect/id candidate)
-        t (store/read-record dir id)]
-    (cond
-      (anomaly/anomaly? t) t
-
-      (nil? t)
-      (store/not-found id)
-
-      (not (contains? schema/reconcilable-states (:effect/state t)))
-      (record/wrong-state (msg/t :reconcile/not-reconcilable)
-                          (record/lifecycle-position t))
-
-      :else
-      (probe! dir t probe-fn now))))
+  ([dir candidate probe-fn ^Instant now]
+   (reconcile! dir candidate probe-fn now nil))
+  ([dir candidate probe-fn ^Instant now owner-store-id]
+   (let [id (:effect/id candidate)
+         t (store/read-record dir id)]
+     (cond
+       (anomaly/anomaly? t) t
+       (nil? t) (store/not-found id)
+       (or (not= (:effect/owner-store-id t) owner-store-id)
+           (not (contains? schema/reconcilable-states (:effect/state t))))
+       (record/wrong-state (msg/t :reconcile/not-reconcilable)
+                           (record/lifecycle-position t))
+       :else (probe! dir t probe-fn now)))))
