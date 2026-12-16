@@ -6,7 +6,6 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.messages :as msg]
             [ai.miniforge.execution-grant.store-codec :as codec]
-            [ai.miniforge.execution-grant.store-lock :as lock]
             [ai.miniforge.execution-grant.store-path :as path]
             [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
@@ -36,13 +35,21 @@
 (defn- ^{:stratum 0} spend-generation [dir]
   (io/file (path/model-effect-directory {:store/directory dir}) ".ownership-root"))
 
+(defn- ^{:stratum 0} read-store [marker]
+  (reader/read-record marker :store/kind :model-authority
+                      [:map {:closed true} [:store/kind [:= :model-authority]] [:store/id :uuid]]
+                      #(anomaly/anomaly :unavailable (msg/t :store/read-failed) {})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} AuthorityPin
   [:map {:closed true} [:store/id :uuid] [:store/backend Backend]])
 
 (def ^{:stratum 1} DispatchBackend
-  [:map {:closed true} [:store/backend Backend] [:store/lock-domain :uuid]])
+  [:map {:closed true}
+   [:store/backend Backend]
+   [:store/lock-domain :uuid]
+   [:store/lock-file :string]])
 
 (defn- ^{:stratum 1} lock-domain []
   ;; Linux exposes a kernel boot ID shared by processes on the same node.
@@ -50,11 +57,6 @@
   (try
     (java.util.UUID/fromString (.trim ^String (slurp "/proc/sys/kernel/random/boot_id")))
     (catch Exception _ local-process)))
-
-(defn- ^{:stratum 1} read-store [marker]
-  (reader/read-record marker :store/kind :model-authority
-                      [:map {:closed true} [:store/kind [:= :model-authority]] [:store/id :uuid]]
-                      failure))
 
 (defn- ^{:stratum 1} get-or-create! [file candidate current!]
   (or (current!)
@@ -73,11 +75,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} recovery-allowed?
-  "Call under the existing ownership lock. A different lock domain needs
-   trusted operator evidence that the previous owner cannot run."
-  [store previous effect-id]
-  (let [current (dispatch-backend store)
-        verify! (:store/verify-owner-gone! store)]
+  "The held lock must be the original lock, unless the operator verifies
+   that the original owner can no longer run."
+  [store previous current effect-id]
+  (let [verify! (:store/verify-owner-gone! store)]
     (and (m/validate DispatchBackend previous)
          (or (= previous current)
              (and verify!
@@ -99,13 +100,10 @@
         (assoc confirmed :store/directory absolute :store/backend backend :store/lock-domain (lock-domain))
         (failure)))))
 
-(defn ^{:stratum 2} with-owner! [{:store/keys [directory id backend]} effect-id create? run!]
-  (let [same? #(and directory (uuid? id) (some? backend)
-                    (= backend (physical-backend directory))
-                    (= id (:store/id (read-store (marker directory)))
-                          (:store/id (read-store (spend-generation directory)))))]
-    (if (same?)
-      (lock/call! directory effect-id create? create? #(if (same?) (run!) (failure)))
-      (failure))))
+(defn ^{:stratum 2} current? [{:store/keys [directory id backend]}]
+  (and directory (uuid? id) (some? backend)
+       (= backend (physical-backend directory))
+       (= id (:store/id (read-store (marker directory)))
+             (:store/id (read-store (spend-generation directory))))))
 
 (comment (open! nil))

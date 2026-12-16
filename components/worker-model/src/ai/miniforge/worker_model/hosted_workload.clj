@@ -29,10 +29,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} session-grant [{:keys [clock grant-directory]} {:model/keys [binding]}]
+(defn ^{:stratum 0} session-grant [{:keys [clock current-grant!]} {:model/keys [binding]}]
   (let [id (:worker/grant-id binding)
         scope (select-keys binding [:worker/tenant-id :worker/run-id :worker/task-id])]
-    (anomaly/let-ok [record (grant/current grant-directory id)
+    (anomaly/let-ok [record (current-grant! id)
                      signed? (grant/check-signature record)]
       (when (and (= id (:grant/id record))
                  (= :effect/spend (:grant/effect-class record))

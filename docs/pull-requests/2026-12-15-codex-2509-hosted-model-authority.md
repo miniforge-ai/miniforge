@@ -17,7 +17,8 @@ and the binding. A restart can resume using the same ledger.
 - Open the authority store once and retain its `:store/id` and
   `:store/backend` in trusted deployment configuration outside the store.
   The backend identifies the physical marker, lock directory, and spend
-  directory. Pass the pin as `:model-authority-pin` with `:model-grant-directory`
+  directory. An initialized store refuses to reopen if its durable spend
+  generation is missing. Pass the pin as `:model-authority-pin` with `:model-grant-directory`
   to the controller. A restored store needs an operator fence and verified
   spend history before it can be pinned. Create `worker-model/hosted-authority` with that controller, a durable
   credential ledger, launch ledger, clock and trusted provider. Use
@@ -42,8 +43,9 @@ and the binding. A restart can resume using the same ledger.
   and supplies the live policy and approval records. The gateway checks
   every label against the tenant's policy for the selected destination
   and model. It records lease admission and verifies that the environment
-  still reports the expected UID, generation and readiness. The final lease
-  update orders spend authorization against cancellation. The spend claim
+  still reports the expected UID, generation and readiness within a bounded
+  observation. The lease update then orders spend authorization against
+  cancellation. The spend claim
   holds the provision, session, invocation, tenant and bearer locks. It
   checks current tenant and bearer revisions and their earliest deadline.
   On release, a controller verifies the original physical store and local

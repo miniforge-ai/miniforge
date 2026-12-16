@@ -37,7 +37,7 @@
     :else (merge grant-record marker)))
 
 (defn ^{:stratum 0} with-admission! [dir ids admit!]
-  ((reduce (fn [next! id] (partial lock/call! dir id true false next!))
+  ((reduce (fn [next! id] (partial lock/call! dir id true false (fn [_] (next!))))
            admit!
            (reverse (sort-by str (distinct ids))))))
 

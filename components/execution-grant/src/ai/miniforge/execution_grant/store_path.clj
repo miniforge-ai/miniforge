@@ -13,6 +13,9 @@
 (defn ^{:stratum 0} model-effect-directory [{:store/keys [directory]}]
   (when directory (str (io/file directory "grants" "model-effects"))))
 
+(defn ^{:stratum 0} admission-lock [dir id]
+  (io/file dir "grants" (str id ".admission.lock")))
+
 (def ^{:stratum 0} no-follow-options (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
 (defn- ^{:stratum 0} parent [^File file] (.getParentFile file))

@@ -43,6 +43,7 @@
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
    [:effect-directory schema/nonblank]
    [:grant-directory schema/nonblank]
+   [:current-grant! fn?]
    [:clock fn?]
    [:generate! fn?]])
 
@@ -62,7 +63,7 @@
                   (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
                     (when id {:model/effect-id id :model/profile profile})))))))))))
 
-(defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision! invocation-expiry]
+(defn- ^{:stratum 0} permit! [options token auth scope provision-id check-provision! backend current? invocation-expiry]
   (anomaly/let-ok [current (workload/current options token)]
     (let [expected (assoc (select-keys auth [:model/acting :model/binding :model/audience])
                           :model/profile (:model/profile scope))]
@@ -71,16 +72,17 @@
                          bearer? (when eligible? (credential/admit! options token current))]
           (when bearer?
             (anomaly/let-ok [session (workload/session-grant options current)
-                             provision (grant/current (:grant-directory options) provision-id)
+                             provision ((:current-grant! options) provision-id)
                              fresh (context/approved options scope)
                              live (when fresh (workload/current options token))]
               (when (and session fresh (= current live) (= auth (context/authenticated auth fresh)))
                 (let [ceiling (first (sort [(:grant/expires-at session) (:credential/expires-at current)
                                              invocation-expiry]))]
                   (anomaly/let-ok [deadline (check-provision! provision ceiling)]
-                    (when deadline
+                    (when (and deadline (current?))
                       {:admission/expires-at deadline
-                       :admission/backend (grant/model-dispatch-backend (:authority-store options))})))))))))))
+                       :admission/backend backend
+                       :admission/current? current?})))))))))))
 
 (defn ^{:stratum 0} write-controls!
   [{:keys [grant-directory controls]} tenant revision entry]
@@ -103,16 +105,16 @@
   (assoc (select-keys (:effect/proposal record) scope-keys) :effect/id id))
 
 (defn ^{:stratum 1} admit!
-  [{:keys [environment grant-directory] :as options} token auth proposal commit!]
+  [{:keys [environment grant-directory current-grant!] :as options} token auth proposal commit!]
   (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
-        dispatch! (fn [provision-id check-provision!]
-                    (let [permit (partial permit! options token auth scope provision-id check-provision!)
+        dispatch! (fn [provision-id check-provision! backend current?]
+                    (let [permit (partial permit! options token auth scope provision-id check-provision! backend current?)
                           ids [provision-id (:worker/grant-id binding) invocation-grant-id
                                (:worker/tenant-id binding) (credential/bearer-lock-id token)]
                           guarded (fn [claim!]
                                     (grant/with-admission! grant-directory ids
-                                      #(anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory)
+                                      #(anomaly/let-ok [current (authority/resolve-grant current-grant!
                                                                                         (:acting/principal-id acting)
                                                                                         (:effect/id scope) invocation-grant-id)]
                                          (claim! current (partial permit (:grant/expires-at current))))))]

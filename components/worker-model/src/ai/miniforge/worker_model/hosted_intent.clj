@@ -51,19 +51,19 @@
           (matching-proposal? prior proposal grant-id envelope-id) id
           (or (nil? prior) (and same? (= :proposed (:effect/state prior))))
           (grant/with-model-owner! authority-store id true
-            #(anomaly/let-ok [_ (effect/save-signed-proposal! effect-directory prior opts (clock))] id))
+            (fn [_] (anomaly/let-ok [_ (effect/save-signed-proposal! effect-directory prior opts (clock))] id)))
           :else (binding/refused :conflict :anomalies.worker-model/model-refused))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} prepare-approved!
-  [{:keys [clock grant-directory] :as options} token identity profile input id approved]
+  [{:keys [clock current-grant!] :as options} token identity profile input id approved]
   (let [auth (context/authenticated identity approved)
         proposal (binding/proposal profile auth input)
         principal (get-in auth [:model/acting :acting/principal-id])
         grant-id (:model/invocation-grant-id auth)
         effect-scope (assoc proposal :effect/id id)]
-    (anomaly/let-ok [current (authority/resolve-grant (partial grant/current grant-directory) principal id grant-id)
+    (anomaly/let-ok [current (authority/resolve-grant current-grant! principal id grant-id)
                      signed? (grant/check-signature current)
                      live (workload/current options token)]
       (when (and (= identity live)

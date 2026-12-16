@@ -60,12 +60,14 @@
                  :controller/emit! emit!
                  :controller/persist! persist!
                  :controller/ledger ledger
-                 :controller/current-grant (if store (partial grant/current (:store/directory store)) current-grant)
+                 :controller/current-grant (if store (fn [id] (grant/with-model-store! store #(grant/current % id))) current-grant)
                  :controller/model-authority store
                  :controller/claim-ttl-ms claim-ttl-ms
                  :controller/judge (judge-settings/resolved judge)
                  :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}
-          store (assoc :controller/revoke-grant! (partial grant/revoke-stored! (:store/directory store))))))))
+          store (assoc :controller/revoke-grant!
+                       (fn [id reason now]
+                         (grant/with-model-store! store #(grant/revoke-stored! % id reason now)))))))))
 
 (defn ^{:stratum 0} telemetry-failed!
   "Count `failure` in the controller's telemetry failures and keep it as the last one. Returns nil."

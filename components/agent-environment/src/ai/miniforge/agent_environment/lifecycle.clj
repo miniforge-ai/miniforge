@@ -231,17 +231,19 @@
 (defn ^{:stratum 2} model-dispatch!
   [c acting lease effect-id dispatch!]
   (let [store (:controller/model-authority c)
-        run! (fn [target entry admitted]
+        run! (fn [backend target entry admitted]
                (let [deadline (lease/->instant (get-in entry [:entry/request :environment/expires-at]))]
                  (anomaly/let-ok [ready (observed c lease target deadline)]
                  (if (get-in ready [:call/value :readiness/ready?])
                    (let [id (:entry/grant-id entry)]
-                     (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))))
+                     (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))
+                                backend (partial grant/model-owner-current? store effect-id backend)))
                    (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))))
-        admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)
-                   :admission/model-backend (grant/model-dispatch-backend store)}]
+        admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)}]
     (grant/with-model-owner! store effect-id true
-      #(leased c :environment/model-dispatch acting lease run! nil admission))))
+      (fn [backend]
+        (leased c :environment/model-dispatch acting lease (partial run! backend) nil
+                (assoc admission :admission/model-backend backend))))))
 
 (defn ^{:stratum 2} exec!
   [c acting lease command]

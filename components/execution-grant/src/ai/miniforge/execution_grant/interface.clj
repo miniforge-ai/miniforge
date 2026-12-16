@@ -31,6 +31,7 @@
    [ai.miniforge.execution-grant.issuance.policy :as issuance-policy]
    [ai.miniforge.execution-grant.lineage :as lineage]
    [ai.miniforge.execution-grant.messages :as msg]
+   [ai.miniforge.execution-grant.model-owner :as model-owner]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
    [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
    [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
@@ -198,9 +199,13 @@
   "Physical store and lock domain recorded at hosted dispatch."
   admission-store/DispatchBackend)
 
-(def ^{:stratum 0} model-dispatch-backend
-  "Backend identity retained when admitting a dispatch."
-  admission-store/dispatch-backend)
+(def ^{:stratum 0} model-owner-current?
+  "Verify that the acquired model lock and both storage directories still match."
+  model-owner/owner-current?)
+
+(def ^{:stratum 0} with-model-store!
+  "Run against the pinned grant directory and confirm the pin before returning."
+  model-owner/with-current!)
 
 (def ^{:stratum 0} open-admission-store!
   "Open the configured grant root and confirm its shared durable identity."
@@ -211,9 +216,9 @@
   path/model-effect-directory)
 
 (def ^{:stratum 0} with-model-owner!
-  "Hold the effect's ownership lock on the verified store. Recovery passes
-   false for create? so a missing ownership file cannot prove a drain."
-  admission-store/with-owner!)
+  "Hold the effect's ownership lock and pass its backend identity to run!.
+   Recovery passes false for create? so a missing lock cannot prove a drain."
+  model-owner/with-owner!)
 
 (def ^{:stratum 0} model-recovery-allowed?
   "Verify the original lock domain or trusted evidence of owner cessation

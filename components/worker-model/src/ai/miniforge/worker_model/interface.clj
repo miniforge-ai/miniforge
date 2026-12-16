@@ -86,7 +86,9 @@
   [{:keys [environment clock effect-directory generate!] :as options}]
   (let [{:store/keys [directory] :as owner} (env/model-authority-store environment)
         spend-dir (grant/model-effect-directory owner)
-        bound (assoc options :grant-directory directory :effect-directory spend-dir :authority-store owner)]
+        current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
+        bound (assoc options :grant-directory directory :effect-directory spend-dir
+                     :authority-store owner :current-grant! current!)]
     (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
@@ -99,7 +101,7 @@
        :ports {:effect-directory spend-dir :clock clock :generate! generate!
                :authenticate! (partial hosted/authenticate! bound)
                :admit! (partial hosted/admit! bound)
-               :current-grant! (partial grant/current directory)
+               :current-grant! current!
                :current-lease! (constantly nil)
                :authorize! (constantly false)}})))
 

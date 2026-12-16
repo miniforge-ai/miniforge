@@ -42,9 +42,9 @@
 
 (defn- ^{:stratum 1} probe!
   "Probe the external system and preserve an unresolved record on silence."
-  [dir t probe-fn ^Instant now]
+  [dir t probe-fn ^Instant now current?]
   (let [called (call/result (partial probe-fn t))]
-    (if (call/probe-answered? called)
+    (if (and (current?) (call/probe-answered? called))
       (record-answer! dir t (:call/report called) now)
       (record/unresolved (msg/t :reconcile/no-answer)
                          (call/probe-error-data t called)))))
@@ -57,6 +57,8 @@
   ([dir candidate probe-fn ^Instant now]
    (reconcile! dir candidate probe-fn now nil))
   ([dir candidate probe-fn ^Instant now owner-store-id]
+   (reconcile! dir candidate probe-fn now owner-store-id (constantly true)))
+  ([dir candidate probe-fn ^Instant now owner-store-id current?]
    (let [id (:effect/id candidate)
          t (store/read-record dir id)]
      (cond
@@ -66,4 +68,5 @@
            (not (contains? schema/reconcilable-states (:effect/state t))))
        (record/wrong-state (msg/t :reconcile/not-reconcilable)
                            (record/lifecycle-position t))
-       :else (probe! dir t probe-fn now)))))
+       (current?) (probe! dir t probe-fn now current?)
+       :else (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id})))))

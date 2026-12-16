@@ -54,18 +54,22 @@
 
 (defn ^{:stratum 2} call!
   [dir id create? durable? thunk]
-  (let [file (io/file dir "grants" (str id ".admission.lock"))]
+  (let [file (path/admission-lock dir id)]
     (anomaly/let-ok [k (lock-key file id create?)]
       (let [[before _] (swap-vals! held-paths conj k)]
         (if (contains? before k)
           (busy)
           (try
-            (anomaly/let-ok [opened (open-channel file create?)]
-              (with-open [^FileChannel channel opened]
-                (if (try-lock channel)
-                  (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
-                    (thunk))
-                  (busy))))
+            (let [before-open (path/file-identity file false)]
+              (anomaly/let-ok [opened (open-channel file create?)]
+                (with-open [^FileChannel channel opened]
+                  (if (try-lock channel)
+                    (anomaly/let-ok [_ (when durable? (sync-lock! channel file))]
+                      (let [held (path/file-identity file false)]
+                        (if (and before-open (not= before-open held))
+                          (unavailable)
+                          (thunk held))))
+                    (busy)))))
             (finally (swap! held-paths disj k))))))))
 
 (comment (call! nil nil false false identity))

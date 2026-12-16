@@ -167,14 +167,18 @@
    Retry confirmation for a saved terminal outcome without another probe."
   [owner id probe! now]
   (let [dir (grant/model-effect-directory owner)
-        owner-id (:store/id owner)]
+        owner-id (:store/id owner)
+        unavailable (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id})]
     (grant/with-model-owner! owner id false
-      #(anomaly/let-ok [current (store/read-record dir id)]
-         (if (and (= owner-id (:effect/owner-store-id current))
-                  (grant/model-recovery-allowed? owner (:effect/dispatch-backend current) id))
-           (anomaly/let-ok [settled (if (terminal-states (:effect/state current))
-                                      current
-                                      (reconcile/reconcile! dir {:effect/id id} probe! now owner-id))
-                            _ (durability/confirm! (store/record-file dir id))]
-             settled)
-           (record/unresolved (msg/t :reconcile/no-answer) {:effect/id id}))))))
+      (fn [backend]
+        (let [current? (partial grant/model-owner-current? owner id backend)]
+          (anomaly/let-ok [current (store/read-record dir id)]
+            (if (and (= owner-id (:effect/owner-store-id current))
+                     (grant/model-recovery-allowed? owner (:effect/dispatch-backend current) backend id)
+                     (current?))
+              (anomaly/let-ok [settled (if (terminal-states (:effect/state current))
+                                         current
+                                         (reconcile/reconcile! dir {:effect/id id} probe! now owner-id current?))
+                               _ (durability/confirm! (store/record-file dir id))]
+                (if (current?) settled unavailable))
+              unavailable)))))))
