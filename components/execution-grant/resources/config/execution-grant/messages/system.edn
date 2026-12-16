@@ -18,6 +18,7 @@
   :grant/input-invalid "ExecutionGrant inputs failed validation"
   :grant/parent-invalid "Cannot delegate from a value that is not a valid ExecutionGrant"
   :grant/parent-unsigned "Cannot delegate from a grant the runtime did not sign"
+  :grant/policy-apply-reserved "Permanent policy apply cannot be issued or delegated through this path"
   :grant/unsignable "ExecutionGrant holds a value the runtime signature cannot encode"
   :grant/parent-not-delegable "Parent grant is not delegable"
   :grant/parent-inactive "Parent grant is revoked or expired"
