@@ -14,9 +14,11 @@ returns.
 
 ## Motivation
 
-A pending HTTP response must not hold the admission scope. It must,
-however, still count as unresolved work when the supervisor reports
-whether a stop has settled.
+A pending HTTP response must not hold the admission scope. It must
+still count as unresolved work when the supervisor reports whether a
+stop has settled. A stop that defeats the last local launch guard sends
+no PATCH. Once the transport owns the request, a stop revokes the grant
+and does not recall the request or declare the effect settled.
 
 ## Changes in detail
 
@@ -35,10 +37,12 @@ The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan
 
-Use mocked transport and the retained transaction fixture to verify
-the durable refusal, fatal-error propagation, and stop reporting at
-proposal audit, after the grant recheck, during response observation,
-and before final audit. Run both supported runtimes and normal gates.
+Use mocked transport and retained transactions to verify durable
+refusal and fatal-error propagation. Check stop reporting at proposal
+audit, after the grant recheck, during response observation, and
+before final audit. During observation, stop returns while the
+reply is still pending. Then one reply is released and the effect
+settles. Run both supported runtimes and normal gates.
 
 ## Deployment plan
 

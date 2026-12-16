@@ -6,7 +6,8 @@
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]])
+  (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -18,6 +19,14 @@
         record (effect/read-record (:effects-directory runtime) (:effect/id request))]
     (reset! observed {:settled? (:effects-settled? report) :state (:effect/state record)})
     (apply observe! args)))
+
+(defn- ^{:stratum 0} release-replica-response! [observe! scenario ^CompletableFuture pending & args]
+  ;; The delegate runs after the stop report: the one submitted PATCH
+  ;; must still lack a reply, and stop cannot recall that submission.
+  (is (not (.isDone pending)))
+  (is (some? (:grant/revoked-at (trial/current-grant scenario))))
+  (is (.complete pending (trial/response scenario)))
+  (apply observe! args))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -31,9 +40,11 @@
         (is (= unsettled-commit @observed))))))
 
 (defn- ^{:stratum 1} check-replica-handoff! [scenario]
-  (let [observed (atom nil)]
-    (with-redefs [http/observe! (partial observe-during-stop! observed http/observe! scenario)]
-      (let [[result calls] (trial/execute scenario)]
+  (let [observed (atom nil)
+        pending (CompletableFuture.)
+        release-response! (partial release-replica-response! http/observe! scenario pending)]
+    (with-redefs [http/observe! (partial observe-during-stop! observed release-response! scenario)]
+      (let [[result calls] (trial/execute-response scenario pending (constantly nil))]
         (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (trial/mutations calls))))
         (is (= unsettled-commit @observed))
