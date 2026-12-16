@@ -26,6 +26,11 @@
 (defn- ^{:stratum 0} retained-record [{:keys [host/runtime request]}]
   (effect/read-record (:effects-directory runtime) (:effect/id request)))
 
+(defn- ^{:stratum 0} assert-no-submission! [message-key record calls]
+  (is (= :failed (:effect/state record)))
+  (is (= (msg/ts message-key) (:effect/failure record)))
+  (is (empty? (trial/mutations calls))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
@@ -53,11 +58,17 @@
   (let [armed? (atom false)]
     (with-redefs [audit/record! (partial after-disposition! :committing audit/record! #(reset! armed? true))
                   grant/current (partial armed-authority! armed? failure grant/current)]
-      (let [[_ calls] (trial/execute scenario)
-            record (retained-record scenario)]
-        (is (= :failed (:effect/state record)))
-        (is (= (msg/ts message-key) (:effect/failure record)))
-        (is (empty? (trial/mutations calls)))))))
+      (let [[_ calls] (trial/execute scenario)]
+        (assert-no-submission! message-key (retained-record scenario) calls)))))
+
+(defn- ^{:stratum 1} check-readiness-arity! [{:keys [host/runtime] :as scenario}]
+  (let [armed? (atom false)
+        failure (clojure.lang.ArityException. 0 (str (:current-context runtime)))
+        read-context! (partial armed-authority! armed? failure (:current-context runtime))
+        instrumented (assoc-in scenario [:host/runtime :current-context] read-context!)]
+    (with-redefs [audit/record! (partial after-disposition! :committing audit/record! #(reset! armed? true))]
+      (let [[_ calls] (trial/execute instrumented)]
+        (assert-no-submission! :experiment/native-start-refused (retained-record scenario) calls)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -71,5 +82,8 @@
   (doseq [[failure message-key] [[(IllegalStateException.) :replicas/submission-refused]
                                  [(clojure.lang.ArityException. 0 (str #'grant/current)) :experiment/native-start-refused]]]
     (trial/with-executable (partial check-closed-authority! failure message-key))))
+
+(deftest ^{:stratum 2} malformed-commit-time-readiness-refuses-before-submission
+  (trial/with-executable check-readiness-arity!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-replica-trial-admission-integration-test))

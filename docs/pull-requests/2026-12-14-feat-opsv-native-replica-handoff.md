@@ -28,9 +28,9 @@ propagating failures to the existing cleanup. Preserve the distinction
 between known refusal and a launch whose outcome is unconfirmed.
 An authority exception before the launch callback records a
 non-submission or authority-refusal diagnostic rather than asking
-for reconciliation. The authority recheck handles its own arity
-error before invoking the operation; a malformed caller callback
-still returns invalid input.
+for reconciliation. Readiness and the authority recheck handle their
+own arity errors before invoking the operation; a malformed caller
+callback still returns invalid input.
 The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan
