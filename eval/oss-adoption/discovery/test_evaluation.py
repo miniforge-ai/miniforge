@@ -21,6 +21,22 @@ class EvaluationTest(unittest.TestCase):
         row["stale"] = True
         self.assertEqual(0, evaluate(catalog, packet, {"attempts": []}, [audit])["ranked"])
 
+    def test_completed_comparisons_without_improvement_still_count_as_measured(self):
+        def receipt(variant, commit, failures):
+            return dict(attempt_id="x", schema_version=1, test_digest="a" * 64, baseline_commit="b", head_commit="h",
+                        variant=variant, observed_commit=commit, exit=1 if failures else 0,
+                        counts={"test": 1, "error": 0, "pass": 2 - failures, "fail": failures})
+
+        for before, after in [(0, 0), (1, 1), (0, 2)]:
+            with self.subTest(baseline_failures=before, candidate_failures=after):
+                experiment = dict(baseline=receipt("baseline", "b", before), candidate=receipt("candidate", "h", after))
+                record = dict(id="x", card_key="a", status="tabled", pr_number=1, factory_review_passed=True,
+                              experiment_passed=False, head_commit="h", baseline_commit="b", experiment=experiment)
+                totals = evaluate({"cards": []}, {"assessments": []}, {"attempts": [record]}, [])["lifetime"]
+                self.assertEqual({"count": 0, "total": 1, "rate": 0.0}, totals["improved_per_comparison"])
+                self.assertEqual(0, totals["unmeasured_attempts"])
+                self.assertEqual(0, totals["adopted_per_attempt"]["count"])
+
     def test_measurement_and_adoption_require_paired_receipts_and_matching_head(self):
         common = dict(attempt_id="x", schema_version=1, test_digest="a" * 64, baseline_commit="b", head_commit="h")
         baseline = dict(common, variant="baseline", observed_commit="b", exit=1,
