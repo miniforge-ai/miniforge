@@ -46,3 +46,8 @@
   (probe-write! [store key]
     "Return true when the reserved key advances. Implement only on adapters
      that keep bounded history for repeated probes."))
+
+(defprotocol ^{:stratum 0} ConfirmEntry
+  (confirm-entry! [store key expected]
+    "Force the exact previously read entry and revision to stable storage.
+     Return the checked value, or an anomaly if it changed or cannot be confirmed."))

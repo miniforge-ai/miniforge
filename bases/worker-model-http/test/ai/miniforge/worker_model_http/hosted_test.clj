@@ -91,7 +91,9 @@
                             (write-entry! [_ k revision entry]
                               (when (policy-key? k) (@before-control-write! k))
                               (store/write-entry! controls k revision entry))
-                            (entries [_] (store/entries controls)))
+                            (entries [_] (store/entries controls))
+                            store/ConfirmEntry
+                            (confirm-entry! [_ k expected] (store/confirm-entry! controls k expected)))
         calls (atom [])
         respond! (atom (fn [_] (fixture/answer "resp_hosted")))
         options {:environment environment :credential-ttl-seconds 30
@@ -265,6 +267,37 @@
         (is (map? ((:write-controls! peer-authority) tenant revision allowed)))
         (is (= 200 (:status (peer (request)))))
         (is (= 409 (:status (original (request)))))
+        (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 2} test-exact-policy-retry-confirms-an-uncertain-completion
+  (fixture/with-store
+    (fn [directory]
+      (let [{:keys [authority options controls calls] :as r} (runtime directory)
+            {:keys [acting credential] :as workload} (workload r)
+            tenant (:acting/tenant-id acting)
+            _ (approve! r workload fixture/turn #{:fixture/private})
+            key (model/hosted-policy-key tenant)
+            {:ledger/keys [revision entry]} (store/read-entry controls key)
+            allowed (update-in entry [:policy :policy/destinations [:openai/responses (:model/id profile)]] conj :fixture/private)
+            peer (model/hosted-authority options)
+            handler (gateway/hosted-handler peer profile)
+            request #(fixture/post (:credential/token credential) fixture/turn)
+            publish! durability/publish-bytes!
+            steps (atom 0)
+            outage (anomaly/anomaly :fault "fixture completion confirmation failed" {})]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (case (swap! steps inc)
+                                                   3 (do (publish! tmp bytes place!) outage)
+                                                   4 outage
+                                                   (publish! tmp bytes place!)))]
+          (let [failed ((:write-controls! authority) tenant revision allowed)]
+            (is (= (inc revision) (get-in failed [:anomaly/data :publication/committed-revision])))))
+        (with-redefs [durability/confirm! (constantly outage)]
+          (is (= 503 (:status (handler (request)))))
+          (is (anomaly/anomaly? ((:write-controls! peer) tenant revision allowed))))
+        (is (= {:ledger/revision (inc revision)} ((:write-controls! peer) tenant revision allowed)))
+        (is (= (inc revision) (:ledger/revision (store/read-entry controls key))))
+        (is (= 200 (:status (handler (request)))))
         (is (= 1 (count @calls)))))))
 
 (deftest ^{:stratum 2} test-an-unapproved-payload-does-not-observe-the-provider

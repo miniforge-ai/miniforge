@@ -28,7 +28,8 @@ and the binding. A restart can resume using the same ledger.
   If publication and rollback both fail, all gateways refuse that key.
   A trusted publisher can retry the exact update with its original expected
   revision through any gateway. The retry confirms the intended value on
-  disk before clearing the fence. Use
+  disk before completing the publication. Gateways also confirm the
+  completion record before accepting the published authority. Use
   `hosted-policy-key` to locate each tenant’s record. Publish policy and
   approval updates through `:write-controls!` with the tenant ID and
   expected ledger revision. The controller and gateway use the verified

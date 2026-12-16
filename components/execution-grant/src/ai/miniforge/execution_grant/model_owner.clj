@@ -26,7 +26,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} owner-current? [store id backend]
-  (and (admission-store/current? store)
+  (and (uuid? id) (admission-store/current? store)
        (lock-current? (:store/directory store) id (:store/lock-file backend))))
 
 (defn ^{:stratum 1} with-current! [store run!]
@@ -61,20 +61,24 @@
                      (let [result (run! current?)]
                        (if (current?) result (failure)))
                      (failure))))]
-    (if (grant-root-current? store)
-      ((reduce keep! check! (reverse (sort-by str (distinct ids)))) {})
-      (failure))))
+    (cond
+      (not (and (seq ids) (every? uuid? ids)))
+      (anomaly/anomaly :invalid-input (msg/t :store/read-failed) {})
+      (grant-root-current? store) ((reduce keep! check! (reverse (sort-by str (distinct ids)))) {})
+      :else (failure))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} with-owner! [store effect-id create? run!]
-  (if (admission-store/current? store)
+  (cond
+    (not (uuid? effect-id)) (anomaly/anomaly :invalid-input (msg/t :store/read-failed) {})
+    (admission-store/current? store)
     (lock/call! (:store/directory store) effect-id create? true
                 (fn [lock-id]
                   (let [backend (assoc (admission-store/dispatch-backend store) :store/lock-file lock-id)]
                     (if (and lock-id (owner-current? store effect-id backend))
                       (run! backend)
                       (failure)))))
-    (failure)))
+    :else (failure)))
 
 (comment (with-owner! nil nil false identity))

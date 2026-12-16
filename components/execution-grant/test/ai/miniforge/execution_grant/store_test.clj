@@ -108,6 +108,16 @@
     (is (anomaly/anomaly? (grant/with-model-owner! mismatched id true done)))
     (is (= :owned (grant/with-model-owner! store id false done)))))
 
+(deftest ^{:stratum 1} hosted-lock-ports-reject-non-uuid-identifiers-before-io
+  (let [dir (tmp-dir)
+        authority (grant/open-admission-store! dir)
+        files (io/file dir "grants")
+        before (set (.list files))]
+    (doseq [id [nil 1 "invalid"]]
+      (is (= :invalid-input (:anomaly/type (grant/with-model-owner! authority id true identity))))
+      (is (= :invalid-input (:anomaly/type (grant/with-model-admission! authority [id] identity)))))
+    (is (= before (set (.list files))))))
+
 (deftest ^{:stratum 1} model-ownership-requires-a-durable-lock-test
   (let [store (grant/open-admission-store! (tmp-dir))
         called? (atom false)]
