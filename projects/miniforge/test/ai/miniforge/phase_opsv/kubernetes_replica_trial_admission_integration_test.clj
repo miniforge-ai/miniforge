@@ -4,7 +4,9 @@
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.opsv-actuation.interface :as actuation]
+            [ai.miniforge.phase-opsv.boundary.bounded-io :as io]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]
@@ -34,6 +36,11 @@
 (defn- ^{:stratum 0} stop-and-report! [report scenario]
   (reset! report (trial/change! :stop scenario)))
 
+(defn- ^{:stratum 0} expire-request! [prepared? prepare settings record]
+  (let [prepared (prepare settings record)]
+    (reset! prepared? true)
+    (assoc prepared ::http/until (io/deadline 0))))
+
 (defn- ^{:stratum 0} stop-after-allow! [armed? scenario authorize! & args]
   (let [result (apply authorize! args)]
     (when (and (grant/authorized? result) (compare-and-set! armed? true false))
@@ -47,6 +54,13 @@
     (record! ctx directory effect-id decision)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-expired-launch! [scenario]
+  (let [prepared? (atom false)]
+    (with-redefs [http/prepare (partial expire-request! prepared? http/prepare)]
+      (let [[_ calls] (trial/execute scenario)]
+        (is (true? @prepared?))
+        (assert-no-submission! :replicas/submission-refused (retained-record scenario) calls)))))
 
 (defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
   (let [report (atom nil)]
@@ -106,6 +120,9 @@
         (assert-no-submission! :experiment/native-start-refused (retained-record scenario) calls)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} deadline-expiring-inside-admitted-launch-refuses-without-patching
+  (trial/with-executable check-expired-launch!))
 
 (deftest ^{:stratum 2} stop-after-proposal-audit-persistently-refuses-the-replica-patch
   (trial/with-executable check-stop-after-proposal!))
