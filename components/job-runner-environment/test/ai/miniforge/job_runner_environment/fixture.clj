@@ -115,9 +115,9 @@
         pin (select-keys (grant/open-admission-store! root) [:store/id :store/backend :store/lock-domain])
         controller (env/create-controller {:provider provider :clock #(Instant/now)
                                            :emit! #(swap! receipts conj %) :persist! (constantly nil)
-                                           :ledger (env/memory-ledger)
+                                           :ledger (env/file-ledger (str root "/leases"))
                                            :model-grant-directory root :model-authority-pin pin})]
-    {:commands commands :receipts receipts :environment controller
+    {:commands commands :receipts receipts :environment controller :provider provider :pin pin
      :options {:environment controller :model-profile profile :gateway-url "https://fixture.invalid/v1"
                :credential-ttl-seconds 60 :generate! (constantly nil)
                :placement! (fn [_ id _ resources] (plan root id resources))}}))

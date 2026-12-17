@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
+   [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
    [clojure.string :as str]
@@ -65,7 +66,7 @@
             (is (re-matches #"[A-Za-z0-9_-]{43}" token))
             (let [script (last (:exec/argv (first launches)))]
               (is (str/includes? script "MINIFORGE_MODEL_TOKEN=\"$mf_model_token\" exec"))
-              (is (str/includes? script "<&0"))
+              (is (str/includes? script "<&3 3<&-"))
               (is (not (str/includes? script "export MINIFORGE_MODEL_TOKEN"))))
             (is (not (str/includes? (pr-str (map :exec/argv @commands)) token)))
             (is (not (str/includes? (pr-str [@receipts rows @started]) token)))
@@ -121,7 +122,7 @@
 (deftest ^{:stratum 0} test-unfinished-run-has-a-durable-cleanup-handoff
   (fixture/with-root
     (fn [root]
-      (let [{:keys [options]} (fixture/runtime root)
+      (let [{:keys [options provider pin]} (fixture/runtime root)
             authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
             started (promise)
             gate (promise)
@@ -140,11 +141,48 @@
             (is (= #{id} (:job-runner/unfinished (runner/shutdown! instance))))
             (let [[handoff] ((:pending-placements authority))]
               (is (= (:session/binding session) (:placement/binding handoff)))
-              (is (string? (:placement/credential-id handoff))))
+              (is (string? (:placement/credential-id handoff)))
+              (let [fresh (env/create-controller {:provider provider :clock #(java.time.Instant/now)
+                                                  :emit! (constantly nil) :persist! (constantly nil)
+                                                  :ledger (env/file-ledger (str root "/leases"))
+                                                  :model-grant-directory root :model-authority-pin pin})
+                    peer (model/hosted-authority (assoc (select-keys options [:generate! :credential-ttl-seconds]) :environment fresh))]
+                (is (= (:placement/lease handoff) (env/placement-lease fresh (:placement/acting handoff) (:placement/request handoff))))
+                (is (cleanup/finish! fresh peer (:placement/acting handoff) (:placement/lease handoff)
+                                     (:placement/credential-id handoff) (:placement/id handoff)))))
             (deliver gate true)
-            (is (= :completed (deref done 10000 :timeout)))
+            (is (= :failed (deref done 10000 :timeout)))
             (is (empty? ((:pending-placements authority)))))
           (finally (deliver gate true) (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-hosted-runner-requires-durable-lease-history
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            memory-options (-> options
+                               (assoc-in [:environment :controller/ledger] (env/memory-ledger))
+                               (assoc :load-workflow identity :run-placed! (constantly :completed)))]
+        (is (anomaly/anomaly? (hosted/environment-runner memory-options)))))))
+
+(deftest ^{:stratum 0} test-placement-intent-is-durable-before-acquisition
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            observed (atom nil)
+            id (random-uuid)
+            instance (hosted/environment-runner
+                      (assoc options :load-workflow identity :run-placed! (constantly :completed)))]
+        (try
+          (with-redefs [env/acquire! (fn [_ _ _ request]
+                                      (reset! observed [request ((:pending-placements authority))])
+                                      (anomaly/anomaly :fault "fixture lost acquisition reply" {}))]
+            (is (= :failed (deref (fixture/submit instance id {} (constantly true)) 10000 :timeout))))
+          (let [[request [intent]] @observed]
+            (is (= id (:environment/run-id request)))
+            (is (= request (:placement/request intent)))
+            (is (nil? (:placement/lease intent))))
+          (finally (runner/shutdown! instance)))))))
 
 (deftest ^{:stratum 0} test-environment-runner-conforms
   (fixture/with-root

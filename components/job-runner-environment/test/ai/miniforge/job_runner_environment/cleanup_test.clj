@@ -59,6 +59,18 @@
       (is (not (cleanup/finish! nil authority nil nil "id" {:binding :fixture}))))
     (is (false? @settled))))
 
+(deftest ^{:stratum 0} test-verified-deletion-can-recheck-model-drain
+  (doseq [deleted? [true false]]
+    (let [releases (atom 0)
+          settled (atom false)
+          authority {:revoke-credential! (constantly true)
+                     :finish-placement! (fn [& _] (reset! settled true))}]
+      (with-redefs [env/placement-deleted? (constantly deleted?)
+                    env/release! (fn [& _] {:call/outcome (if (= 1 (swap! releases inc)) :outcome/uncertain :outcome/applied)})]
+        (is (= deleted? (boolean (cleanup/finish! nil authority nil nil "id" "placement")))))
+      (is (= (if deleted? 2 1) @releases))
+      (is (= deleted? @settled)))))
+
 (deftest ^{:stratum 0} test-partial-acquire-releases-known-lease
   (let [lease {:lease/tenant-id (random-uuid) :lease/run-id (random-uuid) :lease/task-id (random-uuid)
                :lease/environment-uid "fixture" :lease/generation 1}

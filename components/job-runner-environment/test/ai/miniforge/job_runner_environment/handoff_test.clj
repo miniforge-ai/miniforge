@@ -1,0 +1,79 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-runner-environment.handoff-test
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.job-runner-environment.fixture :as fixture]
+   [ai.miniforge.worker-model.interface :as model]
+   [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} begin [authority plan]
+  (let [{:keys [acting request attempt config spend-grant]} plan]
+    ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))))
+
+(defn- ^{:stratum 0} publication-failure [publish! steps failure-step outage]
+  (fn [tmp bytes place!]
+    (let [step (swap! steps inc)]
+      (cond
+        (= failure-step step) (do (publish! tmp bytes place!) outage)
+        (= (inc failure-step) step) outage
+        :else (publish! tmp bytes place!)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-settlement-retries-its-immutable-publication
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            plan (fixture/plan root (random-uuid) {})
+            id (begin authority plan)
+            outage (anomaly/anomaly :fault "fixture settlement lost" {})
+            publish! durability/publish-bytes!
+            confirm! durability/confirm!
+            steps (atom 0)]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                   (if (= 3 (swap! steps inc)) outage (publish! tmp bytes place!)))
+                      durability/confirm! (fn [file] (if (>= @steps 3) outage (confirm! file)))]
+          (is (anomaly/anomaly? ((:finish-placement! authority) id))))
+        (let [[pending] ((:pending-placements authority))]
+          (is (= id (:placement/id pending)))
+          (is (= #{:settled} (:placement/unresolved pending))))
+        (is (= {:ledger/revision 1} ((:finish-placement! authority) id)))
+        (is (empty? ((:pending-placements authority))))
+        (is (= {:ledger/revision 1} ((:finish-placement! authority) id)))))))
+
+(deftest ^{:stratum 1} test-unrelated-policy-publication-does-not-hide-placement
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            plan (fixture/plan root (random-uuid) {})
+            id (begin authority plan)
+            tenant (:acting/tenant-id (:acting plan))
+            initial {:policy {:policy/revision "fixture-r1" :policy/destinations {}}}
+            next (assoc-in initial [:policy :policy/revision] "fixture-r2")
+            outage (anomaly/anomaly :fault "fixture unrelated publication failed" {})
+            steps (atom 0)]
+        (is (= {:ledger/revision 1} ((:write-controls! authority) tenant nil initial)))
+        (with-redefs [durability/publish-bytes! (publication-failure durability/publish-bytes! steps 2 outage)]
+          (is (anomaly/anomaly? ((:write-controls! authority) tenant 1 next))))
+        (is (= [id] (mapv :placement/id ((:pending-placements authority)))))))))
