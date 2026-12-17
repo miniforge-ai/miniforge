@@ -140,6 +140,39 @@
             (is (true? ((:revoke-credential! peer) digest))))
           (finally (env/release! environment acting lease)))))))
 
+(deftest ^{:stratum 0} test-unconfirmed-digest-reservation-can-be-closed-after-restart
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
+            authority (model/hosted-authority authority-options)
+            {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
+            {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+            lease (:environment/lease (env/acquire! environment acting provision-grant request))
+            binding (worker/bind acting lease spend-grant config attempt)
+            published? (atom false)
+            publish! durability/publish-bytes!]
+        (is (= {:ledger/revision 1} ((:record-placement-lease! authority) id lease binding)))
+        (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
+        (try
+          (let [failed (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                               (if @published?
+                                                                 (anomaly/anomaly :fault "fixture lost digest acknowledgement" {})
+                                                                 (let [result (publish! tmp bytes place!)]
+                                                                   (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/credential-id")
+                                                                     (reset! published? true))
+                                                                   result)))]
+                         ((:issue-placement-credential! authority) id acting binding fixture/profile))
+                peer (model/hosted-authority authority-options)]
+            (is @published?)
+            (is (anomaly/anomaly? failed))
+            (is (= {} ((:close-placement! peer) id)))
+            (is (true? ((:revoke-credential! peer) (get-in failed [:anomaly/data :credential/id]))))
+            (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
+            (is (:ledger/revision ((:finish-placement! peer) id)))
+            (is (empty? ((:pending-placements peer)))))
+          (finally (env/release! environment acting lease)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-settlement-retries-its-immutable-publication

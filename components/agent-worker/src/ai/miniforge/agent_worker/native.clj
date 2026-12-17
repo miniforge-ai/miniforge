@@ -36,22 +36,27 @@
   (capabilities [_] (:native/capabilities native))
   (preflight [_ handle] (turn/preflight-failures native handle))
   (start! [_ handle submission]
-    (turn/launch! native handle (:submission/config submission) (:submission/binding submission) 1 (:submission/prompt submission) nil))
+    (governed/diagnostic native (turn/launch! native handle (:submission/config submission) (:submission/binding submission) 1 (:submission/prompt submission) nil)
+                         (msg/t :anomalies.agent-worker/hosted-operation-failed)))
   (recover [_ handle submission turn text]
-    (turn/recovered-launch native handle (:submission/config submission) (:submission/binding submission) turn text))
-  (inspect [_ handle session] (turn/status handle session))
+    (governed/diagnostic native (turn/recovered-launch native handle (:submission/config submission) (:submission/binding submission) turn text)
+                         (msg/t :anomalies.agent-worker/hosted-operation-failed)))
+  (inspect [_ handle session]
+    (governed/diagnostic native (turn/status handle session) (msg/t :anomalies.agent-worker/hosted-operation-failed)))
   (send-input! [_ handle submission session text]
     (let [read (when-not (:session/native-id session) (turn/read-stream native handle session))
           native-id (or (:session/native-id session) (:stream/native-id read))
           attempt (get-in session [:session/binding :worker/attempt])
           config (when (and native-id (not (anomaly/anomaly? read)))
                    (turn/remaining-budget native handle (:submission/config submission) attempt (:session/turn session)))]
-      (cond
-        (anomaly/anomaly? read) read
-        (nil? native-id) (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
-                                              (msg/t :anomalies.agent-worker/native-session-unknown) {})
-        (anomaly/anomaly? config) config
-        :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))))
+      (governed/diagnostic native
+        (cond
+          (anomaly/anomaly? read) read
+          (nil? native-id) (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
+                                               (msg/t :anomalies.agent-worker/native-session-unknown) {})
+          (anomaly/anomaly? config) config
+          :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))
+        (msg/t :anomalies.agent-worker/hosted-operation-failed))))
   (request-cancel! [_ handle session] (turn/cancel! handle session))
   (artifact-paths [_ _handle session]
     (if (:native/governed-base-url native)
@@ -61,13 +66,7 @@
   (usage [_ handle session]
     (let [read (turn/read-stream native handle session)
           result (if (anomaly/anomaly? read) read (:stream/usage read))]
-      (if (and (:native/governed-base-url native) (anomaly/anomaly? result))
-        (assoc (select-keys result [:anomaly/type :anomaly/subtype :anomaly/at])
-               :anomaly/message (msg/t :anomalies.agent-worker/hosted-usage-unavailable)
-               :anomaly/data (let [line (get-in result [:anomaly/data :stream/line])]
-                               (if (and (= :anomalies.agent-worker/stream-unparseable (anomaly/subtype result)) (pos-int? line))
-                                 {:stream/line line} {})))
-        result))))
+      (governed/diagnostic native result (msg/t :anomalies.agent-worker/hosted-usage-unavailable)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -50,9 +50,10 @@ fences issuance and withdrawal, and bounded placement ledger probes gate
 startup and hosted write readiness. Concurrent probes share one bounded
 result. Cleanup closes the placement to new credential reservations before
 withdrawal, and verified release evidence survives a replacement generation.
-An unconfirmed credential creation can be durably superseded by withdrawal.
+An unconfirmed credential creation can be durably superseded by withdrawal,
+and an unconfirmed digest reservation can be closed without issuing a bearer.
 Governed worker streams remain within the lease, are omitted from raw
-artifact exports and have sanitized usage failures.
+artifact exports and have sanitized native operation failures.
 The runner's queue, claim and shutdown semantics use the existing
 JobRunner adapter.
 

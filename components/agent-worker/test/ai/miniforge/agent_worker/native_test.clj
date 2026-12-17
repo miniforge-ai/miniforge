@@ -401,6 +401,18 @@
         (is (= :fault (:anomaly/type result)))
         (is (not (str/includes? (pr-str result) secret)))))))
 
+(deftest ^{:stratum 1} test-governed-inspection-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "B"))]
+    (with-redefs [turn/status (fn [& _] (anomaly/sub-anomaly :fault :anomalies.agent-worker/status-failed
+                                                             secret {:exec/stderr secret}))]
+      (let [result (worker/inspect (:wc w) (:acting w) session)]
+        (is (= :anomalies.agent-worker/status-failed (reason result)))
+        (is (= {} (:anomaly/data result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-cache-tokens-count-as-input-once

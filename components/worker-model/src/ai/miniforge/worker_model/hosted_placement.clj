@@ -55,6 +55,16 @@
       (or (control/resume-pending! authority-ledger key entry) write!)
       write!)))
 
+(defn- ^{:stratum 1} closing-credential [authority-ledger id]
+  (let [key [prefix id :credential]
+        result (ledger/read-entry authority-ledger key)
+        marker {:placement/no-credential? true}]
+    (if (anomaly/anomaly? result)
+      (let [replaced (or (control/resume-pending! authority-ledger key marker)
+                         (control/replace-pending-create! authority-ledger key marker))]
+        (if (:ledger/revision replaced) marker result))
+      (:ledger/entry result))))
+
 (defn ^{:stratum 1} pending [{:keys [authority-ledger]}]
   (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
     (into [] (keep pending-row) (group-by #(second (:ledger/key %)) rows))))
@@ -102,7 +112,7 @@
     #(anomaly/let-ok [intent (phase-entry authority-ledger id :intent)]
        (if intent
          (anomaly/let-ok [_ (publish! authority-ledger id :closing {:placement/closing? true})
-                          credential (phase-entry authority-ledger id :credential)]
+                          credential (closing-credential authority-ledger id)]
            (select-keys credential [:placement/credential-id]))
          (credential/denied)))))
 
