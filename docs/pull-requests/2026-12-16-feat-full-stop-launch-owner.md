@@ -19,7 +19,8 @@ process would also disappear if the child died while the caller was still about 
 
 The existing lock file has separate byte ranges for reading and launching. Reservations and compare-and-write operations
 need both ranges. A contending writer returns busy, never a false acknowledgment. The process rejects a second
-local launch before opening a descriptor whose close might release the first lock.
+local launch, even for another run or root, before opening a descriptor whose close might release the first lock.
+This is a nonblocking refusal, not a queue. The slot covers only the guarded read and synchronous handoff.
 
 A separate read-only system Perl probe asks the kernel which process holds each required range on the original device
 and inode. It requires an exact parent PID, range, and write lock before admission. A substituted descriptor, unknown
@@ -47,3 +48,5 @@ without a startup budget keep their original single deadline. A timeout is never
 Exercise independent record workers during and after a guarded read on Babashka and Java 21. Check that missing records,
 released roots and reentrant launches never reach the callback. Substitute the lock across both read and publication,
 restore it before the launch check and verify neither the stale callback nor the competing write can succeed.
+Move the held lock to a different run ID during the callback. Verify no second descriptor opens and an independent
+writer remains busy after the path is restored, then succeeds once the guard exits.

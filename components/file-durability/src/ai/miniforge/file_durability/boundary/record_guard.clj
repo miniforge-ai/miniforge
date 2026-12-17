@@ -18,8 +18,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Closing even a losing second descriptor would release this process's POSIX lock.
-(defonce ^{:stratum 0 :private true} owners (atom #{}))
+;; Different record paths can alias one inode. Closing even a losing second
+;; descriptor would release this process's POSIX lock on the first launch.
+(defonce ^{:stratum 0 :private true} launching? (atom false))
 
 (defn- ^{:stratum 0} with-slot! [path action]
   (file/protected! (fs/file path))
@@ -45,10 +46,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-owner! [id action]
-  (let [[prior _] (swap-vals! owners conj id)]
-    (if (contains? prior id)
-      (boundary/unverified-locks id)
-      (try+ (action) (finally (swap! owners disj id))))))
+  (if (compare-and-set! launching? false true)
+    (try+ (action) (finally (reset! launching? false)))
+    (boundary/unverified-locks id)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -60,4 +60,4 @@
           read! (partial observe! root request budget accept!)]
       (with-owner! id (partial with-slot! path read!)))))
 
-(comment (deref owners))
+(comment (deref launching?))
