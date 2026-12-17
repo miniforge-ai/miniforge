@@ -17,6 +17,7 @@
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.kubernetes-verification-fixtures :as target]
+            [ai.miniforge.phase-opsv.messages :as msg]
             [ai.miniforge.phase-opsv.protected-material :as protected]
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [babashka.fs :as fs]
@@ -154,7 +155,8 @@
 (defn- ^{:stratum 1} check-revised-proposal [{:keys [host/runtime] :as fixture}]
   (let [[result calls] (faults/execute-with-revision-change fixture)
         record (get-in result [:anomaly/data :effect/transaction])]
-    (check-fenced-without-mutation :unknown-outcome runtime result calls)
+    (check-fenced-without-mutation :failed runtime result calls)
+    (is (= (msg/ts :replicas/native-trial-refused) (:effect/failure record)))
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
     (is (some? (:grant/revoked-at (fixtures/current-grant fixture))))))
 

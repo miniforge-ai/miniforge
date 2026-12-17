@@ -26,6 +26,8 @@
 
 (defn ^{:stratum 1} refused [] (failure :failed :replicas/submission-refused))
 
+(defn ^{:stratum 1} trial-refused [] (failure :failed :replicas/native-trial-refused))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} report [record deployment]

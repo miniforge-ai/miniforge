@@ -6,8 +6,8 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-settings :as settings]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as native]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as trial]
-            [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as proposal]
-            [ai.miniforge.phase-opsv.messages :as msg]))
+            [ai.miniforge.phase-opsv.kubernetes-replica-outcome :as outcome]
+            [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as proposal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -21,6 +21,6 @@
   (anomaly/let-ok [current (trial/prepare! ctx input)]
     (if (proposal/same-proposal? current record)
       (submit! input record dispatch)
-      (anomaly/anomaly :conflict (msg/ts :replicas/native-trial-refused) {}))))
+      (outcome/trial-refused))))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)
