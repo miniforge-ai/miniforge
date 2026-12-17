@@ -34,6 +34,11 @@ non-submission or authority-refusal diagnostic rather than asking
 for reconciliation. Readiness and the authority recheck handle their
 own arity errors before invoking the operation; a malformed caller
 callback still returns invalid input.
+
+The claimed proposal and provider settings are checked before entering
+dispatch. A refusal or interruption during that preflight is a failed
+trial, not an uncertain PATCH. Restore interruption after journaling and
+grant cleanup. Never apply that classification to a transport start.
 The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan

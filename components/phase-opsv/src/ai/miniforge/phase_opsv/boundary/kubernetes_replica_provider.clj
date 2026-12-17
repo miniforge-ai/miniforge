@@ -46,12 +46,12 @@
       (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused)
       (diagnostics))))
 
-(defn ^{:stratum 2} handoff!
-  "Use only with the trial's code-owned admission callback, which relays the launch marker."
+(defn ^{:stratum 2} prepare-handoff
+  "Prepare the trial's code-owned handoff without entering dispatch, or return a preflight refusal."
   [runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
-    (handoff/call! configured record dispatch
-      #(outcome/report record (http/observe! configured % #{transport/success-status}))
-      (diagnostics))))
+    (partial handoff/call! configured record dispatch
+             #(outcome/report record (http/observe! configured % #{transport/success-status}))
+             (diagnostics))))
 
 (comment ::required-trusted-dispatch-no-default-admission-or-experiment-activation)

@@ -3,6 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures
   (:require [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as provider]
             [ai.miniforge.phase-opsv.kubernetes-capture-test-support :as capture]
             [ai.miniforge.phase-opsv.kubernetes-effect-publication-fault-fixtures :as publication]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
@@ -27,6 +28,11 @@
 
 (defn ^{:stratum 0} execute-with-publication-failure [fixture]
   (publication/execute fixtures/execute :native-replica-trial-readiness fixture))
+
+(defn ^{:stratum 0} execute-with-preflight-fault [fault fixture]
+  (with-redefs [provider/prepare-handoff (fn [_ _ _] (fault))]
+    (let [result (fixtures/execute fixture)]
+      [result (Thread/interrupted)])))
 
 ;------------------------------------------------------------------------------ Layer 1
 

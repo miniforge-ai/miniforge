@@ -27,6 +27,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} preflight-fault [interrupted? fault fixture]
+  (let [[result restored?] (faults/execute-with-preflight-fault fault fixture)]
+    (is (= interrupted? restored?))
+    result))
+
 (defn- ^{:stratum 0} check-refused [transform reads? fixture]
   (let [[result calls] (fixtures/execute (transform fixture))]
     (is (anomaly/anomaly? result))
@@ -233,6 +238,13 @@
 
 (deftest ^{:stratum 2} readiness-publication-refusal-preserves-the-real-protected-native-observation-without-patching-test
   (fixtures/with-executable check-publication-failure))
+
+(deftest ^{:stratum 2} provider-preflight-failure-is-journaled-before-restoring-interruption
+  (doseq [[interrupted? fault] [[true #(throw (InterruptedException.))]
+                              [true #(.interrupt (Thread/currentThread))]
+                              [false #(throw (java.io.IOException.))]
+                              [false #(anomaly/anomaly :invalid-input (msg/ts :replicas/invalid-provider) {})]]]
+    (fixtures/with-executable (partial check-claim-refusal (partial preflight-fault interrupted? fault)))))
 
 (deftest ^{:stratum 2} revision-or-baseline-drift-after-claim-refuses-before-committing-audit
   (doseq [execute [faults/execute-with-revision-change (partial faults/execute-with-count-change replicas/trial-count)]]
