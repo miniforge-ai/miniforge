@@ -16,12 +16,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} RecordOperationBudget
-  "Closed byte, operation-time, and cleanup-time bounds for operate-record!."
+  "Closed byte, optional startup, operation and cleanup bounds for operate-record!."
   record-call/Budget)
 
 (defn ^{:stratum 0} operate-record!
   "Perform one fixed opaque record operation through a live qualified root.
-   Supply explicit byte, operation-time and cleanup-time bounds. Returns a closed
+   Supply explicit byte, operation-time and cleanup-time bounds. Optional
+   :record/startup-timeout-ms separately bounds launch through verified readiness;
+   otherwise startup consumes the operation budget. Returns a closed
    record reply (including busy/refused), or an anomaly. Protocol failure or timeout
    never proves that no write happened; do not blindly retry uncertain effects.
    The host owns the root lifetime and must not release it during an operation."

@@ -83,6 +83,19 @@
     (is (identical? @child @released))
     (is (false? (some-> ^Process @child .isAlive)))))
 
+(deftest ^{:stratum 0 :integration true} test-startup-timeout-reaps-worker-without-sending-request
+  (support/with-root
+   (fn [root]
+     (let [handle (qualification/qualify! root)
+           child (volatile! nil)
+           sent (promise)
+           budget (assoc fixture/budget :record/startup-timeout-ms faults/timeout-ms)]
+       (with-redefs [process/start! (partial faults/start! child :never-ready)
+                     exchange/send-request! (partial faults/observe-send! sent exchange/send-request!)]
+         (is (anomaly/anomaly? (durability/operate-record! handle (record/request :reserve) budget))))
+       (is (not (realized? sent)))
+       (is (false? (some-> ^Process @child .isAlive)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} qualify-for-round-trip! [root]

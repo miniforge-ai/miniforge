@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.record-exchange
-  "A single bounded exchange owns native admission, worker readiness, reply, and EOF."
+  "Gate the request on bounded worker readiness; never renew a deadline after submission."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
             [ai.miniforge.file-durability.boundary.record-completion :as completion]
@@ -27,21 +27,30 @@
       (.flush (.getOutputStream child))
       (= :record/ready (some-> (frames/line! input spec/metadata-allowance-bytes) wire/decode)))))
 
+(defn- ^{:stratum 0} bounded! [until operation]
+  (let [pending (future-call operation)]
+    (try+
+      (deref pending (deadline/remaining-ms until) nil)
+      (finally (future-cancel pending)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exchange! [until observation request budget ^Process child]
-  (let [expected (identity/value (:storage/device-number observation) (:storage/inode observation))]
-    (when (and (admitted? until expected child) (deadline/live? until))
-      (send-request! child request)
-      (completion/receive! until child budget))))
+(defn- ^{:stratum 1} exchange! [until request budget child]
+  (when (deadline/live? until)
+    (send-request! child request)
+    (completion/receive! until child budget)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} await! [until observation request budget child]
-  (let [pending (future-call (partial exchange! until observation request budget child))]
-    (try+
-      (or (deref pending (deadline/remaining-ms until) nil)
-          (boundary/io-failure :record-operation (:storage/root observation)))
-      (finally (future-cancel pending)))))
+  (let [expected (identity/value (:storage/device-number observation) (:storage/inode observation))]
+    (or (when (and (bounded! until (partial admitted? until expected child))
+                   (deadline/live? until))
+          ;; Existing callers without a startup budget retain their single deadline.
+          (let [end (if (:record/startup-timeout-ms budget)
+                      (deadline/after-ms (:record/timeout-ms budget))
+                      until)]
+            (bounded! end (partial exchange! end request budget child))))
+        (boundary/io-failure :record-operation (:storage/root observation)))))
 
 (comment (deadline/live? (System/nanoTime)))
