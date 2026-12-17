@@ -69,9 +69,9 @@
         (is (true? @reached?))
         (assert-no-submission! :replicas/submission-refused (retained-record scenario) calls)))))
 
-(defn- ^{:stratum 1} check-synchronous-start-failure! [scenario]
+(defn- ^{:stratum 1} check-synchronous-start-failure! [failure scenario]
   (let [starts (atom 0)]
-    (with-redefs [http/start! (fn [_] (swap! starts inc) (throw+ (java.io.IOException.)))]
+    (with-redefs [http/start! (fn [_] (swap! starts inc) (throw+ failure))]
       (let [[result _] (trial/execute scenario)
             record (retained-record scenario)
             [retry calls] (trial/execute scenario)]
@@ -83,13 +83,21 @@
         (is (empty? (trial/mutations calls)))
         (is (= 1 @starts))))))
 
-(defn- ^{:stratum 1} check-fatal-preparation! [scenario]
-  (let [failure (AssertionError.)]
-    (with-redefs [http/prepare (fn [_ _] (throw+ failure))]
-      (let [[caught calls] (trial/with-pending-response scenario nil capture-fatal!)]
-        (is (identical? failure caught))
-        (is (empty? (trial/mutations calls)))
-        (is (= :committing (:effect/state (retained-record scenario))))))))
+(defn- ^{:stratum 1} check-fatal-admission! [stage {:keys [host/runtime] :as scenario}]
+  (let [failure (AssertionError.)
+        armed? (atom false)
+        arm! #(if (= :audit stage) (throw+ failure) (reset! armed? true))
+        [caught calls] (with-redefs [audit/record! (partial after-disposition! :committing audit/record! arm!)
+                                     grant/current (if (= :authority stage)
+                                                     (partial armed-authority! armed? failure grant/current)
+                                                     grant/current)
+                                     http/prepare (if (= :preparation stage) (fn [_ _] (throw+ failure)) http/prepare)]
+                         (trial/with-pending-response scenario nil capture-fatal!))]
+    (is (identical? failure caught))
+    (is (empty? (trial/mutations calls)))
+    (is (= :committing (:effect/state (retained-record scenario))))
+    (is (zero? (:in-flight (actuation/mutation-status (:fence runtime)))))
+    (is (some? (:grant/revoked-at (trial/current-grant scenario))))))
 
 (defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
   (let [report (atom nil)]
@@ -157,10 +165,12 @@
   (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
 
 (deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
-  (trial/with-executable check-synchronous-start-failure!))
+  (doseq [failure [(java.io.IOException.) (AssertionError.)]]
+    (trial/with-executable (partial check-synchronous-start-failure! failure))))
 
-(deftest ^{:stratum 2} fatal-preparation-rethrows-the-original-error-without-patching
-  (trial/with-executable check-fatal-preparation!))
+(deftest ^{:stratum 2} fatal-admission-rethrows-the-original-error-without-patching
+  (doseq [stage [:audit :authority :preparation]]
+    (trial/with-executable (partial check-fatal-admission! stage))))
 
 (deftest ^{:stratum 2} stop-after-proposal-audit-persistently-refuses-the-replica-patch
   (trial/with-executable check-stop-after-proposal!))

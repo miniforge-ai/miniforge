@@ -1,31 +1,39 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff
-  "A fatal preparation error must survive the handoff's attempt accounting."
+  "Preserve fatal admission failures without reclassifying a transport start."
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} prepare! [fatal settings record]
+(defn- ^{:stratum 0} prepare! [settings record]
   (try+ (http/prepare settings record)
     (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
-    (catch Exception _ nil)
-    (catch Error error (vreset! fatal error) nil)))
+    (catch Exception _ nil)))
+
+(defn- ^{:stratum 0} admit! [stage dispatch launch!]
+  (try+ (dispatch launch!)
+    (catch Error error
+      (when (= ::admitting @stage) (vreset! stage error))
+      (throw+ error))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} launch! [fatal settings record]
+(defn- ^{:stratum 1} launch! [stage settings record]
   ;; After start! is entered a throw cannot establish non-submission.
-  (some-> (prepare! fatal settings record) http/start!))
+  (when-let [prepared (prepare! settings record)]
+    (vreset! stage ::starting)
+    (http/start! prepared)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics]
-  (let [fatal (volatile! nil)
-        start! (partial launch! fatal settings record)
-        result (effect/call-with-provider-handoff! dispatch start! observe! diagnostics)]
-    (if-let [error @fatal] (throw+ error) result)))
+  (let [stage (volatile! ::admitting)
+        admission (partial admit! stage dispatch)
+        start! (partial launch! stage settings record)
+        result (effect/call-with-provider-handoff! admission start! observe! diagnostics)]
+    (if (instance? Error @stage) (throw+ @stage) result)))
 
-(comment ::only-preparation-precedes-transport-ownership)
+(comment ::fatal-errors-before-transport-survive-provider-accounting)
