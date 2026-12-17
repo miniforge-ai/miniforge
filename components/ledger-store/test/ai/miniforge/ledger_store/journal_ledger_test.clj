@@ -431,7 +431,7 @@
         journal (env/journal-ledger dir)
         before (store/entries journal)
         history (env/ledger-history dir k)]
-    (is (true? (store/probe-write! journal [:fixture/probe])))
-    (is (true? (store/probe-write! journal [:fixture/probe])))
+    (is (true? (store/probe-pinned! journal)))
+    (is (true? (store/probe-pinned! journal)))
     (is (= before (store/entries (env/journal-ledger dir))))
     (is (= history (env/ledger-history dir k)))))

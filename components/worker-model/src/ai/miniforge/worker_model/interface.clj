@@ -29,6 +29,7 @@
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-placement :as placement]
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
+   [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.execution-grant.interface :as grant]
@@ -121,7 +122,7 @@
        :issue-credential! (partial workload/issue! bound)
        :placement-ready? (placement-ledger/bounded-probe
                           (fn []
-                            (let [lease (env/probe-lease-store! environment)]
+                            (let [lease (lease-authority/ready! owner authority-ledger environment)]
                               (if (true? lease)
                                 ((placement-port owner placements open-placement!
                                                  (fn [{:keys [authority-ledger]}]

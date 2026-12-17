@@ -192,6 +192,9 @@
         (try
           (is (true? (runner/write-ready? instance)))
           (is (.renameTo leases retained))
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (is (not (.exists leases)))
           (spit leases "unavailable lease directory")
           (is (false? (runner/write-ready? instance)))
           (is (anomaly/anomaly? (hosted/environment-runner options)))

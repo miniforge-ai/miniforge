@@ -19,7 +19,6 @@
   "The controller's access to its ledger store: read an entry, change one by
    compare-and-set (retrying a lost race), list them all."
   (:require
-   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger-store]
    [ai.miniforge.ledger-store.interface.protocol :as store]))
@@ -56,7 +55,7 @@
   "Every entry in the ledger, or the ledger's anomaly."
   [ledger]
   (let [listed (store/entries ledger)]
-    (if (anomaly/anomaly? listed) (ledger-store/store-failure listed nil) (into [] (comp (remove #(= lease/write-probe-key (:ledger/key %))) (map :ledger/entry)) listed))))
+    (if (anomaly/anomaly? listed) (ledger-store/store-failure listed nil) (mapv :ledger/entry listed))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

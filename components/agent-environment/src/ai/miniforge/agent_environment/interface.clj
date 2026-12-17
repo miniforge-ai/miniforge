@@ -143,12 +143,15 @@
 (defn ^{:stratum 0} durable-lease-store? [c]
   (ledger-store/durable? (:controller/ledger c)))
 
+(defn ^{:stratum 0} lease-store-identity! [c create?]
+  (let [ledger (:controller/ledger c)]
+    (when (satisfies? store/PinnedStore ledger) (store/store-identity! ledger create?))))
+
 (defn ^{:stratum 0} probe-lease-store!
-  "Confirm one bounded write on the controller ledger; callers bound waiting."
+  "Confirm a bounded write beside the lease records; callers bound waiting."
   [c]
   (let [ledger (:controller/ledger c)]
-    (when (satisfies? store/WriteProbe ledger)
-      (store/probe-write! ledger lease/write-probe-key))))
+    (when (satisfies? store/PinnedStore ledger) (store/probe-pinned! ledger))))
 
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.

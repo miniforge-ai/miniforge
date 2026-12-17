@@ -25,13 +25,12 @@
    [ai.miniforge.ledger-store.chain :as chain]
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.store-identity :as identity]
    [clojure.java.io :as io])
   (:import
    [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} probe-key [:ledger-store/journal-write-probe])
 
 (defn- ^{:stratum 0} revision-of
   [^File file]
@@ -66,12 +65,6 @@
                           {:ledger/key k :ledger/detail detail :ledger/path (.getPath file)}))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} probe-file? [^File file]
-  (let [name (.getName file)]
-    (and (.isFile file)
-         (or (= name (str (disk/key-name probe-key) disk/record-suffix))
-             (and (.startsWith name disk/temp-prefix) (.endsWith name disk/temp-suffix))))))
 
 (defn ^{:stratum 1} chain-file
   "The file for `k`'s record at `revision`."
@@ -131,7 +124,7 @@
    cannot be read or is misplaced."
   [dir]
   (anomaly/let-ok [entries (disk/directory-entries (io/file dir))]
-    (if-let [other (first (remove (some-fn directory? lock-file? probe-file?) entries))]
+    (if-let [other (first (remove (some-fn directory? lock-file? identity/sidecar?) entries))]
       (unreadable nil :history/stray-file other)
       (let [ks (mapv chain-key (filter directory? entries))]
         (or (first (filter anomaly/anomaly? ks)) (filterv some? ks))))))
