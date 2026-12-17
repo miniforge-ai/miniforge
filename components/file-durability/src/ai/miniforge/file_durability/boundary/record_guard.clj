@@ -9,6 +9,7 @@
             [ai.miniforge.file-durability.boundary.record-call :as call]
             [ai.miniforge.file-durability.boundary.record-file :as file]
             [ai.miniforge.file-durability.boundary.record-lock :as lock]
+            [ai.miniforge.file-durability.boundary.record-lock-binding :as binding]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.record-layout :as layout]
             [babashka.fs :as fs]
@@ -25,13 +26,16 @@
   (let [observed (identity/read-identity path)]
     (with-open [^FileChannel channel (lock/open-launch! path)]
       (if-let [held (lock/try-launch! channel)]
-        (with-open [_held ^java.lang.AutoCloseable held] (action path observed))
+        (with-open [_held ^java.lang.AutoCloseable held]
+          (binding/require-match! path observed)
+          (action path observed))
         (boundary/unverified-locks path)))))
 
 (defn- ^{:stratum 0} observe! [root request budget accept! path observed]
   (anomaly/let-ok [reply (call/operate! root request budget)
                    _root (qualified/resolve-root root)]
     (file/protected! (fs/file path))
+    (binding/require-match! path observed)
     (if (and (= :observed (:record/status reply))
              (lock/owns-launch? path observed)
              (identity/matches? observed path))

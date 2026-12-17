@@ -2,7 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.file-durability.record-guard-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.boundary.record-call :as call]
             [ai.miniforge.file-durability.boundary.record-lock :as lock]
+            [ai.miniforge.file-durability.boundary.record-lock-binding :as binding]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.publication-support :as support]
             [ai.miniforge.file-durability.qualification-fixtures :as qualification]
@@ -22,20 +24,25 @@
 (defn- ^{:stratum 0} reserve! [handle]
   (durability/operate-record! handle (record/request :reserve) fixture/budget))
 
-(defn- ^{:stratum 0} replace! [handle observed]
-  (let [request (record/request :compare-and-write
-                                {:record/expected (:record/checksum observed)
-                                 :record/content (record/content record/replacement)})]
-    (durability/operate-record! handle request fixture/budget)))
+(defn- ^{:stratum 0} replacement [observed]
+  (record/request :compare-and-write
+                  {:record/expected (:record/checksum observed)
+                   :record/content (record/content record/replacement)}))
+
+(defn- ^{:stratum 0} race-workers! [operate! write-request statuses handle read-request budget]
+  (let [observed (operate! handle read-request budget)
+        written (operate! handle write-request budget)]
+    (reset! statuses (mapv :record/status [observed written]))
+    observed))
 
 (defn- ^{:stratum 0} unexpected! [_] (throw (AssertionError.)))
 
-(defn- ^{:stratum 0} open-substitute! [open! path]
+(defn- ^{:stratum 0} with-substitute! [path action]
   (let [saved (fs/path (fs/parent path) "saved.lock")]
     (fs/move path saved)
     (try
       (fs/copy saved path {:copy-attributes true})
-      (open! path)
+      (action)
       (finally (fs/move saved path {:replace-existing true})))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -44,7 +51,7 @@
   (is (= :observed (:record/status observed)))
   (is (= (record/content record/original) (:record/content observed)))
   (is (anomaly/anomaly? (guard! handle unexpected!)))
-  (is (= :busy (:record/status (replace! handle observed))))
+  (is (= :busy (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
   (is (= :busy (:record/status (reserve! handle))))
   observed)
 
@@ -57,15 +64,43 @@
     (is (= :qualified-root-released (durability/release-qualified-root! handle)))
     (is (anomaly/anomaly? (guard! handle unexpected!)))))
 
+(deftest ^{:stratum 1 :integration true} test-a-missing-binding-cannot-be-inferred-from-the-current-lock
+  (support/with-root
+    (fn [root]
+      (let [handle (qualification/qualify! root)
+            receipt (binding/receipt-file (storage/lock-file root))]
+        (is (= :created (:record/status (reserve! handle))))
+        (fs/move receipt (fs/path root "prior-receipt"))
+        (is (= :refused (:record/status (reserve! handle))))
+        (let [observed (durability/operate-record! handle (record/request :read) fixture/budget)]
+          (is (= :observed (:record/status observed)))
+          (is (= :written (:record/status (durability/operate-record! handle (replacement observed) fixture/budget)))))
+        (is (anomaly/anomaly? (guard! handle unexpected!)))
+        (is (not (fs/exists? receipt)))))))
+
 (deftest ^{:stratum 1 :integration true} test-restored-path-does-not-prove-descriptor-ownership
   (support/with-root
     (fn [root]
       (let [handle (qualification/qualify! root)
             open! lock/open-launch!]
         (is (= :created (:record/status (reserve! handle))))
-        (with-redefs [lock/open-launch! (partial open-substitute! open!)]
+        (with-redefs [lock/open-launch! (fn [path] (with-substitute! path (partial open! path)))]
           (is (anomaly/anomaly? (guard! handle unexpected!))))
         (is (= :observed (:record/status (guard! handle identity))))))))
+
+(deftest ^{:stratum 1 :integration true} test-replacement-lock-never-admits-a-publisher-during-launch
+  (support/with-root
+    (fn [root]
+      (let [handle (qualification/qualify! root)
+            original (reserve! handle)
+            outcomes (atom nil)
+            run! (partial race-workers! call/operate! (replacement original) outcomes)]
+        (is (= :created (:record/status original)))
+        (with-redefs [call/operate! (fn [h request budget]
+                                     (with-substitute! (storage/lock-file root) (partial run! h request budget)))]
+          (is (anomaly/anomaly? (guard! handle unexpected!))))
+        (is (= [:refused :refused] @outcomes))
+        (is (= (:record/checksum original) (:record/checksum (guard! handle identity))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -77,7 +112,7 @@
             observed (guard! handle (partial attempt-overlap! handle))]
         (is (= :created (:record/status created)))
         (is (= (:record/checksum created) (:record/checksum observed)))
-        (is (= :written (:record/status (replace! handle observed))))
+        (is (= :written (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
         (is (= (record/content record/replacement) (:record/content (guard! handle identity))))))))
 
 (deftest ^{:stratum 2 :integration true} test-no-callback-for-missing-authority-or-released-root
