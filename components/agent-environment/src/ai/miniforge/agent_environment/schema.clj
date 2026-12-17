@@ -100,6 +100,7 @@
    [:environment/principal-id :uuid]
    [:environment/run-id :uuid]
    [:environment/task-id :uuid]
+   [:environment/placement-id {:optional true} Sha256Hex]
    [:environment/template-hash Sha256Hex]
    [:environment/policy-hash Sha256Hex]
    [:environment/isolation (into [:enum] isolation-levels)]

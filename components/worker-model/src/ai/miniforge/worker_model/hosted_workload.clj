@@ -76,11 +76,13 @@
                        launched? (launch-matches? options (:model/binding identity) (:model/profile identity))]
         (when (and allowed? launched?) (credential/identify options token))))))
 
-(defn ^{:stratum 2} issue! [options acting binding profile]
-  (anomaly/let-ok [launched? (launch-matches? options binding profile)
+(defn ^{:stratum 2} issue!
+  ([options acting binding profile] (issue! options acting binding profile (constantly true)))
+  ([options acting binding profile reserve!]
+   (anomaly/let-ok [launched? (launch-matches? options binding profile)
                    allowed? (when launched? (session-grant options {:model/binding binding}))]
     (if allowed?
-      (credential/issue! options acting binding profile)
-      (credential/denied))))
+      (credential/issue! options acting binding profile reserve!)
+      (credential/denied)))))
 
 (comment ::current-workload)

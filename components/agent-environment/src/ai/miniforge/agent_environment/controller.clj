@@ -251,9 +251,9 @@
 (defn ^{:stratum 1} settle-provision!
   "Record the provision outcome for the generation `claim!` reserved."
   [controller request generation state environment]
-  (let [outcome {:entry/state state
-                 :entry/claim nil
-                 :entry/environment environment}]
+  (let [outcome (cond-> {:entry/state state :entry/claim nil :entry/environment environment}
+                  (and (:environment/placement-id request) (= :state/released state) (nil? environment))
+                  (assoc :entry/no-workload? true))]
     (ledger/change! (:controller/ledger controller)
                     (lease/request-key request)
                     (partial reserved-settled generation outcome))))

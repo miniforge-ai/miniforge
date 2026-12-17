@@ -96,6 +96,11 @@
     (instance? java.sql.Timestamp t) (.toInstant ^java.sql.Timestamp t)
     :else (Instant/ofEpochMilli (inst-ms t))))
 
+(defn ^{:stratum 0} released-placement? [entry acting lease]
+  (let [evidence (get-in entry [:entry/released-placements (:lease/generation lease)])]
+    (and (= (:acting/tenant-id acting) (:lease/tenant-id lease))
+         (= {:lease lease :principal (:acting/principal-id acting)} (select-keys evidence [:lease :principal])))))
+
 (defn ^{:stratum 0} decision
   ([kind] {:decision/kind kind})
   ([kind reason] {:decision/kind kind :decision/reason reason}))
@@ -233,7 +238,22 @@
   [entry request claim grant-id]
   (let [generation (inc (get entry :entry/generation 0))
         digest (request-digest request)
-        artifacts (:entry/artifacts entry)]
+        artifacts (:entry/artifacts entry)
+        previous (:entry/released-placements entry)
+        no-workload (cond-> (or (:entry/no-workload-placements entry) #{})
+                      (and (:entry/no-workload? entry) (= :state/released (:entry/state entry)))
+                      (conj (:entry/request-digest entry)))
+        cleanup (:entry/cleanup entry)
+        old-lease (current-lease entry)
+        released (cond-> (or previous {})
+                   (and (= :state/released (:entry/state entry)) old-lease
+                        (get-in entry [:entry/request :environment/placement-id])
+                        (:cleanup/applied? cleanup) (:cleanup/verified? cleanup)
+                        (= [(:lease/environment-uid old-lease) (:lease/generation old-lease)]
+                           [(:cleanup/uid cleanup) (:cleanup/generation cleanup)]))
+                   (assoc (:lease/generation old-lease)
+                          {:lease old-lease :principal (get-in entry [:entry/request :environment/principal-id])
+                           :request-digest (:entry/request-digest entry)}))]
     (cond-> {:entry/state :state/provisioning
              :entry/generation generation
              :entry/request request
@@ -241,7 +261,9 @@
              :entry/claim claim
              :entry/grant-id grant-id
              :entry/environment nil}
-      (seq artifacts) (assoc :entry/artifacts artifacts))))
+      (seq artifacts) (assoc :entry/artifacts artifacts)
+      (seq released) (assoc :entry/released-placements released)
+      (seq no-workload) (assoc :entry/no-workload-placements no-workload))))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request
