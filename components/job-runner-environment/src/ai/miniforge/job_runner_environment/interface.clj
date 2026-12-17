@@ -57,10 +57,11 @@
    run-placed! receives the workflow, run ID, inputs and admitted worker
    controller/session/lease and is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
-   credential withdrawal and environment release. Pass the JobRunner settings EDN as the second arg."
+   credential withdrawal and environment release. The controller requires
+   a durable lease ledger. Pass the JobRunner settings EDN as the second arg."
   ([options] (environment-runner options nil))
   ([{:keys [environment model-profile gateway-url credential-ttl-seconds generate!] :as options} settings]
-   (if (and (m/validate Options options) (= :native-codex-responses (:model/profile model-profile)))
+   (if (and (m/validate Options options) (env/durable-lease-store? environment) (= :native-codex-responses (:model/profile model-profile)))
      (anomaly/let-ok [_ (worker/governed-codex-worker gateway-url)
                       authority (model/hosted-authority {:environment environment :generate! generate!
                                                         :credential-ttl-seconds credential-ttl-seconds})]

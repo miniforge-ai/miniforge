@@ -20,12 +20,11 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
-   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
+   [ai.miniforge.job-runner-environment.launch :as launch]
    [ai.miniforge.tenancy.interface :as tenancy]
-   [malli.core :as m])
-  (:import [java.time Instant]))
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,39 +38,25 @@
    [:attempt pos-int?]
    [:prompt [:and :string [:fn seq]]]])
 
-(defn- ^{:stratum 0} start-with-credential!
-  [{:keys [environment gateway-url]} {:keys [acting spend-grant config prompt]} lease binding
-   {:credential/keys [token expires-at]}]
-  (let [secret (volatile! token)
-        clock (env/model-clock environment)
-        supply! #(when (.isAfter ^Instant expires-at ^Instant (clock)) @secret)]
-    (try
-      (anomaly/let-ok [native (worker/governed-codex-worker gateway-url supply!)
-                       wc (worker/create-controller {:workers {:worker/codex native}
-                                                     :environment environment :clock clock})
-                       session (worker/start! wc acting spend-grant lease
-                                              {:submission/binding binding :submission/config config
-                                               :submission/prompt prompt})]
-        (when (m/validate worker/Session session)
-          {:worker-controller wc :session session}))
-      (finally (vreset! secret nil)))))
+(defn- ^{:stratum 0} run-in-lease! [{:keys [environment authority run-placed!] :as runtime}
+                                       {:keys [acting] :as plan} id lease workflow run-id inputs]
+  (let [credential-id (volatile! nil)
+        cleaned? (volatile! false)
+        outcome (try
+                  (let [started (launch/start-placed! runtime plan lease id credential-id)]
+                    (if (:session started)
+                      (let [answer (run-placed! workflow run-id inputs
+                                                (assoc started :acting acting :lease lease))]
+                        (if (and (= :completed answer)
+                                 (not= :state/completed (:status/state (worker/inspect (:worker-controller started)
+                                                                                       acting (:session started)))))
+                          :failed
+                          answer))
+                      :failed))
+                  (finally (vreset! cleaned? (cleanup/finish! environment authority acting lease @credential-id id))))]
+    (if @cleaned? outcome :failed)))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} start-placed!
-  [{:keys [authority model-profile] :as runtime} {:keys [acting spend-grant config attempt] :as plan}
-   lease credential-id handoff]
-  (anomaly/let-ok [binding (worker/bind acting lease spend-grant config attempt)
-                   recorded ((:record-launch! authority) binding model-profile)]
-    (when (:ledger/revision recorded)
-      (anomaly/let-ok [credential ((:issue-credential! authority) acting binding model-profile)]
-        (let [{:credential/keys [id token expires-at]} credential]
-          (when id (vreset! credential-id id))
-          (when (and (string? id) (string? token) (instance? Instant expires-at))
-            (anomaly/let-ok [retained ((:record-placement! authority) acting binding id)]
-              (when (:ledger/revision retained)
-                (vreset! handoff binding)
-                (start-with-credential! runtime plan lease binding credential)))))))))
 
 (defn ^{:stratum 1} matches? [plan profile run-id resources]
   (let [{:keys [request config]} plan]
@@ -86,31 +71,22 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} run-workflow! [{:keys [environment authority model-profile placement! run-placed!] :as runtime}
-                          workflow run-id inputs resources]
+(defn ^{:stratum 2} run-workflow! [{:keys [environment authority model-profile placement!] :as runtime}
+                                  workflow run-id inputs resources]
   (let [plan (placement! workflow run-id inputs resources)
-        {:keys [acting provision-grant request]} plan]
+        {:keys [acting provision-grant spend-grant request attempt config]} plan]
     (if-not (matches? plan model-profile run-id resources)
       :failed
-      (let [placed (env/acquire! environment acting provision-grant request)
-            lease (:environment/lease placed)]
-        (if-not (m/validate env/Lease lease)
-          (do (cleanup/release-partial! environment acting placed) :failed)
-          (let [credential-id (volatile! nil)
-                handoff (volatile! nil)
-                cleaned? (volatile! false)
-                outcome (try
-                          (let [started (start-placed! runtime plan lease credential-id handoff)]
-                            (if (:session started)
-                              (let [answer (run-placed! workflow run-id inputs
-                                                        (assoc started :acting acting :lease lease))]
-                                (if (and (= :completed answer)
-                                         (not= :state/completed (:status/state (worker/inspect (:worker-controller started)
-                                                                                               acting (:session started)))))
-                                  :failed
-                                  answer))
-                              :failed))
-                          (finally (vreset! cleaned? (cleanup/finish! environment authority acting lease @credential-id @handoff))))]
-            (if @cleaned? outcome :failed)))))))
+      (let [id ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))]
+        (if-not (string? id)
+          :failed
+          (let [placed (env/acquire! environment acting provision-grant request)
+                lease (:environment/lease placed)]
+            (if (m/validate env/Lease lease)
+              (run-in-lease! runtime plan id lease workflow run-id inputs)
+              (do
+                (when (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed)))
+                  ((:finish-placement! authority) id))
+                :failed))))))))
 
 (comment (matches? nil nil nil {}))

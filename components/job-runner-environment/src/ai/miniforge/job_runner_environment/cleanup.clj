@@ -44,9 +44,18 @@
         (do (Thread/sleep retry-pause-ms) (recur (revoke! credential-id)))
         result))))
 
+(defn- ^{:stratum 1} retry-drain! [environment acting lease initial]
+  (let [deadline (+ (System/nanoTime) (* 1000000 retry-window-ms))]
+    (loop [result initial]
+      (if (and (= :outcome/uncertain (:call/outcome result))
+               (true? (env/placement-deleted? environment acting lease))
+               (< (System/nanoTime) deadline))
+        (do (Thread/sleep retry-pause-ms) (recur (env/release! environment acting lease)))
+        result))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} finish! [environment authority acting lease credential-id handoff]
+(defn ^{:stratum 2} finish! [environment authority acting lease credential-id id]
   (env/finish-cleanup!
    (fn []
      (let [release (volatile! nil)
@@ -54,10 +63,9 @@
            revoked (try
                      (if credential-id (revoke! credential-id) true)
                      (finally (vreset! release (env/release! environment acting lease))))
-           final (retry-withdrawal! revoke! credential-id revoked)]
-       (when (and final (not (anomaly/anomaly? final))
-                  (= :outcome/applied (:call/outcome @release)))
-         (if handoff
-           (let [settled ((:finish-placement! authority) handoff credential-id)]
-             (and settled (not (anomaly/anomaly? settled))))
-           true))))))
+           final (retry-withdrawal! revoke! credential-id revoked)
+           released (when (and final (not (anomaly/anomaly? final)))
+                      (retry-drain! environment acting lease @release))]
+       (when (= :outcome/applied (:call/outcome released))
+         (let [settled ((:finish-placement! authority) id)]
+           (and settled (not (anomaly/anomaly? settled)))))))))
