@@ -60,7 +60,14 @@
         [(shell/turn-file dir "out.jsonl") (shell/turn-file dir "err.log")])))
   (usage [_ handle session]
     (let [read (turn/read-stream native handle session)]
-      (if (anomaly/anomaly? read) read (:stream/usage read)))))
+      (let [result (if (anomaly/anomaly? read) read (:stream/usage read))]
+        (if (and (:native/governed-base-url native) (anomaly/anomaly? result))
+          (assoc (select-keys result [:anomaly/type :anomaly/subtype :anomaly/at])
+                 :anomaly/message (msg/t :anomalies.agent-worker/hosted-usage-unavailable)
+                 :anomaly/data (let [line (get-in result [:anomaly/data :stream/line])]
+                                 (if (and (= :anomalies.agent-worker/stream-unparseable (anomaly/subtype result)) (pos-int? line))
+                                   {:stream/line line} {})))
+          result)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

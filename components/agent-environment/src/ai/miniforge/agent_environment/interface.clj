@@ -149,20 +149,26 @@
   (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
                    entry (controller/entry c (lease/request-key request))]
     (when (and (:environment/placement-id request)
-               (= request (:entry/request entry))
                (= (:acting/tenant-id acting) (:environment/tenant-id request))
                (= (:acting/principal-id acting) (:environment/principal-id request)))
-      (lease/current-lease entry))))
+      (if (= request (:entry/request entry))
+        (lease/current-lease entry)
+        (some (fn [evidence]
+                (when (and (= (:acting/principal-id acting) (:principal evidence))
+                           (= (lease/request-digest request) (:request-digest evidence)))
+                  (:lease evidence)))
+              (vals (:entry/released-placements entry)))))))
 
 (defn ^{:stratum 0} placement-deleted?
   "True when the exact placement's provider deletion is verified in the lease ledger."
   [c acting lease]
   (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Lease lease)
                    entry (controller/entry c (lease/lease-key lease))]
-    (and (= lease (lease/current-lease entry))
-         (= (:acting/tenant-id acting) (:lease/tenant-id lease))
-         (= (:acting/principal-id acting) (get-in entry [:entry/request :environment/principal-id]))
-         (cleanup/verified-cleanup? entry lease))))
+    (or (lease/released-placement? entry acting lease)
+        (and (= lease (lease/current-lease entry))
+             (= (:acting/tenant-id acting) (:lease/tenant-id lease))
+             (= (:acting/principal-id acting) (get-in entry [:entry/request :environment/principal-id]))
+             (cleanup/verified-cleanup? entry lease)))))
 
 (defn ^{:stratum 0} model-authority-store
   "The verified store identity and path used by the hosted controller."

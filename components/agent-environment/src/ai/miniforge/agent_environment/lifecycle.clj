@@ -294,11 +294,12 @@
   (let [entry (when (:controller/model-authority c) (controller/entry c (lease/lease-key lease)))
         prior (:entry/cleanup entry)
         operation :environment/release]
-    (if (and (= :state/released (:entry/state entry))
-             (= lease (lease/current-lease entry))
-             (nil? (admission/tenant-refusal acting (:lease/tenant-id lease)))
-             (nil? (admission/principal-refusal acting (:entry/request entry)))
-             (:cleanup/applied? prior) (:cleanup/verified? prior))
+    (if (or (lease/released-placement? entry acting lease)
+            (and (= :state/released (:entry/state entry))
+                 (= lease (lease/current-lease entry))
+                 (nil? (admission/tenant-refusal acting (:lease/tenant-id lease)))
+                 (nil? (admission/principal-refusal acting (:entry/request entry)))
+                 (:cleanup/applied? prior) (:cleanup/verified? prior)))
       (let [result {:call/outcome :outcome/applied}]
         (controller/finish! c (receipt/lease-subject acting lease) operation
                             {:call/value result :call/steps [(receipt/step :step/verified :outcome/applied)]}))
