@@ -11,7 +11,8 @@
             [ai.miniforge.workflow.checkpoint-store-paths :as paths]
             [ai.miniforge.workflow.schemas :as schemas]
             [babashka.fs :as fs]
-            [malli.core :as m])
+            [malli.core :as m]
+            [slingshot.slingshot :refer [try+]])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -78,7 +79,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} current-published-reference! [root id]
-  (try
+  (try+
     (if (uuid? id)
       (anomaly/let-ok [resolved (durability/resolve-qualified-root root)]
         (let [read! (partial read-committed! resolved id)
@@ -89,6 +90,7 @@
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
       (files/refused :unavailable))
+    (catch map? _ (files/refused :unavailable))
     (catch Exception _ (files/refused :unavailable))))
 
 (comment (current-published-reference! nil nil))

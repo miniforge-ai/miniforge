@@ -11,7 +11,8 @@
             [ai.miniforge.workflow.interface.checkpoints :as checkpoints]
             [babashka.fs :as fs]
             [clojure.edn :as edn]
-            [clojure.test :refer [deftest is]])
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [throw+ try+]])
   (:import [java.nio.file Files OpenOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute]))
 
@@ -50,6 +51,12 @@
               (fs/move path saved)
               (fs/create-dir path)
               (inspect!))))
+
+(deftest ^{:stratum 0} structured-storage-refusal-never-escapes-inspection
+  (with-redefs [durability/resolve-qualified-root (fn [_] (throw+ (files/refused :conflict)))]
+    (let [result (checkpoints/inspect-current-checkpoint-reference! ::qualified-root (random-uuid))]
+      (is (= :unavailable (:anomaly/type result)))
+      (is (not (contains? result :checkpoint/content-hash))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -164,7 +171,7 @@
   (fixture/call-with-temp-checkpoint-root
     (fn [root]
       (let [{id :workflow/id} (committed! root)]
-        (try
+        (try+
           (.interrupt (Thread/currentThread))
           (let [result (read-reference! root id)
                 interrupted? (Thread/interrupted)]
