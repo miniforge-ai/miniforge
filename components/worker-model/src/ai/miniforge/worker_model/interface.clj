@@ -32,6 +32,7 @@
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -118,6 +119,9 @@
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
+       :placement-ready? (placement-port placements open-placement!
+                                          (fn [{:keys [authority-ledger]}]
+                                            (true? (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
        :begin-placement! (placement-port placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]

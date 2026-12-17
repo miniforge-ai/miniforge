@@ -96,7 +96,9 @@
           (admit! state executor capacity run-id #(run-launch! state driver launch))))
       (shutdown! [_] (stop! state executor shutdown-wait-ms))
       protocol/ResourceLimits
-      (resource-limits? [_] (some? (:run-limited-workflow! driver))))))
+      (resource-limits? [_] (some? (:run-limited-workflow! driver)))
+      protocol/WriteReadiness
+      (write-ready? [_] (if-let [probe (:write-ready? driver)] (true? (probe)) true)))))
 
 (comment
   (protocol/shutdown! (runner {} {:concurrency 1 :capacity 2 :shutdown-wait-ms 1000})))

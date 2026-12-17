@@ -18,16 +18,18 @@
 (ns ai.miniforge.job-service.write
   "Keep admission and execution claims closed while store writes or ownership are uncertain."
   (:require
+   [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} ready?
-  "Only explicit confirmation from both trusted probes permits writes."
-  [{:keys [store-write-ready? ownership-ready?]}]
+  "Only confirmation from both trusted probes and the runner permits writes."
+  [{:keys [store-write-ready? ownership-ready? runner]}]
   (and (true? (injected/called :store-write-ready store-write-ready?))
-       (true? (injected/called :ownership-ready ownership-ready?))))
+       (true? (injected/called :ownership-ready ownership-ready?))
+       (runner/write-ready? runner)))
 
 (defn- ^{:stratum 0} refused []
   (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {}))

@@ -44,7 +44,8 @@
   (messages/create-translator "config/job-runner-environment/messages/system.edn" :job-runner-environment/messages))
 
 (defn- ^{:stratum 0} driver [runtime]
-  {:load-workflow (:load-workflow runtime)
+  {:write-ready? (get-in runtime [:authority :placement-ready?])
+   :load-workflow (:load-workflow runtime)
    :run-workflow! (fn [workflow id inputs] (placement/run-workflow! runtime workflow id inputs {}))
    :run-limited-workflow! (partial placement/run-workflow! runtime)})
 
@@ -65,7 +66,7 @@
      (anomaly/let-ok [_ (worker/governed-codex-worker gateway-url)
                       authority (model/hosted-authority {:environment environment :generate! generate!
                                                         :credential-ttl-seconds credential-ttl-seconds})]
-       (if authority
+       (if (and authority (true? ((:placement-ready? authority))))
          (runner/in-process-runner (driver (assoc options :authority authority)) settings)
          (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
                               (t :anomalies.job-runner-environment/authority-unavailable) {})))

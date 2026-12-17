@@ -54,8 +54,10 @@
         :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))))
   (request-cancel! [_ handle session] (turn/cancel! handle session))
   (artifact-paths [_ _handle session]
-    (let [[dir _] (shell/split-ref (:session/process-ref session))]
-      [(shell/turn-file dir "out.jsonl") (shell/turn-file dir "err.log")]))
+    (if (:native/governed-base-url native)
+      [] ;; Workload-controlled streams can contain the hosted bearer.
+      (let [[dir _] (shell/split-ref (:session/process-ref session))]
+        [(shell/turn-file dir "out.jsonl") (shell/turn-file dir "err.log")])))
   (usage [_ handle session]
     (let [read (turn/read-stream native handle session)]
       (if (anomaly/anomaly? read) read (:stream/usage read)))))

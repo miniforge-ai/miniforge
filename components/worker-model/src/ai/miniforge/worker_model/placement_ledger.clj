@@ -93,6 +93,8 @@
           (read-entry [_ k] (checked #(store/read-entry ledger k)))
           (write-entry! [_ k rev entry] (checked #(store/write-entry! ledger k rev entry)))
           (entries [_] (checked #(store/entries ledger)))
+          store/WriteProbe
+          (probe-write! [_ k] (checked #(store/probe-write! ledger k)))
           control/ScopedEntries
           (entries-for [_ prefix] (checked #(control/entries-for ledger prefix)))
           control/PendingPublication

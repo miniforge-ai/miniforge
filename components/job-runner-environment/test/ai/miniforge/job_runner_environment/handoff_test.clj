@@ -77,6 +77,9 @@
           (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
                                                    (if (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
                                                      (do (reset! observed (:placement/credential-id (first ((:pending-placements authority)))))
+                                                         (let [withdrawal (future ((:revoke-credential! authority) @observed))]
+                                                           (is (= :anomalies.execution-grant/admission-busy
+                                                                  (anomaly/subtype (deref withdrawal 5000 nil)))))
                                                          (anomaly/anomaly :fault "fixture credential publication interrupted" {}))
                                                      (publish! tmp bytes place!)))]
             (let [failed ((:issue-placement-credential! authority) id acting binding fixture/profile)]

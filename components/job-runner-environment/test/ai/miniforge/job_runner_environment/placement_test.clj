@@ -25,6 +25,7 @@
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]]))
 
@@ -50,6 +51,8 @@
                                             (is (= :state/completed
                                                    (:status/state (worker/inspect (:worker-controller placement)
                                                                                   (:acting placement) (:session placement)))))
+                                            (is (= [] (worker/persist-artifacts! (:worker-controller placement)
+                                                                                 (:acting placement) (:session placement))))
                                             :completed)))]
         (try
           (is (= :completed (deref (fixture/submit instance id {:cpu-millicores 250 :memory-mib 300} (constantly true)) 10000 :timeout)))
@@ -163,6 +166,23 @@
                                (assoc-in [:environment :controller/ledger] (env/memory-ledger))
                                (assoc :load-workflow identity :run-placed! (constantly :completed)))]
         (is (anomaly/anomaly? (hosted/environment-runner memory-options)))))))
+
+(deftest ^{:stratum 0} test-missing-placement-partition-closes-write-readiness
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            instance (hosted/environment-runner options)
+            partition (io/file root "grants" "model-controls" "placements")
+            retained (io/file root "retained-placement")]
+        (try
+          (is (true? (runner/write-ready? instance)))
+          (is (.renameTo partition retained))
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (is (.renameTo retained partition))
+          (is (true? (runner/write-ready? instance)))
+          (finally (runner/shutdown! instance)))))))
 
 (deftest ^{:stratum 0} test-preflight-refusal-settles-intent-without-reserving
   (fixture/with-root

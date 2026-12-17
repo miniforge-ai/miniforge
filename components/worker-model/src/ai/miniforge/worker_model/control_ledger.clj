@@ -152,6 +152,14 @@
                    checked (mapv (fn [key] (anomaly/let-ok [row (read-acknowledged @shared key)]
                                               (assoc row :ledger/key key))) keys)]
                (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked)))))
+      store/WriteProbe
+      (probe-write! [this key]
+        (let [before (store/read-entry this key)]
+          (if (anomaly/anomaly? before)
+            (integer? (:ledger/revision (resume-pending! this key {})))
+            (let [written (store/write-entry! this key (:ledger/revision before) {})]
+              (and (integer? (:ledger/revision written))
+                   (> (:ledger/revision written) (or (:ledger/revision before) 0)))))))
       ScopedEntries
       (entries-for [_ prefix]
         (grant/with-model-controls! owner

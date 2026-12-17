@@ -45,7 +45,10 @@ authority store. It attaches the lease and reserves the credential digest
 before publishing the credential. The controller requires a durable lease
 ledger, which a replacement can open to recover the lease. A trusted
 supervisor can list pending placements after shutdown or failure and settle
-them once withdrawal and release are verified.
+them once withdrawal and release are verified. The same per-bearer lock
+fences issuance and withdrawal, and bounded placement ledger probes gate
+startup and hosted write readiness. Governed worker streams remain within
+the lease and are omitted from raw artifact exports.
 The runner's queue, claim and shutdown semantics use the existing
 JobRunner adapter.
 

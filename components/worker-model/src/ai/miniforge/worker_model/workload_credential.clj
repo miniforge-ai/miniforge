@@ -117,7 +117,7 @@
 
 (defn ^{:stratum 2} issue!
   ([options acting binding profile] (issue! options acting binding profile (constantly true)))
-  ([{:keys [authority-ledger environment clock credential-ttl-seconds]} acting worker-binding profile reserve!]
+  ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds]} acting worker-binding profile reserve!]
    (let [auth {:model/audience audience :model/acting acting :model/binding worker-binding
               :model/profile profile}
         now (clock)
@@ -133,11 +133,12 @@
                 k (credential-key token)]
             (if (.isAfter ^Instant expiry ^Instant (clock))
               (let [id (second k)
-                    reserved (reserve! id)
-                    result (cond
-                             (anomaly/anomaly? reserved) reserved
-                             reserved (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))
-                             :else (denied))]
+                    result (grant/with-model-admission! authority-store [(lock-id id)]
+                             (fn [current?]
+                               (anomaly/let-ok [reserved (reserve! id)]
+                                 (if (and reserved (current?))
+                                   (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))
+                                   (denied)))))]
                 (if (anomaly/anomaly? result)
                   (assoc-in result [:anomaly/data :credential/id] id)
                   {:credential/id id :credential/token token :credential/expires-at expiry}))
