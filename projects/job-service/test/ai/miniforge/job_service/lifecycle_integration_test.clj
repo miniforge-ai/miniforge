@@ -354,6 +354,27 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-compose-an-opt-in-runner
+  (let [captured (promise)
+        stopped-listener (promise)
+        ran (promise)
+        factory-calls (atom 0)
+        factory (fn [settings]
+                  (swap! factory-calls inc)
+                  (runner/in-process-runner {:load-workflow identity
+                                             :run-workflow! (fn [_ id _] (deliver ran id) :completed)}
+                                            settings))
+        options (ports (constantly true) (constantly nil)
+                       (fn [& _] (throw (AssertionError. "default runner selected")))
+                       {:runner-factory factory})]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [{:keys [stop!]} (composition/start! options)]
+        (try
+          (let [id (submit (deref captured wait-ms nil) "opt-in")]
+            (is (= id (deref ran wait-ms nil)))
+            (is (= 1 @factory-calls)))
+          (finally (stop!)))))))
+
 (deftest ^{:stratum 2} test-shutdown-fences-a-claim-with-a-pending-readiness-probe
   (let [captured (promise)
         entering-claim (promise)

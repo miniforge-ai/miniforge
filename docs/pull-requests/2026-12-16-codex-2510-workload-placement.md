@@ -1,0 +1,55 @@
+<!--
+Title: Miniforge.ai
+Author: Christopher Lester
+Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# Wire native workload placement and credential delivery
+
+This extends the opt-in hosted JobRunner (#2508) with the governed model
+authority from #3068 and the existing native Codex worker.
+
+## Composition
+
+Use `job-runner-environment.interface/environment-runner` with the trusted
+environment controller, pinned Responses model profile, gateway URL,
+credential TTL, and provider function. The job-service project offers
+the `:hosted` alias for the adapter. Supply a `:runner-factory` to the HTTP
+service composition to construct this runner with its existing queue EDN.
+
+The service-owned `:placement!` port resolves the durable claimed run ID
+and published workflow to acting context, exact environment request,
+provision and session grants, Codex config, attempt and prompt. It receives
+inputs and resource ceilings for the workflow. Use authenticated run
+records and server-owned policy to decide identity and authority.
+
+The runner verifies the run ID, dedicated-kernel request, pinned Codex
+model and explicit CPU/memory limits before acquiring the environment.
+After acquisition it records the exact worker binding in the hosted
+authority store and issues its short-lived workload credential. Native
+startup reads the bearer through command stdin into the native process
+environment. Prompt files, command arguments, the submission record
+and public receipts carry no bearer. The explicit hosted Codex version
+check remains required.
+
+The trusted `:run-placed!` workflow callback receives the admitted worker
+controller, session, acting context and lease. It owns workflow-specific
+inspection, artifacts and business acceptance. A completion also requires
+a confirmed completed native session. The runner withdraws its
+credential and requests verified release on every exit; incomplete
+cleanup yields a failed job outcome and remains visible in the
+environment ledger. The runner's queue, claim and shutdown semantics use
+the existing JobRunner adapter.
+
+## Verification
+
+- Shared JobRunner conformance against the environment-backed adapter.
+- Fake placement with real durable grants and hosted authority, checking
+  the issued bearer at the model gateway and its withdrawal after launch.
+- Refusal of a different run, resource limit or worker selection.
+- Existing agent-worker and job-service tests.
+
+Base branch is `main`, following #3068. Actual Nitro placement and
+Kiddom execution, durable host-side session recovery, long-running
+credential renewal, and cancellation qualification remain tracked in #2510
+and #2515.

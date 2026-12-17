@@ -1,0 +1,140 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-runner-environment.placement-test
+  (:require
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-runner-environment.fixture :as fixture]
+   [ai.miniforge.job-runner-environment.interface :as hosted]
+   [ai.miniforge.worker-model.interface :as model]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} test-native-placement-and-credential-delivery
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [commands receipts environment options]} (fixture/runtime root)
+            started (atom nil)
+            input "fixture context"
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            id (random-uuid)
+            instance (hosted/environment-runner
+                      (assoc options :load-workflow identity
+                             :run-placed! (fn [_ run-id _ placement]
+                                            (reset! started (assoc placement :run-id run-id))
+                                            (let [token (str/trim (:exec/stdin (first (filter :exec/stdin @commands))))
+                                                  binding (get-in placement [:session :session/binding])
+                                                  effect-id (fixture/approve! root authority (:acting placement) binding input)]
+                                              (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input)))))
+                                            (is (= :state/completed
+                                                   (:status/state (worker/inspect (:worker-controller placement)
+                                                                                  (:acting placement) (:session placement)))))
+                                            :completed)))]
+        (try
+          (is (= :completed (deref (fixture/submit instance id {:cpu-millicores 250 :memory-mib 300} (constantly true)) 10000 :timeout)))
+          (let [{:keys [acting lease session]} @started
+                binding (:session/binding session)
+                launches (filter :exec/stdin @commands)
+                token (str/trim (:exec/stdin (first launches)))
+                key (model/hosted-launch-key binding)
+                rows (fixture/ledger-entries root)]
+            (is (= id (:worker/run-id binding) (:lease/run-id lease)))
+            (is (= (:lease/environment-uid lease) (:worker/environment-uid binding)))
+            (is (= :worker/codex (:session/worker session)))
+            (is (= 1 (count launches)))
+            (is (re-matches #"[A-Za-z0-9_-]{43}" token))
+            (is (str/includes? (last (:exec/argv (first launches))) "export MINIFORGE_MODEL_TOKEN"))
+            (is (not (str/includes? (pr-str (map :exec/argv @commands)) token)))
+            (is (not (str/includes? (pr-str [@receipts rows @started]) token)))
+            (is (= binding (get-in (some #(when (= key (:ledger/key %)) %) rows) [:ledger/entry :launch/binding])))
+            (is (some #(true? (get-in % [:ledger/entry :ai.miniforge.worker-model.workload-credential/revoked])) rows))
+            (is (nil? (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+            (let [active (env/active-lease environment acting lease)]
+              (is (or (nil? active) (anomaly/anomaly? active)))))
+          (finally (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-refuses-foreign-run-and-resource-mismatch-before-launch
+  (doseq [mutate [(fn [p] (assoc-in p [:request :environment/run-id] (random-uuid)))
+                  (fn [p] (assoc-in p [:request :environment/limits :limits/cpu-millicores] 999))
+                  (fn [p] (assoc-in p [:config :config/worker] :worker/claude))]]
+    (fixture/with-root
+      (fn [root]
+        (let [{:keys [options commands receipts]} (fixture/runtime root)
+              instance (hosted/environment-runner
+                        (assoc options :load-workflow identity
+                               :placement! (fn [_ id _ resources] (mutate (fixture/plan root id resources)))
+                               :run-placed! (fn [& _] (throw (AssertionError. "worker must not start")))))]
+          (try
+            (is (= :failed (deref (fixture/submit instance (random-uuid) {:cpu-millicores 250} (constantly true)) 10000 :timeout)))
+            (is (empty? @commands))
+            (is (empty? @receipts))
+            (finally (runner/shutdown! instance))))))))
+
+(deftest ^{:stratum 0} test-incomplete-native-work-is-not-acknowledged-as-complete
+  (doseq [failure [:launch :running]]
+    (fixture/with-root
+      (fn [root]
+        (let [answer! (fn [command answer]
+                        (cond
+                          (and (= :launch failure) (:exec/stdin command)) (anomaly/anomaly :fault "fixture launch failed" {})
+                          (and (= :running failure) (str/includes? (last (:exec/argv command)) "'status'"))
+                          (assoc answer :exec/stdout "running")
+                          :else answer))
+              {:keys [options commands receipts]} (fixture/runtime root answer!)
+              called (atom 0)
+              instance (hosted/environment-runner
+                        (assoc options :load-workflow identity
+                               :run-placed! (fn [& _] (swap! called inc) :completed)))]
+          (try
+            (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+            (is (= (if (= :launch failure) 0 1) @called))
+            (is (= 1 (count (filter :exec/stdin @commands))))
+            (is (some #(= :environment/release (:receipt/operation %)) @receipts))
+            (is (some #(true? (get-in % [:ledger/entry :ai.miniforge.worker-model.workload-credential/revoked]))
+                      (fixture/ledger-entries root)))
+            (finally (runner/shutdown! instance))))))))
+
+(deftest ^{:stratum 0} test-environment-runner-conforms
+  (fixture/with-root
+    (fn [root]
+      (let [settings "{:concurrency 2 :capacity 4 :shutdown-wait-ms 100}"
+            build (fn [{:keys [workflows observe!]}]
+                    (let [dir (str root "/" (random-uuid))
+                          {:keys [options]} (fixture/runtime dir)]
+                      (hosted/environment-runner
+                       (assoc options
+                              :load-workflow (fn [{:keys [id]}] (when-not (= :unknown (get workflows id)) (get workflows id)))
+                              :run-placed! (fn [workflow id inputs _]
+                                             (observe! id inputs)
+                                             (case workflow
+                                               :completes :completed
+                                               :fails :failed
+                                               :cancels :cancelled
+                                               :throws (throw (ex-info "fixture workflow fault" {}))
+                                               (do @(:blocks workflow) :completed))))
+                       (java.io.StringReader. settings))))
+            results (runner/check-adapter {:build build :concurrency 2 :capacity 4})]
+        (is (= 14 (count results)))
+        (doseq [{:check/keys [id passed? expected actual]} results]
+          (is passed? (pr-str {:id id :expected expected :actual actual})))))))
+
+(comment (test-environment-runner-conforms))
