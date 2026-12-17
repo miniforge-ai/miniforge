@@ -23,6 +23,12 @@ and does not recall the request or declare the effect settled.
 
 ## Changes in detail
 
+Preflight refusals retain a specific reason: unverified baseline or
+proposal, rejected provider configuration or binding, interruption, or
+unexpected preflight failure. Each refusal goes from proposed to failed
+without a committing event or PATCH. No provider secrets or exception
+text are copied into the failure message.
+
 Keep the existing forward authority checks. Count the replica attempt
 from before the durable proposal through final audit. If stop wins
 after proposal audit but before submission, the commit recheck records
