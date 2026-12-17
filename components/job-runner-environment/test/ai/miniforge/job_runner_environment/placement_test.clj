@@ -164,6 +164,22 @@
                                (assoc :load-workflow identity :run-placed! (constantly :completed)))]
         (is (anomaly/anomaly? (hosted/environment-runner memory-options)))))))
 
+(deftest ^{:stratum 0} test-preflight-refusal-settles-intent-without-reserving
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options receipts]} (fixture/runtime root)
+            provider (env/fake-provider {:fake/probe-failures [:fixture/unsupported]})
+            options (assoc-in options [:environment :controller/provider] provider)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            instance (hosted/environment-runner
+                      (assoc options :load-workflow identity :run-placed! (constantly :completed)))]
+        (try
+          (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (is (= [[:environment/acquire :anomalies.agent-environment/preflight-failed]]
+                 (mapv (juxt :receipt/operation :receipt/reason) @receipts)))
+          (is (empty? ((:pending-placements authority))))
+          (finally (runner/shutdown! instance)))))))
+
 (deftest ^{:stratum 0} test-placement-intent-is-durable-before-acquisition
   (fixture/with-root
     (fn [root]

@@ -40,11 +40,12 @@ not independent business verification. The runner withdraws its
 credential and requests verified release on every exit; incomplete
 cleanup yields a failed job outcome and remains visible in the
 environment ledger. Before acquisition the runner records the unique placement-tagged request
-and acting context in the durable hosted authority store. It attaches the
-lease and credential digest before native launch. The controller requires a
-durable lease ledger, which a replacement can open to recover the lease. A trusted supervisor can list pending
-placements after
-shutdown or failure and settle them once withdrawal and release are verified.
+and acting context in a separately anchored partition of the durable hosted
+authority store. It attaches the lease and reserves the credential digest
+before publishing the credential. The controller requires a durable lease
+ledger, which a replacement can open to recover the lease. A trusted
+supervisor can list pending placements after shutdown or failure and settle
+them once withdrawal and release are verified.
 The runner's queue, claim and shutdown semantics use the existing
 JobRunner adapter.
 

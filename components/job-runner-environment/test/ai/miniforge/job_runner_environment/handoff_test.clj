@@ -18,10 +18,13 @@
 (ns ai.miniforge.job-runner-environment.handoff-test
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.worker-model.interface :as model]
+   [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -56,6 +59,32 @@
             (is (nil? (env/placement-lease environment acting first-request)))
             (is (= next-lease (env/placement-lease environment acting next-request)))
             (finally (env/release! environment acting next-lease))))))))
+
+(deftest ^{:stratum 0} test-credential-digest-is-retained-before-publication
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
+            {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+            lease (:environment/lease (env/acquire! environment acting provision-grant request))
+            binding (worker/bind acting lease spend-grant config attempt)
+            observed (atom nil)
+            publish! durability/publish-bytes!]
+        (is (= {:ledger/revision 1} ((:record-placement-lease! authority) id lease binding)))
+        (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
+        (try
+          (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                   (if (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
+                                                     (do (reset! observed (:placement/credential-id (first ((:pending-placements authority)))))
+                                                         (anomaly/anomaly :fault "fixture credential publication interrupted" {}))
+                                                     (publish! tmp bytes place!)))]
+            (let [failed ((:issue-placement-credential! authority) id acting binding fixture/profile)]
+              (is (anomaly/anomaly? failed))
+              (is (= @observed (get-in failed [:anomaly/data :credential/id])))
+              (is (re-matches #"[0-9a-f]{64}" @observed))))
+          (is (true? ((:revoke-credential! authority) @observed)))
+          (finally (env/release! environment acting lease)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,3 +126,22 @@
         (with-redefs [durability/publish-bytes! (publication-failure durability/publish-bytes! steps 2 outage)]
           (is (anomaly/anomaly? ((:write-controls! authority) tenant 1 next))))
         (is (= [id] (mapv :placement/id ((:pending-placements authority)))))))))
+
+(deftest ^{:stratum 1} test-unreadable-policy-does-not-hide-a-confirmed-handoff
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            plan (fixture/plan root (random-uuid) {})
+            id (begin authority plan)
+            tenant (:acting/tenant-id (:acting plan))]
+        (is (= {:ledger/revision 1}
+               ((:write-controls! authority) tenant nil {:policy {:policy/revision "r1" :policy/destinations {}}})))
+        (let [directory (io/file root "grants" "model-controls")
+              policy-file (some #(when (and (.isFile %) (str/ends-with? (.getName %) ".edn")
+                                             (str/includes? (slurp %) (str ":ledger/key " (pr-str (model/hosted-policy-key tenant)))))
+                                    %) (file-seq directory))
+              peer (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))]
+          (is policy-file)
+          (spit policy-file "{")
+          (is (= [id] (mapv :placement/id ((:pending-placements peer))))))))))
