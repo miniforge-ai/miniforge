@@ -24,6 +24,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defprotocol ^{:stratum 0} PinIdentity
+  (pin-of [ledger]))
+
 (defn- ^{:stratum 0} unavailable []
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {}))
 
@@ -39,14 +42,19 @@
 
 (defn ^{:stratum 2} create [ledger expected]
   (if (and (map? expected) (not (anomaly/anomaly? expected)) (satisfies? store/PinnedStore ledger))
-    (let [checked (partial checked! ledger expected)]
-      (reify store/LedgerStore
-        (read-entry [_ key] (checked #(store/read-entry ledger key)))
-        (write-entry! [_ key revision entry] (checked #(store/write-entry! ledger key revision entry)))
-        (entries [_] (checked #(store/entries ledger)))
-        store/DurableLedger
-        (durable? [_] (and (satisfies? store/DurableLedger ledger) (store/durable? ledger)))
-        store/PinnedStore
-        (store-identity! [_ _] (checked (constantly expected)))
-        (probe-pinned! [_] (checked #(store/probe-pinned! ledger)))))
+    (anomaly/let-ok [_ (checked! ledger expected (constantly true))]
+      (if (satisfies? PinIdentity ledger)
+        (if (= expected (pin-of ledger)) ledger (unavailable))
+        (let [checked (partial checked! ledger expected)]
+          (reify PinIdentity
+            (pin-of [_] expected)
+            store/LedgerStore
+            (read-entry [_ key] (checked #(store/read-entry ledger key)))
+            (write-entry! [_ key revision entry] (checked #(store/write-entry! ledger key revision entry)))
+            (entries [_] (checked #(store/entries ledger)))
+            store/DurableLedger
+            (durable? [_] (and (satisfies? store/DurableLedger ledger) (store/durable? ledger)))
+            store/PinnedStore
+            (store-identity! [_ _] (checked (constantly expected)))
+            (probe-pinned! [_] (checked #(store/probe-pinned! ledger)))))))
     (unavailable)))

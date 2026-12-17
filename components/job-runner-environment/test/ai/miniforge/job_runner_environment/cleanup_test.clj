@@ -34,10 +34,12 @@
                   (swap! threads conj (Thread/currentThread))
                   (swap! events conj :revoke)
                   (if (compare-and-set! first? true false) busy true))
-        authority {:close-placement! (constantly {})
+        authority {:lease-store-pin! (constantly {})
+                   :close-placement! (constantly {})
                    :revoke-credential! revoke!
                    :finish-placement! (fn [& _] (swap! events conj :settle) true)}
-        result (with-redefs [env/release! (fn [& _]
+        result (with-redefs [env/pin-lease-controller (fn [c _] c)
+                              env/release! (fn [& _]
                                             (swap! threads conj (Thread/currentThread))
                                             (swap! events conj :release)
                                             {:call/outcome :outcome/applied})]
@@ -53,10 +55,12 @@
 (deftest ^{:stratum 0} test-unconfirmed-withdrawal-keeps-cleanup-pending
   (let [busy (anomaly/sub-anomaly :conflict :anomalies.execution-grant/admission-busy "fixture busy" {})
         settled (atom false)
-        authority {:close-placement! (constantly {})
+        authority {:lease-store-pin! (constantly {})
+                   :close-placement! (constantly {})
                    :revoke-credential! (constantly busy)
                    :finish-placement! (fn [& _] (reset! settled true))}]
-    (with-redefs [cleanup/retry-window-ms 1
+    (with-redefs [env/pin-lease-controller (fn [c _] c)
+                  cleanup/retry-window-ms 1
                   env/release! (constantly {:call/outcome :outcome/applied})]
       (is (not (cleanup/finish! nil authority nil nil "id" {:binding :fixture}))))
     (is (false? @settled))))
@@ -65,10 +69,12 @@
   (doseq [deleted? [true false]]
     (let [releases (atom 0)
           settled (atom false)
-          authority {:close-placement! (constantly {})
+          authority {:lease-store-pin! (constantly {})
+                   :close-placement! (constantly {})
                    :revoke-credential! (constantly true)
                      :finish-placement! (fn [& _] (reset! settled true))}]
-      (with-redefs [env/placement-deleted? (constantly deleted?)
+      (with-redefs [env/pin-lease-controller (fn [c _] c)
+                    env/placement-deleted? (constantly deleted?)
                     env/release! (fn [& _] {:call/outcome (if (= 1 (swap! releases inc)) :outcome/uncertain :outcome/applied)})]
         (is (= deleted? (boolean (cleanup/finish! nil authority nil nil "id" "placement")))))
       (is (= (if deleted? 2 1) @releases))
@@ -78,7 +84,8 @@
   (let [lease {:lease/tenant-id (random-uuid) :lease/run-id (random-uuid) :lease/task-id (random-uuid)
                :lease/environment-uid "fixture" :lease/generation 1}
         calls (atom [])]
-    (with-redefs [env/release! (fn [_ acting received] (swap! calls conj [acting received]))]
+    (with-redefs [env/pin-lease-controller (fn [c _] c)
+                              env/release! (fn [_ acting received] (swap! calls conj [acting received]))]
       (cleanup/release-partial! nil :fixture (anomaly/anomaly :fault "fixture partial acquire" {:environment/lease lease}))
       (cleanup/release-partial! nil :fixture (anomaly/anomaly :fault "fixture absent lease" {})))
     (is (= [[:fixture lease]] @calls))))

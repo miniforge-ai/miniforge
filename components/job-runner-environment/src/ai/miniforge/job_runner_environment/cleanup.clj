@@ -27,6 +27,10 @@
 
 (def ^{:stratum 0} retry-pause-ms 50)
 
+(defn ^{:stratum 0} pinned-controller [environment authority]
+  (anomaly/let-ok [pin ((:lease-store-pin! authority))]
+    (env/pin-lease-controller environment pin)))
+
 (defn- ^{:stratum 0} busy? [result]
   (= :anomalies.execution-grant/admission-busy (anomaly/subtype result)))
 
@@ -58,7 +62,8 @@
 (defn ^{:stratum 2} finish! [environment authority acting lease credential-id id]
   (env/finish-cleanup!
    (fn []
-     (let [closed (volatile! nil)
+     (let [pinned (pinned-controller environment authority)
+           closed (volatile! nil)
            retained-id (volatile! credential-id)
            release (volatile! nil)
            revoke! (:revoke-credential! authority)
@@ -66,10 +71,12 @@
                      (let [evidence (vreset! closed ((:close-placement! authority) id))]
                        (when-let [digest (:placement/credential-id evidence)] (vreset! retained-id digest))
                        (if @retained-id (revoke! @retained-id) true))
-                     (finally (vreset! release (env/release! environment acting lease))))
+                     (finally
+                       (when-not (anomaly/anomaly? pinned)
+                         (vreset! release (env/release! pinned acting lease)))))
            final (retry-withdrawal! revoke! @retained-id revoked)
-           released (when (and final (not (anomaly/anomaly? final)))
-                      (retry-drain! environment acting lease @release))]
+           released (when (and (not (anomaly/anomaly? pinned)) final (not (anomaly/anomaly? final)))
+                      (retry-drain! pinned acting lease @release))]
        (when (and (map? @closed) (not (anomaly/anomaly? @closed))
                   (= :outcome/applied (:call/outcome released)))
          (let [settled ((:finish-placement! authority) id)]

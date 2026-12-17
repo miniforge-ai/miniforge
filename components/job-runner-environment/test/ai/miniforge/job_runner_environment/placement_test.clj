@@ -23,7 +23,6 @@
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
-   [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
    [clojure.java.io :as io]
@@ -151,9 +150,21 @@
                                                   :ledger (env/file-ledger (str root "/leases"))
                                                   :model-grant-directory root :model-authority-pin pin})
                     peer (model/hosted-authority (assoc (select-keys options [:generate! :credential-ttl-seconds]) :environment fresh))]
-                (is (= (:placement/lease handoff) (env/placement-lease fresh (:placement/acting handoff) (:placement/request handoff))))
-                (is (cleanup/finish! fresh peer (:placement/acting handoff) (:placement/lease handoff)
-                                     (:placement/credential-id handoff) (:placement/id handoff)))))
+                (let [leases (io/file root "leases")
+                      original (io/file root "original-leases")]
+                  (is (.renameTo leases original))
+                  (is (.mkdir leases))
+                  (doseq [file (.listFiles original) :when (.isFile file)]
+                    (io/copy file (io/file leases (.getName file))))
+                  (try
+                    (is (not (hosted/recover-placement! fresh peer handoff)))
+                    (is (= [(:placement/id handoff)] (mapv :placement/id ((:pending-placements peer)))))
+                    (finally
+                      (doseq [file (reverse (file-seq leases))] (io/delete-file file))
+                      (is (.renameTo original leases)))))
+                (let [pinned (env/pin-lease-controller fresh ((:lease-store-pin! peer)))]
+                  (is (= (:placement/lease handoff) (env/placement-lease pinned (:placement/acting handoff) (:placement/request handoff)))))
+                (is (hosted/recover-placement! fresh peer handoff))))
             (deliver gate true)
             (is (= :failed (deref done 10000 :timeout)))
             (is (empty? ((:pending-placements authority)))))
@@ -224,6 +235,35 @@
           (is (.renameTo retained leases))
           (is (true? (runner/write-ready? instance)))
           (finally (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-root-authority-and-spend-outages-close-readiness
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            instance (hosted/environment-runner options)
+            controls (io/file root "grants" "model-controls")
+            effects (io/file root "grants" "model-effects")
+            retained (io/file root "retained-effects")
+            publish! durability/publish-bytes!]
+        (try
+          (is (true? (runner/write-ready? instance)))
+          (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                   (if (= controls (.getParentFile (io/file tmp)))
+                                                     (anomaly/anomaly :fault "fixture root write outage" {})
+                                                     (publish! tmp bytes place!)))]
+            (is (false? (runner/write-ready? instance)))
+            (is (anomaly/anomaly? (hosted/environment-runner options))))
+          (is (true? (runner/write-ready? instance)))
+          (is (.renameTo effects retained))
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (is (not (.exists effects)))
+          (is (.renameTo retained effects))
+          (is (true? (runner/write-ready? instance)))
+          (finally
+            (when (.exists retained) (.renameTo retained effects))
+            (runner/shutdown! instance)))))))
 
 (deftest ^{:stratum 0} test-unreadable-root-anchor-blocks-cached-placement-authority
   (fixture/with-root

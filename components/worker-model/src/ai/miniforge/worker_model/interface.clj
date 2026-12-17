@@ -122,12 +122,17 @@
        :issue-credential! (partial workload/issue! bound)
        :placement-ready? (placement-ledger/bounded-probe
                           (fn []
-                            (let [lease (lease-authority/ready! owner authority-ledger environment)]
-                              (if (true? lease)
-                                ((placement-port owner placements open-placement!
-                                                 (fn [{:keys [authority-ledger]}]
-                                                   (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
-                                lease))))
+                            (grant/with-model-store! owner
+                              (fn [_]
+                                (anomaly/let-ok [root (store/probe-write! authority-ledger [:worker-model/root-write-probe])]
+                                  (if (true? root)
+                                    (let [lease (lease-authority/ready! owner authority-ledger environment)]
+                                      (if (true? lease)
+                                        ((placement-port owner placements open-placement!
+                                                         (fn [{:keys [authority-ledger]}]
+                                                           (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
+                                        lease))
+                                    root))))))
        :lease-store-pin! (partial lease-authority/pin authority-ledger)
        :begin-placement! (placement-port owner placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)

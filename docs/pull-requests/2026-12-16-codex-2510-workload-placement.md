@@ -45,11 +45,15 @@ authority store. A durable random generation marker is bound to the root
 anchor alongside the physical directory identity. It attaches the lease and reserves the credential digest
 before publishing the credential. The controller requires a durable lease
 ledger, which a replacement can open to recover the lease. A trusted
-supervisor can list pending placements after shutdown or failure and settle
-them once withdrawal and release are verified. The same per-bearer lock
+supervisor can list pending placements after shutdown or failure and use
+`recover-placement!` with the reopened controller. Recovery checks the
+original lease-store pin before lookup or release and settles only after
+withdrawal and release are verified. The same per-bearer lock
 fences issuance and withdrawal, and bounded placement ledger probes gate
-startup and hosted write readiness along with a bounded lease-store write
-probe. The hosted authority binds the lease store to its durable generation
+startup and hosted write readiness along with a bounded root-authority and
+lease-store write
+probe. The full pinned model spend store must also remain current. The
+hosted authority binds the lease store to its durable generation
 marker. The placement runner checks that generation on every lease ledger
 read or write, including reservation before provider provisioning. Probes use
 a separate file outside lease records and history.

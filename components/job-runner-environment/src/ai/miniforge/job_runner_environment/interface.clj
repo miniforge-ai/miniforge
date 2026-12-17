@@ -23,6 +23,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.placement :as placement]
+   [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.worker-model.interface :as model]
    [malli.core :as m]))
@@ -48,6 +49,16 @@
    :load-workflow (:load-workflow runtime)
    :run-workflow! (fn [workflow id inputs] (placement/run-workflow! runtime workflow id inputs {}))
    :run-limited-workflow! (partial placement/run-workflow! runtime)})
+
+(defn ^{:stratum 0} recover-placement!
+  "Recover and release a pending placement against its original pinned lease store."
+  [environment authority {:placement/keys [id acting request lease credential-id]}]
+  (let [lease (or lease (when request
+                          (let [pinned (cleanup/pinned-controller environment authority)]
+                            (when-not (anomaly/anomaly? pinned)
+                              (env/placement-lease pinned acting request)))))]
+    (when (m/validate env/Lease lease)
+      (cleanup/finish! environment authority acting lease credential-id id))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
