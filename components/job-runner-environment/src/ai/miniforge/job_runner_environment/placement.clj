@@ -22,6 +22,7 @@
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.tenancy.interface :as tenancy]
    [malli.core :as m])
   (:import [java.time Instant]))
@@ -38,16 +39,28 @@
    [:attempt pos-int?]
    [:prompt [:and :string [:fn seq]]]])
 
-(defn- ^{:stratum 0} finish! [environment authority acting lease credential-id]
-  (let [release (volatile! nil)
-        revoked (try
-                  (if credential-id ((:revoke-credential! authority) credential-id) true)
-                  (finally (vreset! release (env/release! environment acting lease))))]
-    (and revoked (not (anomaly/anomaly? revoked))
-         (= :outcome/applied (:call/outcome @release)))))
+(defn- ^{:stratum 0} start-with-credential!
+  [{:keys [environment gateway-url]} {:keys [acting spend-grant config prompt]} lease binding
+   {:credential/keys [token expires-at]}]
+  (let [secret (volatile! token)
+        clock (env/model-clock environment)
+        supply! #(when (.isAfter ^Instant expires-at ^Instant (clock)) @secret)]
+    (try
+      (anomaly/let-ok [native (worker/governed-codex-worker gateway-url supply!)
+                       wc (worker/create-controller {:workers {:worker/codex native}
+                                                     :environment environment :clock clock})
+                       session (worker/start! wc acting spend-grant lease
+                                              {:submission/binding binding :submission/config config
+                                               :submission/prompt prompt})]
+        (when (m/validate worker/Session session)
+          {:worker-controller wc :session session}))
+      (finally (vreset! secret nil)))))
 
-(defn- ^{:stratum 0} start-placed! [{:keys [environment authority model-profile gateway-url]}
-                                    {:keys [acting spend-grant config attempt prompt]} lease credential-id]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} start-placed!
+  [{:keys [authority model-profile] :as runtime} {:keys [acting spend-grant config attempt] :as plan}
+   lease credential-id handoff]
   (anomaly/let-ok [binding (worker/bind acting lease spend-grant config attempt)
                    recorded ((:record-launch! authority) binding model-profile)]
     (when (:ledger/revision recorded)
@@ -55,22 +68,10 @@
         (let [{:credential/keys [id token expires-at]} credential]
           (when id (vreset! credential-id id))
           (when (and (string? id) (string? token) (instance? Instant expires-at))
-            (let [secret (volatile! token)]
-              (try
-                (anomaly/let-ok [native (worker/governed-codex-worker gateway-url
-                                                                     #(when (.isAfter ^Instant expires-at ^Instant ((env/model-clock environment)))
-                                                                        @secret))
-                                 wc (worker/create-controller {:workers {:worker/codex native}
-                                                               :environment environment
-                                                               :clock (env/model-clock environment)})
-                                 session (worker/start! wc acting spend-grant lease
-                                                        {:submission/binding binding :submission/config config
-                                                         :submission/prompt prompt})]
-                  (when (m/validate worker/Session session)
-                    {:worker-controller wc :session session}))
-                (finally (vreset! secret nil))))))))))
-
-;------------------------------------------------------------------------------ Layer 1
+            (anomaly/let-ok [retained ((:record-placement! authority) acting binding id)]
+              (when (:ledger/revision retained)
+                (vreset! handoff binding)
+                (start-with-credential! runtime plan lease binding credential)))))))))
 
 (defn ^{:stratum 1} matches? [plan profile run-id resources]
   (let [{:keys [request config]} plan]
@@ -94,11 +95,12 @@
       (let [placed (env/acquire! environment acting provision-grant request)
             lease (:environment/lease placed)]
         (if-not (m/validate env/Lease lease)
-          :failed
+          (do (cleanup/release-partial! environment acting placed) :failed)
           (let [credential-id (volatile! nil)
+                handoff (volatile! nil)
                 cleaned? (volatile! false)
                 outcome (try
-                          (let [started (start-placed! runtime plan lease credential-id)]
+                          (let [started (start-placed! runtime plan lease credential-id handoff)]
                             (if (:session started)
                               (let [answer (run-placed! workflow run-id inputs
                                                         (assoc started :acting acting :lease lease))]
@@ -108,7 +110,7 @@
                                   :failed
                                   answer))
                               :failed))
-                          (finally (vreset! cleaned? (finish! environment authority acting lease @credential-id))))]
+                          (finally (vreset! cleaned? (cleanup/finish! environment authority acting lease @credential-id @handoff))))]
             (if @cleaned? outcome :failed)))))))
 
 (comment (matches? nil nil nil {}))

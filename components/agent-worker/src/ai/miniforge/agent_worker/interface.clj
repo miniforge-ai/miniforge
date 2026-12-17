@@ -118,7 +118,7 @@
 
 (defn ^{:stratum 0} governed-codex-worker
   "Build the opt-in hosted Codex worker. The trusted composition supplies
-   the gateway URL and the environment injects its short-lived workload
-   bearer as MINIFORGE_MODEL_TOKEN."
+   the gateway URL. A supplied credential function delivers a short-lived
+   bearer to Codex on launch; otherwise the environment supplies it."
   ([base-url] (native/create-governed-codex base-url))
   ([base-url credential!] (native/create-governed-codex base-url credential!)))

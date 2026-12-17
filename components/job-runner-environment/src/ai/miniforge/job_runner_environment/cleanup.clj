@@ -1,0 +1,63 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-runner-environment.cleanup
+  (:require
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} retry-window-ms 1000)
+
+(def ^{:stratum 0} retry-pause-ms 50)
+
+(defn- ^{:stratum 0} busy? [result]
+  (= :anomalies.execution-grant/admission-busy (anomaly/subtype result)))
+
+(defn ^{:stratum 0} release-partial! [environment acting result]
+  (let [lease (get-in result [:anomaly/data :environment/lease])]
+    (when (m/validate env/Lease lease)
+      (env/finish-cleanup! #(env/release! environment acting lease)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} retry-withdrawal! [revoke! credential-id initial]
+  (let [deadline (+ (System/nanoTime) (* 1000000 retry-window-ms))]
+    (loop [result initial]
+      (if (and (busy? result) (< (System/nanoTime) deadline))
+        (do (Thread/sleep retry-pause-ms) (recur (revoke! credential-id)))
+        result))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} finish! [environment authority acting lease credential-id handoff]
+  (env/finish-cleanup!
+   (fn []
+     (let [release (volatile! nil)
+           revoke! (:revoke-credential! authority)
+           revoked (try
+                     (if credential-id (revoke! credential-id) true)
+                     (finally (vreset! release (env/release! environment acting lease))))
+           final (retry-withdrawal! revoke! credential-id revoked)]
+       (when (and final (not (anomaly/anomaly? final))
+                  (= :outcome/applied (:call/outcome @release)))
+         (if handoff
+           (let [settled ((:finish-placement! authority) handoff credential-id)]
+             (and settled (not (anomaly/anomaly? settled))))
+           true))))))

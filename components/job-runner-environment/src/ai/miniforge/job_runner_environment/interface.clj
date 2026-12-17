@@ -55,8 +55,9 @@
    port takes workflow, run ID, inputs and requested resources, and returns
    the admitted acting context, request, grants, config, attempt and prompt.
    run-placed! receives the workflow, run ID, inputs and admitted worker
-   controller/session/lease. The runner owns credential withdrawal and
-   environment release. Pass the JobRunner settings EDN as the second arg."
+   controller/session/lease and is responsible for independent business
+   acceptance. Native completion is observed status. The runner owns
+   credential withdrawal and environment release. Pass the JobRunner settings EDN as the second arg."
   ([options] (environment-runner options nil))
   ([{:keys [environment model-profile gateway-url credential-ttl-seconds generate!] :as options} settings]
    (if (and (m/validate Options options) (= :native-codex-responses (:model/profile model-profile)))

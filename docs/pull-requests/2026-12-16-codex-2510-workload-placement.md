@@ -35,11 +35,16 @@ check remains required.
 The trusted `:run-placed!` workflow callback receives the admitted worker
 controller, session, acting context and lease. It owns workflow-specific
 inspection, artifacts and business acceptance. A completion also requires
-a confirmed completed native session. The runner withdraws its
+observed completed native status. Workload-controlled exit evidence is
+not independent business verification. The runner withdraws its
 credential and requests verified release on every exit; incomplete
 cleanup yields a failed job outcome and remains visible in the
-environment ledger. The runner's queue, claim and shutdown semantics use
-the existing JobRunner adapter.
+environment ledger. Before dispatch the runner records the acting context,
+lease and credential digest as a pending placement in the durable hosted
+authority store. A trusted supervisor can list pending placements after
+shutdown or failure and settle them once withdrawal and release are verified.
+The runner's queue, claim and shutdown semantics use the existing
+JobRunner adapter.
 
 ## Verification
 

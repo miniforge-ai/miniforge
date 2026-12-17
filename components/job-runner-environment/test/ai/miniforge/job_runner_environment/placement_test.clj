@@ -44,7 +44,8 @@
                                             (let [token (str/trim (:exec/stdin (first (filter :exec/stdin @commands))))
                                                   binding (get-in placement [:session :session/binding])
                                                   effect-id (fixture/approve! root authority (:acting placement) binding input)]
-                                              (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input)))))
+                                              (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+                                              (is (= [binding] (mapv :placement/binding ((:pending-placements authority))))))
                                             (is (= :state/completed
                                                    (:status/state (worker/inspect (:worker-controller placement)
                                                                                   (:acting placement) (:session placement)))))
@@ -62,12 +63,16 @@
             (is (= :worker/codex (:session/worker session)))
             (is (= 1 (count launches)))
             (is (re-matches #"[A-Za-z0-9_-]{43}" token))
-            (is (str/includes? (last (:exec/argv (first launches))) "export MINIFORGE_MODEL_TOKEN"))
+            (let [script (last (:exec/argv (first launches)))]
+              (is (str/includes? script "MINIFORGE_MODEL_TOKEN=\"$mf_model_token\" exec"))
+              (is (str/includes? script "<&0"))
+              (is (not (str/includes? script "export MINIFORGE_MODEL_TOKEN"))))
             (is (not (str/includes? (pr-str (map :exec/argv @commands)) token)))
             (is (not (str/includes? (pr-str [@receipts rows @started]) token)))
             (is (= binding (get-in (some #(when (= key (:ledger/key %)) %) rows) [:ledger/entry :launch/binding])))
             (is (some #(true? (get-in % [:ledger/entry :ai.miniforge.worker-model.workload-credential/revoked])) rows))
             (is (nil? (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+            (is (empty? ((:pending-placements authority))))
             (let [active (env/active-lease environment acting lease)]
               (is (or (nil? active) (anomaly/anomaly? active)))))
           (finally (runner/shutdown! instance)))))))
@@ -112,6 +117,34 @@
             (is (some #(true? (get-in % [:ledger/entry :ai.miniforge.worker-model.workload-credential/revoked]))
                       (fixture/ledger-entries root)))
             (finally (runner/shutdown! instance))))))))
+
+(deftest ^{:stratum 0} test-unfinished-run-has-a-durable-cleanup-handoff
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            started (promise)
+            gate (promise)
+            settings (java.io.StringReader. "{:concurrency 1 :capacity 2 :shutdown-wait-ms 25}")
+            instance (hosted/environment-runner
+                      (assoc options :load-workflow identity
+                             :run-placed! (fn [_ _ _ placement]
+                                            (deliver started (:session placement))
+                                            @gate :completed))
+                      settings)
+            id (random-uuid)]
+        (try
+          (let [done (fixture/submit instance id {} (constantly true))
+                session (deref started 10000 nil)]
+            (is session)
+            (is (= #{id} (:job-runner/unfinished (runner/shutdown! instance))))
+            (let [[handoff] ((:pending-placements authority))]
+              (is (= (:session/binding session) (:placement/binding handoff)))
+              (is (string? (:placement/credential-id handoff))))
+            (deliver gate true)
+            (is (= :completed (deref done 10000 :timeout)))
+            (is (empty? ((:pending-placements authority)))))
+          (finally (deliver gate true) (runner/shutdown! instance)))))))
 
 (deftest ^{:stratum 0} test-environment-runner-conforms
   (fixture/with-root
