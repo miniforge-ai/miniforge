@@ -161,5 +161,6 @@
   [:map {:closed true}
    [:environment/request Request]
    [:environment/uid NonBlank]
+   [:environment/workload-uid {:optional true} NonBlank]
    [:environment/namespace NamespaceName]
    [:environment/lease Lease]])

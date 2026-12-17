@@ -125,6 +125,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} retain-workload-uid
+  "A rival may have adopted our namespace while create was returning.
+   Enrich only that lease, without overwriting evidence or moving its state."
+  [entry environment]
+  (let [current (:entry/environment entry)
+        uid (:environment/workload-uid environment)
+        bound (:environment/lease environment)]
+    (if (and uid bound (= bound (current-lease entry))
+             (= (:lease/generation bound) (:entry/generation entry))
+             (= (:lease/environment-uid bound) (:environment/uid current) (:environment/uid environment))
+             (= (:environment/namespace current) (:environment/namespace environment))
+             (not= :state/released (:entry/state entry))
+             (not (contains? current :environment/workload-uid)))
+      (assoc-in entry [:entry/environment :environment/workload-uid] uid)
+      entry)))
+
 (def ^{:stratum 1} admitted-states
   "Ledger states in which each leased operation may run."
   {:environment/readiness #{:state/provisioned :state/cancelled}

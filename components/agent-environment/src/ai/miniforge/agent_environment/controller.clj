@@ -113,13 +113,14 @@
     existing))
 
 (defn- ^{:stratum 0} reserved-settled
-  "Record a provision outcome only for the reservation it answers, while
-   that reservation is still provisioning; its request digest is kept."
+  "Only the original reservation may transition. A late create receipt
+   may still identify the workload on a lease adopted by reconciliation."
   [generation outcome existing]
-  (if (and (= generation (:entry/generation existing))
-           (= :state/provisioning (:entry/state existing)))
-    (merge existing outcome)
-    existing))
+  (cond
+    (not= generation (:entry/generation existing)) existing
+    (= :state/provisioning (:entry/state existing)) (merge existing outcome)
+    (= :state/provisioned (:entry/state outcome)) (lease/retain-workload-uid existing (:entry/environment outcome))
+    :else existing))
 
 (defn- ^{:stratum 0} reconciled-from
   "Reconcile `stale` only while it is still the key's exact entry: two
