@@ -149,8 +149,10 @@
     (check-fenced-without-mutation :failed runtime result calls)))
 
 (defn- ^{:stratum 1} check-commit-drift [path value {:keys [host/runtime] :as fixture}]
-  (let [[result calls] (faults/execute-with-drift path value fixture)]
-    (check-fenced-without-mutation :failed runtime result calls)))
+  (let [[result calls] (faults/execute-with-drift path value fixture)
+        record (get-in result [:anomaly/data :effect/transaction])]
+    (check-fenced-without-mutation :failed runtime result calls)
+    (is (= record (effect/read-record (:effects-directory runtime) (get-in fixture [:request :effect/id]))))))
 
 (defn- ^{:stratum 1} check-revised-proposal [{:keys [host/runtime] :as fixture}]
   (let [[result calls] (faults/execute-with-revision-change fixture)

@@ -69,6 +69,20 @@
         (is (true? @reached?))
         (assert-no-submission! :replicas/submission-refused (retained-record scenario) calls)))))
 
+(defn- ^{:stratum 1} check-synchronous-start-failure! [scenario]
+  (let [starts (atom 0)]
+    (with-redefs [http/start! (fn [_] (swap! starts inc) (throw+ (java.io.IOException.)))]
+      (let [[result _] (trial/execute scenario)
+            record (retained-record scenario)
+            [retry calls] (trial/execute scenario)]
+        (is (= :unknown-outcome (:effect/state record)))
+        (is (= (msg/ts :replicas/unconfirmed) (:effect/failure record)))
+        (is (= record (get-in result [:anomaly/data :effect/transaction])))
+        (is (= :conflict (:anomaly/type retry)))
+        (is (= record (retained-record scenario)))
+        (is (empty? (trial/mutations calls)))
+        (is (= 1 @starts))))))
+
 (defn- ^{:stratum 1} check-fatal-preparation! [scenario]
   (let [failure (AssertionError.)]
     (with-redefs [http/prepare (fn [_ _] (throw+ failure))]
@@ -141,6 +155,9 @@
 
 (deftest ^{:stratum 2} preparation-exception-is-not-an-unknown-submission
   (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
+
+(deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
+  (trial/with-executable check-synchronous-start-failure!))
 
 (deftest ^{:stratum 2} fatal-preparation-rethrows-the-original-error-without-patching
   (trial/with-executable check-fatal-preparation!))
