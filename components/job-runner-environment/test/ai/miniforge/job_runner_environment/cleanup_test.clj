@@ -34,7 +34,8 @@
                   (swap! threads conj (Thread/currentThread))
                   (swap! events conj :revoke)
                   (if (compare-and-set! first? true false) busy true))
-        authority {:revoke-credential! revoke!
+        authority {:close-placement! (constantly {})
+                   :revoke-credential! revoke!
                    :finish-placement! (fn [& _] (swap! events conj :settle) true)}
         result (with-redefs [env/release! (fn [& _]
                                             (swap! threads conj (Thread/currentThread))
@@ -52,7 +53,8 @@
 (deftest ^{:stratum 0} test-unconfirmed-withdrawal-keeps-cleanup-pending
   (let [busy (anomaly/sub-anomaly :conflict :anomalies.execution-grant/admission-busy "fixture busy" {})
         settled (atom false)
-        authority {:revoke-credential! (constantly busy)
+        authority {:close-placement! (constantly {})
+                   :revoke-credential! (constantly busy)
                    :finish-placement! (fn [& _] (reset! settled true))}]
     (with-redefs [cleanup/retry-window-ms 1
                   env/release! (constantly {:call/outcome :outcome/applied})]
@@ -63,7 +65,8 @@
   (doseq [deleted? [true false]]
     (let [releases (atom 0)
           settled (atom false)
-          authority {:revoke-credential! (constantly true)
+          authority {:close-placement! (constantly {})
+                   :revoke-credential! (constantly true)
                      :finish-placement! (fn [& _] (reset! settled true))}]
       (with-redefs [env/placement-deleted? (constantly deleted?)
                     env/release! (fn [& _] {:call/outcome (if (= 1 (swap! releases inc)) :outcome/uncertain :outcome/applied)})]

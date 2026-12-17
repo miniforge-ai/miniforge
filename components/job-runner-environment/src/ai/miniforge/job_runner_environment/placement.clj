@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.launch :as launch]
@@ -88,7 +89,9 @@
               (do
                 (when (or (true? (get-in placed [:anomaly/data :environment/pre-reservation?]))
                           (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed))))
-                  ((:finish-placement! authority) id))
+                  (let [closed ((:close-placement! authority) id)]
+                     (when (and (map? closed) (not (anomaly/anomaly? closed)) (nil? (:placement/credential-id closed)))
+                       ((:finish-placement! authority) id))))
                 :failed))))))))
 
 (comment (matches? nil nil nil {}))

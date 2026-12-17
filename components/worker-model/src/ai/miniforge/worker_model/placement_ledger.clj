@@ -44,6 +44,14 @@
         (some-> (.fileKey ^BasicFileAttributes attributes) str)))
     (catch Exception _ nil)))
 
+(defn- ^{:stratum 0} probe-result! [run!]
+  (let [deadline (+ (System/nanoTime) 750000000)]
+    (loop [answer (run!)]
+      (if (and (= :anomalies.execution-grant/admission-busy (anomaly/subtype answer))
+               (< (System/nanoTime) deadline))
+        (do (Thread/sleep 25) (recur (run!)))
+        (true? answer)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} checked! [owner directory expected run!]
@@ -82,6 +90,28 @@
                 id)
               (unavailable))))))))
 
+(defn ^{:stratum 1} bounded-probe [run!]
+  (let [flight (atom nil)]
+    (fn []
+      (let [answer (loop []
+                     (if-let [active @flight]
+                       active
+                       (let [started (promise)]
+                         (if (compare-and-set! flight nil started)
+                           (do
+                             (doto (Thread. ^Runnable (fn []
+                                                        (let [result (volatile! false)]
+                                                          (try (vreset! result (probe-result! run!))
+                                                               (catch Exception _ nil)
+                                                               (finally
+                                                                 (compare-and-set! flight started nil)
+                                                                 (deliver started @result))))))
+                               (.setDaemon true)
+                               (.start))
+                             started)
+                           (recur)))))]
+        (true? (deref answer 1000 false))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} open [owner root-ledger]
@@ -98,4 +128,5 @@
           control/ScopedEntries
           (entries-for [_ prefix] (checked #(control/entries-for ledger prefix)))
           control/PendingPublication
-          (resume-pending! [_ k entry] (checked #(control/resume-pending! ledger k entry))))))))
+          (resume-pending! [_ k entry] (checked #(control/resume-pending! ledger k entry)))
+          (replace-pending-create! [_ k entry] (checked #(control/replace-pending-create! ledger k entry))))))))

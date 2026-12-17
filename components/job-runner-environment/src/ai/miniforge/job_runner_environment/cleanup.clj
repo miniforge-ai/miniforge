@@ -58,14 +58,19 @@
 (defn ^{:stratum 2} finish! [environment authority acting lease credential-id id]
   (env/finish-cleanup!
    (fn []
-     (let [release (volatile! nil)
+     (let [closed (volatile! nil)
+           retained-id (volatile! credential-id)
+           release (volatile! nil)
            revoke! (:revoke-credential! authority)
            revoked (try
-                     (if credential-id (revoke! credential-id) true)
+                     (let [evidence (vreset! closed ((:close-placement! authority) id))]
+                       (when-let [digest (:placement/credential-id evidence)] (vreset! retained-id digest))
+                       (if @retained-id (revoke! @retained-id) true))
                      (finally (vreset! release (env/release! environment acting lease))))
-           final (retry-withdrawal! revoke! credential-id revoked)
+           final (retry-withdrawal! revoke! @retained-id revoked)
            released (when (and final (not (anomaly/anomaly? final)))
                       (retry-drain! environment acting lease @release))]
-       (when (= :outcome/applied (:call/outcome released))
+       (when (and (map? @closed) (not (anomaly/anomaly? @closed))
+                  (= :outcome/applied (:call/outcome released)))
          (let [settled ((:finish-placement! authority) id)]
            (and settled (not (anomaly/anomaly? settled)))))))))

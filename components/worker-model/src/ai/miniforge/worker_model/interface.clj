@@ -80,7 +80,7 @@
    :launch/binding and :launch/profile."
   workload/launch-key)
 
-(defn- ^{:stratum 0} placement-port [storage open! f]
+(defn- ^{:stratum 0} placement-port [owner storage open! f]
   (fn [& args]
     (anomaly/let-ok [ledger (or @storage
                                 (locking storage
@@ -88,7 +88,7 @@
                                       (anomaly/let-ok [opened (open!)]
                                         (reset! storage opened)))))]
       (when ledger
-        (apply f {:authority-ledger ledger} args)))))
+        (apply f {:authority-ledger ledger :authority-store owner} args)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -119,16 +119,18 @@
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
-       :placement-ready? (placement-port placements open-placement!
+       :placement-ready? (placement-ledger/bounded-probe
+                          (placement-port owner placements open-placement!
                                           (fn [{:keys [authority-ledger]}]
-                                            (true? (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
-       :begin-placement! (placement-port placements open-placement! placement/begin!)
-       :record-placement-lease! (placement-port placements open-placement! placement/record-lease!)
+                                            (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
+       :begin-placement! (placement-port owner placements open-placement! placement/begin!)
+       :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]
                                       (workload/issue! bound acting binding profile
-                                                       (partial (placement-port placements open-placement! placement/reserve-credential!) id acting binding)))
-       :finish-placement! (placement-port placements open-placement! placement/finish!)
-       :pending-placements (placement-port placements open-placement! placement/pending)
+                                                       (partial (placement-port owner placements open-placement! placement/reserve-credential!) id acting binding)))
+       :close-placement! (placement-port owner placements open-placement! placement/close!)
+       :finish-placement! (placement-port owner placements open-placement! placement/finish!)
+       :pending-placements (placement-port owner placements open-placement! placement/pending)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)

@@ -20,6 +20,8 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
+   [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.worker-model.control-ledger :as control]
    [ai.miniforge.worker-model.workload-credential :as credential]))
@@ -33,10 +35,14 @@
         unresolved (into #{} (map #(peek (:ledger/key %))) (filter :ledger/anomaly rows))]
     (when-not (:settled acknowledged)
       (cond-> (merge {:placement/id id :placement/state :pending}
-                     (:intent acknowledged) (:lease acknowledged) (:credential acknowledged))
+                     (:intent acknowledged) (:lease acknowledged) (:credential acknowledged) (:closing acknowledged))
         (seq unresolved) (assoc :placement/unresolved unresolved)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} with-placement! [options id f]
+  (grant/with-model-admission! (:authority-store options) [(effect/attempt-id [prefix id] 0)]
+    (fn [_] (f))))
 
 (defn- ^{:stratum 1} phase-entry [authority-ledger id phase]
   (anomaly/let-ok [stored (ledger/read-entry authority-ledger [prefix id phase])]
@@ -79,18 +85,30 @@
       (publish! authority-ledger id :lease {:placement/lease lease :placement/binding binding})
       (credential/denied))))
 
-(defn ^{:stratum 2} reserve-credential! [{:keys [authority-ledger]} id acting binding credential-id]
-  (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
-                   attached (phase-entry authority-ledger id :lease)]
-    (if (and (= acting (:placement/acting intent))
-             (= binding (:placement/binding attached))
-             (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
-      (publish! authority-ledger id :credential
-                {:placement/binding binding :placement/credential-id credential-id})
-      (credential/denied))))
+(defn ^{:stratum 2} reserve-credential! [{:keys [authority-ledger] :as options} id acting binding credential-id]
+  (with-placement! options id
+    #(anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
+                      attached (phase-entry authority-ledger id :lease)
+                      closing (phase-entry authority-ledger id :closing)]
+       (if (and (nil? closing) (= acting (:placement/acting intent))
+                (= binding (:placement/binding attached))
+                (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
+         (publish! authority-ledger id :credential
+                   {:placement/binding binding :placement/credential-id credential-id})
+         (credential/denied)))))
 
-(defn ^{:stratum 2} finish! [{:keys [authority-ledger]} id]
-  (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)]
-    (if intent
-      (publish! authority-ledger id :settled {:placement/state :settled})
-      (credential/denied))))
+(defn ^{:stratum 2} close! [{:keys [authority-ledger] :as options} id]
+  (with-placement! options id
+    #(anomaly/let-ok [intent (phase-entry authority-ledger id :intent)]
+       (if intent
+         (anomaly/let-ok [_ (publish! authority-ledger id :closing {:placement/closing? true})
+                          credential (phase-entry authority-ledger id :credential)]
+           (select-keys credential [:placement/credential-id]))
+         (credential/denied)))))
+
+(defn ^{:stratum 2} finish! [{:keys [authority-ledger] :as options} id]
+  (with-placement! options id
+    #(anomaly/let-ok [closing (phase-entry authority-ledger id :closing)]
+       (if closing
+         (publish! authority-ledger id :settled {:placement/state :settled})
+         (credential/denied)))))

@@ -110,7 +110,8 @@
                 tombstone {::revoked true}]
             (cond
               (anomaly/anomaly? result)
-              (or (control-ledger/resume-pending! authority-ledger k tombstone) result)
+              (or (control-ledger/resume-pending! authority-ledger k tombstone)
+                  (control-ledger/replace-pending-create! authority-ledger k tombstone) result)
               (m/validate Credential (:ledger/entry result))
               (ledger/write-entry! authority-ledger k (:ledger/revision result) tombstone)
               :else true)))))))
