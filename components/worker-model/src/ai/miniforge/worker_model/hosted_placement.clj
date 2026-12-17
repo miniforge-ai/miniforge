@@ -79,12 +79,12 @@
       (publish! authority-ledger id :lease {:placement/lease lease :placement/binding binding})
       (credential/denied))))
 
-(defn ^{:stratum 2} record-credential! [{:keys [authority-ledger] :as options} id acting binding credential-id]
-  (anomaly/let-ok [attached (phase-entry authority-ledger id :lease)
-                   record (credential/read-by-id options credential-id)]
-    (if (and (= binding (:placement/binding attached))
-             (= {:model/acting acting :model/binding binding}
-                (select-keys record [:model/acting :model/binding])))
+(defn ^{:stratum 2} reserve-credential! [{:keys [authority-ledger]} id acting binding credential-id]
+  (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
+                   attached (phase-entry authority-ledger id :lease)]
+    (if (and (= acting (:placement/acting intent))
+             (= binding (:placement/binding attached))
+             (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
       (publish! authority-ledger id :credential
                 {:placement/binding binding :placement/credential-id credential-id})
       (credential/denied))))

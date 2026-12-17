@@ -19,6 +19,7 @@
   "API surface class 1. A trusted service dispatches a prepared native Codex model call."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.control-ledger :as control-ledger]
@@ -27,6 +28,7 @@
    [ai.miniforge.worker-model.hosted-context :as context]
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-placement :as placement]
+   [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.execution-grant.interface :as grant]
@@ -77,7 +79,19 @@
    :launch/binding and :launch/profile."
   workload/launch-key)
 
-(defn ^{:stratum 0} hosted-authority
+(defn- ^{:stratum 0} placement-port [storage open! f]
+  (fn [& args]
+    (anomaly/let-ok [ledger (or @storage
+                                (locking storage
+                                  (or @storage
+                                      (anomaly/let-ok [opened (open!)]
+                                        (reset! storage opened)))))]
+      (when ledger
+        (apply f {:authority-ledger ledger} args)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} hosted-authority
   "Compose the hosted gateway with its environment controller and provider.
    The controller supplies the clock and verified shared storage for grants,
    effects, hosted credentials, launches and tenant policy.
@@ -96,17 +110,21 @@
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
         authority-ledger (when owner (grant/with-model-store! owner (fn [_] (control-ledger/open owner))))
         bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
-                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger)]
+                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger)
+        placements (atom nil)
+        open-placement! #(placement-ledger/open owner authority-ledger)]
     (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
-       :begin-placement! (partial placement/begin! bound)
-       :record-placement-lease! (partial placement/record-lease! bound)
-       :record-placement-credential! (partial placement/record-credential! bound)
-       :finish-placement! (partial placement/finish! bound)
-       :pending-placements (partial placement/pending bound)
+       :begin-placement! (placement-port placements open-placement! placement/begin!)
+       :record-placement-lease! (placement-port placements open-placement! placement/record-lease!)
+       :issue-placement-credential! (fn [id acting binding profile]
+                                      (workload/issue! bound acting binding profile
+                                                       (partial (placement-port placements open-placement! placement/reserve-credential!) id acting binding)))
+       :finish-placement! (placement-port placements open-placement! placement/finish!)
+       :pending-placements (placement-port placements open-placement! placement/pending)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)

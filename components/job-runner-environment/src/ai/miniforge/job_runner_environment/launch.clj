@@ -52,11 +52,9 @@
                    attached ((:record-placement-lease! authority) id lease binding)
                    recorded (when (:ledger/revision attached) ((:record-launch! authority) binding model-profile))]
     (when (:ledger/revision recorded)
-      (anomaly/let-ok [credential ((:issue-credential! authority) acting binding model-profile)]
-        (let [{:credential/keys [token expires-at]} credential
-              cid (:credential/id credential)]
-          (when cid (vreset! credential-id cid))
-          (when (and (string? cid) (string? token) (instance? Instant expires-at))
-            (anomaly/let-ok [retained ((:record-placement-credential! authority) id acting binding cid)]
-              (when (:ledger/revision retained)
-                (start-with-credential! runtime plan lease binding credential)))))))))
+      (let [credential ((:issue-placement-credential! authority) id acting binding model-profile)
+            {:credential/keys [token expires-at]} credential
+            cid (or (:credential/id credential) (get-in credential [:anomaly/data :credential/id]))]
+        (when cid (vreset! credential-id cid))
+        (when (and (not (anomaly/anomaly? credential)) (string? cid) (string? token) (instance? Instant expires-at))
+          (start-with-credential! runtime plan lease binding credential))))))

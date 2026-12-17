@@ -47,11 +47,6 @@
   (when (and (string? token) (re-matches #"[A-Za-z0-9_-]{43}" token))
     [::bearer (hash/content-hash token)]))
 
-(defn ^{:stratum 0} read-by-id [{:keys [authority-ledger]} id]
-  (when (and (string? id) (re-matches #"[0-9a-f]{64}" id))
-    (anomaly/let-ok [value (ledger/read-entry authority-ledger [::bearer id])]
-      (:ledger/entry value))))
-
 (defn- ^{:stratum 0} lock-id [id]
   (effect/attempt-id [:worker-model/bearer id] 0))
 
@@ -121,8 +116,9 @@
               :else true)))))))
 
 (defn ^{:stratum 2} issue!
-  [{:keys [authority-ledger environment clock credential-ttl-seconds]} acting worker-binding profile]
-  (let [auth {:model/audience audience :model/acting acting :model/binding worker-binding
+  ([options acting binding profile] (issue! options acting binding profile (constantly true)))
+  ([{:keys [authority-ledger environment clock credential-ttl-seconds]} acting worker-binding profile reserve!]
+   (let [auth {:model/audience audience :model/acting acting :model/binding worker-binding
               :model/profile profile}
         now (clock)
         requested (.plusSeconds ^Instant now credential-ttl-seconds)]
@@ -136,9 +132,16 @@
                 token (secret)
                 k (credential-key token)]
             (if (.isAfter ^Instant expiry ^Instant (clock))
-              (anomaly/let-ok [_ (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))]
-                {:credential/id (second k) :credential/token token :credential/expires-at expiry})
+              (let [id (second k)
+                    reserved (reserve! id)
+                    result (cond
+                             (anomaly/anomaly? reserved) reserved
+                             reserved (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))
+                             :else (denied))]
+                (if (anomaly/anomaly? result)
+                  (assoc-in result [:anomaly/data :credential/id] id)
+                  {:credential/id id :credential/token token :credential/expires-at expiry}))
               (denied)))
-          (denied))))))
+          (denied)))))))
 
 (comment ::model-workload-credentials)

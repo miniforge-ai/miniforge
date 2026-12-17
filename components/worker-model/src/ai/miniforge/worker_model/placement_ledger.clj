@@ -1,0 +1,99 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.worker-model.placement-ledger
+  "Partition cleanup evidence from policies and bearer records."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.worker-model.binding :as binding]
+   [ai.miniforge.worker-model.control-ledger :as control]
+   [clojure.java.io :as io])
+  (:import [java.nio.file Files LinkOption]
+           [java.nio.file.attribute BasicFileAttributes FileAttribute]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} anchor-key [:worker-model/placement-partition])
+
+(defn- ^{:stratum 0} unavailable []
+  (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
+
+(defn- ^{:stratum 0} identity-of [directory]
+  (try
+    (let [attributes (Files/readAttributes (.toPath (io/file directory)) BasicFileAttributes
+                                           (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))]
+      (when (.isDirectory ^BasicFileAttributes attributes)
+        (some-> (.fileKey ^BasicFileAttributes attributes) str)))
+    (catch Exception _ nil)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} checked! [owner directory expected run!]
+  (grant/with-model-controls! owner
+    #(if (= expected (identity-of directory))
+       (let [result (run!)]
+         (if (= expected (identity-of directory)) result (unavailable)))
+       (unavailable))))
+
+(defn- ^{:stratum 1} anchored! [owner root-ledger directory]
+  (grant/with-model-admission! owner [(effect/attempt-id anchor-key 0)]
+    (fn [_]
+      (let [stored (store/read-entry root-ledger anchor-key)
+            existing (:partition/identity (:ledger/entry stored))
+            physical (identity-of directory)]
+        (cond
+          (anomaly/anomaly? stored)
+          (if physical
+            (let [recovered (control/resume-pending! root-ledger anchor-key {:partition/identity physical})]
+              (if (:ledger/revision recovered) physical (or recovered stored)))
+            stored)
+
+          (:ledger/entry stored) (if (and existing (= existing physical)) existing (unavailable))
+
+          :else
+          (let [id (try
+                     (let [path (.toPath (io/file directory))]
+                       (when (Files/notExists path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                         (Files/createDirectory path (make-array FileAttribute 0)))
+                       (let [id (identity-of directory) contents (.listFiles (io/file directory))]
+                         (when (and id contents (zero? (alength contents))) id)))
+                     (catch Exception _ nil))]
+            (if id
+              (anomaly/let-ok [_ (durability/sync-ancestry! (io/file directory))
+                               _ (store/write-entry! root-ledger anchor-key nil {:partition/identity id})]
+                id)
+              (unavailable))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} open [owner root-ledger]
+  (let [directory (io/file (grant/model-control-directory owner) "placements")]
+    (anomaly/let-ok [id (grant/with-model-controls! owner #(anchored! owner root-ledger directory))]
+      (let [ledger (control/open owner (str directory))
+            checked (partial checked! owner directory id)]
+        (reify store/LedgerStore
+          (read-entry [_ k] (checked #(store/read-entry ledger k)))
+          (write-entry! [_ k rev entry] (checked #(store/write-entry! ledger k rev entry)))
+          (entries [_] (checked #(store/entries ledger)))
+          control/ScopedEntries
+          (entries-for [_ prefix] (checked #(control/entries-for ledger prefix)))
+          control/PendingPublication
+          (resume-pending! [_ k entry] (checked #(control/resume-pending! ledger k entry))))))))

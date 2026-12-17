@@ -128,9 +128,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} open [owner]
-  (let [dir (grant/model-control-directory owner)
-        shared (atom (ledger/file-ledger dir))]
+(defn ^{:stratum 2} open
+  ([owner] (open owner (grant/model-control-directory owner)))
+  ([owner dir]
+   (let [shared (atom (ledger/file-ledger dir))]
     (reify store/LedgerStore
       (read-entry [_ key]
         (grant/with-model-controls! owner #(read-acknowledged @shared key)))
@@ -175,6 +176,6 @@
                   (when (= (:publication/digest intent) (hash/content-hash entry))
                     (anomaly/let-ok [done (publish! dir reopened key (:publication/revision intent) entry)]
                       (reset! shared @reopened)
-                      done)))))))))))
+                      done))))))))))))
 
 (comment ::shared-model-authority)

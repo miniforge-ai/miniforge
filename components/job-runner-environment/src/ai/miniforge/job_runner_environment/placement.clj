@@ -86,7 +86,8 @@
             (if (m/validate env/Lease lease)
               (run-in-lease! runtime plan id lease workflow run-id inputs)
               (do
-                (when (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed)))
+                (when (or (true? (get-in placed [:anomaly/data :environment/pre-reservation?]))
+                          (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed))))
                   ((:finish-placement! authority) id))
                 :failed))))))))
 

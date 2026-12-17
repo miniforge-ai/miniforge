@@ -220,11 +220,14 @@
         failures (when-not refused (support/preflight-failures c request))
         decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
-      (anomaly/anomaly? refused) (controller/refuse-anomaly! c subject :environment/acquire refused)
-      refused (controller/refuse! c subject :environment/acquire refused [])
-      (seq failures) (controller/refuse! c subject :environment/acquire
-                                         :anomalies.agent-environment/preflight-failed
-                                         (mapv support/failure-step failures))
+      (anomaly/anomaly? refused) (assoc-in (controller/refuse-anomaly! c subject :environment/acquire refused)
+                                          [:anomaly/data :environment/pre-reservation?] true)
+      refused (assoc-in (controller/refuse! c subject :environment/acquire refused [])
+                        [:anomaly/data :environment/pre-reservation?] true)
+      (seq failures) (assoc-in (controller/refuse! c subject :environment/acquire
+                                                   :anomalies.agent-environment/preflight-failed
+                                                   (mapv support/failure-step failures))
+                                [:anomaly/data :environment/pre-reservation?] true)
       :else (acquisition c acting subject request grant-id decision))))
 
 (defn ^{:stratum 2} readiness
