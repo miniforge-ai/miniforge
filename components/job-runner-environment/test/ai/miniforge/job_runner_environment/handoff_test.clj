@@ -56,7 +56,8 @@
               next-lease (:environment/lease (env/acquire! environment acting provision-grant next-request))]
           (try
             (is (not= first-lease next-lease))
-            (is (nil? (env/placement-lease environment acting first-request)))
+            (is (= first-lease (env/placement-lease environment acting first-request)))
+            (is (= :outcome/applied (:call/outcome (env/release! environment acting first-lease))))
             (is (= next-lease (env/placement-lease environment acting next-request)))
             (finally (env/release! environment acting next-lease))))))))
 
@@ -89,6 +90,56 @@
           (is (true? ((:revoke-credential! authority) @observed)))
           (finally (env/release! environment acting lease)))))))
 
+(deftest ^{:stratum 0} test-close-fences-late-credential-reservation
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
+            {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+            lease (:environment/lease (env/acquire! environment acting provision-grant request))
+            binding (worker/bind acting lease spend-grant config attempt)]
+        (try
+          (is (= {:ledger/revision 1} ((:record-placement-lease! authority) id lease binding)))
+          (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
+          (is (= {} ((:close-placement! authority) id)))
+          (is (anomaly/anomaly? ((:issue-placement-credential! authority) id acting binding fixture/profile)))
+          (is (= {} ((:close-placement! authority) id)))
+          (is (nil? (:placement/credential-id (first ((:pending-placements authority))))))
+          (finally (env/release! environment acting lease)))))))
+
+(deftest ^{:stratum 0} test-unconfirmed-issuance-can-be-withdrawn-after-restart
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
+            authority (model/hosted-authority authority-options)
+            {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
+            {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+            lease (:environment/lease (env/acquire! environment acting provision-grant request))
+            binding (worker/bind acting lease spend-grant config attempt)
+            published? (atom false)
+            publish! durability/publish-bytes!]
+        (is (= {:ledger/revision 1} ((:record-placement-lease! authority) id lease binding)))
+        (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
+        (try
+          (let [failed (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                               (if @published?
+                                                                 (anomaly/anomaly :fault "fixture lost issuance acknowledgement" {})
+                                                                 (let [result (publish! tmp bytes place!)]
+                                                                   (when (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
+                                                                     (reset! published? true))
+                                                                   result)))]
+                         ((:issue-placement-credential! authority) id acting binding fixture/profile))
+                peer (model/hosted-authority authority-options)
+                digest (:placement/credential-id ((:close-placement! peer) id))]
+            (is @published?)
+            (is (anomaly/anomaly? failed))
+            (is (= digest (get-in failed [:anomaly/data :credential/id])))
+            (is (:ledger/revision ((:revoke-credential! peer) digest)))
+            (is (true? ((:revoke-credential! peer) digest))))
+          (finally (env/release! environment acting lease)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-settlement-retries-its-immutable-publication
@@ -102,6 +153,7 @@
             publish! durability/publish-bytes!
             confirm! durability/confirm!
             steps (atom 0)]
+        (is (= {} ((:close-placement! authority) id)))
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
                                                    (if (= 3 (swap! steps inc)) outage (publish! tmp bytes place!)))
                       durability/confirm! (fn [file] (if (>= @steps 3) outage (confirm! file)))]
