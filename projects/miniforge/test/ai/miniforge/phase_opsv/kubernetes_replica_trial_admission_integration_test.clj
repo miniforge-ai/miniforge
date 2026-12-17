@@ -7,6 +7,7 @@
             [ai.miniforge.phase-opsv.boundary.bounded-io :as io]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]
@@ -48,6 +49,8 @@
 (defn- ^{:stratum 0} capture-fatal! [invoke!]
   (try+ (invoke!) nil (catch Error error error)))
 
+(defn- ^{:stratum 0} interrupt! [& _] (throw (InterruptedException.)))
+
 (defn- ^{:stratum 0} stop-after-allow! [armed? scenario authorize! & args]
   (let [result (apply authorize! args)]
     (when (and (grant/authorized? result) (compare-and-set! armed? true false))
@@ -61,6 +64,19 @@
     (record! ctx directory effect-id decision)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-interruption! [stage expected patches scenario]
+  (let [[result calls] (with-redefs [http/prepare (if (= :prepare stage) interrupt! http/prepare)
+                                    http/observe! (if (= :observe stage) interrupt! http/observe!)]
+                         (trial/execute scenario))
+        restored? (Thread/interrupted)
+        record (retained-record scenario)]
+    (is restored?)
+    (is (= patches (count (trial/mutations calls))))
+    (is (= expected (:effect/state record)))
+    (is (= record (get-in result [:anomaly/data :effect/transaction])))
+    (is (= [:proposed :committing expected] (mapv :opsv/effect-state (forward/dispositions scenario))))
+    (is (some? (:grant/revoked-at (trial/current-grant scenario))))))
 
 (defn- ^{:stratum 1} check-preparation-refusal! [prepare scenario]
   (let [reached? (atom false)]
@@ -157,6 +173,10 @@
         (assert-no-submission! :experiment/native-start-refused (retained-record scenario) calls)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} interrupted-handoff-restores-signal-after-final-audit-and-revocation
+  (doseq [[stage expected patches] [[:prepare :failed 0] [:observe :unknown-outcome 1]]]
+    (trial/with-executable (partial check-interruption! stage expected patches))))
 
 (deftest ^{:stratum 2} deadline-expiring-inside-admitted-launch-refuses-without-patching
   (trial/with-executable (partial check-preparation-refusal! (partial expire-request! http/prepare))))

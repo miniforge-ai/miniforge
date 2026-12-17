@@ -13,6 +13,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} defer-interruption! [interrupted?]
+  (when (Thread/interrupted) (vreset! interrupted? true))
+  @interrupted?)
+
 (defn- ^{:stratum 0} current-settings! [ctx input record]
   (anomaly/let-ok [current (trial/prepare! ctx input)]
     (when (proposal/same-proposal? current record)
@@ -33,7 +37,9 @@
   (let [launch! (preflight! interrupted? ctx input record dispatch)]
     ;; Preserve the signal across the refusal journal and grant cleanup. Never
     ;; catch a transport exception here or reinterpret a launch as a refusal.
-    (when (Thread/interrupted) (vreset! interrupted? true))
-    (if (or @interrupted? (not (fn? launch!))) (outcome/trial-refused) (launch!))))
+    (if (or (defer-interruption! interrupted?) (not (fn? launch!)))
+      (outcome/trial-refused)
+      (try+ (launch!)
+        (finally (defer-interruption! interrupted?))))))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)
