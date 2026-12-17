@@ -42,9 +42,17 @@
   "What the status script prints once a turn has exited cleanly."
   "0\n")
 
-(def ^{:stratum 0} harness-pid "4242:123:42:00000000000000000000000000000001")
+(def ^{:stratum 0} harness-pid
+  "The identity a launch prints: the wrapper's pid and start time."
+  "4242.100")
 
-(def ^{:stratum 0} recovered-pid "4343:124:42:00000000000000000000000000000001")
+(def ^{:stratum 0} recovered-pid
+  "The identity `launched!` records."
+  "4343.100")
+
+(def ^{:stratum 0} launch-line
+  "What only a launch line holds: the wrapper started in the background."
+  "2>/dev/null &); if [ ")
 
 (def ^{:stratum 0} turn-dir "/work/.miniforge/worker/1-1")
 
@@ -90,23 +98,22 @@
     (cond
       (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir
                        :start-uncleared turn-dir :launch-uncleared second-turn-dir} missing)]
-        (and (str/includes? script "; then p=$(") (str/includes? script (str dir "/launch"))))
+        (and (str/includes? script launch-line) (str/includes? script (str dir "/launch"))))
       (cond
         (< 1 (swap! launches inc)) (assoc ok :exec/exit shell/claimed-exit)
         (#{:start-uncleared :launch-uncleared} missing) (anomaly/anomaly :fault "admission not cleared" {})
         :else (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true}))
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
-      (str/starts-with? script "setsid ") (if (= :cancel-tool missing) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (and (= :owner-unreadable missing) (str/includes? script "/owner'; while [ ! -e")) (assoc ok :exec/exit 1)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
-      (str/includes? script "; then p=$(") (case missing
+      (str/includes? script launch-line) (case missing
                                         :pid ok
                                         :pid-exit (assoc ok :exec/exit 137)
                                         :claimed (assoc ok :exec/stdout (str harness-pid " claimed\n"))
                                         (assoc ok :exec/stdout (str harness-pid "\n")))
-      (and (str/starts-with? script "'python3'") (str/includes? script "'status'")) (case missing
+      (str/starts-with? script "[ -d /proc/self/task ]") (case missing
                                                    :status (anomaly/anomaly :timeout "status exec timed out" {})
                                                    :status-exit {:exec/exit 2 :exec/stdout "" :exec/stderr "sh: cannot read /proc"}
                                                    (assoc ok :exec/stdout completed-exit))
@@ -114,7 +121,7 @@
 
 (defn ^{:stratum 1} launched-scripts
   [w]
-  (filterv #(str/includes? % "; then p=$(") (map script-of (env/fake-commands (:provider w) (:namespace w)))))
+  (filterv #(str/includes? % launch-line) (map script-of (env/fake-commands (:provider w) (:namespace w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

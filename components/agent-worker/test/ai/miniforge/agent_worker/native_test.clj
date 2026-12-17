@@ -323,11 +323,12 @@
       (let [failed (launch)]
         (is (= :not-found (:anomaly/type failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
-    (testing "given a recorded pid that cannot be parsed → launch-failed, marked may still run"
-      (pid! "x\n")
-      (let [failed (launch)]
-        (is (= :anomalies.agent-worker/launch-failed (reason failed)))
-        (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
+    (doseq [recorded ["x\n" "4343\n" "4343:100:42:00000000000000000000000000000001\n"]]
+      (testing (str "given a recorded identity that is not a pid and start time (" (str/trim recorded) ") → launch-failed, marked may still run")
+        (pid! recorded)
+        (let [failed (launch)]
+          (is (= :anomalies.agent-worker/launch-failed (reason failed)))
+          (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))))
     (is (empty? (nf/launched-scripts w)) "nothing launched")))
 
 (deftest ^{:stratum 1} test-a-start-whose-launch-failed-after-starting-is-recovered-by-retrying
