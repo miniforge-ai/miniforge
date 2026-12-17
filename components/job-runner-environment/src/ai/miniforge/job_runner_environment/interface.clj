@@ -1,0 +1,73 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-runner-environment.interface
+  "Opt-in JobRunner for a trusted workflow in a leased native environment."
+  (:require
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-runner-environment.placement :as placement]
+   [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.worker-model.interface :as model]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Options
+  [:map {:closed true}
+   [:environment env/Controller]
+   [:model-profile model/Profile]
+   [:gateway-url :string]
+   [:credential-ttl-seconds [:int {:min 1 :max 900}]]
+   [:generate! fn?]
+   [:load-workflow fn?]
+   [:placement! fn?]
+   [:run-placed! fn?]])
+
+(def ^{:stratum 0} ^:private t
+  (messages/create-translator "config/job-runner-environment/messages/system.edn" :job-runner-environment/messages))
+
+(defn- ^{:stratum 0} driver [runtime]
+  {:load-workflow (:load-workflow runtime)
+   :run-workflow! (fn [workflow id inputs] (placement/run-workflow! runtime workflow id inputs {}))
+   :run-limited-workflow! (partial placement/run-workflow! runtime)})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} environment-runner
+  "Queue a claimed workflow before acquiring resources. The trusted placement
+   port takes workflow, run ID, inputs and requested resources, and returns
+   the admitted acting context, request, grants, config, attempt and prompt.
+   run-placed! receives the workflow, run ID, inputs and admitted worker
+   controller/session/lease. The runner owns credential withdrawal and
+   environment release. Pass the JobRunner settings EDN as the second arg."
+  ([options] (environment-runner options nil))
+  ([{:keys [environment model-profile gateway-url credential-ttl-seconds generate!] :as options} settings]
+   (if (and (m/validate Options options) (= :native-codex-responses (:model/profile model-profile)))
+     (anomaly/let-ok [_ (worker/governed-codex-worker gateway-url)
+                      authority (model/hosted-authority {:environment environment :generate! generate!
+                                                        :credential-ttl-seconds credential-ttl-seconds})]
+       (if authority
+         (runner/in-process-runner (driver (assoc options :authority authority)) settings)
+         (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
+                              (t :anomalies.job-runner-environment/authority-unavailable) {})))
+     (anomaly/sub-anomaly :invalid-input :anomalies.job-runner-environment/invalid-options
+                          (t :anomalies.job-runner-environment/invalid-options) {}))))
+
+(comment (environment-runner {}))
