@@ -31,6 +31,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} probe-key [:ledger-store/journal-write-probe])
+
 (defn- ^{:stratum 0} revision-of
   [^File file]
   (chain/revision-of (.getName file)))
@@ -64,6 +66,12 @@
                           {:ledger/key k :ledger/detail detail :ledger/path (.getPath file)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} probe-file? [^File file]
+  (let [name (.getName file)]
+    (and (.isFile file)
+         (or (= name (str (disk/key-name probe-key) disk/record-suffix))
+             (and (.startsWith name disk/temp-prefix) (.endsWith name disk/temp-suffix))))))
 
 (defn ^{:stratum 1} chain-file
   "The file for `k`'s record at `revision`."
@@ -117,12 +125,13 @@
 
 (defn ^{:stratum 2} chain-keys
   "The key of every chain under `dir`, or the refusal when `dir` cannot be
-   listed, holds anything but chain directories and lock files (a chain
+   listed, holds anything but chain directories, lock files and the bounded
+   probe sidecar (a chain
    that cannot be reached is never skipped), or a chain's first record
    cannot be read or is misplaced."
   [dir]
   (anomaly/let-ok [entries (disk/directory-entries (io/file dir))]
-    (if-let [other (first (remove (some-fn directory? lock-file?) entries))]
+    (if-let [other (first (remove (some-fn directory? lock-file? probe-file?) entries))]
       (unreadable nil :history/stray-file other)
       (let [ks (mapv chain-key (filter directory? entries))]
         (or (first (filter anomaly/anomaly? ks)) (filterv some? ks))))))

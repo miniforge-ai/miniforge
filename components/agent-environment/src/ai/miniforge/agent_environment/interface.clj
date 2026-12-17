@@ -39,7 +39,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [clojure.java.io :as io]
-   [ai.miniforge.ledger-store.interface :as ledger-store]))
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -141,6 +142,13 @@
 
 (defn ^{:stratum 0} durable-lease-store? [c]
   (ledger-store/durable? (:controller/ledger c)))
+
+(defn ^{:stratum 0} probe-lease-store!
+  "Confirm one bounded write on the controller ledger; callers bound waiting."
+  [c]
+  (let [ledger (:controller/ledger c)]
+    (when (satisfies? store/WriteProbe ledger)
+      (store/probe-write! ledger lease/write-probe-key))))
 
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.

@@ -27,6 +27,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} write-probe-key [:agent-environment/lease-write-probe])
+
 (def ^{:stratum 0} namespace-prefix
   "Marks namespaces this contract derived, so an operator's own namespace
    is never mistaken for one."
@@ -212,9 +214,11 @@
    the entry's request, or its environment's lease, names another tenant,
    run or task."
   [{:ledger/keys [key entry]}]
-  (let [current (current-lease entry)]
-    (or (not= key (request-key (:entry/request entry)))
-        (and (some? current) (not= key (lease-key current))))))
+  (if (= key write-probe-key)
+    (not= {} entry)
+    (let [current (current-lease entry)]
+      (or (not= key (request-key (:entry/request entry)))
+          (and (some? current) (not= key (lease-key current)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

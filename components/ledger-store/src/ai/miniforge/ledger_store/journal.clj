@@ -31,6 +31,7 @@
    [ai.miniforge.ledger-store.chain :as chain]
    [ai.miniforge.ledger-store.chain-files :as chain-files]
    [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.file :as file]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io]))
@@ -115,9 +116,12 @@
   [dir]
   (let [dir (io/file dir)
         seen (atom {})
-        unsettled-keys (atom #{})]
+        unsettled-keys (atom #{})
+        probe (file/create dir)]
     (reify ledger/DurableLedger
       (durable? [_] true)
+      ledger/WriteProbe
+      (probe-write! [_ _] (ledger/probe-write! probe chain-files/probe-key))
       ledger/LedgerStore
       (read-entry [_ k]
         (or (disk/key-refusal k)

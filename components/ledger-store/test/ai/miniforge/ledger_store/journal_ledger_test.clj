@@ -425,3 +425,13 @@
         (rewrite! dir 1 #(assoc % :ledger/key bad-key))
         (is (= :history/broken-chain (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir)))))
             (str bad-key))))))
+
+(deftest ^{:stratum 2} test-journal-write-probe-keeps-bounded-sidecar-out-of-history
+  (let [dir (written-chain)
+        journal (env/journal-ledger dir)
+        before (store/entries journal)
+        history (env/ledger-history dir k)]
+    (is (true? (store/probe-write! journal [:fixture/probe])))
+    (is (true? (store/probe-write! journal [:fixture/probe])))
+    (is (= before (store/entries (env/journal-ledger dir))))
+    (is (= history (env/ledger-history dir k)))))

@@ -48,8 +48,8 @@
 
 (defprotocol ^{:stratum 0} WriteProbe
   (probe-write! [store key]
-    "Return true when the reserved key advances. Implement only on adapters
-     that keep bounded history for repeated probes."))
+    "Return true after a reserved write advances. Adapters may use a dedicated
+     bounded probe sidecar where the ordinary ledger is append-only."))
 
 (defprotocol ^{:stratum 0} ConfirmEntry
   (confirm-entry! [store key expected]
