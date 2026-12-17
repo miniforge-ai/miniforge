@@ -11,16 +11,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} submit! [input record dispatch]
-  (anomaly/let-ok [configured (settings/load! (:trial/provider input))]
-    (native/handoff! configured record dispatch)))
+(defn- ^{:stratum 0} current-settings! [ctx input record]
+  (anomaly/let-ok [current (trial/prepare! ctx input)]
+    (when (proposal/same-proposal? current record)
+      (settings/load! (:trial/provider input)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} patch! [ctx input record dispatch]
-  (anomaly/let-ok [current (trial/prepare! ctx input)]
-    (if (proposal/same-proposal? current record)
-      (submit! input record dispatch)
-      (outcome/trial-refused))))
+  ;; Every refusal here predates handoff. Never reinterpret a transport result.
+  (let [configured (current-settings! ctx input record)]
+    (if (or (nil? configured) (anomaly/anomaly? configured))
+      (outcome/trial-refused)
+      (native/handoff! configured record dispatch))))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)
