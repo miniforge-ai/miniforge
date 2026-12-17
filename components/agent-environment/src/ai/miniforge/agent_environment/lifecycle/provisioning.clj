@@ -28,7 +28,8 @@
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -84,6 +85,13 @@
         receipt-ids (filterv some? [(get-in cleaned [:cleanup/receipt :receipt/id])])]
     (refusal/reason-anomaly :anomalies.agent-environment/claim-lost
                             {:receipt/ids receipt-ids :environment/uid (:environment/uid env)})))
+
+(defn- ^{:stratum 0} created-environment
+  "Attach a workload receipt only to a namespace reported directly by create."
+  [request target {:provision/keys [uid workload-uid]}]
+  (cond-> (support/environment request target uid)
+    (and (string? workload-uid) (not (str/blank? workload-uid)))
+    (assoc :environment/workload-uid workload-uid)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -143,7 +151,9 @@
                 :target/generation generation}
         provisioned (protocol/provision! (support/provider c) target request)
         steps (support/reported-steps provisioned :provision/steps)
-        env (support/environment request target (or (:provision/uid provisioned) (recovered-uid c target steps)))]
+        env (if (:provision/uid provisioned)
+              (created-environment request target provisioned)
+              (support/environment request target (recovered-uid c target steps)))]
     (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
       (adopted c acting request target env steps)
       (provision-failed c acting request target env steps))))
