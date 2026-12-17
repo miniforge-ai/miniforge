@@ -174,13 +174,24 @@
             options (assoc options :load-workflow identity :run-placed! (constantly :completed))
             instance (hosted/environment-runner options)
             partition (io/file root "grants" "model-controls" "placements")
-            retained (io/file root "retained-placement")]
+            retained (io/file root "retained-placement")
+            marker (io/file partition ".placement-generation")
+            saved-marker (io/file root "retained-placement-marker")]
         (try
           (is (true? (runner/write-ready? instance)))
           (is (.renameTo partition retained))
           (is (false? (runner/write-ready? instance)))
           (is (anomaly/anomaly? (hosted/environment-runner options)))
           (is (.renameTo retained partition))
+          (is (true? (runner/write-ready? instance)))
+          (is (.renameTo marker saved-marker))
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (spit marker (str (random-uuid)))
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (is (.delete marker))
+          (is (.renameTo saved-marker marker))
           (is (true? (runner/write-ready? instance)))
           (finally (runner/shutdown! instance)))))))
 

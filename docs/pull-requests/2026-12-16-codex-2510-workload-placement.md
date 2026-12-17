@@ -41,7 +41,8 @@ credential and requests verified release on every exit; incomplete
 cleanup yields a failed job outcome and remains visible in the
 environment ledger. Before acquisition the runner records the unique placement-tagged request
 and acting context in a separately anchored partition of the durable hosted
-authority store. It attaches the lease and reserves the credential digest
+authority store. A durable random generation marker is bound to the root
+anchor alongside the physical directory identity. It attaches the lease and reserves the credential digest
 before publishing the credential. The controller requires a durable lease
 ledger, which a replacement can open to recover the lease. A trusted
 supervisor can list pending placements after shutdown or failure and settle

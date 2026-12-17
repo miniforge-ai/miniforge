@@ -36,14 +36,6 @@
 (defn- ^{:stratum 0} unavailable []
   (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
 
-(defn- ^{:stratum 0} identity-of [directory]
-  (try
-    (let [attributes (Files/readAttributes (.toPath (io/file directory)) BasicFileAttributes
-                                           (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))]
-      (when (.isDirectory ^BasicFileAttributes attributes)
-        (some-> (.fileKey ^BasicFileAttributes attributes) str)))
-    (catch Exception _ nil)))
-
 (defn- ^{:stratum 0} probe-result! [run!]
   (let [deadline (+ (System/nanoTime) 750000000)]
     (loop [answer (run!)]
@@ -52,43 +44,22 @@
         (do (Thread/sleep 25) (recur (run!)))
         (true? answer)))))
 
+(defn- ^{:stratum 0} partition-identity [directory]
+  (try
+    (let [directory-attributes (Files/readAttributes (.toPath (io/file directory)) BasicFileAttributes
+                                                      (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+          id (when (.isDirectory ^BasicFileAttributes directory-attributes)
+               (some-> (.fileKey ^BasicFileAttributes directory-attributes) str))
+          marker (.toPath (io/file directory ".placement-generation"))
+          attributes (Files/readAttributes marker BasicFileAttributes (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))]
+      (when (and id (.isRegularFile ^BasicFileAttributes attributes) (= 36 (.size ^BasicFileAttributes attributes)))
+        (let [generation (with-open [input (Files/newInputStream marker (into-array java.nio.file.OpenOption [LinkOption/NOFOLLOW_LINKS]))]
+                           (String. (.readNBytes input 37) java.nio.charset.StandardCharsets/UTF_8))]
+          (when (re-matches #"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" generation)
+            {:partition/identity id :partition/generation generation}))))
+    (catch Exception _ nil)))
+
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} checked! [owner directory expected run!]
-  (grant/with-model-controls! owner
-    #(if (= expected (identity-of directory))
-       (let [result (run!)]
-         (if (= expected (identity-of directory)) result (unavailable)))
-       (unavailable))))
-
-(defn- ^{:stratum 1} anchored! [owner root-ledger directory]
-  (grant/with-model-admission! owner [(effect/attempt-id anchor-key 0)]
-    (fn [_]
-      (let [stored (store/read-entry root-ledger anchor-key)
-            existing (:partition/identity (:ledger/entry stored))
-            physical (identity-of directory)]
-        (cond
-          (anomaly/anomaly? stored)
-          (if physical
-            (let [recovered (control/resume-pending! root-ledger anchor-key {:partition/identity physical})]
-              (if (:ledger/revision recovered) physical (or recovered stored)))
-            stored)
-
-          (:ledger/entry stored) (if (and existing (= existing physical)) existing (unavailable))
-
-          :else
-          (let [id (try
-                     (let [path (.toPath (io/file directory))]
-                       (when (Files/notExists path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-                         (Files/createDirectory path (make-array FileAttribute 0)))
-                       (let [id (identity-of directory) contents (.listFiles (io/file directory))]
-                         (when (and id contents (zero? (alength contents))) id)))
-                     (catch Exception _ nil))]
-            (if id
-              (anomaly/let-ok [_ (durability/sync-ancestry! (io/file directory))
-                               _ (store/write-entry! root-ledger anchor-key nil {:partition/identity id})]
-                id)
-              (unavailable))))))))
 
 (defn ^{:stratum 1} bounded-probe [run!]
   (let [flight (atom nil)]
@@ -111,6 +82,48 @@
                              started)
                            (recur)))))]
         (true? (deref answer 1000 false))))))
+
+(defn- ^{:stratum 1} checked! [owner directory expected run!]
+  (grant/with-model-controls! owner
+    #(if (= expected (partition-identity directory))
+       (let [result (run!)]
+         (if (= expected (partition-identity directory)) result (unavailable)))
+       (unavailable))))
+
+(defn- ^{:stratum 1} anchored! [owner root-ledger directory]
+  (grant/with-model-admission! owner [(effect/attempt-id anchor-key 0)]
+    (fn [_]
+      (let [stored (store/read-entry root-ledger anchor-key)
+            existing (:ledger/entry stored)
+            physical (partition-identity directory)]
+        (cond
+          (anomaly/anomaly? stored)
+          (if physical
+            (let [recovered (control/resume-pending! root-ledger anchor-key physical)]
+              (if (:ledger/revision recovered) physical (or recovered stored)))
+            stored)
+
+          existing (if (= existing physical) existing (unavailable))
+
+          :else
+          (let [marker (io/file directory ".placement-generation")
+                safe-to-initialize? (try
+                                      (let [path (.toPath (io/file directory))]
+                                        (when (Files/notExists path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                                          (Files/createDirectory path (make-array FileAttribute 0)))
+                                        (let [contents (.listFiles (io/file directory))]
+                                          (and (Files/isDirectory path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])) contents
+                                               (or (zero? (alength contents)) (= [marker] (vec contents))))))
+                                      (catch Exception _ false))]
+            (if safe-to-initialize?
+              (anomaly/let-ok [_ (when (Files/notExists (.toPath marker) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                                   (durability/write-new-text! marker (str (random-uuid))))
+                               id (or (partition-identity directory) (unavailable))
+                               _ (durability/confirm! marker)
+                               _ (if (= id (partition-identity directory)) true (unavailable))
+                               _ (store/write-entry! root-ledger anchor-key nil id)]
+                id)
+              (unavailable))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
