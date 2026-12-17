@@ -59,6 +59,15 @@
             {:partition/identity id :partition/generation generation}))))
     (catch Exception _ nil)))
 
+(defn- ^{:stratum 0} publish-marker! [directory marker]
+  (let [staged (io/file (.getParentFile (io/file directory)) (str ".placement-marker-" (random-uuid) ".tmp"))]
+    (try
+      (anomaly/let-ok [_ (durability/write-new-text! staged (str (random-uuid)))]
+        (Files/createLink (.toPath (io/file marker)) (.toPath staged))
+        true)
+      (catch Exception _ (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
+      (finally (.delete staged)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bounded-probe [run!]
@@ -117,7 +126,7 @@
                                       (catch Exception _ false))]
             (if safe-to-initialize?
               (anomaly/let-ok [_ (when (Files/notExists (.toPath marker) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-                                   (durability/write-new-text! marker (str (random-uuid))))
+                                   (publish-marker! directory marker))
                                id (or (partition-identity directory) (unavailable))
                                _ (durability/confirm! marker)
                                _ (if (= id (partition-identity directory)) true (unavailable))

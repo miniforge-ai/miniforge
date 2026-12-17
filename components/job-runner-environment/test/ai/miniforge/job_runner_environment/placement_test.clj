@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
@@ -166,6 +167,29 @@
                                (assoc-in [:environment :controller/ledger] (env/memory-ledger))
                                (assoc :load-workflow identity :run-placed! (constantly :completed)))]
         (is (anomaly/anomaly? (hosted/environment-runner memory-options)))))))
+
+(deftest ^{:stratum 0} test-first-startup-can-retry-an-interrupted-marker-publication
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            controls (io/file root "grants" "model-controls")
+            marker (io/file controls "placements" ".placement-generation")
+            stranded (io/file controls ".placement-marker-stranded.tmp")
+            write! durability/write-new-text!]
+        (with-redefs [durability/write-new-text! (fn [file text]
+                                                  (if (str/starts-with? (.getName file) ".placement-marker-")
+                                                    (do (spit file "incomplete")
+                                                        (anomaly/anomaly :fault "fixture interrupted marker write" {}))
+                                                    (write! file text)))]
+          (is (anomaly/anomaly? (hosted/environment-runner options))))
+        (is (not (.exists marker)))
+        (spit stranded "interrupted staging data")
+        (let [instance (hosted/environment-runner options)]
+          (try
+            (is (true? (runner/write-ready? instance)))
+            (is (re-matches #"[0-9a-f-]{36}" (slurp marker)))
+            (finally (runner/shutdown! instance))))))))
 
 (deftest ^{:stratum 0} test-missing-placement-partition-closes-write-readiness
   (fixture/with-root
