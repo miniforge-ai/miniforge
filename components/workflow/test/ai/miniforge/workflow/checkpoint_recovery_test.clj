@@ -12,7 +12,7 @@
             [babashka.fs :as fs]
             [clojure.edn :as edn]
             [clojure.test :refer [deftest is]])
-  (:import [java.nio.file Files]
+  (:import [java.nio.file Files OpenOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,6 +35,15 @@
 (defn- ^{:stratum 0} directory-key [path]
   (:fileKey (fs/read-attributes path "basic:fileKey" {:nofollow-links true})))
 
+(defn- ^{:stratum 0} append-truncated-utf8! [path]
+  ;; An unfinished two-byte character in a comment would pass a replacing decoder.
+  (with-open [out (Files/newOutputStream (fs/path path) (into-array OpenOption [StandardOpenOption/APPEND]))]
+    (.write out (byte-array [10 59 -61]))))
+
+(defn- ^{:stratum 0} pad-to-limit! [path]
+  (let [remaining (- files/max-record-bytes (Files/size (fs/path path)))]
+    (spit path (.repeat " " (int remaining)) :append true)))
+
 (defn- ^{:stratum 0} swap-before-inspection! [acquire! saved path id inspect!]
   (acquire! path id
             (fn []
@@ -43,6 +52,25 @@
               (inspect!))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} checkpoint-byte-limit-is-inclusive-and-counts-even-trailing-whitespace
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (let [{id :workflow/id phase :checkpoint/phase-path} (committed! root)]
+        (pad-to-limit! phase)
+        (is (= files/max-record-bytes (Files/size (fs/path phase))))
+        (is (= id (:workflow/id (read-reference! root id))))
+        (spit phase " " :append true)
+        (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
+
+(deftest ^{:stratum 1} malformed-utf8-in-any-committed-record-prevents-a-reference
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (doseq [key [:checkpoint/manifest-path :checkpoint/machine-snapshot-path :checkpoint/phase-path]]
+        (let [{id :workflow/id :as checkpoint} (committed! root)]
+          (is (= id (:workflow/id (read-reference! root id))))
+          (append-truncated-utf8! (get checkpoint key))
+          (is (= :unavailable (:anomaly/type (read-reference! root id))) (str key)))))))
 
 (deftest ^{:stratum 1} a-root-replaced-during-lock-acquisition-is-never-read
   (fixture/call-with-temp-checkpoint-root

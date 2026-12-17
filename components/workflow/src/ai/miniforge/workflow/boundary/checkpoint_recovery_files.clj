@@ -19,7 +19,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0 :private true} max-record-bytes (* 16 1024 1024))
+(def ^{:stratum 0} max-record-bytes
+  "Inclusive byte bound on each persisted record, before strict UTF-8 decoding."
+  (* 16 1024 1024))
 
 (defn ^{:stratum 0} refused [category]
   (anomaly/anomaly category (messages/t :checkpoint/recovery-source-refused) {}))
