@@ -45,6 +45,9 @@
   (reset! reached? true)
   (throw (IllegalArgumentException.)))
 
+(defn- ^{:stratum 0} capture-fatal! [invoke!]
+  (try+ (invoke!) nil (catch Error error error)))
+
 (defn- ^{:stratum 0} stop-after-allow! [armed? scenario authorize! & args]
   (let [result (apply authorize! args)]
     (when (and (grant/authorized? result) (compare-and-set! armed? true false))
@@ -65,6 +68,14 @@
       (let [[_ calls] (trial/execute scenario)]
         (is (true? @reached?))
         (assert-no-submission! :replicas/submission-refused (retained-record scenario) calls)))))
+
+(defn- ^{:stratum 1} check-fatal-preparation! [scenario]
+  (let [failure (AssertionError.)]
+    (with-redefs [http/prepare (fn [_ _] (throw+ failure))]
+      (let [[caught calls] (trial/with-pending-response scenario nil capture-fatal!)]
+        (is (identical? failure caught))
+        (is (empty? (trial/mutations calls)))
+        (is (= :committing (:effect/state (retained-record scenario))))))))
 
 (defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
   (let [report (atom nil)]
@@ -130,6 +141,9 @@
 
 (deftest ^{:stratum 2} preparation-exception-is-not-an-unknown-submission
   (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
+
+(deftest ^{:stratum 2} fatal-preparation-rethrows-the-original-error-without-patching
+  (trial/with-executable check-fatal-preparation!))
 
 (deftest ^{:stratum 2} stop-after-proposal-audit-persistently-refuses-the-replica-patch
   (trial/with-executable check-stop-after-proposal!))

@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-settings :as settings]
@@ -49,8 +50,7 @@
   "Use only with the trial's code-owned admission callback, which relays the launch marker."
   [runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
-    (effect/call-with-provider-handoff! dispatch
-      (partial http/launch! configured record)
+    (handoff/call! configured record dispatch
       #(outcome/report record (http/observe! configured % #{transport/success-status}))
       (diagnostics))))
 
