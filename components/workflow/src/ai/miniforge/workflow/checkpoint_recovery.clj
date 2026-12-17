@@ -75,9 +75,9 @@
           (when (lock/interrupted-result? result) (.interrupt (Thread/currentThread)))
           result))
       (files/refused :invalid-input))
-    (catch InterruptedException interrupted
+    (catch InterruptedException _
       (.interrupt (Thread/currentThread))
-      (throw interrupted))
+      (files/refused :unavailable))
     (catch Exception _ (files/refused :unavailable))))
 
 (comment (current-published-reference! nil nil))

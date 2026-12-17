@@ -49,5 +49,7 @@
   "Read the current committed generation on a qualified checkpoint root.
    Return an inspection reference only. Neither a digest nor the manifest
    timestamp authenticates the writer, verifies workspace state, or proves
-   publication preceded stop. The reference cannot authorize recovery."
+   publication preceded stop. The reference cannot authorize recovery.
+   Interrupted lock waits preserve the interrupt flag and return an
+   :unavailable anomaly, whether waiting on a process or file lock."
   recovery/current-published-reference!)

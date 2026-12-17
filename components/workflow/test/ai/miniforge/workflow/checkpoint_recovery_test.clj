@@ -95,7 +95,19 @@
         (spit manifest " :ai.miniforge.workflow.boundary.checkpoint-recovery-files/end {}" :append true)
         (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
 
-(deftest ^{:stratum 1} an-interrupted-lock-wait-preserves-cancellation
+(deftest ^{:stratum 1} an-interrupted-process-lock-wait-returns-unavailable
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (let [{id :workflow/id} (committed! root)]
+        (try
+          (.interrupt (Thread/currentThread))
+          (let [result (read-reference! root id)
+                interrupted? (Thread/interrupted)]
+            (is (= :unavailable (:anomaly/type result)))
+            (is (true? interrupted?)))
+          (finally (Thread/interrupted)))))))
+
+(deftest ^{:stratum 1} an-interrupted-file-lock-wait-preserves-cancellation
   (fixture/call-with-temp-checkpoint-root
     (fn [root]
       (let [failure (anomaly/exception-anomaly :unavailable "interrupted" (InterruptedException.))
