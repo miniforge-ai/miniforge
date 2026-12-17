@@ -44,7 +44,7 @@
     (let [handler (case operation
                     :read read-at!
                     :reserve reserve-at!
-                    :compare-and-write compare-at!)]
+                    (:compare-and-write :compare-bound) compare-at!)]
       (lock/call! id operation (partial handler request limit-bytes)))
     (reply/snapshot :missing nil)))
 
