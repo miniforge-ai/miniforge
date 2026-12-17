@@ -62,6 +62,7 @@
   (let [{:keys [request config]} plan]
     (and (m/validate Plan plan)
          (= run-id (:environment/run-id request))
+         (nil? (:environment/placement-id request))
          (= :isolation/dedicated-kernel (:environment/isolation request))
          (= :worker/codex (:config/worker config))
          (= (:model/id profile) (:config/model config))
@@ -77,8 +78,8 @@
         {:keys [acting provision-grant spend-grant request attempt config]} plan]
     (if-not (matches? plan model-profile run-id resources)
       :failed
-      (let [id ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))]
-        (if-not (string? id)
+      (let [{:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))]
+        (if-not (and (string? id) (m/validate env/Request request))
           :failed
           (let [placed (env/acquire! environment acting provision-grant request)
                 lease (:environment/lease placed)]

@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-runner-environment.handoff-test
   (:require
+   [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
@@ -27,7 +28,7 @@
 
 (defn- ^{:stratum 0} begin [authority plan]
   (let [{:keys [acting request attempt config spend-grant]} plan]
-    ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))))
+    (:placement/id ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant)))))
 
 (defn- ^{:stratum 0} publication-failure [publish! steps failure-step outage]
   (fn [tmp bytes place!]
@@ -36,6 +37,25 @@
         (= failure-step step) (do (publish! tmp bytes place!) outage)
         (= (inc failure-step) step) outage
         :else (publish! tmp bytes place!)))))
+
+(deftest ^{:stratum 0} test-an-old-intent-cannot-resolve-a-replacement-generation
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
+            begin! #((:begin-placement! authority) acting request % config (:grant/id spend-grant))
+            first-request (:placement/request (begin! attempt))
+            first-lease (:environment/lease (env/acquire! environment acting provision-grant first-request))]
+        (is (= first-lease (env/placement-lease environment acting first-request)))
+        (is (= :outcome/applied (:call/outcome (env/release! environment acting first-lease))))
+        (let [next-request (:placement/request (begin! (inc attempt)))
+              next-lease (:environment/lease (env/acquire! environment acting provision-grant next-request))]
+          (try
+            (is (not= first-lease next-lease))
+            (is (nil? (env/placement-lease environment acting first-request)))
+            (is (= next-lease (env/placement-lease environment acting next-request)))
+            (finally (env/release! environment acting next-lease))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

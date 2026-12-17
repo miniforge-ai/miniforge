@@ -144,11 +144,12 @@
 
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.
-   Requires the original tenant, principal and request."
+   Requires the original tenant, principal and placement-tagged request."
   [c acting request]
   (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
                    entry (controller/entry c (lease/request-key request))]
-    (when (and (= request (:entry/request entry))
+    (when (and (:environment/placement-id request)
+               (= request (:entry/request entry))
                (= (:acting/tenant-id acting) (:environment/tenant-id request))
                (= (:acting/principal-id acting) (:environment/principal-id request)))
       (lease/current-lease entry))))
