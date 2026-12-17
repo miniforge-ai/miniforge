@@ -41,6 +41,33 @@
         (= (inc failure-step) step) outage
         :else (publish! tmp bytes place!)))))
 
+(deftest ^{:stratum 0} test-only-one-controller-can-begin-a-placement
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
+            left (model/hosted-authority authority-options)
+            right (model/hosted-authority authority-options)
+            {:keys [acting request attempt config spend-grant]} (fixture/plan root (random-uuid) {})
+            begin! #((:begin-placement! %) acting request attempt config (:grant/id spend-grant))
+            entered (promise)
+            release (promise)
+            publish! durability/publish-bytes!]
+        (is (true? ((:placement-ready? left))))
+        (is (true? ((:placement-ready? right))))
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/config-digest")
+                                                   (deliver entered true) @release)
+                                                 (publish! tmp bytes place!))]
+          (let [winner (future (begin! left))]
+            (try
+              (is (true? (deref entered 2000 false)))
+              (is (anomaly/anomaly? (begin! right)))
+              (finally (deliver release true)))
+            (is (string? (:placement/id (deref winner 5000 nil))))))
+        (is (anomaly/anomaly? (begin! right)))
+        (is (= 1 (count ((:pending-placements right)))))))))
+
 (deftest ^{:stratum 0} test-an-old-intent-cannot-resolve-a-replacement-generation
   (fixture/with-root
     (fn [root]

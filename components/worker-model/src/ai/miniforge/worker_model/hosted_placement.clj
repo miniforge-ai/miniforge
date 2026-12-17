@@ -71,16 +71,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} begin! [{:keys [authority-ledger]} acting request attempt config spend-id]
+(defn ^{:stratum 2} begin! [{:keys [authority-ledger] :as options} acting request attempt config spend-id]
   (let [id (hash/content-hash [request attempt config spend-id])
         placed-request (assoc request :environment/placement-id id)
         intent {:placement/acting acting :placement/request placed-request :placement/attempt attempt
                 :placement/config-digest (hash/content-hash config) :placement/grant-id spend-id}]
-    (anomaly/let-ok [existing (ledger/read-entry authority-ledger [prefix id :intent])]
-      (if (:ledger/revision existing)
-        (credential/denied)
-        (anomaly/let-ok [result (publish! authority-ledger id :intent intent)]
-          (when (:ledger/revision result) {:placement/id id :placement/request placed-request}))))))
+    (with-placement! options id
+      #(anomaly/let-ok [existing (ledger/read-entry authority-ledger [prefix id :intent])]
+         (if (:ledger/revision existing)
+           (credential/denied)
+           (anomaly/let-ok [result (publish! authority-ledger id :intent intent)]
+             (when (:ledger/revision result) {:placement/id id :placement/request placed-request})))))))
 
 (defn ^{:stratum 2} record-lease! [{:keys [authority-ledger]} id lease binding]
   (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)]
