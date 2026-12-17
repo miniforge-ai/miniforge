@@ -36,10 +36,14 @@
 (defn- ^{:stratum 0} stop-and-report! [report scenario]
   (reset! report (trial/change! :stop scenario)))
 
-(defn- ^{:stratum 0} expire-request! [prepared? prepare settings record]
+(defn- ^{:stratum 0} expire-request! [prepare prepared? settings record]
   (let [prepared (prepare settings record)]
     (reset! prepared? true)
     (assoc prepared ::http/until (io/deadline 0))))
+
+(defn- ^{:stratum 0} fail-preparation! [reached? _settings _record]
+  (reset! reached? true)
+  (throw (IllegalArgumentException.)))
 
 (defn- ^{:stratum 0} stop-after-allow! [armed? scenario authorize! & args]
   (let [result (apply authorize! args)]
@@ -55,11 +59,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check-expired-launch! [scenario]
-  (let [prepared? (atom false)]
-    (with-redefs [http/prepare (partial expire-request! prepared? http/prepare)]
+(defn- ^{:stratum 1} check-preparation-refusal! [prepare scenario]
+  (let [reached? (atom false)]
+    (with-redefs [http/prepare (partial prepare reached?)]
       (let [[_ calls] (trial/execute scenario)]
-        (is (true? @prepared?))
+        (is (true? @reached?))
         (assert-no-submission! :replicas/submission-refused (retained-record scenario) calls)))))
 
 (defn- ^{:stratum 1} check-stop-after-proposal! [scenario]
@@ -122,7 +126,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} deadline-expiring-inside-admitted-launch-refuses-without-patching
-  (trial/with-executable check-expired-launch!))
+  (trial/with-executable (partial check-preparation-refusal! (partial expire-request! http/prepare))))
+
+(deftest ^{:stratum 2} preparation-exception-is-not-an-unknown-submission
+  (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
 
 (deftest ^{:stratum 2} stop-after-proposal-audit-persistently-refuses-the-replica-patch
   (trial/with-executable check-stop-after-proposal!))

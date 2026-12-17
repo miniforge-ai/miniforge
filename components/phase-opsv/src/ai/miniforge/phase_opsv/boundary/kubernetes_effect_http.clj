@@ -8,7 +8,8 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-http :as kubernetes]
             [ai.miniforge.phase-opsv.boundary.kubernetes-response :as response]
             [ai.miniforge.phase-opsv.kubernetes-effect-binding :as binding]
-            [cheshire.core :as json])
+            [cheshire.core :as json]
+            [slingshot.slingshot :refer [try+]])
   (:import [java.util.concurrent TimeoutException]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -54,6 +55,14 @@
        ::pending (http/start! (assoc options :timeout (min remaining (:timeout options))))})))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} launch!
+  "Refuse preparation failures. Once start! is entered, an exception cannot prove non-submission."
+  [settings record]
+  (let [prepared (try+ (prepare settings record)
+                   (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
+                   (catch Exception _ nil))]
+    (some-> prepared start!)))
 
 (defn ^{:stratum 2} send! [settings record accepted-statuses report refused]
   (if-let [submitted (start! (prepare settings record))]

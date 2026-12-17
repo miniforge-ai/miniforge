@@ -50,7 +50,7 @@
   [runtime record dispatch]
   (anomaly/let-ok [configured (admit runtime record dispatch)]
     (effect/call-with-provider-handoff! dispatch
-      #(http/start! (http/prepare configured record))
+      (partial http/launch! configured record)
       #(outcome/report record (http/observe! configured % #{transport/success-status}))
       (diagnostics))))
 
