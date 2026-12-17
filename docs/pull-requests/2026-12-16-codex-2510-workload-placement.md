@@ -49,8 +49,11 @@ supervisor can list pending placements after shutdown or failure and settle
 them once withdrawal and release are verified. The same per-bearer lock
 fences issuance and withdrawal, and bounded placement ledger probes gate
 startup and hosted write readiness along with a bounded lease-store write
-probe. Each placement operation revalidates its acknowledged root anchor.
-Concurrent probes share one bounded
+probe. The hosted authority binds the lease store to its durable generation
+marker, and probes use a separate file outside lease records and history.
+Each placement operation revalidates its acknowledged root anchor.
+Pre-start cancellation retains its job-store, ownership and target checks
+while runner readiness is unavailable. Concurrent probes share one bounded
 result. Cleanup closes the placement to new credential reservations before
 withdrawal, and verified release evidence survives a replacement generation.
 An unconfirmed credential creation can be durably superseded by withdrawal,

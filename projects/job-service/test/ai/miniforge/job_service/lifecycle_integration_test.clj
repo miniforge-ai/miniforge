@@ -352,6 +352,27 @@
           (is (= ["next" [first-id second-id]] (deref progress wait-ms nil)))
           (finally (when stop! (stop!))))))))
 
+(deftest ^{:stratum 1} test-recovery-dispatches-controls-while-runner-is-unavailable
+  (let [captured (promise)
+        stopped (promise)
+        called (promise)
+        control-id (random-uuid)
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 1000
+                  :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
+                                                        :run-id (random-uuid) :control-id control-id}]
+                                           :next-cursor nil})
+                  :authorize! (constantly false)
+                  :reconcile-control! (fn [_ _ _ id] (deliver called id) :verified)}
+        factory (fn [settings] (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
+                                                           :write-ready? (constantly false)} settings))]
+    (with-redefs [listener/start! (capture-listener captured stopped)]
+      (let [running (composition/start! (ports (constantly true) (constantly nil) (constantly :completed)
+                                               {:recovery recovery :runner-factory factory}))]
+        (try
+          (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
+          (is (= control-id (deref called wait-ms nil)))
+          (finally ((:stop! running))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-compose-an-opt-in-runner

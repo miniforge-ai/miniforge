@@ -27,7 +27,7 @@
 
 (defn ^{:stratum 0} ready? [svc]
   (and (not (.isInterrupted (Thread/currentThread)))
-       (:readiness/write? (service/readiness svc))
+       (service/control-write-ready? svc)
        (not (.isInterrupted (Thread/currentThread)))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -51,7 +51,8 @@
                   :recovery/result (control-result! svc reconcile-control! candidate)}
                  (service/recover-admitted-run! svc scope run-id authorize!))]
     (diagnostics/report-result! report! answer)
-    (not= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))))
+    (or (not= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
+        (and (ready? svc) (not (:readiness/write? (service/readiness svc)))))))
 
 (comment
   (ready? {}))

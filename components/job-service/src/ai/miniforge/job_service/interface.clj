@@ -40,6 +40,7 @@
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface.protocol :as store]
    [malli.core :as m]
    [malli.error :as me]))
@@ -139,6 +140,11 @@
    available when the store can still answer them."
   [svc]
   (ops/readiness svc))
+
+(defn ^{:stratum 0} control-write-ready?
+  "Trusted control recovery requires the job store and current ownership."
+  [svc]
+  (write/store-ready? svc))
 
 (defn ^{:stratum 0} queue-control!
   "Store a control acknowledged as queued. A trusted target check must

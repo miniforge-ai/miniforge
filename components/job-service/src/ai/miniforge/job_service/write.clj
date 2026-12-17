@@ -24,22 +24,24 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} ready?
-  "Only confirmation from both trusted probes and the runner permits writes."
-  [{:keys [store-write-ready? ownership-ready? runner]}]
+(defn ^{:stratum 0} store-ready?
+  "Confirm the job store and deployment ownership for durable controls."
+  [{:keys [store-write-ready? ownership-ready?]}]
   (and (true? (injected/called :store-write-ready store-write-ready?))
-       (true? (injected/called :ownership-ready ownership-ready?))
-       (runner/write-ready? runner)))
+       (true? (injected/called :ownership-ready ownership-ready?))))
 
 (defn- ^{:stratum 0} refused []
   (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} require-ready
-  "Return a sanitized refusal while either probe cannot confirm readiness."
+(defn ^{:stratum 1} ready? [svc]
+  (and (store-ready? svc) (runner/write-ready? (:runner svc))))
+
+(defn ^{:stratum 1} require-store-ready
+  "Pre-start controls require the job ledger and deployment ownership."
   [svc]
-  (when-not (ready? svc) (refused)))
+  (when-not (store-ready? svc) (refused)))
 
 (defn ^{:stratum 1} commit!
   "Run one admission or claim write inside an optional deployment fence."
@@ -47,6 +49,11 @@
   (if-let [fence (:write-fence! svc)]
     (injected/called :write-fence fence commit! (refused))
     (commit!)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} require-ready [svc]
+  (when-not (ready? svc) (refused)))
 
 (comment
   (ready? {:store-write-ready? (constantly true) :ownership-ready? (constantly false)}))
