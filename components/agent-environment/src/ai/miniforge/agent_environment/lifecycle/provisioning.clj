@@ -64,6 +64,9 @@
     (cond
       (not= (:environment/lease env) (lease/current-lease after)) :anomalies.agent-environment/claim-lost
       (not= :state/provisioned (:entry/state after)) (get lease/state->refusal (:entry/state after))
+      (and (:environment/workload-uid env)
+           (not= (:environment/workload-uid env) (get-in after [:entry/environment :environment/workload-uid])))
+      :anomalies.agent-environment/provisioning-failed
       :else nil)))
 
 (defn- ^{:stratum 0} reservation-cleaned!
@@ -137,7 +140,7 @@
         subject (support/subject-of acting request env)]
     (controller/record! c subject :environment/acquire :outcome/applied steps reason)
     (cond
-      (nil? reason) env
+      (nil? reason) (get-in recorded [:ledger/after :entry/environment])
       (anomaly/anomaly? recorded) recorded
       (not= :anomalies.agent-environment/claim-lost reason) (refusal/reason-anomaly reason {})
       :else (claim-lost! c subject request target env))))
