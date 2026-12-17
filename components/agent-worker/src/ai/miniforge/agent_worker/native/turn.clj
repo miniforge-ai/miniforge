@@ -61,6 +61,24 @@
 
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
+(defn- ^{:stratum 0} launch-script! [native handle script]
+  (if-let [credential! (:native/credential! native)]
+    (let [token (credential!)]
+      (if (governed/credential? token)
+        (let [answer (command/sh! handle (settings/timeout-ms)
+                                  (str governed/credential-prefix script) (str token "\n"))]
+          ;; A guest can echo its input. Only the expected native reference
+          ;; is consumed, and provider diagnostic bodies never retain the bearer.
+          (if (anomaly/anomaly? answer)
+            (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed
+                                 (msg/t :anomalies.agent-worker/launch-failed) {})
+            (-> answer
+                (update :exec/stdout #(if (str/includes? (str %) token) "" %))
+                (assoc :exec/stderr ""))))
+        (refusal/reason-anomaly :anomalies.agent-worker/worker-preflight-failed
+                                {:failures [:anomalies.agent-worker/credential-missing]})))
+    (command/sh! handle (settings/timeout-ms) script)))
+
 (defn- ^{:stratum 0} write-inputs!
   "Write the turn's prompt, its `turn-key` and, for a settings-file backend,
    its settings and empty MCP server list, into `dir`: a staging directory
@@ -140,7 +158,9 @@
       (not (succeeded? (run-script! handle cli-probe)))
       (conj (if governed? :anomalies.agent-worker/codex-version-unavailable :anomalies.agent-worker/cli-missing))
 
-      (not (succeeded? (run-script! handle (shell/credential-script credentials))))
+      (not (if-let [credential! (:native/credential! native)]
+             (governed/credential? (credential!))
+             (succeeded? (run-script! handle (shell/credential-script credentials)))))
       (conj :anomalies.agent-worker/credential-missing)
 
       (not (succeeded? (run-script! handle (shell/process-probe-script))))
@@ -193,7 +213,7 @@
         recorded (recorded-launch handle config attempt turn)
         launched (when-not recorded
                    (anomaly/let-ok [_ (write-inputs! native handle staging text key)]
-                     (dispatched (launched-pid (run-script! handle (shell/launch-script (:config/workdir config) dir staging
+                     (dispatched (launched-pid (launch-script! native handle (shell/launch-script (:config/workdir config) dir staging
                                                                                         (command/argv native config dir native-id)))))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))

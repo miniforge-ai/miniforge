@@ -25,6 +25,12 @@
 
 (def ^{:stratum 0} credential-env "MINIFORGE_MODEL_TOKEN")
 
+(defn ^{:stratum 0} credential? [token]
+  (and (string? token) (boolean (re-matches #"[A-Za-z0-9_-]{43}" token))))
+
+(def ^{:stratum 0} credential-prefix
+  "IFS= read -r MINIFORGE_MODEL_TOKEN || exit 1; export MINIFORGE_MODEL_TOKEN; ")
+
 (def ^{:stratum 0} version-output "codex-cli 0.177.3")
 
 (defn ^{:stratum 0} base-url? [url]

@@ -77,12 +77,15 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} create-governed-codex
-  "A Codex worker for the service-owned Responses gateway URL."
-  [base-url]
-  (if (governed/base-url? base-url)
-    (anomaly/let-ok [worker (create :worker/codex)]
-      (assoc-in worker [:native :native/governed-base-url] base-url))
-    (anomaly/sub-anomaly :invalid-input :anomalies.agent-worker/native-config-invalid
-                         (msg/t :anomalies.agent-worker/native-config-invalid) {})))
+  "A Codex worker for the service-owned Responses gateway URL. An optional
+   trusted credential supplier provides the bearer only at native launch."
+  ([base-url] (create-governed-codex base-url nil))
+  ([base-url credential!]
+   (if (and (governed/base-url? base-url) (or (nil? credential!) (fn? credential!)))
+     (anomaly/let-ok [worker (create :worker/codex)]
+       (cond-> (assoc-in worker [:native :native/governed-base-url] base-url)
+         credential! (assoc-in [:native :native/credential!] credential!)))
+     (anomaly/sub-anomaly :invalid-input :anomalies.agent-worker/native-config-invalid
+                          (msg/t :anomalies.agent-worker/native-config-invalid) {}))))
 
 (comment ::native-worker)

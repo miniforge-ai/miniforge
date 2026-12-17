@@ -120,5 +120,5 @@
   "Build the opt-in hosted Codex worker. The trusted composition supplies
    the gateway URL and the environment injects its short-lived workload
    bearer as MINIFORGE_MODEL_TOKEN."
-  [base-url]
-  (native/create-governed-codex base-url))
+  ([base-url] (native/create-governed-codex base-url))
+  ([base-url credential!] (native/create-governed-codex base-url credential!)))
