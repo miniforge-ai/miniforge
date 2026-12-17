@@ -75,7 +75,8 @@
    [:model/acting tenancy/ActingContext]
    [:model/binding worker/Binding]
    [:model/profile schema/profile]
-   [:credential/expires-at [:fn #(instance? Instant %)]]])
+   [:credential/expires-at [:fn #(instance? Instant %)]]
+   [:credential/placement-id {:optional true} [:re #"[0-9a-f]{64}"]]])
 
 (defn ^{:stratum 1} bearer-lock-id [token]
   (some-> token credential-key second lock-id))
@@ -118,9 +119,10 @@
 
 (defn ^{:stratum 2} issue!
   ([options acting binding profile] (issue! options acting binding profile (constantly true)))
-  ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds]} acting worker-binding profile reserve!]
-   (let [auth {:model/audience audience :model/acting acting :model/binding worker-binding
-              :model/profile profile}
+  ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds placement-id]} acting worker-binding profile reserve!]
+   (let [auth (cond-> {:model/audience audience :model/acting acting :model/binding worker-binding
+                        :model/profile profile}
+                 placement-id (assoc :credential/placement-id placement-id))
         now (clock)
         requested (.plusSeconds ^Instant now credential-ttl-seconds)]
     (if-not (and (= :native-codex-responses (:model/profile profile))

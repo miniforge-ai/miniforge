@@ -174,6 +174,18 @@
                   (:lease evidence)))
               (vals (:entry/released-placements entry)))))))
 
+(defn ^{:stratum 0} placement-absent?
+  "Confirm a tagged reservation ended without creating a workload."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
+                   entry (controller/entry c (lease/request-key request))]
+    (and (:environment/placement-id request)
+         (= (:acting/tenant-id acting) (:environment/tenant-id request))
+         (= (:acting/principal-id acting) (:environment/principal-id request))
+         (or (and (= request (:entry/request entry)) (= :state/released (:entry/state entry))
+                  (true? (:entry/no-workload? entry)))
+             (contains? (:entry/no-workload-placements entry) (lease/request-digest request))))))
+
 (defn ^{:stratum 0} placement-deleted?
   "True when the exact placement's provider deletion is verified in the lease ledger."
   [c acting lease]

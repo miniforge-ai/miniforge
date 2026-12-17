@@ -137,7 +137,7 @@
        :begin-placement! (placement-port owner placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]
-                                      (workload/issue! bound acting binding profile
+                                      (workload/issue! (assoc bound :placement-id id) acting binding profile
                                                        (partial (placement-port owner placements open-placement! placement/reserve-credential!) id acting binding)))
        :close-placement! (placement-port owner placements open-placement! placement/close!)
        :finish-placement! (placement-port owner placements open-placement! placement/finish!)

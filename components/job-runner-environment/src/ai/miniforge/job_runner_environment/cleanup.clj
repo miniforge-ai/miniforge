@@ -31,6 +31,13 @@
   (anomaly/let-ok [pin ((:lease-store-pin! authority))]
     (env/pin-lease-controller environment pin)))
 
+(defn ^{:stratum 0} settle-without-lease! [authority id absent?]
+  (let [closed ((:close-placement! authority) id)]
+    (when (and (map? closed) (not (anomaly/anomaly? closed)) (nil? (:placement/credential-id closed))
+               (or (true? absent?) (true? (:placement/no-acquisition? closed))))
+      (let [settled ((:finish-placement! authority) id)]
+        (and settled (not (anomaly/anomaly? settled)))))))
+
 (defn- ^{:stratum 0} busy? [result]
   (= :anomalies.execution-grant/admission-busy (anomaly/subtype result)))
 

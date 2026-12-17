@@ -20,7 +20,6 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
-   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.launch :as launch]
@@ -88,10 +87,9 @@
               (run-in-lease! runtime plan id lease workflow run-id inputs)
               (do
                 (when (or (true? (get-in placed [:anomaly/data :environment/pre-reservation?]))
-                          (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed))))
-                  (let [closed ((:close-placement! authority) id)]
-                     (when (and (map? closed) (not (anomaly/anomaly? closed)) (nil? (:placement/credential-id closed)))
-                       ((:finish-placement! authority) id))))
+                          (= :outcome/applied (:call/outcome (cleanup/release-partial! environment acting placed)))
+                          (true? (env/placement-absent? environment acting request)))
+                  (cleanup/settle-without-lease! authority id true))
                 :failed))))))))
 
 (comment (matches? nil nil nil {}))

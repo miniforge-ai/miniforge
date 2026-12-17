@@ -81,6 +81,59 @@
               (is (or (nil? active) (anomaly/anomaly? active)))))
           (finally (runner/shutdown! instance)))))))
 
+(deftest ^{:stratum 0} test-independent-gateway-refuses-placement-bearer-on-replacement-lease-store
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands environment]} (fixture/runtime root)
+            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
+            authority (model/hosted-authority authority-options)
+            input "fixture context"
+            invoked? (atom false)
+            instance (hosted/environment-runner
+                      (assoc options :load-workflow identity
+                             :run-placed! (fn [_ _ _ placement]
+                                            (let [token (str/trim (:exec/stdin (first (filter :exec/stdin @commands))))
+                                                  binding (get-in placement [:session :session/binding])
+                                                  effect-id (fixture/approve! root authority (:acting placement) binding input)
+                                                  replacement (io/file root "replacement-leases")]
+                                              (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+                                              (let [auth ((get-in authority [:ports :authenticate!]) token effect-id)
+                                                    proposal (assoc (model/proposal fixture/profile auth input) :effect/id effect-id)]
+                                                (is (and (map? auth) (not (anomaly/anomaly? auth))))
+                                                (is (.mkdir replacement))
+                                                (doseq [file (.listFiles (io/file root "leases")) :when (.isFile file)]
+                                                  (io/copy file (io/file replacement (.getName file))))
+                                                (let [peer (model/hosted-authority
+                                                            (assoc authority-options :environment (assoc environment :controller/ledger (env/file-ledger (str replacement)))
+                                                                   :generate! (fn [& _] (reset! invoked? true))))]
+                                                  (is (anomaly/anomaly? ((:prepare! peer) token fixture/profile input)))
+                                                  (is (anomaly/anomaly? (model/invoke! (:ports peer) fixture/profile token {:model/effect-id effect-id :model/input input})))
+                                                  (is (anomaly/anomaly? ((get-in peer [:ports :admit!]) token auth proposal (fn [& _] (reset! invoked? true)))))
+                                                  (is (false? @invoked?)))))
+                                            :completed)))]
+        (try
+          (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (finally (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-definite-no-workload-proof-settles-recovery-but-missing-row-does-not
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            environment (assoc environment :controller/provider (env/fake-provider {:fake/fail-step :step/namespace}))
+            authority (model/hosted-authority (assoc (select-keys options [:generate! :credential-ttl-seconds]) :environment environment))
+            {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})]
+        (is (true? ((:placement-ready? authority))))
+        (let [pinned (env/pin-lease-controller environment ((:lease-store-pin! authority)))
+              {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+              handoff (first ((:pending-placements authority)))]
+          (is (not (hosted/recover-placement! environment authority handoff)))
+          (is (not (env/placement-absent? pinned acting request)))
+          (is (anomaly/anomaly? (env/acquire! pinned acting provision-grant request)))
+          (is (true? (env/placement-absent? pinned acting request)))
+          (is (= id (:placement/id handoff)))
+          (is (hosted/recover-placement! environment authority handoff))
+          (is (empty? ((:pending-placements authority)))))))))
+
 (deftest ^{:stratum 0} test-refuses-foreign-run-and-resource-mismatch-before-launch
   (doseq [mutate [(fn [p] (assoc-in p [:request :environment/run-id] (random-uuid)))
                   (fn [p] (assoc-in p [:request :environment/limits :limits/cpu-millicores] 999))

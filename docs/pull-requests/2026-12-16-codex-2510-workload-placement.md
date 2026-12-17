@@ -48,7 +48,9 @@ ledger, which a replacement can open to recover the lease. A trusted
 supervisor can list pending placements after shutdown or failure and use
 `recover-placement!` with the reopened controller. Recovery checks the
 original lease-store pin before lookup or release and settles only after
-withdrawal and release are verified. The same per-bearer lock
+withdrawal and release are verified, or on a durable proof that no workload
+was acquired. Placement-issued credentials also require the original lease
+store pin in independently composed model gateways. The same per-bearer lock
 fences issuance and withdrawal, and bounded placement ledger probes gate
 startup and hosted write readiness along with a bounded root-authority and
 lease-store write

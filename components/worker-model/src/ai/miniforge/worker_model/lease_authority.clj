@@ -53,6 +53,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} environment-for [{:keys [environment authority-ledger]} credential]
+  (if (:credential/placement-id credential)
+    (anomaly/let-ok [expected (pin authority-ledger)]
+      (env/pin-lease-controller environment expected))
+    environment))
+
 (defn ^{:stratum 2} ready! [owner root-ledger environment]
   (grant/with-model-admission! owner [(effect/attempt-id anchor-key 0)]
     (fn [_]

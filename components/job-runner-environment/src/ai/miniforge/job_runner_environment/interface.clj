@@ -51,14 +51,19 @@
    :run-limited-workflow! (partial placement/run-workflow! runtime)})
 
 (defn ^{:stratum 0} recover-placement!
-  "Recover and release a pending placement against its original pinned lease store."
-  [environment authority {:placement/keys [id acting request lease credential-id]}]
-  (let [lease (or lease (when request
-                          (let [pinned (cleanup/pinned-controller environment authority)]
-                            (when-not (anomaly/anomaly? pinned)
-                              (env/placement-lease pinned acting request)))))]
-    (when (m/validate env/Lease lease)
-      (cleanup/finish! environment authority acting lease credential-id id))))
+  "Recover a pending placement against its original pinned lease store."
+  [environment authority {:placement/keys [id acting request lease credential-id no-acquisition?]}]
+  (if (true? no-acquisition?)
+    (cleanup/settle-without-lease! authority id false)
+    (if (m/validate env/Lease lease)
+      (cleanup/finish! environment authority acting lease credential-id id)
+      (when request
+        (let [pinned (cleanup/pinned-controller environment authority)]
+          (when-not (anomaly/anomaly? pinned)
+            (let [recovered (env/placement-lease pinned acting request)]
+              (cond
+                (m/validate env/Lease recovered) (cleanup/finish! pinned authority acting recovered credential-id id)
+                (true? (env/placement-absent? pinned acting request)) (cleanup/settle-without-lease! authority id true)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

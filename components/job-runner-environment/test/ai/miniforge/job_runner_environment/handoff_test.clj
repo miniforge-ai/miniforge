@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
+   [ai.miniforge.job-runner-environment.interface :as runner]
    [ai.miniforge.worker-model.interface :as model]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -69,7 +70,7 @@
             (case recovery
               :retry (is (= id (:placement/id (begin! peer))))
               :abandon (do (is (= {:placement/no-acquisition? true} ((:close-placement! peer) id)))
-                           (is (:ledger/revision ((:finish-placement! peer) id)))
+                           (is (runner/recover-placement! (:environment options) peer (first ((:pending-placements peer)))))
                            (is (empty? ((:pending-placements peer))))))
             (is (anomaly/anomaly? (begin! peer)))))))))
 

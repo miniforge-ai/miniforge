@@ -240,6 +240,9 @@
         digest (request-digest request)
         artifacts (:entry/artifacts entry)
         previous (:entry/released-placements entry)
+        no-workload (cond-> (or (:entry/no-workload-placements entry) #{})
+                      (and (:entry/no-workload? entry) (= :state/released (:entry/state entry)))
+                      (conj (:entry/request-digest entry)))
         cleanup (:entry/cleanup entry)
         old-lease (current-lease entry)
         released (cond-> (or previous {})
@@ -259,7 +262,8 @@
              :entry/grant-id grant-id
              :entry/environment nil}
       (seq artifacts) (assoc :entry/artifacts artifacts)
-      (seq released) (assoc :entry/released-placements released))))
+      (seq released) (assoc :entry/released-placements released)
+      (seq no-workload) (assoc :entry/no-workload-placements no-workload))))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request
