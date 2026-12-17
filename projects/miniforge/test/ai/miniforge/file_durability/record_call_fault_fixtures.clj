@@ -42,6 +42,15 @@
   (deliver entered true)
   (send! child request))
 
+(defn ^{:stratum 0} track-deadline [budgets after-ms duration]
+  (let [until (after-ms duration)]
+    (swap! budgets assoc until duration)
+    until))
+
+(defn ^{:stratum 0} observe-wait [budgets waited remaining-ms until]
+  (deliver waited (get @budgets until))
+  (remaining-ms until))
+
 (defn ^{:stratum 0} refuse-stop! [held stop! child timeout]
   (if (identical? @held child) false (stop! child timeout)))
 
