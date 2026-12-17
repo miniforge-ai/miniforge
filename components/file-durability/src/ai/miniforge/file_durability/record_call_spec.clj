@@ -18,4 +18,6 @@
 
 (def ^{:stratum 1} Arguments [:tuple spec/QualifiedRoot record/Request Budget])
 
+(def ^{:stratum 1} GuardArguments [:tuple spec/QualifiedRoot record/RecordId Budget fn?])
+
 (comment Arguments)

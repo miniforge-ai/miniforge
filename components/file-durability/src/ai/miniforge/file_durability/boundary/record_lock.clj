@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.record-lock
-  "One operation per worker process prevents another descriptor releasing its POSIX lock."
+  "Reads and launches take disjoint bytes. Every publication excludes both."
   (:require [ai.miniforge.file-durability.boundary.record-file :as file]
             [ai.miniforge.file-durability.record-layout :as layout]
             [ai.miniforge.file-durability.record-reply :as reply])
@@ -15,16 +15,38 @@
 (def ^{:stratum 0 :private true} options
   #{StandardOpenOption/CREATE StandardOpenOption/READ StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS})
 
+(def ^{:stratum 0 :private true} read-offset
+  "Workers serialize reads on the first byte even while the caller holds the second."
+  0)
+
+(def ^{:stratum 0 :private true} launch-offset
+  "A launch holds the second byte across the read and the synchronous handoff."
+  1)
+
+(def ^{:stratum 0 :private true} slot-size
+  "One byte suffices for an exclusive POSIX lock range."
+  1)
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} call! [id operation]
+(defn ^{:stratum 1} try-launch! [^FileChannel channel]
+  (.tryLock channel launch-offset slot-size false))
+
+(defn- ^{:stratum 1} try-worker! [^FileChannel channel operation]
+  (if (= :read operation)
+    (.tryLock channel read-offset slot-size false)
+    (.tryLock channel)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} call! [id operation perform!]
   (let [^File target (layout/lock-file id)]
     ;; Reject existing special files before opening; read/write also avoids a FIFO wait on substitution.
     (when-not (file/absent? target) (file/protected! target))
     (with-open [channel (FileChannel/open (.toPath target) options file/private-file-attributes)]
       (file/protected! target)
-      (if-let [held (.tryLock channel)]
-        (with-open [_held ^java.lang.AutoCloseable held] (operation))
+      (if-let [held (try-worker! channel operation)]
+        (with-open [_held ^java.lang.AutoCloseable held] (perform!))
         (reply/snapshot :busy nil)))))
 
 (comment options)

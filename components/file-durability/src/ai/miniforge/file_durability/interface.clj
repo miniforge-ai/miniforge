@@ -30,6 +30,16 @@
     (core/operate-record! root request budget)
     (boundary/invalid-input :record-operation)))
 
+(defn ^{:stratum 0} with-current-record!
+  "Read an existing record under a caller-held publication fence. Invoke a
+   trusted synchronous accept! once with the observed reply, or refuse. Never
+   await provider completion inside accept!. A failure after callback entry
+   does not prove non-submission. Keep the qualified root live throughout."
+  [root id budget accept!]
+  (if (m/validate record-call/GuardArguments [root id budget accept!])
+    (core/with-current-record! root id budget accept!)
+    (boundary/invalid-input :guard-record)))
+
 (defn ^{:stratum 0} prepare-protected-directory!
   "Return a resolved Path or anomaly. New POSIX directories are 0700; refuse
    unsafe owners or writable ancestry without chmod. Native providers retain
