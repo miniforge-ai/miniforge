@@ -15,10 +15,11 @@
 
 (def ^{:stratum 0 :private true} terminal-phases #{"Failed" "Succeeded"})
 
-(defn- ^{:stratum 0} exited? [{:keys [state ready name]}]
+;; Successful init containers may remain ready after exit. Only current state proves exit.
+(defn- ^{:stratum 0} exited? [{:keys [state name]}]
   (let [{:keys [exitCode containerID]} (:terminated state)]
     (and (string? name) (not (str/blank? name))
-         (false? ready) (map? state) (= #{:terminated} (set (keys state)))
+         (map? state) (= #{:terminated} (set (keys state)))
          (int? exitCode) (string? containerID) (not (str/blank? containerID)))))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -48,14 +48,15 @@
   (let [target (fx/target-with fx/uid)
         settings (fx/settings)
         runtime (get-in settings [:kubernetes/runtimes (:environment/isolation fx/request)])
-        pod (manifests/pod-manifest settings runtime target fx/request)]
+        pod (manifests/pod-manifest settings runtime target fx/request)
+        completed (-> (exited "init") (assoc :ready true) (assoc-in [:state :terminated :exitCode] 0))]
     (-> pod
         (update :metadata assoc :uid pod-uid :resourceVersion revision)
         (update-in [:spec :containers] conj {:name "service"})
         (assoc-in [:spec :initContainers] [{:name "init"}])
         (assoc-in [:spec :ephemeralContainers] [{:name "debug"}])
         (assoc :status {:phase "Failed" :containerStatuses (mapv exited [manifests/container-name "service"])
-                        :initContainerStatuses [(exited "init")] :ephemeralContainerStatuses [(exited "debug")]}))))
+                        :initContainerStatuses [completed] :ephemeralContainerStatuses [(exited "debug")]}))))
 
 (defn- ^{:stratum 1} read-pod [environment pod]
   (observe environment (fx/namespace-read fx/uid) (fx/result 0 (json/generate-string pod))))
@@ -79,6 +80,8 @@
                                 [[:spec :restartPolicy] "Always"]
                                 [[:status :containerStatuses 1 :state] {:running {}}]
                                 [[:status :initContainerStatuses] []]
+                                [[:status :initContainerStatuses 0 :state] {:waiting {}}]
+                                [[:status :initContainerStatuses 0 :state :running] {}]
                                 [[:status :ephemeralContainerStatuses] []]
                                 [[:status :containerStatuses 0 :name] "service"]
                                 [[:status :containerStatuses 0 :state :terminated :containerID] "containerd://service"]]]
