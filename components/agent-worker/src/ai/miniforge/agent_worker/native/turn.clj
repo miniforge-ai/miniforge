@@ -66,7 +66,7 @@
     (let [token (credential!)]
       (if (governed/credential? token)
         (let [answer (command/sh! handle (settings/timeout-ms)
-                                  (str governed/credential-prefix script) (str token "\n"))]
+                                  script (str token "\n"))]
           ;; A guest can echo its input. Only the expected native reference
           ;; is consumed, and provider diagnostic bodies never retain the bearer.
           (if (anomaly/anomaly? answer)
@@ -214,7 +214,8 @@
         launched (when-not recorded
                    (anomaly/let-ok [_ (write-inputs! native handle staging text key)]
                      (dispatched (launched-pid (launch-script! native handle (shell/launch-script (:config/workdir config) dir staging
-                                                                                        (command/argv native config dir native-id)))))))
+                                                                                        (command/argv native config dir native-id)
+                                                                                        (when (:native/credential! native) governed/credential-env)))))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
         own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found key))]

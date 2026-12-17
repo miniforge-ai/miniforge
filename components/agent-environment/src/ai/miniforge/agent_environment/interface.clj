@@ -31,6 +31,7 @@
    [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
    [ai.miniforge.agent-environment.lifecycle.revocation-publisher :as revocation]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
+   [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]
@@ -248,6 +249,10 @@
    This does not release environments or implement N8 full stop."
   [c acting grant-id]
   (or (v/check v/Acting acting :uuid grant-id) (revocation/publish! c acting grant-id)))
+
+(def ^{:stratum 0} finish-cleanup!
+  "Run trusted lease cleanup on a separate thread while retaining the caller's interrupt."
+  support/uninterruptible)
 
 (defn ^{:stratum 0} release!
   "Deprovision the environment. `{:call/outcome :outcome/applied}` only when

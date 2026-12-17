@@ -83,7 +83,10 @@
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
-   updates through :write-controls! with the tenant and expected revision."
+   updates through :write-controls! with the tenant and expected revision.
+   :record-placement! retains a cleanup handoff before native launch.
+   :pending-placements lists outstanding handoffs for a trusted supervisor,
+   which calls :finish-placement! after verified withdrawal and release."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)
@@ -97,6 +100,9 @@
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
+       :record-placement! (partial workload/record-placement! bound)
+       :finish-placement! (partial workload/finish-placement! bound)
+       :pending-placements (partial workload/pending-placements bound)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)

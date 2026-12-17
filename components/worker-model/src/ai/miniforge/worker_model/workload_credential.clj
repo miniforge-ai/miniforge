@@ -47,6 +47,11 @@
   (when (and (string? token) (re-matches #"[A-Za-z0-9_-]{43}" token))
     [::bearer (hash/content-hash token)]))
 
+(defn ^{:stratum 0} read-by-id [{:keys [authority-ledger]} id]
+  (when (and (string? id) (re-matches #"[0-9a-f]{64}" id))
+    (anomaly/let-ok [value (ledger/read-entry authority-ledger [::bearer id])]
+      (:ledger/entry value))))
+
 (defn- ^{:stratum 0} lock-id [id]
   (effect/attempt-id [:worker-model/bearer id] 0))
 

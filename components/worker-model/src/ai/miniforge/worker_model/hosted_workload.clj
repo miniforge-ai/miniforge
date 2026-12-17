@@ -49,6 +49,15 @@
 (defn ^{:stratum 0} launch-key [binding]
   [:worker-model/launch (hash/content-hash binding)])
 
+(defn- ^{:stratum 0} placement-key [binding]
+  [:worker-model/placement (hash/content-hash binding)])
+
+(defn ^{:stratum 0} pending-placements [{:keys [authority-ledger]}]
+  (anomaly/let-ok [rows (ledger/entries authority-ledger)]
+    (into [] (comp (filter #(= :worker-model/placement (first (:ledger/key %))))
+                   (map :ledger/entry)
+                   (filter #(= :pending (:placement/state %)))) rows)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch-matches? [{:keys [authority-ledger]} binding profile]
@@ -66,6 +75,24 @@
     (if (m/validate Launch entry)
       (ledger/write-entry! authority-ledger (launch-key binding) nil entry)
       (credential/denied))))
+
+(defn ^{:stratum 1} record-placement! [{:keys [authority-ledger] :as options} acting binding credential-id]
+  (anomaly/let-ok [record (credential/read-by-id options credential-id)]
+    (if (= {:model/acting acting :model/binding binding}
+           (select-keys record [:model/acting :model/binding]))
+      (ledger/write-entry! authority-ledger (placement-key binding) nil
+                           {:placement/acting acting :placement/binding binding
+                            :placement/lease (credential/lease-for binding)
+                            :placement/credential-id credential-id :placement/state :pending})
+      (credential/denied))))
+
+(defn ^{:stratum 1} finish-placement! [{:keys [authority-ledger]} binding credential-id]
+  (let [key (placement-key binding)]
+    (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger key)]
+      (when (and (string? credential-id) (= credential-id (:placement/credential-id entry)))
+        (if (= :settled (:placement/state entry))
+          true
+          (ledger/write-entry! authority-ledger key revision (assoc entry :placement/state :settled)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
