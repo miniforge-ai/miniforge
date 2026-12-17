@@ -48,11 +48,15 @@ ledger, which a replacement can open to recover the lease. A trusted
 supervisor can list pending placements after shutdown or failure and settle
 them once withdrawal and release are verified. The same per-bearer lock
 fences issuance and withdrawal, and bounded placement ledger probes gate
-startup and hosted write readiness. Concurrent probes share one bounded
+startup and hosted write readiness along with a bounded lease-store write
+probe. Each placement operation revalidates its acknowledged root anchor.
+Concurrent probes share one bounded
 result. Cleanup closes the placement to new credential reservations before
 withdrawal, and verified release evidence survives a replacement generation.
 An unconfirmed credential creation can be durably superseded by withdrawal,
 and an unconfirmed digest reservation can be closed without issuing a bearer.
+An unconfirmed placement intent can be retried or durably abandoned before
+acquisition, and an acknowledged intent cannot be claimed twice.
 Governed worker streams remain within the lease, are omitted from raw
 artifact exports and have sanitized native operation failures.
 The runner's queue, claim and shutdown semantics use the existing

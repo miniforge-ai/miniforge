@@ -41,6 +41,38 @@
         (= (inc failure-step) step) outage
         :else (publish! tmp bytes place!)))))
 
+(deftest ^{:stratum 0} test-unconfirmed-intent-is-recovered-or-abandoned-before-acquisition
+  (doseq [recovery [:retry :abandon]]
+    (fixture/with-root
+      (fn [root]
+        (let [{:keys [options]} (fixture/runtime root)
+              authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
+              authority (model/hosted-authority authority-options)
+              {:keys [acting request attempt config spend-grant]} (fixture/plan root (random-uuid) {})
+              begin! #((:begin-placement! %) acting request attempt config (:grant/id spend-grant))
+              published? (atom false)
+              publish! durability/publish-bytes!]
+          (is (true? ((:placement-ready? authority))))
+          (let [failed (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                               (if @published?
+                                                                 (anomaly/anomaly :fault "fixture lost intent acknowledgement" {})
+                                                                 (let [result (publish! tmp bytes place!)]
+                                                                   (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/config-digest")
+                                                                     (reset! published? true))
+                                                                   result)))]
+                         (begin! authority))
+                peer (model/hosted-authority authority-options)
+                id (:placement/id (first ((:pending-placements peer))))]
+            (is @published?)
+            (is (anomaly/anomaly? failed))
+            (is (string? id))
+            (case recovery
+              :retry (is (= id (:placement/id (begin! peer))))
+              :abandon (do (is (= {:placement/no-acquisition? true} ((:close-placement! peer) id)))
+                           (is (:ledger/revision ((:finish-placement! peer) id)))
+                           (is (empty? ((:pending-placements peer))))))
+            (is (anomaly/anomaly? (begin! peer)))))))))
+
 (deftest ^{:stratum 0} test-only-one-controller-can-begin-a-placement
   (fixture/with-root
     (fn [root]

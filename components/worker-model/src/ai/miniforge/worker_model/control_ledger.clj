@@ -33,6 +33,8 @@
 (defprotocol ^{:stratum 0} PendingPublication
   (resume-pending! [ledger key entry]
     "Confirm an exact pending update under the publication lock.")
+  (resume-unconfirmed-create! [ledger key entry]
+    "Confirm only an exact pending creation, never an acknowledged entry.")
   (replace-pending-create! [ledger key entry]
     "Replace a never-acknowledged creation with a new fail-closed intent."))
 
@@ -199,6 +201,18 @@
                 (when-let [intent (:ledger/entry fence)]
                   (when (= (:publication/digest intent) (hash/content-hash entry))
                     (anomaly/let-ok [done (publish! dir reopened key (:publication/revision intent) entry)]
+                      (reset! shared @reopened)
+                      done))))))))
+      (resume-unconfirmed-create! [_ key entry]
+        (with-publication-lock! owner key
+          (fn []
+            (let [reopened (atom (ledger/file-ledger dir))]
+              (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                (let [intent (:ledger/entry fence)]
+                  (when (and intent (nil? (:publication/revision intent))
+                             (nil? (:publication/committed-revision intent))
+                             (= (:publication/digest intent) (hash/content-hash entry)))
+                    (anomaly/let-ok [done (publish! dir reopened key nil entry)]
                       (reset! shared @reopened)
                       done))))))))
       (replace-pending-create! [_ key entry]

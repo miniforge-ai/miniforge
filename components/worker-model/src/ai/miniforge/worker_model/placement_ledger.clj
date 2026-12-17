@@ -39,7 +39,8 @@
 (defn- ^{:stratum 0} probe-result! [run!]
   (let [deadline (+ (System/nanoTime) 750000000)]
     (loop [answer (run!)]
-      (if (and (= :anomalies.execution-grant/admission-busy (anomaly/subtype answer))
+      (if (and (contains? #{:anomalies.execution-grant/admission-busy :anomalies.agent-environment/ledger-conflict}
+                          (anomaly/subtype answer))
                (< (System/nanoTime) deadline))
         (do (Thread/sleep 25) (recur (run!)))
         (true? answer)))))
@@ -92,12 +93,15 @@
                            (recur)))))]
         (true? (deref answer 1000 false))))))
 
-(defn- ^{:stratum 1} checked! [owner directory expected run!]
+(defn- ^{:stratum 1} checked! [owner root-ledger directory expected run!]
   (grant/with-model-controls! owner
-    #(if (= expected (partition-identity directory))
-       (let [result (run!)]
-         (if (= expected (partition-identity directory)) result (unavailable)))
-       (unavailable))))
+    #(let [current? (fn []
+                      (and (= expected (partition-identity directory))
+                           (= expected (:ledger/entry (store/read-entry root-ledger anchor-key)))))]
+       (if (current?)
+         (let [result (run!)]
+           (if (current?) result (unavailable)))
+         (unavailable)))))
 
 (defn- ^{:stratum 1} anchored! [owner root-ledger directory]
   (grant/with-model-admission! owner [(effect/attempt-id anchor-key 0)]
@@ -140,7 +144,7 @@
   (let [directory (io/file (grant/model-control-directory owner) "placements")]
     (anomaly/let-ok [id (grant/with-model-controls! owner #(anchored! owner root-ledger directory))]
       (let [ledger (control/open owner (str directory))
-            checked (partial checked! owner directory id)]
+            checked (partial checked! owner root-ledger directory id)]
         (reify store/LedgerStore
           (read-entry [_ k] (checked #(store/read-entry ledger k)))
           (write-entry! [_ k rev entry] (checked #(store/write-entry! ledger k rev entry)))
@@ -151,4 +155,5 @@
           (entries-for [_ prefix] (checked #(control/entries-for ledger prefix)))
           control/PendingPublication
           (resume-pending! [_ k entry] (checked #(control/resume-pending! ledger k entry)))
+          (resume-unconfirmed-create! [_ k entry] (checked #(control/resume-unconfirmed-create! ledger k entry)))
           (replace-pending-create! [_ k entry] (checked #(control/replace-pending-create! ledger k entry))))))))

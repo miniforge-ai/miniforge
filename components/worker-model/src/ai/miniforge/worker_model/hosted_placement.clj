@@ -55,10 +55,9 @@
       (or (control/resume-pending! authority-ledger key entry) write!)
       write!)))
 
-(defn- ^{:stratum 1} closing-credential [authority-ledger id]
-  (let [key [prefix id :credential]
-        result (ledger/read-entry authority-ledger key)
-        marker {:placement/no-credential? true}]
+(defn- ^{:stratum 1} close-unconfirmed [authority-ledger id phase marker]
+  (let [key [prefix id phase]
+        result (ledger/read-entry authority-ledger key)]
     (if (anomaly/anomaly? result)
       (let [replaced (or (control/resume-pending! authority-ledger key marker)
                          (control/replace-pending-create! authority-ledger key marker))]
@@ -77,11 +76,14 @@
         intent {:placement/acting acting :placement/request placed-request :placement/attempt attempt
                 :placement/config-digest (hash/content-hash config) :placement/grant-id spend-id}]
     (with-placement! options id
-      #(anomaly/let-ok [existing (ledger/read-entry authority-ledger [prefix id :intent])]
-         (if (:ledger/revision existing)
-           (credential/denied)
-           (anomaly/let-ok [result (publish! authority-ledger id :intent intent)]
-             (when (:ledger/revision result) {:placement/id id :placement/request placed-request})))))))
+      #(let [key [prefix id :intent]
+             existing (ledger/read-entry authority-ledger key)
+             result (cond
+                      (anomaly/anomaly? existing) (or (control/resume-unconfirmed-create! authority-ledger key intent) existing)
+                      (:ledger/revision existing) (credential/denied)
+                      :else (publish! authority-ledger id :intent intent))]
+         (anomaly/let-ok [confirmed result]
+           (when (:ledger/revision confirmed) {:placement/id id :placement/request placed-request}))))))
 
 (defn ^{:stratum 2} record-lease! [{:keys [authority-ledger]} id lease binding]
   (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)]
@@ -110,11 +112,12 @@
 
 (defn ^{:stratum 2} close! [{:keys [authority-ledger] :as options} id]
   (with-placement! options id
-    #(anomaly/let-ok [intent (phase-entry authority-ledger id :intent)]
+    #(anomaly/let-ok [intent (close-unconfirmed authority-ledger id :intent {:placement/no-acquisition? true})]
        (if intent
          (anomaly/let-ok [_ (publish! authority-ledger id :closing {:placement/closing? true})
-                          credential (closing-credential authority-ledger id)]
-           (select-keys credential [:placement/credential-id]))
+                          credential (close-unconfirmed authority-ledger id :credential {:placement/no-credential? true})]
+           (merge (select-keys intent [:placement/no-acquisition?])
+                  (select-keys credential [:placement/credential-id])))
          (credential/denied)))))
 
 (defn ^{:stratum 2} finish! [{:keys [authority-ledger] :as options} id]

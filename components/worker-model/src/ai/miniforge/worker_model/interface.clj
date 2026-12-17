@@ -120,9 +120,13 @@
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
        :placement-ready? (placement-ledger/bounded-probe
-                          (placement-port owner placements open-placement!
-                                          (fn [{:keys [authority-ledger]}]
-                                            (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
+                          (fn []
+                            (let [lease (env/probe-lease-store! environment)]
+                              (if (true? lease)
+                                ((placement-port owner placements open-placement!
+                                                 (fn [{:keys [authority-ledger]}]
+                                                   (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
+                                lease))))
        :begin-placement! (placement-port owner placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]

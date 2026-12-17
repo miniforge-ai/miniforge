@@ -168,6 +168,61 @@
                                (assoc :load-workflow identity :run-placed! (constantly :completed)))]
         (is (anomaly/anomaly? (hosted/environment-runner memory-options)))))))
 
+(deftest ^{:stratum 0} test-journal-backed-runner-verifies-and-uses-the-lease-store
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            options (-> options
+                        (assoc-in [:environment :controller/ledger] (env/journal-ledger (str root "/journal-leases")))
+                        (assoc :load-workflow identity :run-placed! (constantly :completed)))
+            instance (hosted/environment-runner options)]
+        (try
+          (is (true? (runner/write-ready? instance)))
+          (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (finally (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-lease-ledger-write-outage-closes-hosted-readiness
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            instance (hosted/environment-runner options)
+            leases (io/file root "leases")
+            retained (io/file root "retained-leases")]
+        (try
+          (is (true? (runner/write-ready? instance)))
+          (is (.renameTo leases retained))
+          (spit leases "unavailable lease directory")
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (is (.delete leases))
+          (is (.renameTo retained leases))
+          (is (true? (runner/write-ready? instance)))
+          (finally (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-unreadable-root-anchor-blocks-cached-placement-authority
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            instance (hosted/environment-runner options)
+            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            controls (io/file root "grants" "model-controls")
+            file (some #(when (and (.isFile %) (str/ends-with? (.getName %) ".edn")
+                                    (str/includes? (slurp %) ":ledger/key [:worker-model/placement-partition]")) %)
+                       (file-seq controls))
+            contents (slurp file)
+            {:keys [acting request attempt config spend-grant]} (fixture/plan root (random-uuid) {})]
+        (try
+          (is (true? ((:placement-ready? authority))))
+          (spit file "{")
+          (is (false? (runner/write-ready? instance)))
+          (is (anomaly/anomaly? (hosted/environment-runner options)))
+          (is (anomaly/anomaly? ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))))
+          (spit file contents)
+          (is (true? (runner/write-ready? instance)))
+          (finally (spit file contents) (runner/shutdown! instance)))))))
+
 (deftest ^{:stratum 0} test-first-startup-can-retry-an-interrupted-marker-publication
   (fixture/with-root
     (fn [root]
