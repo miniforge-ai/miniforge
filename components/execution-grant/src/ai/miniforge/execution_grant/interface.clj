@@ -37,6 +37,7 @@
    [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
    [ai.miniforge.execution-grant.revocation :as revocation]
    [ai.miniforge.execution-grant.run-authority :as run-authority]
+   [ai.miniforge.execution-grant.run-dispatch :as run-dispatch]
    [ai.miniforge.execution-grant.run-schema :as run-schema]
    [ai.miniforge.execution-grant.schema :as schema]
    [ai.miniforge.execution-grant.signature :as signature]
@@ -283,6 +284,18 @@
     (if (valid-input? run-schema/StopArguments args)
       (run-authority/stop! root request)
       (invalid :run/invalid run-schema/StopArguments args))))
+
+(defn ^{:stratum 1} with-run-attempt!
+  "Class 1: under exclusion against stop and transfer, check the exact
+   controller-verified owner and call launch! synchronously. Recheck live
+   policy and grant authority inside launch!, then start at most one request.
+   Observe completion outside this call. Preserve submission evidence even
+   on cleanup failure. Neither the owner map nor this check authenticates a caller."
+  [root owner launch!]
+  (let [args [root owner launch!]]
+    (if (valid-input? run-dispatch/Arguments args)
+      (run-dispatch/invoke! root owner launch!)
+      (invalid :run/invalid run-dispatch/Arguments args))))
 
 (defn ^{:stratum 1} register-identified-run-authority!
   "Reserve the UUID for the controller's already verified identity digest.
