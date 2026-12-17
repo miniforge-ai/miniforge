@@ -3,12 +3,16 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.record-lock
   "Reads and launches take disjoint bytes. Every publication excludes both."
-  (:require [ai.miniforge.file-durability.boundary.record-file :as file]
+  (:require [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
+            [ai.miniforge.file-durability.boundary.native-probe :as probe]
+            [ai.miniforge.file-durability.boundary.record-file :as file]
             [ai.miniforge.file-durability.record-layout :as layout]
-            [ai.miniforge.file-durability.record-reply :as reply])
+            [ai.miniforge.file-durability.record-reply :as reply]
+            [clojure.java.io :as io])
   (:import [java.io File]
            [java.nio.channels FileChannel]
-           [java.nio.file LinkOption StandardOpenOption]))
+           [java.nio.file LinkOption StandardOpenOption]
+           [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,10 +31,23 @@
   "One byte suffices for an exclusive POSIX lock range."
   1)
 
+(def ^{:stratum 0 :private true} owner-probe
+  (delay (slurp (io/resource "config/file-durability/native/launch-owner.pl"))))
+
+(def ^{:stratum 0 :private true} verified-owner "verified\n")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} open-launch! [path]
+  (FileChannel/open path (disj options StandardOpenOption/CREATE) (make-array FileAttribute 0)))
 
 (defn ^{:stratum 1} try-launch! [^FileChannel channel]
   (.tryLock channel launch-offset slot-size false))
+
+(defn ^{:stratum 1} owns-launch? [path {:storage/keys [device-number inode]}]
+  (let [argv [descriptor/executable "-f" "-e" @owner-probe "--" (str path)
+              (str device-number) (str inode) (str launch-offset) (str slot-size)]]
+    (= verified-owner (probe/read-output argv nil #{0} {}))))
 
 (defn- ^{:stratum 1} try-worker! [^FileChannel channel operation]
   (if (= :read operation)

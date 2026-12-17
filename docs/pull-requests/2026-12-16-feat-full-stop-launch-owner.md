@@ -21,6 +21,11 @@ The existing lock file has separate byte ranges for reading and launching. Reser
 still need the entire file. A contending writer returns busy, never a false acknowledgment. The process rejects a second
 local launch before opening a descriptor whose close might release the first lock.
 
+A separate read-only system Perl probe asks the kernel which process holds the launch range on the original device
+and inode. It requires an exact parent PID, range, and write lock before admission. A substituted descriptor, unknown
+lock layout, missing probe or indeterminate result refuses dispatch. Supported layouts are 64-bit Darwin and Linux
+x86-64 and AArch64. The probe uses an empty environment and never locks or changes the file.
+
 The guard requires a live qualified root and the existing protected lock. It returns the callback result or an anomaly.
 The callback must validate the record and start at most one request. It must leave response handling outside the guard.
 This does not authorize a workload, change storage qualification, or report a successful stop.

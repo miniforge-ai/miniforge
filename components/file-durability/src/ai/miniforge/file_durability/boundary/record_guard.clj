@@ -13,9 +13,7 @@
             [ai.miniforge.file-durability.record-layout :as layout]
             [babashka.fs :as fs]
             [slingshot.slingshot :refer [try+]])
-  (:import [java.nio.channels FileChannel]
-           [java.nio.file LinkOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute]))
+  (:import [java.nio.channels FileChannel]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -24,9 +22,8 @@
 
 (defn- ^{:stratum 0} with-slot! [path action]
   (file/protected! (fs/file path))
-  (let [observed (identity/read-identity path)
-        options #{StandardOpenOption/READ StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}]
-    (with-open [channel (FileChannel/open path options (make-array FileAttribute 0))]
+  (let [observed (identity/read-identity path)]
+    (with-open [^FileChannel channel (lock/open-launch! path)]
       (if-let [held (lock/try-launch! channel)]
         (with-open [_held ^java.lang.AutoCloseable held] (action path observed))
         (boundary/unverified-locks path)))))
@@ -35,7 +32,9 @@
   (anomaly/let-ok [reply (call/operate! root request budget)
                    _root (qualified/resolve-root root)]
     (file/protected! (fs/file path))
-    (if (and (= :observed (:record/status reply)) (identity/matches? observed path))
+    (if (and (= :observed (:record/status reply))
+             (lock/owns-launch? path observed)
+             (identity/matches? observed path))
       (accept! reply)
       (boundary/unverified-locks path))))
 

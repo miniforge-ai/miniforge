@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.file-durability.record-guard-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.boundary.record-lock :as lock]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.publication-support :as support]
             [ai.miniforge.file-durability.qualification-fixtures :as qualification]
@@ -29,6 +30,14 @@
 
 (defn- ^{:stratum 0} unexpected! [_] (throw (AssertionError.)))
 
+(defn- ^{:stratum 0} open-substitute! [open! path]
+  (let [saved (fs/path (fs/parent path) "saved.lock")]
+    (fs/move path saved)
+    (try
+      (fs/copy saved path {:copy-attributes true})
+      (open! path)
+      (finally (fs/move saved path {:replace-existing true})))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} attempt-overlap! [handle observed]
@@ -47,6 +56,16 @@
     (is (anomaly/anomaly? (guard! handle unexpected!)))
     (is (= :qualified-root-released (durability/release-qualified-root! handle)))
     (is (anomaly/anomaly? (guard! handle unexpected!)))))
+
+(deftest ^{:stratum 1 :integration true} test-restored-path-does-not-prove-descriptor-ownership
+  (support/with-root
+    (fn [root]
+      (let [handle (qualification/qualify! root)
+            open! lock/open-launch!]
+        (is (= :created (:record/status (reserve! handle))))
+        (with-redefs [lock/open-launch! (partial open-substitute! open!)]
+          (is (anomaly/anomaly? (guard! handle unexpected!))))
+        (is (= :observed (:record/status (guard! handle identity))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
