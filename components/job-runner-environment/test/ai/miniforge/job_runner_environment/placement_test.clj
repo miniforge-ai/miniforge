@@ -181,6 +181,28 @@
           (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
           (finally (runner/shutdown! instance)))))))
 
+(deftest ^{:stratum 0} test-storage-replacement-after-claim-cannot-provision-a-workload
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands provider]} (fixture/runtime root)
+            leases (io/file root "leases")
+            retained (io/file root "retained-leases")
+            moved? (atom false)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed)
+                           :placement! (fn [_ run-id _ resources]
+                                         (reset! moved? (.renameTo leases retained))
+                                         (fixture/plan root run-id resources)))
+            instance (hosted/environment-runner options)]
+        (try
+          (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (is @moved?)
+          (is (empty? @commands))
+          (is (empty? @(:state provider)))
+          (is (not (.exists leases)))
+          (finally
+            (when (.exists retained) (.renameTo retained leases))
+            (runner/shutdown! instance)))))))
+
 (deftest ^{:stratum 0} test-lease-ledger-write-outage-closes-hosted-readiness
   (fixture/with-root
     (fn [root]

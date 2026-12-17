@@ -67,7 +67,13 @@
                       authority (model/hosted-authority {:environment environment :generate! generate!
                                                         :credential-ttl-seconds credential-ttl-seconds})]
        (if (and authority (true? ((:placement-ready? authority))))
-         (runner/in-process-runner (driver (assoc options :authority authority)) settings)
+         (anomaly/let-ok [pin ((:lease-store-pin! authority))
+                          pinned (env/pin-lease-controller environment pin)
+                          hosted (or (model/hosted-authority {:environment pinned :generate! generate!
+                                                             :credential-ttl-seconds credential-ttl-seconds})
+                                     (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
+                                                          (t :anomalies.job-runner-environment/authority-unavailable) {}))]
+           (runner/in-process-runner (driver (assoc options :authority hosted :environment pinned)) settings))
          (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
                               (t :anomalies.job-runner-environment/authority-unavailable) {})))
      (anomaly/sub-anomaly :invalid-input :anomalies.job-runner-environment/invalid-options

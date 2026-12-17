@@ -28,6 +28,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as protocol]
    [ai.miniforge.ledger-store.history-transfer :as history-transfer]
    [ai.miniforge.ledger-store.journal :as journal]
+   [ai.miniforge.ledger-store.pinned :as pinned]
    [ai.miniforge.ledger-store.memory :as memory]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [ai.miniforge.ledger-store.transfer :as transfer]
@@ -67,6 +68,11 @@
    unavailable."
   [dir]
   (or (v/check v/LocalPath dir) (journal/create dir)))
+
+(defn ^{:stratum 0} pin-store
+  "Guard ledger operations against changes to an acknowledged durable generation."
+  [ledger identity]
+  (pinned/create ledger identity))
 
 (defn ^{:stratum 0} ledger-history
   "Every revision of key `k` in the journal ledger under `dir`, oldest

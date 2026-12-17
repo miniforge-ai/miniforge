@@ -50,7 +50,9 @@ them once withdrawal and release are verified. The same per-bearer lock
 fences issuance and withdrawal, and bounded placement ledger probes gate
 startup and hosted write readiness along with a bounded lease-store write
 probe. The hosted authority binds the lease store to its durable generation
-marker, and probes use a separate file outside lease records and history.
+marker. The placement runner checks that generation on every lease ledger
+read or write, including reservation before provider provisioning. Probes use
+a separate file outside lease records and history.
 Each placement operation revalidates its acknowledged root anchor.
 Pre-start cancellation retains its job-store, ownership and target checks
 while runner readiness is unavailable. Concurrent probes share one bounded

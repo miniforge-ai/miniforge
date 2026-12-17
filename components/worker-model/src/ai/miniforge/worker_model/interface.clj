@@ -128,6 +128,7 @@
                                                  (fn [{:keys [authority-ledger]}]
                                                    (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
                                 lease))))
+       :lease-store-pin! (partial lease-authority/pin authority-ledger)
        :begin-placement! (placement-port owner placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]

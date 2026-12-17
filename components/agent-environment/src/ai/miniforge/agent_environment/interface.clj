@@ -153,6 +153,10 @@
   (let [ledger (:controller/ledger c)]
     (when (satisfies? store/PinnedStore ledger) (store/probe-pinned! ledger))))
 
+(defn ^{:stratum 0} pin-lease-controller [c expected]
+  (anomaly/let-ok [ledger (ledger-store/pin-store (:controller/ledger c) expected)]
+    (assoc c :controller/ledger ledger)))
+
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.
    Requires the original tenant, principal and placement-tagged request."

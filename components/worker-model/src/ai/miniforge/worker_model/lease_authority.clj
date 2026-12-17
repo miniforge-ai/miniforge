@@ -35,6 +35,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} pin [root-ledger]
+  (anomaly/let-ok [stored (store/read-entry root-ledger anchor-key)]
+    (or (:ledger/entry stored) (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))))
+
 (defn- ^{:stratum 1} anchored! [root-ledger environment]
   (let [stored (store/read-entry root-ledger anchor-key)
         existing (:ledger/entry stored)

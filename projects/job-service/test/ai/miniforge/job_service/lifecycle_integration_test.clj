@@ -152,10 +152,14 @@
                   :reconcile-control! (fn [& _] (reset! called true))
                   :report! #(deliver report %)}
         opts (-> (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})
-                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused)))]
+                 (assoc-in [:service-ports :write-fence!] (fn [_ refused] refused))
+                 (assoc :runner-factory (fn [settings]
+                                          (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
+                                                                     :write-ready? (constantly false)} settings))))]
     (with-redefs [listener/start! (capture-listener captured stopped-listener)]
       (let [{:keys [stop!]} (composition/start! opts)]
         (try
+          (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
           (is (= :not-write-ready (get-in (deref report wait-ms nil)
                                          [:recovery/result :anomaly/data :job-service/error])))
           (is (= [nil nil] (deref reread wait-ms nil)))

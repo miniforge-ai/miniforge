@@ -41,9 +41,8 @@
 
 (defn ^{:stratum 1} sidecar? [^java.io.File file]
   (let [name (.getName file)]
-    (and (.isFile file)
-         (or (= name marker-name) (= name probe-name)
-             (and (.startsWith name stage-prefix) (.endsWith name ".tmp"))))))
+    (or (and (.startsWith name stage-prefix) (.endsWith name ".tmp"))
+        (and (.isFile file) (or (= name marker-name) (= name probe-name))))))
 
 (defn- ^{:stratum 1} current [dir kind]
   (try

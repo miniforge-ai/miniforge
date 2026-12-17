@@ -435,3 +435,17 @@
     (is (true? (store/probe-pinned! journal)))
     (is (= before (store/entries (env/journal-ledger dir))))
     (is (= history (env/ledger-history dir k)))))
+
+(deftest ^{:stratum 2} test-journal-listing-tolerates-a-stage-renamed-after-listing
+  (let [dir (written-chain)
+        journal (env/journal-ledger dir)
+        before (store/entries journal)
+        stage (io/file dir ".lease-ledger-stage-fixture.tmp")
+        target (io/file dir ".lease-ledger-probe")
+        list! disk/directory-entries]
+    (spit stage "staging")
+    (with-redefs [disk/directory-entries (fn [directory]
+                                           (let [entries (list! directory)]
+                                             (when (= (io/file dir) directory) (.renameTo stage target))
+                                             entries))]
+      (is (= before (store/entries journal))))))

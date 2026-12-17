@@ -52,7 +52,7 @@
                  (service/recover-admitted-run! svc scope run-id authorize!))]
     (diagnostics/report-result! report! answer)
     (or (not= :not-write-ready (get-in answer [:recovery/result :anomaly/data :job-service/error]))
-        (and (ready? svc) (not (:readiness/write? (service/readiness svc)))))))
+        (and (nil? control-id) (ready? svc) (not (:readiness/write? (service/readiness svc)))))))
 
 (comment
   (ready? {}))
