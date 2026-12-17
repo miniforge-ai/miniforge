@@ -8,6 +8,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]
@@ -63,13 +64,22 @@
       (reset! report (trial/change! :stop scenario)))
     (record! ctx directory effect-id decision)))
 
+(deftest ^{:stratum 0} escaping-interruption-leaves-the-test-runner-clear
+  (let [failure (InterruptedException.)
+        invoke! #(do (.interrupt (Thread/currentThread)) (throw failure))]
+    (try
+      (is (identical? failure (try (faults/capture-interruption! invoke!)
+                                   (catch InterruptedException thrown thrown))))
+      (is (not (.isInterrupted (Thread/currentThread))))
+      (finally (Thread/interrupted)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-interruption! [stage expected patches scenario]
-  (let [[result calls] (with-redefs [http/prepare (if (= :prepare stage) interrupt! http/prepare)
-                                    http/observe! (if (= :observe stage) interrupt! http/observe!)]
-                         (trial/execute scenario))
-        restored? (Thread/interrupted)
+  (let [[[result calls] restored?]
+        (with-redefs [http/prepare (if (= :prepare stage) interrupt! http/prepare)
+                      http/observe! (if (= :observe stage) interrupt! http/observe!)]
+          (faults/capture-interruption! (partial trial/execute scenario)))
         record (retained-record scenario)]
     (is restored?)
     (is (= patches (count (trial/mutations calls))))

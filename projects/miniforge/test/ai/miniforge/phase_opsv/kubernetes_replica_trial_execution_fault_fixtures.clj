@@ -29,12 +29,16 @@
 (defn ^{:stratum 0} execute-with-publication-failure [fixture]
   (publication/execute fixtures/execute :native-replica-trial-readiness fixture))
 
-(defn ^{:stratum 0} execute-with-preflight-fault [fault fixture]
-  (with-redefs [provider/prepare-handoff (fn [_ _ _] (fault))]
-    (let [result (fixtures/execute fixture)]
-      [result (Thread/interrupted)])))
+(defn ^{:stratum 0} capture-interruption! [invoke!]
+  (try
+    [(invoke!) (.isInterrupted (Thread/currentThread))]
+    (finally (Thread/interrupted))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} execute-with-preflight-fault [fault fixture]
+  (with-redefs [provider/prepare-handoff (fn [_ _ _] (fault))]
+    (capture-interruption! (partial fixtures/execute fixture))))
 
 (defn- ^{:stratum 1} execute-with-change [ready? path value fixture]
   (let [reply! capture/reply!]
