@@ -43,6 +43,10 @@
       [id snapshot digest])
     (files/refused :conflict)))
 
+(defn- ^{:stratum 0} same-root! [root expected]
+  (anomaly/let-ok [current (durability/resolve-qualified-root root)]
+    (if (= expected current) current (files/refused :unavailable))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-committed! [root id]
@@ -65,13 +69,20 @@
            :checkpoint/recorded-at recorded-at})
         (files/refused :conflict)))))
 
+(defn- ^{:stratum 1} inspect-locked! [root resolved inspect!]
+  (anomaly/let-ok [_current (same-root! root resolved)
+                   reference (inspect!)
+                   _still-current (same-root! root resolved)]
+    reference))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} current-published-reference! [root id]
   (try
     (if (uuid? id)
       (anomaly/let-ok [resolved (durability/resolve-qualified-root root)]
-        (let [result (lock/with-run-lock resolved id #(read-committed! resolved id))]
+        (let [read! (partial read-committed! resolved id)
+              result (lock/with-run-lock resolved id (partial inspect-locked! root resolved read!))]
           (when (lock/interrupted-result? result) (.interrupt (Thread/currentThread)))
           result))
       (files/refused :invalid-input))

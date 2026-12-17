@@ -4,6 +4,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.workflow.boundary.checkpoint-file :as file]
+            [ai.miniforge.workflow.boundary.checkpoint-recovery-files :as files]
             [ai.miniforge.workflow.checkpoint-store :as store]
             [ai.miniforge.workflow.checkpoint-store-lock :as lock]
             [ai.miniforge.workflow.checkpoint-test-support :as fixture]
@@ -31,7 +32,43 @@
 (defn- ^{:stratum 0} alias-directory! [alias target]
   (Files/createSymbolicLink (fs/path alias) (fs/path target) (make-array FileAttribute 0)))
 
+(defn- ^{:stratum 0} directory-key [path]
+  (:fileKey (fs/read-attributes path "basic:fileKey" {:nofollow-links true})))
+
+(defn- ^{:stratum 0} swap-before-inspection! [acquire! saved path id inspect!]
+  (acquire! path id
+            (fn []
+              (fs/move path saved)
+              (fs/create-dir path)
+              (inspect!))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-root-replaced-during-lock-acquisition-is-never-read
+  (fixture/call-with-temp-checkpoint-root
+    (fn [parent]
+      (let [root (fs/create-dir (fs/path parent "current"))
+            saved (fs/path parent "original")
+            {id :workflow/id} (committed! root)
+            original (directory-key root)
+            failure (files/refused :unavailable)]
+        (is (some? original))
+        (with-redefs [durability/resolve-qualified-root (fn [_] (if (= original (directory-key root)) root failure))
+                      lock/with-run-lock (partial swap-before-inspection! lock/with-run-lock saved)
+                      files/read! (fn [_] (throw (AssertionError.)))]
+          (is (identical? failure (checkpoints/inspect-current-checkpoint-reference! ::qualified-root id)))
+          (is (= original (directory-key saved))))))))
+
+(deftest ^{:stratum 1} losing-the-root-while-reading-suppresses-the-reference
+  (fixture/call-with-temp-checkpoint-root
+    (fn [root]
+      (let [{id :workflow/id} (committed! root)
+            actual-read! files/read!
+            failure (files/refused :unavailable)
+            current (atom (fs/path root))]
+        (with-redefs [durability/resolve-qualified-root (fn [_] @current)
+                      files/read! (fn [path] (reset! current failure) (actual-read! path))]
+          (is (identical? failure (checkpoints/inspect-current-checkpoint-reference! ::qualified-root id))))))))
 
 (deftest ^{:stratum 1} published-reference-excludes-execution-state-and-changes-with-the-content
   (fixture/call-with-temp-checkpoint-root
