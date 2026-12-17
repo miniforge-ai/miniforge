@@ -161,9 +161,10 @@
    live member exits, then records the harness exit."
   ([workdir dir staging argv] (launch-script workdir dir staging argv nil))
   ([workdir dir staging argv credential-env]
-   (let [pid-file (turn-file dir launch-pid)
+   (let [close-secret (when credential-env " 3<&-")
+         pid-file (turn-file dir launch-pid)
         mark (quote-arg (turn-file dir cancel-mark))
-        wrapper (str (when credential-env "unset mf_model_token; IFS= read -r mf_model_token || exit 1; ")
+        wrapper (str (when credential-env "unset mf_model_token; IFS= read -r mf_model_token || exit 1; exec </dev/null; ")
                      "c=0; trap \"\" TERM; identity=$("
                      (process-command "identity") " \"$$\") || exit 1; "
                      "printf '%s\\n' \"$identity\" > " (quote-arg (str pid-file ".new")) " && mv "
@@ -176,14 +177,14 @@
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; result=$?; " (when credential-env "unset mf_model_token; ") "trap \"\" TERM; until "
                      (process-command "drain") " \"$$\"; do sleep 1; done; echo \"$result\" > " (quote-arg (turn-file dir "exit")))
-        discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")
-        release (str "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1")]
-    (str (when credential-env (str "unset " credential-env " mf_model_token; "))
-         "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
-         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then p=$("
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null " (when credential-env "<&0 ") "&); if [ -n \"$p\" ]; then "
-         "echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) "; " release "; fi; else "
+        discard (str "rm -f " (quote-arg staging) "/*" close-secret "; rmdir " (quote-arg staging) " 2>/dev/null" close-secret "; ")
+        release (str "rmdir " (quote-arg (turn-file dir "launch")) close-secret "; exit 1")]
+    (str (when credential-env (str "exec 3<&0 0</dev/null; unset " credential-env " mf_model_token; "))
+         "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null" close-secret "; then if mv "
+         (quote-arg staging) "/* " (quote-arg dir) close-secret " && rmdir " (quote-arg staging) close-secret "; then p=$("
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " 2>/dev/null " (when credential-env "<&3 3<&- ") "&); if [ -n \"$p\" ]; then "
+         "echo \"$p\"; else rm -f " (quote-arg (str pid-file ".new")) close-secret "; " release "; fi; else "
          discard release "; fi; else " discard "p=$(cat " (quote-arg pid-file)
-         " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi"))))
+         " 2>/dev/null" close-secret ") || exit " claimed-exit "; echo \"$p claimed\"; fi"))))
 
 (comment (process-probe-script))

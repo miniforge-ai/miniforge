@@ -29,6 +29,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
+   [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.lifecycle.revocation-publisher :as revocation]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
@@ -137,6 +138,30 @@
   [c acting lease]
   (or (v/check v/Controller c v/Acting acting schema/Lease lease)
       (active-lease/active-lease c acting lease)))
+
+(defn ^{:stratum 0} durable-lease-store? [c]
+  (ledger-store/durable? (:controller/ledger c)))
+
+(defn ^{:stratum 0} placement-lease
+  "Recover the exact recorded lease for a trusted placement request, even when expired.
+   Requires the original tenant, principal and request."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
+                   entry (controller/entry c (lease/request-key request))]
+    (when (and (= request (:entry/request entry))
+               (= (:acting/tenant-id acting) (:environment/tenant-id request))
+               (= (:acting/principal-id acting) (:environment/principal-id request)))
+      (lease/current-lease entry))))
+
+(defn ^{:stratum 0} placement-deleted?
+  "True when the exact placement's provider deletion is verified in the lease ledger."
+  [c acting lease]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Lease lease)
+                   entry (controller/entry c (lease/lease-key lease))]
+    (and (= lease (lease/current-lease entry))
+         (= (:acting/tenant-id acting) (:lease/tenant-id lease))
+         (= (:acting/principal-id acting) (get-in entry [:entry/request :environment/principal-id]))
+         (cleanup/verified-cleanup? entry lease))))
 
 (defn ^{:stratum 0} model-authority-store
   "The verified store identity and path used by the hosted controller."

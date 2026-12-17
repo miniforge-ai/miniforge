@@ -116,7 +116,9 @@
   (let [dir (io/file dir)
         seen (atom {})
         unsettled-keys (atom #{})]
-    (reify ledger/LedgerStore
+    (reify ledger/DurableLedger
+      (durable? [_] true)
+      ledger/LedgerStore
       (read-entry [_ k]
         (or (disk/key-refusal k)
             (if (unwritten? seen dir k)

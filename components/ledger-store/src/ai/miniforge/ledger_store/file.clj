@@ -81,6 +81,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defrecord ^{:stratum 1} FileLedger [dir unsettled-keys]
+  ledger/DurableLedger
+  (durable? [_] true)
   ledger/LedgerStore
   (read-entry [_ k]
     (anomaly/let-ok [_ (disk/key-refusal k)
