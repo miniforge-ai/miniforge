@@ -26,6 +26,7 @@
    [ai.miniforge.worker-model.hosted :as hosted]
    [ai.miniforge.worker-model.hosted-context :as context]
    [ai.miniforge.worker-model.hosted-workload :as workload]
+   [ai.miniforge.worker-model.hosted-placement :as placement]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.execution-grant.interface :as grant]
@@ -84,7 +85,8 @@
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
    updates through :write-controls! with the tenant and expected revision.
-   :record-placement! retains a cleanup handoff before native launch.
+   :begin-placement! retains a cleanup intent before acquisition; the
+   placement lease and credential ports attach immutable observations.
    :pending-placements lists outstanding handoffs for a trusted supervisor,
    which calls :finish-placement! after verified withdrawal and release."
   [{:keys [environment effect-directory generate!] :as options}]
@@ -100,9 +102,11 @@
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :issue-credential! (partial workload/issue! bound)
-       :record-placement! (partial workload/record-placement! bound)
-       :finish-placement! (partial workload/finish-placement! bound)
-       :pending-placements (partial workload/pending-placements bound)
+       :begin-placement! (partial placement/begin! bound)
+       :record-placement-lease! (partial placement/record-lease! bound)
+       :record-placement-credential! (partial placement/record-credential! bound)
+       :finish-placement! (partial placement/finish! bound)
+       :pending-placements (partial placement/pending bound)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)

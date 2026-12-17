@@ -34,6 +34,10 @@
   (resume-pending! [ledger key entry]
     "Confirm an exact pending update under the publication lock."))
 
+(defprotocol ^{:stratum 0} ScopedEntries
+  (entries-for [ledger prefix]
+    "Read only matching authority publications, retaining row-level refusals."))
+
 (defn- ^{:stratum 0} fence-key [key]
   (into [::publication] key))
 
@@ -147,6 +151,20 @@
                    checked (mapv (fn [key] (anomaly/let-ok [row (read-acknowledged @shared key)]
                                               (assoc row :ledger/key key))) keys)]
                (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked)))))
+      ScopedEntries
+      (entries-for [_ prefix]
+        (grant/with-model-controls! owner
+          (fn []
+            (let [reader (ledger/file-ledger dir)]
+              (anomaly/let-ok [rows (store/entries reader)]
+                (let [keys (into #{} (comp (map :ledger/key)
+                                           (map #(if (= ::publication (first %)) (subvec % 1) %))
+                                           (filter #(= prefix (first %)))) rows)]
+                  (mapv (fn [key]
+                          (let [row (read-acknowledged reader key)]
+                            (if (anomaly/anomaly? row)
+                              {:ledger/key key :ledger/anomaly row}
+                              (assoc row :ledger/key key)))) keys)))))))
       PendingPublication
       (resume-pending! [_ key entry]
         (with-publication-lock! owner key
