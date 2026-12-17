@@ -49,6 +49,19 @@
           (is (not (anomaly/anomaly? changed)))
           (is (not= (:checkpoint/content-hash reference) (:checkpoint/content-hash changed))))))))
 
+(defn- ^{:stratum 1} check-persisted-bytes! [root]
+  (let [{id :workflow/id phase :checkpoint/phase-path} (committed! root)
+        delimiter [:phase/result :delimiter]]
+    (rewrite! phase #(assoc-in % delimiter \,))
+    (let [reference (read-reference! root id)
+          truncated (binding [*print-level* 0 *print-length* 0] (read-reference! root id))]
+      (is (= id (:workflow/id reference)))
+      (is (= reference truncated))
+      (rewrite! phase #(assoc-in % delimiter ","))
+      (let [changed (read-reference! root id)]
+        (is (= id (:workflow/id changed)))
+        (is (not= (:checkpoint/content-hash reference) (:checkpoint/content-hash changed)))))))
+
 (deftest ^{:stratum 1} manifest-cannot-name-the-phase-of-another-run
   (fixture/call-with-temp-checkpoint-root
     (fn [root]
@@ -91,5 +104,10 @@
             interrupted? (Thread/interrupted)]
         (is (= failure result))
         (is (true? interrupted?))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} checkpoint-bytes-preserve-character-types-independently-of-printer-settings
+  (fixture/call-with-temp-checkpoint-root check-persisted-bytes!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.workflow.checkpoint-recovery-test))

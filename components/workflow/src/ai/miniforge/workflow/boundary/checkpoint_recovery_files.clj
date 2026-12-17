@@ -3,6 +3,7 @@
 (ns ai.miniforge.workflow.boundary.checkpoint-recovery-files
   "Read only protected, bounded records named by the committed checkpoint manifest."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.config.interface :as config]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.workflow.boundary.checkpoint-directory :as directory]
             [ai.miniforge.workflow.checkpoint-store-generation :as generation]
@@ -11,7 +12,8 @@
             [ai.miniforge.workflow.messages :as messages]
             [babashka.fs :as fs]
             [clojure.edn :as edn])
-  (:import [java.io ByteArrayInputStream InputStreamReader PushbackReader]
+  (:import [java.io PushbackReader StringReader]
+           [java.nio ByteBuffer]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files LinkOption OpenOption StandardOpenOption]))
 
@@ -37,6 +39,15 @@
                  (= relative (into [prefix id] suffix)))
         id))))
 
+(defn- ^{:stratum 0} parse-record [text]
+  (with-open [reader (PushbackReader. (StringReader. text))]
+    (let [end (Object.)
+          options {:eof end}
+          record (edn/read options reader)]
+      (when (and (map? record) (identical? end (edn/read options reader))
+                 (= records/checkpoint-format-version (:checkpoint/format-version record)))
+        [record (config/sha256-hex text)]))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-record [path]
@@ -44,15 +55,7 @@
                        (into-array OpenOption [StandardOpenOption/READ LinkOption/NOFOLLOW_LINKS]))]
     (let [bytes (.readNBytes stream (inc max-record-bytes))]
       (when (<= (alength bytes) max-record-bytes)
-        (with-open [reader (PushbackReader.
-                            (InputStreamReader. (ByteArrayInputStream. bytes)
-                                                (.newDecoder StandardCharsets/UTF_8)))]
-          (let [end (Object.)
-                options {:eof end}
-                record (edn/read options reader)]
-            (when (and (map? record) (identical? end (edn/read options reader))
-                       (= records/checkpoint-format-version (:checkpoint/format-version record)))
-              record)))))))
+        (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -60,7 +63,7 @@
   (let [parent (directory/exact-existing! (fs/parent path))
         checked (fs/path parent (fs/file-name path))]
     (if (true? (durability/file-protection (fs/file checked)))
-      (or (read-record checked) (refused :invalid-input))
+      (or (some-> checked read-record parse-record) (refused :invalid-input))
       (refused :unavailable))))
 
 (comment (generation-id "/run" "/other/file.edn" nil))
