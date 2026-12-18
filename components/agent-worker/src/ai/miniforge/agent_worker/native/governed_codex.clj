@@ -41,7 +41,8 @@
              :anomaly/data (cond-> {}
                              (and (= :anomalies.agent-worker/stream-unparseable (anomaly/subtype result)) (pos-int? line))
                              (assoc :stream/line line)
-                             (true? (:call/may-still-run? data)) (assoc :call/may-still-run? true))))
+                             (true? (:call/may-still-run? data)) (assoc :call/may-still-run? true)
+                             (true? (:call/retryable-before-dispatch? data)) (assoc :call/retryable-before-dispatch? true))))
     result))
 
 (def ^{:stratum 0} version-output "codex-cli 0.177.3")

@@ -81,7 +81,8 @@
                                     (assoc :exec/stderr "")))})))
         {:launch/dispatched? false
          :launch/result (refusal/reason-anomaly :anomalies.agent-worker/worker-preflight-failed
-                                                {:failures [:anomalies.agent-worker/credential-missing]})}))
+                                                {:failures [:anomalies.agent-worker/credential-missing]
+                                                 :call/retryable-before-dispatch? true})}))
     {:launch/dispatched? true :launch/result (command/sh! handle (settings/timeout-ms) script)}))
 
 (defn- ^{:stratum 0} write-inputs!

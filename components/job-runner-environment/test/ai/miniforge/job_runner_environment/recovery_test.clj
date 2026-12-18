@@ -343,7 +343,19 @@
             {:keys [authority plan handoff]} (attach! root options)
             {:keys [acting prompt]} plan
             {:placement/keys [id lease binding]} handoff]
-        (is (anomaly/anomaly? (hosted/resume-placement! options plan handoff)))
+        (let [compose model/hosted-authority
+              denied (with-redefs [model/hosted-authority
+                                   (fn [settings]
+                                     (assoc (compose settings) :issue-turn-credential!
+                                            (constantly (anomaly/anomaly :unavailable "fixture credential issuer unavailable" {}))))]
+                       (hosted/resume-placement! options plan handoff))]
+          (is (= :anomalies.agent-worker/worker-preflight-failed (anomaly/subtype denied)))
+          (is (true? (get-in denied [:anomaly/data :call/retryable-before-dispatch?])))
+          (is (empty? (launches commands))))
+        (let [lost (hosted/resume-placement! options plan handoff)]
+          (is (true? (get-in lost [:anomaly/data :call/may-still-run?])))
+          (is (true? (get-in ((:with-worker-record! authority) id binding (fn [record _] record))
+                             [:record/result :anomaly/data :call/may-still-run?]))))
         (let [first-token (str/trim (:exec/stdin (first (launches commands))))
               first-digest (hash/content-hash first-token)]
           ;; The first command claimed the turn, but its PID was not yet

@@ -61,11 +61,16 @@
 
 (defn- ^{:stratum 0} unless-started
   "`record` with `result` as its start result when none is recorded, or
-   when `result` is a session and the recorded one a failure. A failed retry
-   so leaves an uncertain start uncertain, and a session is never replaced."
+   when `result` is a session and the recorded one a failure. A retry of a
+   definite credential refusal can also introduce dispatch uncertainty.
+   Existing uncertainty survives failures and a session is never replaced."
   [result record]
   (let [recorded (:record/result record)]
-    (if (or (nil? recorded) (and (anomaly/anomaly? recorded) (not (anomaly/anomaly? result))))
+    (if (or (nil? recorded)
+            (and (anomaly/anomaly? recorded)
+                 (or (not (anomaly/anomaly? result))
+                     (and (true? (get-in recorded [:anomaly/data :call/retryable-before-dispatch?]))
+                          (true? (get-in result [:anomaly/data :call/may-still-run?]))))))
       (assoc record :record/result result)
       record)))
 
@@ -262,8 +267,11 @@
         lease-error (when (and (:worker/persist! wc) (nil? refused) (not (:environment/lease live)))
                       (if (anomaly/anomaly? live) live (refusal/reason-anomaly :anomalies.agent-worker/stale-lease {})))
         first-seen (when-not (or refused lease-error) (session/submission-decision (controller/record wc binding) submission))
-        retry? (and (= :duplicate (:decision/kind first-seen)) (or (may-still-run? (:record/result (controller/record wc binding)))
-                       (and (:worker/persist! wc) (nil? (:record/result (controller/record wc binding))))))
+        recorded (:record/result (controller/record wc binding))
+        retry? (and (= :duplicate (:decision/kind first-seen))
+                    (or (may-still-run? recorded)
+                        (and (:worker/persist! wc)
+                             (or (nil? recorded) (true? (get-in recorded [:anomaly/data :call/retryable-before-dispatch?]))))))
         handle (controller/env-handle wc acting binding)
         recovered (when retry? (recovered-start wc acting (worker-for wc (:submission/config submission)) handle submission))
         relaunch? (and retry? (nil? recovered))
