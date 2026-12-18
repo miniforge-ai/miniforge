@@ -74,7 +74,7 @@
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]
+                                          "workflow-compliance-scanner" "workflow-identity"]
                               ;; cli's tests assume the full product: workflow-runner's
                               ;; context-test requires phase-software-factory, which this
                               ;; project does not contain, and home-agreement-test expects
