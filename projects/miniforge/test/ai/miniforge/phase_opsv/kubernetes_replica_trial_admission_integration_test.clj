@@ -99,9 +99,12 @@
 (defn- ^{:stratum 1} check-preparation-refusal! [prepare scenario]
   (let [reached? (atom false)]
     (with-redefs [http/prepare (partial prepare reached?)]
-      (let [[_ calls] (trial/execute scenario)]
+      (let [[result calls] (trial/execute scenario)
+            record (retained-record scenario)]
         (is (true? @reached?))
-        (assert-no-submission! :replicas/submission-refused (retained-record scenario) calls)))))
+        (is (= (msg/ts :experiment/native-start-failed) (:anomaly/message result)))
+        (is (= record (get-in result [:anomaly/data :effect/transaction])))
+        (assert-no-submission! :replicas/submission-refused record calls)))))
 
 (defn- ^{:stratum 1} check-synchronous-start-failure! [failure scenario]
   (let [starts (atom 0)]
@@ -110,6 +113,7 @@
             record (retained-record scenario)
             [retry calls] (trial/execute scenario)]
         (is (= :unknown-outcome (:effect/state record)))
+        (is (= (msg/ts :experiment/native-start-uncertain) (:anomaly/message result)))
         (is (= (msg/ts :replicas/unconfirmed) (:effect/failure record)))
         (is (= record (get-in result [:anomaly/data :effect/transaction])))
         (is (= :conflict (:anomaly/type retry)))

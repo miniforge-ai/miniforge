@@ -21,6 +21,8 @@
   :experiment/native-start-runtime-invalid "Governed native staging effects require valid host runtime, matching run-control handles and retained recovery input."
   :experiment/native-start-refused "Current experiment admission, scoped authority or runtime control refused the native staging effect."
   :experiment/native-start-unconfirmed "The native staging effect did not reach a confirmed, fully audited outcome; forward effects remain fenced."
+  :experiment/native-start-failed "The native staging effect failed. Check the retained transaction for the reason. Forward effects remain fenced."
+  :experiment/native-start-uncertain "The native staging effect may have taken place. Reconcile with the provider before another attempt. Forward effects remain fenced."
   :experiment/native-start-existing "This native staging effect already has a durable record; reconcile it instead of starting another attempt."
   :load/invalid-provider "Native load creation requires an exact committing staging load proposal, explicit target and trusted dispatch."
   :load/unconfirmed "Native load creation is unconfirmed; reconcile before another attempt or release."
