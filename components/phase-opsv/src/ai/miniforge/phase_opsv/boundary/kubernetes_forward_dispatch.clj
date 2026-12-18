@@ -13,8 +13,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} launch-blocked? [runtime record]
+(defn ^{:stratum 0} launch-blocked? [runtime ctx record]
   (or (anomaly/anomaly? (authority/current-grant! runtime (:effect/grant-id record) record))
+      (let [current (admission/current-context! runtime)]
+        (or (anomaly/anomaly? current) (not= (admission/snapshot ctx) (admission/snapshot current))))
       (control/stopped? (:control runtime))))
 
 (defn- ^{:stratum 0} refused [failure]
@@ -47,12 +49,16 @@
     (if (instance? Throwable result) (throw+ result) result)))
 
 (defn ^{:stratum 1} invoke-tracked! [runtime issued ready record operation]
-  (let [current-operation (partial call-unless-stopped! runtime operation)]
-    (authority/call! admission/current-context! runtime issued ready record current-operation)))
+  ;; Only forward work must preserve one snapshot from proposal through launch.
+  (if (= (:prepared-snapshot ready) (admission/snapshot (:context ready)))
+    (let [current-operation (partial call-unless-stopped! runtime operation)]
+      (authority/call! admission/current-context! runtime issued ready record current-operation))
+    (admission/refused)))
 
 (defn ^{:stratum 1} dispatch! [kind runtime issued prepared input record operation]
   (let [result (anomaly/let-ok [ready (prepare-dispatch! kind runtime prepared input record)]
-                 ((:invoke kind) runtime issued ready record operation))]
+                 (let [bound (assoc ready :prepared-snapshot (admission/snapshot (:context prepared)))]
+                   ((:invoke kind) runtime issued bound record operation)))]
     (if (anomaly/anomaly? result) (refused result) result)))
 
 ;------------------------------------------------------------------------------ Layer 2
