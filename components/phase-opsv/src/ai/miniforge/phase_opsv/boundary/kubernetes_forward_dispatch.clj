@@ -14,10 +14,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} launch-blocked? [runtime ctx record]
-  (or (anomaly/anomaly? (authority/current-grant! runtime (:effect/grant-id record) record))
-      (let [current (admission/current-context! runtime)]
-        (or (anomaly/anomaly? current) (not= (admission/snapshot ctx) (admission/snapshot current))))
-      (control/stopped? (:control runtime))))
+  (let [grant (authority/check-current! admission/current-context! runtime (:effect/grant-id record) ctx record)]
+    (or (anomaly/anomaly? grant) (control/stopped? (:control runtime)))))
 
 (defn- ^{:stratum 0} refused [failure]
   {:effect/outcome :failed

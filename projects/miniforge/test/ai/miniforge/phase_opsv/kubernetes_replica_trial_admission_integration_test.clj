@@ -21,11 +21,8 @@
     (when (= state (:effect/state record)) (action!))
     record))
 
-(defn- ^{:stratum 0} armed-clock [armed? failure clock]
-  (if @armed? (throw+ failure) (clock)))
-
-(defn- ^{:stratum 0} armed-authority! [armed? failure current! & args]
-  (if @armed? (throw+ failure) (apply current! args)))
+(defn- ^{:stratum 0} fail-when-armed! [armed? failure operation & args]
+  (if @armed? (throw+ failure) (apply operation args)))
 
 (defn- ^{:stratum 0} retained-record [{:keys [host/runtime request]}]
   (effect/read-record (:effects-directory runtime) (:effect/id request)))
@@ -54,6 +51,17 @@
     (when (#{:stop :revoke} change) (is (some? (:grant/revoked-at (trial/current-grant scenario)))))
     (reset! reached? true)
     prepared))
+
+(defn- ^{:stratum 0} arm-expiry! [prepare armed reached? settings record]
+  (let [request (prepare settings record)]
+    (reset! armed reached?)
+    request))
+
+(defn- ^{:stratum 0} read-and-expire! [armed scenario current]
+  (when-let [reached? (first (reset-vals! armed nil))]
+    (trial/change! :expiry scenario)
+    (reset! reached? true))
+  (current))
 
 (defn- ^{:stratum 0} capture-fatal! [invoke!]
   (try+ (invoke!) nil (catch Error error error)))
@@ -127,7 +135,7 @@
         arm! #(if (= :audit stage) (throw+ failure) (reset! armed? true))
         [caught calls] (with-redefs [audit/record! (partial after-disposition! :committing audit/record! arm!)
                                      grant/current (if (= :authority stage)
-                                                     (partial armed-authority! armed? failure grant/current)
+                                                     (partial fail-when-armed! armed? failure grant/current)
                                                      grant/current)
                                      http/prepare (if (= :preparation stage) (fn [_ _] (throw+ failure)) http/prepare)]
                          (trial/with-pending-response scenario nil capture-fatal!))]
@@ -167,7 +175,7 @@
 (defn- ^{:stratum 1} check-fatal-clock! [{:keys [host/runtime] :as scenario}]
   (let [armed? (atom false)
         failure (AssertionError.)
-        clock (partial armed-clock armed? failure (:clock runtime))]
+        clock (partial fail-when-armed! armed? failure (:clock runtime))]
     (with-redefs [audit/record! (partial after-disposition! :proposed audit/record! #(reset! armed? true))]
       (let [rethrown? (try+ (trial/execute (assoc-in scenario [:host/runtime :clock] clock))
                              false
@@ -181,14 +189,14 @@
 (defn- ^{:stratum 1} check-closed-authority! [failure message-key scenario]
   (let [armed? (atom false)]
     (with-redefs [audit/record! (partial after-disposition! :committing audit/record! #(reset! armed? true))
-                  grant/current (partial armed-authority! armed? failure grant/current)]
+                  grant/current (partial fail-when-armed! armed? failure grant/current)]
       (let [[_ calls] (trial/execute scenario)]
         (assert-no-submission! message-key (retained-record scenario) calls)))))
 
 (defn- ^{:stratum 1} check-readiness-arity! [{:keys [host/runtime] :as scenario}]
   (let [armed? (atom false)
         failure (clojure.lang.ArityException. 0 (str (:current-context runtime)))
-        read-context! (partial armed-authority! armed? failure (:current-context runtime))
+        read-context! (partial fail-when-armed! armed? failure (:current-context runtime))
         instrumented (assoc-in scenario [:host/runtime :current-context] read-context!)]
     (with-redefs [audit/record! (partial after-disposition! :committing audit/record! #(reset! armed? true))]
       (let [[_ calls] (trial/execute instrumented)]
@@ -209,6 +217,13 @@
 (deftest ^{:stratum 2} loss-of-authority-during-request-preparation-prevents-transport-start
   (doseq [change [:stop :expiry :revoke :policy]]
     (trial/with-executable #(check-preparation-refusal! (partial change-during-preparation! http/prepare change %) %))))
+
+(deftest ^{:stratum 2} expiry-while-reading-the-final-context-refuses-submission
+  (trial/with-executable
+    (fn [scenario]
+      (let [armed (atom nil)
+            instrumented (update-in scenario [:host/runtime :current-context] #(partial read-and-expire! armed scenario %))]
+        (check-preparation-refusal! (partial arm-expiry! http/prepare armed) instrumented)))))
 
 (deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
   (doseq [failure [(java.io.IOException.) (AssertionError.)]]
