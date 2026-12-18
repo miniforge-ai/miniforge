@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
             [clojure.test :refer [deftest is]]))
 
@@ -18,6 +19,7 @@
 (defn- ^{:stratum 0} lose-authority! [change {:keys [host/supervisor host/clock] :as fixture}]
   (case change
     :stop (is (false? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))
+    :policy (forward/deny-policy! fixture)
     :expiry (swap! clock #(.plusSeconds % creation/beyond-grant-lifetime-seconds))
     :revoke (is (some? (:grant/revoked-at (creation/revoke-current-grant! fixture))))))
 
@@ -36,7 +38,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} authority-loss-during-preparation-refuses-pod-creation
-  (doseq [change [:stop :expiry :revoke]]
+  (doseq [change [:stop :expiry :revoke :policy]]
     (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))

@@ -46,8 +46,8 @@
 
 (defn ^{:stratum 1} start-forward!
   "Recheck current authority after preparation. Independent recovery has separate admission."
-  [runtime record prepared]
-  (when-not (launch-blocked? runtime record) (http/start! prepared)))
+  [runtime ctx record prepared]
+  (when-not (launch-blocked? runtime ctx record) (http/start! prepared)))
 
 (defn ^{:stratum 1} track-transaction! [runtime operation]
   ;; Relay failures after the counter unwinds so transaction cleanup sees the original cause.
