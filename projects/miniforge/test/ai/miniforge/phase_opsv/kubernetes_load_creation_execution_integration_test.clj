@@ -8,8 +8,6 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.opsv-actuation.interface :as actuation]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as fixtures]
@@ -85,28 +83,13 @@
 (defn- ^{:stratum 0} arm-constructor-fault! [next? _fixture calls _options]
   (when (= fixtures/initial-root-read-count (count calls)) (reset! next? true)))
 
-(defn- ^{:stratum 0} track-dispatch! [returned? dispatch! & args]
-  (let [result (apply dispatch! args)]
-    (reset! returned? true)
-    result))
-
-(defn- ^{:stratum 0} observe-after-stop! [returned? stop! observe! & args]
-  (is @returned?)
-  (is (false? (:effects-settled? (stop!))))
-  (apply observe! args))
+(defn- ^{:stratum 0} check-handoff [fixture]
+  (let [[result calls] (forward/execute-during-stop! fixtures/execute fixture)]
+    (is (= :succeeded (:effect/state result)))
+    (is (= native/created-uid (get-in result [:effect/observed :kubernetes/resource :uid])))
+    (is (= 1 (count (fixtures/posts calls))))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} check-handoff [{:keys [host/supervisor] :as fixture}]
-  (let [returned? (atom false)
-        stop! (partial phase/stop-supervised-runs! supervisor clock/now)]
-    (with-redefs [dispatch/dispatch! (partial track-dispatch! returned? dispatch/dispatch!)
-                  http/observe! (partial observe-after-stop! returned? stop! http/observe!)]
-      (let [[result calls] (fixtures/execute fixture)]
-        (is (= :succeeded (:effect/state result)))
-        (is (= native/created-uid (get-in result [:effect/observed :kubernetes/resource :uid])))
-        (is (= 1 (count (fixtures/posts calls))))
-        (is (true? (:effects-settled? (stop!))))))))
 
 (deftest ^{:stratum 1} disabled-unretained-foreign-and-serialized-authority-inputs-refuse-before-native-reads-test
   (doseq [transform [fixtures/disabled
@@ -143,10 +126,10 @@
 (deftest ^{:stratum 1} exact-inert-creation-has-current-governance-scoped-authority-and-three-durable-audit-dispositions-test
   (fixtures/with-creatable check-success))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} inert-creation-observes-outside-admission-and-counts-until-settlement
+(deftest ^{:stratum 1} inert-creation-observes-outside-admission-and-counts-until-settlement
   (fixtures/with-creatable check-handoff))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} substituted-constructor-identity-or-payload-refuses-before-any-authority-or-disposition-test
   (doseq [change [#(assoc % :effect/id (random-uuid))

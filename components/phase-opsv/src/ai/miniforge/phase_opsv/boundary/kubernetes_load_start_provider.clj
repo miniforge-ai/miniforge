@@ -19,15 +19,25 @@
 (def ^{:stratum 0 :private true} valid-arguments? (m/validator schema/Arguments))
 
 (defn- ^{:stratum 0} diagnostics []
-  (effect/provider-dispatch-diagnostics (msg/ts :load/start-unconfirmed) (msg/ts :load/invalid-start-provider)))
+  (effect/provider-dispatch-diagnostics (msg/ts :load/start-unconfirmed)
+                                        (msg/ts :load/invalid-start-provider)
+                                        (msg/ts :load/start-submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} patch! [runtime record dispatch]
+(defn ^{:stratum 1} patch-with! [start! runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-start-provider)
                   _canonical (admission/reconstruct! runtime record start/prepare! :load/start-request-refused)]
-    (effect/call-with-provider-dispatch! dispatch
-      (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))))
+    (effect/call-with-provider-handoff! dispatch
+      #(start! (http/prepare configured record))
+      #(outcome/report record (http/observe! configured % #{transport/success-status}))
+      (diagnostics))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} patch!
+  "The low-level provider requires the host's own trusted dispatch."
+  (partial patch-with! http/start!))
 
 (comment
   (patch! {} {} identity))

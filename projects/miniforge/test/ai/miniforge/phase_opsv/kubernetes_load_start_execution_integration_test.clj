@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-load-start-execution-fixtures :as fixtures]
             [cheshire.core :as json]
             [clojure.test :refer [deftest is]]))
@@ -69,6 +70,12 @@
     (is (= first-result (get-in replayed [:anomaly/data :effect/transaction])))
     (is (empty? calls))))
 
+(defn- ^{:stratum 0} check-handoff [fixture]
+  (let [[result calls] (forward/execute-during-stop! fixtures/execute fixture)]
+    (is (= :succeeded (:effect/state result)))
+    (is (true? (get-in result [:effect/observed :load/gate-release-acknowledged?])))
+    (is (= 1 (count (fixtures/mutations calls))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} change-policy! [fixture calls _options]
@@ -101,6 +108,9 @@
 
 (deftest ^{:stratum 1} replay-requires-reconciliation-without-new-grants-or-provider-calls-test
   (fixtures/with-startable check-replay))
+
+(deftest ^{:stratum 1} gate-release-is-observed-after-admission-and-remains-counted-during-stop
+  (fixtures/with-startable check-handoff))
 
 ;------------------------------------------------------------------------------ Layer 2
 
