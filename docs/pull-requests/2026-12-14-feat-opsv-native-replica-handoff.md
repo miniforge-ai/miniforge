@@ -60,12 +60,18 @@ reply is still pending. Then one reply is released and the effect
 settles. A separate test verifies restoration's callback can
 inspect the observed result. Run both supported runtimes and normal gates.
 
+Simulate grant expiry during the last revocation read, both at admission and again
+after HTTP preparation. Require a retained failure with no PATCH. The grant window
+does not shorten the deadline for observing an already submitted request.
+
 ## Deployment plan
 
-Base: `main` after #2865 and #2867. This does not enable live
+Base: `feat/opsv-launch-authority-window` until #3103 merges into main. This does not enable live
 experiments, extend recovery authority, or implement N8 full stop.
 
 ## Related issues and PRs
+
+- [#3103: grant lifetime during final storage reads](https://github.com/miniforge-ai/miniforge/pull/3103)
 
 - [#2865: provider response handoff](https://github.com/miniforge-ai/miniforge/pull/2865)
 - [#2867: recovery accounting](https://github.com/miniforge-ai/miniforge/pull/2867)
