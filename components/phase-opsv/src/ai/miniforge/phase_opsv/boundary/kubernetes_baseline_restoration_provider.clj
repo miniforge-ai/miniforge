@@ -20,21 +20,29 @@
 (defn- ^{:stratum 0} invalid []
   (anomaly/anomaly :invalid-input (msg/ts :recovery/invalid-restoration-provider) {}))
 
-(defn- ^{:stratum 0} submit! [runtime record dispatch]
+(defn- ^{:stratum 0} submit! [patch! runtime record dispatch]
   (let [input (:input runtime)]
     (anomaly/let-ok [current (restoration/prepare! (:context runtime) input)]
       (if (proposal/same-proposal? current record)
         (anomaly/let-ok [configured (settings/load! (:restoration/provider input))]
-          (replica/patch! configured record dispatch))
+          (patch! configured record dispatch))
         (anomaly/anomaly :conflict (msg/ts :recovery/restoration-request-refused) {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} restore! [runtime record dispatch]
+(defn- ^{:stratum 1} restore-with! [patch! runtime record dispatch]
   (anomaly/let-ok [_bounded (reporting/admit [(:input runtime) record])]
     (if (valid-arguments? [runtime record dispatch])
-      (submit! runtime record dispatch)
+      (submit! patch! runtime record dispatch)
       (invalid))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} restore! [runtime record dispatch]
+  (restore-with! replica/patch! runtime record dispatch))
+
+(defn ^{:stratum 2} prepare-handoff [runtime record dispatch]
+  (restore-with! replica/prepare-handoff runtime record dispatch))
 
 (comment
   (restore! {} {} identity))

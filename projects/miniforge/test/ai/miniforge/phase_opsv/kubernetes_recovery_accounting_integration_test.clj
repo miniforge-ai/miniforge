@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test
   (:require [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
@@ -29,6 +30,16 @@
     (deliver returned true)
     result))
 
+(defn- ^{:stratum 0} change-after-preparation! [prepare change {:keys [host/runtime host/clock] :as fixture} settings record]
+  (let [prepared (prepare settings record)
+        id (:effect/grant-id record)]
+    (case change
+      :expiry (reset! clock (.plusNanos (:grant/expires-at (recovery/current-grant fixture id)) 1))
+      :revoke (is (some? (:grant/revoked-at (grant/revoke-stored! (:authority-directory runtime) id
+                                                                  :revocation/operator @clock))))
+      :policy (recovery/deny-effect! fixture))
+    prepared))
+
 (defn- ^{:stratum 0} signal-observer! [returned observing observe! & args]
   (is (realized? returned) "trial admission has already returned at observation entry")
   (deliver observing true)
@@ -49,15 +60,26 @@
 
 (defn- ^{:stratum 1} check-restoration! [scenario]
   (let [stopped (->> scenario (recovery/stop! :cancelled) recovery/safe-mode!)
+        returned (promise)
         observed (atom nil)
         observe! http/observe!]
-    (with-redefs [http/observe! (fn [& args]
+    (with-redefs [dispatch/dispatch! (partial confirm-admission-return! returned dispatch/dispatch!)
+                  http/observe! (fn [& args]
+                                 (is (realized? returned))
                                  (reset! observed (stop-status! stopped))
                                  (apply observe! args))]
       (let [[result calls] (recovery/execute stopped)]
         (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (recovery/mutations calls))))
         (is (= unsettled-commit @observed))))))
+
+(defn- ^{:stratum 1} check-refusal! [change {:keys [host/runtime request] :as fixture}]
+  (with-redefs [http/prepare (partial change-after-preparation! http/prepare change fixture)]
+    (let [[_ calls requests] (recovery/execute fixture)
+          retained (effect/read-record (:effects-directory runtime) (:effect/id request))]
+      (is (= 1 (count requests)))
+      (is (= :failed (:effect/state retained)))
+      (is (empty? (recovery/mutations calls))))))
 
 (defn- ^{:stratum 1} stop-and-release! [scenario ^CompletableFuture pending]
   (let [finished (promise)
@@ -77,6 +99,10 @@
 
 (deftest ^{:stratum 2} safe-mode-does-not-report-in-flight-restoration-as-settled
   (recovery/with-input check-restoration!))
+
+(deftest ^{:stratum 2} recovery-rechecks-authority-after-preparation
+  (doseq [change [:expiry :revoke :policy]]
+    (recovery/with-input (partial check-refusal! change))))
 
 (deftest ^{:stratum 2} stop-does-not-report-a-handed-off-replica-effect-as-settled
   (trial/with-executable
