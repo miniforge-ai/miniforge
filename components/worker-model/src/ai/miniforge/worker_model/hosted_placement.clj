@@ -116,8 +116,9 @@
        (if (and (nil? closing) (= acting (:placement/acting intent))
                 (= binding (:placement/binding attached))
                 (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
-         (publish! authority-ledger id (if first-credential [:renewal credential-id] :credential)
-                   {:placement/binding binding :placement/credential-id credential-id})
+         (anomaly/let-ok [_ (when first-credential (publish! authority-ledger id :renewals-present {:placement/renewals-present? true}))]
+           (publish! authority-ledger id (if first-credential [:renewal credential-id] :credential)
+                     {:placement/binding binding :placement/credential-id credential-id}))
          (credential/denied)))))
 
 (defn ^{:stratum 2} retained-credential?
@@ -162,7 +163,8 @@
        (if intent
          (anomaly/let-ok [_ (publish! authority-ledger id :closing {:placement/closing? true})
                           credential (close-unconfirmed authority-ledger id :credential {:placement/no-credential? true})
-                          rows (control/entries-for authority-ledger prefix)]
+                          renewal-marker (close-unconfirmed authority-ledger id :renewals-present {:placement/renewals-present? true})
+                          rows (when (:placement/renewals-present? renewal-marker) (control/entries-for authority-ledger prefix))]
            (let [renewals (into #{} (comp (filter (fn [row] (= id (second (:ledger/key row))))) (keep renewal-id)) rows)]
              (cond-> (merge (select-keys intent [:placement/no-acquisition?])
                             (select-keys credential [:placement/credential-id]))

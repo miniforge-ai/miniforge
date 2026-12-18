@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.launch :as launch]
@@ -49,11 +50,15 @@
                                                 (assoc started :acting acting :lease lease))]
                         (if (and (= :completed answer)
                                  (let [wc (:worker-controller started)
-                                       latest (worker/start! wc acting spend-grant lease
-                                                             {:submission/binding (get-in started [:session :session/binding])
-                                                              :submission/config config :submission/prompt prompt})]
-                                   (or (not (m/validate worker/Session latest))
-                                       (not= :state/completed (:status/state (worker/inspect wc acting latest))))))
+                                       initial (:session started)
+                                       observed (worker/inspect wc acting initial)
+                                       current (if (= :anomalies.agent-worker/unknown-session (anomaly/subtype observed))
+                                                 (anomaly/let-ok [latest (worker/start! wc acting spend-grant lease
+                                                                                       {:submission/binding (:session/binding initial)
+                                                                                        :submission/config config :submission/prompt prompt})]
+                                                   (worker/inspect wc acting latest))
+                                                 observed)]
+                                   (not= :state/completed (:status/state current))))
                           :failed
                           answer))
                       :failed))
