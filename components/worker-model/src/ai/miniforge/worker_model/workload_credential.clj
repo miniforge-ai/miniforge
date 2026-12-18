@@ -28,6 +28,7 @@
    [ai.miniforge.tenancy.interface :as tenancy]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.control-ledger :as control-ledger]
+   [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.schema :as schema]
    [malli.core :as m])
   (:import
@@ -112,10 +113,37 @@
             (cond
               (anomaly/anomaly? result)
               (or (control-ledger/resume-pending! authority-ledger k tombstone)
-                  (control-ledger/replace-pending-create! authority-ledger k tombstone) result)
+                  (control-ledger/replace-pending-create! authority-ledger k tombstone)
+                  (control-ledger/replace-pending-update! authority-ledger k tombstone) result)
               (m/validate Credential (:ledger/entry result))
               (ledger/write-entry! authority-ledger k (:ledger/revision result) tombstone)
               :else true)))))))
+
+(defn ^{:stratum 2} renew!
+  "Extend a still-live bearer by digest under the same admission lock as
+   revocation and model dispatch. Never resurrect an expired or revoked bearer."
+  [{:keys [authority-ledger authority-store clock credential-ttl-seconds] :as options} id grant-id authorize!]
+  (if (and (string? id) (re-matches #"[0-9a-f]{64}" id))
+    (grant/with-model-admission! authority-store [(lock-id id) grant-id]
+      (fn [current?]
+        (let [key [::bearer id]]
+          (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger key)]
+            (if (and (m/validate Credential entry) (.isAfter ^Instant (:credential/expires-at entry) ^Instant (clock)))
+              (anomaly/let-ok [allowed (authorize! entry)
+                               environment (when allowed (lease-authority/environment-for options entry))
+                               lease (when environment (current-lease environment (:model/acting entry) (:model/binding entry)))]
+                (let [now (clock)]
+                  (if (and allowed (binding/live? entry lease now) (current?)
+                           (.isAfter ^Instant (:credential/expires-at entry) ^Instant now))
+                    (let [expiry (first (sort [(.plusSeconds ^Instant now credential-ttl-seconds)
+                                               (:model/expires-at lease) (:grant/expires-at allowed)]))]
+                      (if (.isAfter ^Instant expiry ^Instant now)
+                        (anomaly/let-ok [_ (ledger/write-entry! authority-ledger key revision (assoc entry :credential/expires-at expiry))]
+                          {:credential/id id :credential/expires-at expiry})
+                        (denied)))
+                    (denied))))
+              (denied))))))
+    (denied)))
 
 (defn ^{:stratum 2} issue!
   ([options acting binding profile] (issue! options acting binding profile (constantly true)))

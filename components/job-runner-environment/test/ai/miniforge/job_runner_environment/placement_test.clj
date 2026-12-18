@@ -434,19 +434,24 @@
       (let [settings "{:concurrency 2 :capacity 4 :shutdown-wait-ms 100}"
             build (fn [{:keys [workflows observe!]}]
                     (let [dir (str root "/" (random-uuid))
-                          {:keys [options]} (fixture/runtime dir)]
-                      (hosted/environment-runner
-                       (assoc options
-                              :load-workflow (fn [{:keys [id]}] (when-not (= :unknown (get workflows id)) (get workflows id)))
-                              :run-placed! (fn [workflow id inputs _]
-                                             (observe! id inputs)
-                                             (case workflow
-                                               :completes :completed
-                                               :fails :failed
-                                               :cancels :cancelled
-                                               :throws (throw (ex-info "fixture workflow fault" {}))
-                                               (do @(:blocks workflow) :completed))))
-                       (java.io.StringReader. settings))))
+                          {:keys [options]} (fixture/runtime dir)
+                          configured (assoc options
+                                            :load-workflow (fn [{:keys [id]}] (when-not (= :unknown (get workflows id)) (get workflows id)))
+                                            :run-placed! (fn [workflow id inputs _]
+                                                           (observe! id inputs)
+                                                           (case workflow
+                                                             :completes :completed
+                                                             :fails :failed
+                                                             :cancels :cancelled
+                                                             :throws (throw (ex-info "fixture workflow fault" {}))
+                                                             (do @(:blocks workflow) :completed))))]
+                      ;; Conformance exercises an admitted runner. A cold file
+                      ;; store may need another bounded readiness probe first.
+                      (loop [remaining 3]
+                        (let [instance (hosted/environment-runner configured (java.io.StringReader. settings))]
+                          (if (and (> remaining 1) (= :anomalies.job-runner-environment/authority-unavailable (anomaly/subtype instance)))
+                            (recur (dec remaining))
+                            instance)))))
             results (runner/check-adapter {:build build :concurrency 2 :capacity 4})]
         (is (= 14 (count results)))
         (doseq [{:check/keys [id passed? expected actual]} results]

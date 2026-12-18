@@ -153,7 +153,10 @@
           (probe-write! [_ k] (checked #(store/probe-write! ledger k)))
           control/ScopedEntries
           (entries-for [_ prefix] (checked #(control/entries-for ledger prefix)))
+          control/WorkerRecordRecovery
+          (recover-worker-record! [_ k] (checked #(control/recover-worker-record! ledger k)))
           control/PendingPublication
           (resume-pending! [_ k entry] (checked #(control/resume-pending! ledger k entry)))
           (resume-unconfirmed-create! [_ k entry] (checked #(control/resume-unconfirmed-create! ledger k entry)))
-          (replace-pending-create! [_ k entry] (checked #(control/replace-pending-create! ledger k entry))))))))
+          (replace-pending-create! [_ k entry] (checked #(control/replace-pending-create! ledger k entry)))
+          (replace-pending-update! [_ k entry] (checked #(control/replace-pending-update! ledger k entry))))))))

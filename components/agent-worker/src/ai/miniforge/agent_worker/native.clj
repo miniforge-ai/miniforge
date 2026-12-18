@@ -39,8 +39,11 @@
     (governed/diagnostic native (turn/launch! native handle (:submission/config submission) (:submission/binding submission) 1 (:submission/prompt submission) nil)
                          (msg/t :anomalies.agent-worker/hosted-operation-failed)))
   (recover [_ handle submission turn text]
-    (governed/diagnostic native (turn/recovered-launch native handle (:submission/config submission) (:submission/binding submission) turn text)
-                         (msg/t :anomalies.agent-worker/hosted-operation-failed)))
+    (let [found (turn/recovered-launch native handle (:submission/config submission) (:submission/binding submission) turn text)]
+      (governed/diagnostic native
+        (cond-> found
+          (and (:native/governed-base-url native) (:native/id found) (not (governed/session-id? (:native/id found)))) (assoc :native/id nil))
+        (msg/t :anomalies.agent-worker/hosted-operation-failed))))
   (inspect [_ handle session]
     (governed/diagnostic native (turn/status handle session) (msg/t :anomalies.agent-worker/hosted-operation-failed)))
   (send-input! [_ handle submission session text]
@@ -52,7 +55,8 @@
       (governed/diagnostic native
         (cond
           (anomaly/anomaly? read) read
-          (nil? native-id) (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
+          (or (nil? native-id) (and (:native/governed-base-url native) (not (governed/session-id? native-id))))
+          (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
                                                (msg/t :anomalies.agent-worker/native-session-unknown) {})
           (anomaly/anomaly? config) config
           :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))
@@ -92,7 +96,8 @@
    (if (and (governed/base-url? base-url) (or (nil? credential!) (fn? credential!)))
      (anomaly/let-ok [worker (create :worker/codex)]
        (cond-> (assoc-in worker [:native :native/governed-base-url] base-url)
-         credential! (assoc-in [:native :native/credential!] credential!)))
+         credential! (-> (assoc-in [:native :native/credential!] credential!)
+                         (assoc-in [:native :native/capabilities :capabilities/steering] :steering/between-turns))))
      (anomaly/sub-anomaly :invalid-input :anomalies.agent-worker/native-config-invalid
                           (msg/t :anomalies.agent-worker/native-config-invalid) {}))))
 

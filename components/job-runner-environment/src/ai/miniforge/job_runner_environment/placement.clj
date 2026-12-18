@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.launch :as launch]
@@ -39,7 +40,7 @@
    [:prompt [:and :string [:fn seq]]]])
 
 (defn- ^{:stratum 0} run-in-lease! [{:keys [environment authority run-placed!] :as runtime}
-                                       {:keys [acting] :as plan} id lease workflow run-id inputs]
+                                       {:keys [acting spend-grant config prompt] :as plan} id lease workflow run-id inputs]
   (let [credential-id (volatile! nil)
         cleaned? (volatile! false)
         outcome (try
@@ -48,8 +49,16 @@
                       (let [answer (run-placed! workflow run-id inputs
                                                 (assoc started :acting acting :lease lease))]
                         (if (and (= :completed answer)
-                                 (not= :state/completed (:status/state (worker/inspect (:worker-controller started)
-                                                                                       acting (:session started)))))
+                                 (let [wc (:worker-controller started)
+                                       initial (:session started)
+                                       observed (worker/inspect wc acting initial)
+                                       current (if (= :anomalies.agent-worker/unknown-session (anomaly/subtype observed))
+                                                 (anomaly/let-ok [latest (worker/start! wc acting spend-grant lease
+                                                                                       {:submission/binding (:session/binding initial)
+                                                                                        :submission/config config :submission/prompt prompt})]
+                                                   (worker/inspect wc acting latest))
+                                                 observed)]
+                                   (not= :state/completed (:status/state current))))
                           :failed
                           answer))
                       :failed))

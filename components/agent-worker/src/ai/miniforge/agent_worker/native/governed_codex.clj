@@ -29,6 +29,9 @@
 (defn ^{:stratum 0} credential? [token]
   (and (string? token) (boolean (re-matches #"[A-Za-z0-9_-]{43}" token))))
 
+(defn ^{:stratum 0} session-id? [id]
+  (and (string? id) (boolean (re-matches #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" id))))
+
 (defn ^{:stratum 0} diagnostic [native result message]
   (if (and (:native/governed-base-url native) (anomaly/anomaly? result))
     (let [data (:anomaly/data result)
@@ -38,7 +41,8 @@
              :anomaly/data (cond-> {}
                              (and (= :anomalies.agent-worker/stream-unparseable (anomaly/subtype result)) (pos-int? line))
                              (assoc :stream/line line)
-                             (true? (:call/may-still-run? data)) (assoc :call/may-still-run? true))))
+                             (true? (:call/may-still-run? data)) (assoc :call/may-still-run? true)
+                             (true? (:call/retryable-before-dispatch? data)) (assoc :call/retryable-before-dispatch? true))))
     result))
 
 (def ^{:stratum 0} version-output "codex-cli 0.177.3")
