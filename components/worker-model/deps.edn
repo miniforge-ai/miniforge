@@ -5,6 +5,7 @@
         ai.miniforge/content-hash {:local/root "../content-hash"}
         ai.miniforge/effect-transaction {:local/root "../effect-transaction"}
         ai.miniforge/execution-grant {:local/root "../execution-grant"}
+        ai.miniforge/file-durability {:local/root "../file-durability"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/ledger-store {:local/root "../ledger-store"}
         ai.miniforge/tenancy {:local/root "../tenancy"}

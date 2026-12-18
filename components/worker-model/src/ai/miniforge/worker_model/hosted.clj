@@ -28,6 +28,7 @@
    [ai.miniforge.worker-model.hosted-context :as context]
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-intent :as intent]
+   [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.worker-model.workload-credential :as credential]))
 
@@ -47,14 +48,15 @@
 (def ^{:stratum 0} ^:private scope-keys [:model/binding :model/profile :model/audience :model/input-sha256 :effect/id])
 
 (defn ^{:stratum 0} prepare!
-  [{:keys [environment clock] :as options} token gateway-profile input]
+  [{:keys [clock] :as options} token gateway-profile input]
   (anomaly/let-ok [identity (workload/current options token)]
     (let [{:model/keys [profile acting binding]} identity]
       (when (and identity (= (dissoc gateway-profile :model/policy-revision)
                               (dissoc profile :model/policy-revision)))
         (let [scope (context/scope binding profile input)]
           (anomaly/let-ok [approved (context/approved options scope)
-                           lease (when approved (credential/current-lease environment acting binding))]
+                           environment (when approved (lease-authority/environment-for options identity))
+                           lease (when environment (credential/current-lease environment acting binding))]
             (when (and approved (binding/live? identity lease (clock)))
               (anomaly/let-ok [id (intent/prepare-approved! options token identity profile input (:effect/id scope) approved)]
                 (when id {:model/effect-id id :model/profile profile})))))))))
@@ -100,7 +102,7 @@
   (assoc (select-keys (:effect/proposal record) scope-keys) :effect/id id))
 
 (defn ^{:stratum 1} admit!
-  [{:keys [environment authority-store current-grant!] :as options} token auth proposal commit!]
+  [{:keys [authority-store current-grant!] :as options} token auth proposal commit!]
   (let [{:model/keys [acting binding invocation-grant-id]} auth
         scope (select-keys proposal scope-keys)
         dispatch! (fn [provision-id check-provision! backend current?]
@@ -116,7 +118,11 @@
                                           (claim! current (partial permit #(and (current?) (locks-current?))
                                                                    (:grant/expires-at current)))))))]
                       (call-result (commit! guarded))))
-        result (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope) dispatch!)]
+        result (anomaly/let-ok [identity (workload/current options token)
+                                environment (when identity (lease-authority/environment-for options identity))]
+                 (if environment
+                   (env/model-dispatch! environment acting (credential/lease-for binding) (:effect/id scope) dispatch!)
+                   (credential/denied)))]
     (if (= :anomalies.execution-grant/admission-busy (anomaly/subtype result))
       (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)
       (credential/lease-result result))))
@@ -127,7 +133,8 @@
   [{:keys [effect-directory] :as options} token id]
   (anomaly/let-ok [identity (workload/current options token)]
     (when identity
-      (anomaly/let-ok [record (effect/read-record effect-directory id)]
+      (anomaly/let-ok [_ (lease-authority/environment-for options identity)
+                       record (effect/read-record effect-directory id)]
         (let [scope (lookup-scope record id)]
           (when (and (= (:store/id (:authority-store options)) (:effect/owner-store-id record))
                      (= (select-keys identity [:model/audience :model/binding :model/profile])

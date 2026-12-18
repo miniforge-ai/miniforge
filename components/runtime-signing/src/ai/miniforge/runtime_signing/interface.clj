@@ -32,6 +32,10 @@
   []
   (io/file (config/miniforge-home) "keys" "runtime-signing.key"))
 
+(def ^{:stratum 0} canonical-bytes
+  "The strict UTF-8 payload that sign authenticates. Rejects lossy inputs."
+  hmac/canonical-bytes)
+
 (def ^{:stratum 0} sign
   "Hex HMAC-SHA256 of a value's canonical encoding: (sign key-bytes value).
    Throws for a value that cannot be encoded losslessly."

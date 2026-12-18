@@ -32,7 +32,15 @@
 
 (defprotocol ^{:stratum 0} PendingPublication
   (resume-pending! [ledger key entry]
-    "Confirm an exact pending update under the publication lock."))
+    "Confirm an exact pending update under the publication lock.")
+  (resume-unconfirmed-create! [ledger key entry]
+    "Confirm only an exact pending creation, never an acknowledged entry.")
+  (replace-pending-create! [ledger key entry]
+    "Replace a never-acknowledged creation with a new fail-closed intent."))
+
+(defprotocol ^{:stratum 0} ScopedEntries
+  (entries-for [ledger prefix]
+    "Read only matching authority publications, retaining row-level refusals."))
 
 (defn- ^{:stratum 0} fence-key [key]
   (into [::publication] key))
@@ -64,6 +72,14 @@
         (anomaly/let-ok [_ (store/confirm-entry! shared key current)]
           {:ledger/revision revision})
         :else (binding/refused :unavailable :anomalies.worker-model/authority-unavailable)))))
+
+(defn- ^{:stratum 0} replacement-base [intent current]
+  (let [rev (:ledger/revision current)]
+    (when (and intent (nil? (:publication/committed-revision intent))
+               (nil? (:publication/revision intent))
+               (or (nil? rev)
+                   (and (= 1 rev) (= (:publication/digest intent) (hash/content-hash (:ledger/entry current))))))
+      {:publication/revision rev})))
 
 (defn- ^{:stratum 0} receipt-matches? [receipt value]
   (= [(:publication/committed-revision receipt) (:publication/digest receipt)]
@@ -124,9 +140,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} open [owner]
-  (let [dir (grant/model-control-directory owner)
-        shared (atom (ledger/file-ledger dir))]
+(defn ^{:stratum 2} open
+  ([owner] (open owner (grant/model-control-directory owner)))
+  ([owner dir]
+   (let [shared (atom (ledger/file-ledger dir))]
     (reify store/LedgerStore
       (read-entry [_ key]
         (grant/with-model-controls! owner #(read-acknowledged @shared key)))
@@ -147,6 +164,34 @@
                    checked (mapv (fn [key] (anomaly/let-ok [row (read-acknowledged @shared key)]
                                               (assoc row :ledger/key key))) keys)]
                (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked)))))
+      store/WriteProbe
+      (probe-write! [_ key]
+        (with-publication-lock! owner key
+          (fn []
+            (let [reopened (atom (ledger/file-ledger dir))
+                  before (read-acknowledged @reopened key)]
+              (if (anomaly/anomaly? before)
+                (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                  (let [intent (:ledger/entry fence)]
+                    (and (= (:publication/digest intent) (hash/content-hash {}))
+                         (integer? (:ledger/revision (publish! dir reopened key (:publication/revision intent) {}))))))
+                (let [written (publish! dir reopened key (:ledger/revision before) {})]
+                  (and (integer? (:ledger/revision written))
+                       (> (:ledger/revision written) (or (:ledger/revision before) 0)))))))))
+      ScopedEntries
+      (entries-for [_ prefix]
+        (grant/with-model-controls! owner
+          (fn []
+            (let [reader (ledger/file-ledger dir)]
+              (anomaly/let-ok [rows (store/entries reader)]
+                (let [keys (into #{} (comp (map :ledger/key)
+                                           (map #(if (= ::publication (first %)) (subvec % 1) %))
+                                           (filter #(= prefix (first %)))) rows)]
+                  (mapv (fn [key]
+                          (let [row (read-acknowledged reader key)]
+                            (if (anomaly/anomaly? row)
+                              {:ledger/key key :ledger/anomaly row}
+                              (assoc row :ledger/key key)))) keys)))))))
       PendingPublication
       (resume-pending! [_ key entry]
         (with-publication-lock! owner key
@@ -157,6 +202,31 @@
                   (when (= (:publication/digest intent) (hash/content-hash entry))
                     (anomaly/let-ok [done (publish! dir reopened key (:publication/revision intent) entry)]
                       (reset! shared @reopened)
-                      done)))))))))))
+                      done))))))))
+      (resume-unconfirmed-create! [_ key entry]
+        (with-publication-lock! owner key
+          (fn []
+            (let [reopened (atom (ledger/file-ledger dir))]
+              (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                (let [intent (:ledger/entry fence)]
+                  (when (and intent (nil? (:publication/revision intent))
+                             (nil? (:publication/committed-revision intent))
+                             (= (:publication/digest intent) (hash/content-hash entry)))
+                    (anomaly/let-ok [done (publish! dir reopened key nil entry)]
+                      (reset! shared @reopened)
+                      done))))))))
+      (replace-pending-create! [_ key entry]
+        (with-publication-lock! owner key
+          (fn []
+            (let [reopened (atom (ledger/file-ledger dir))
+                  fence-key (fence-key key)]
+              (anomaly/let-ok [fence (store/read-entry @reopened fence-key)
+                               current (store/read-entry @reopened key)]
+                (when-let [base (replacement-base (:ledger/entry fence) current)]
+                  (let [intent (assoc base :publication/digest (hash/content-hash entry))]
+                    (anomaly/let-ok [_ (store/write-entry! @reopened fence-key (:ledger/revision fence) intent)
+                                     done (publish! dir reopened key (:publication/revision base) entry)]
+                      (reset! shared @reopened)
+                      done))))))))))))
 
 (comment ::shared-model-authority)

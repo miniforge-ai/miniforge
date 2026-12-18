@@ -75,7 +75,8 @@
    [:model/acting tenancy/ActingContext]
    [:model/binding worker/Binding]
    [:model/profile schema/profile]
-   [:credential/expires-at [:fn #(instance? Instant %)]]])
+   [:credential/expires-at [:fn #(instance? Instant %)]]
+   [:credential/placement-id {:optional true} [:re #"[0-9a-f]{64}"]]])
 
 (defn ^{:stratum 1} bearer-lock-id [token]
   (some-> token credential-key second lock-id))
@@ -110,15 +111,18 @@
                 tombstone {::revoked true}]
             (cond
               (anomaly/anomaly? result)
-              (or (control-ledger/resume-pending! authority-ledger k tombstone) result)
+              (or (control-ledger/resume-pending! authority-ledger k tombstone)
+                  (control-ledger/replace-pending-create! authority-ledger k tombstone) result)
               (m/validate Credential (:ledger/entry result))
               (ledger/write-entry! authority-ledger k (:ledger/revision result) tombstone)
               :else true)))))))
 
 (defn ^{:stratum 2} issue!
-  [{:keys [authority-ledger environment clock credential-ttl-seconds]} acting worker-binding profile]
-  (let [auth {:model/audience audience :model/acting acting :model/binding worker-binding
-              :model/profile profile}
+  ([options acting binding profile] (issue! options acting binding profile (constantly true)))
+  ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds placement-id]} acting worker-binding profile reserve!]
+   (let [auth (cond-> {:model/audience audience :model/acting acting :model/binding worker-binding
+                        :model/profile profile}
+                 placement-id (assoc :credential/placement-id placement-id))
         now (clock)
         requested (.plusSeconds ^Instant now credential-ttl-seconds)]
     (if-not (and (= :native-codex-responses (:model/profile profile))
@@ -131,9 +135,17 @@
                 token (secret)
                 k (credential-key token)]
             (if (.isAfter ^Instant expiry ^Instant (clock))
-              (anomaly/let-ok [_ (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))]
-                {:credential/id (second k) :credential/token token :credential/expires-at expiry})
+              (let [id (second k)
+                    result (grant/with-model-admission! authority-store [(lock-id id)]
+                             (fn [current?]
+                               (anomaly/let-ok [reserved (reserve! id)]
+                                 (if (and reserved (current?))
+                                   (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))
+                                   (denied)))))]
+                (if (anomaly/anomaly? result)
+                  (assoc-in result [:anomaly/data :credential/id] id)
+                  {:credential/id id :credential/token token :credential/expires-at expiry}))
               (denied)))
-          (denied))))))
+          (denied)))))))
 
 (comment ::model-workload-credentials)
