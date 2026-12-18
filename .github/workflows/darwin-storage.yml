@@ -6,6 +6,8 @@ on:
       - 'components/file-durability/**'
       - 'projects/miniforge/test/ai/miniforge/file_durability/**'
       - 'tasks/darwin_storage_test.clj'
+      - 'tasks/storage_guard_check.clj'
+      - 'tasks/storage_peer_runtime.clj'
       - 'bb.edn'
       - '.github/tool-versions.json'
       - '.github/workflows/darwin-storage.yml'
@@ -15,9 +17,19 @@ permissions:
 
 jobs:
   native-acls:
-    name: Darwin ACL fixtures
-    runs-on: macos-latest
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Darwin ACL fixtures
+            runner: macos-latest
+            minutes: 45
+          - name: Linux ARM64 lock races
+            runner: ubuntu-24.04-arm
+            minutes: 15
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
     steps:
       - name: Check out the exact reviewed head
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -42,4 +54,12 @@ jobs:
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Run isolated native storage fixtures
+        if: matrix.runner == 'macos-latest'
         run: bb test:darwin-storage
+
+      - name: Verify native ARM64 publication exclusion
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = aarch64
+          bb test:storage-guard

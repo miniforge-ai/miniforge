@@ -35,6 +35,12 @@ remain readable and can be stopped by checksum comparison. Neither operation cre
 guarded launches refuse until explicit offline migration. All writers must use the new protocol before enabling
 guarded dispatch. The store must protect the receipt and authority history from rollback.
 
+Keep writers offline during an upgrade. Inventory every controller, recovery worker and maintenance process
+with publication access, drain in-flight work and verify each installed writer uses both lock ranges and the
+original binding. Do not resume publication with mixed or unknown versions. If a rollback would reintroduce
+an old writer, first disable guarded dispatch and drain all launches. This PR does not perform a rollout or
+migrate existing records.
+
 The guard requires a live qualified root and the existing protected lock. It returns the callback result or an anomaly.
 The callback must validate the record and start at most one request. It must leave response handling outside the guard.
 This does not authorize a workload, change storage qualification, or report a successful stop.
@@ -50,3 +56,7 @@ released roots and reentrant launches never reach the callback. Substitute the l
 restore it before the launch check and verify neither the stale callback nor the competing write can succeed.
 Move the held lock to a different run ID during the callback. Verify no second descriptor opens and an independent
 writer remains busy after the path is restored, then succeeds once the guard exits.
+
+The native Linux ARM64 job runs the guard suite on Java 21 and Babashka against independent workers.
+Check both runtime architectures and the nonempty test summaries alongside the existing Linux x86-64 and
+four Darwin runs. A passing runner checks lock behavior, not deployment storage or writer inventory.
