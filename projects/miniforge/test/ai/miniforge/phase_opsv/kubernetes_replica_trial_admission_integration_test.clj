@@ -51,7 +51,7 @@
   (let [prepared (prepare settings record)
         report (trial/change! change scenario)]
     (when (= :stop change) (is (false? (:effects-settled? report))))
-    (when-not (= :expiry change) (is (some? (:grant/revoked-at (trial/current-grant scenario)))))
+    (when (#{:stop :revoke} change) (is (some? (:grant/revoked-at (trial/current-grant scenario)))))
     (reset! reached? true)
     prepared))
 
@@ -207,7 +207,7 @@
   (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
 
 (deftest ^{:stratum 2} loss-of-authority-during-request-preparation-prevents-transport-start
-  (doseq [change [:stop :expiry :revoke]]
+  (doseq [change [:stop :expiry :revoke :policy]]
     (trial/with-executable #(check-preparation-refusal! (partial change-during-preparation! http/prepare change %) %))))
 
 (deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
