@@ -23,7 +23,7 @@
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.job-runner.interface :as runner]
+   [ai.miniforge.job-runner-environment.placement :as placement]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
@@ -284,20 +284,29 @@
             {:keys [authority plan handoff]} (attach! root options)
             entered (promise)
             release (promise)
-            publish! durability/publish-bytes!]
-        (with-redefs [durability/publish-bytes!
-                      (fn [tmp bytes place!]
-                        (when (str/includes? (String. ^bytes bytes "UTF-8") ":record/submission")
-                          (deliver entered true) @release)
-                        (publish! tmp bytes place!))]
+            compose model/hosted-authority]
+        ;; Pause after the durable worker claim and before credential issuance,
+        ;; outside the underlying file-ledger publication locks.
+        (with-redefs [model/hosted-authority
+                      (fn [settings]
+                        (let [built (compose settings)
+                              issue! (:issue-turn-credential! built)]
+                          (assoc built :issue-turn-credential!
+                                 (fn [& args]
+                                   (deliver entered true)
+                                   (when (deref release 10000 false) (apply issue! args))))))]
           (let [winner (future (hosted/resume-placement! options plan handoff))]
             (try
               (is (true? (deref entered 5000 false)))
-              (is (= :anomalies.execution-grant/admission-busy
-                     (anomaly/subtype (hosted/resume-placement! options plan handoff))))
+              (let [loser (future (hosted/resume-placement! options plan handoff))]
+                (try
+                  (is (= :anomalies.execution-grant/admission-busy
+                         (anomaly/subtype (deref loser 5000 nil))))
+                  (finally (future-cancel loser))))
               (is (empty? (launches commands)))
               (finally (deliver release true)))
             (let [started (deref winner 10000 nil)
+                  _ (when-not (realized? winner) (future-cancel winner))
                   recovered (hosted/resume-placement! options plan handoff)]
               (is (= 1 (:session/turn (:session started))))
               (is (= (:session started) (:session recovered)))
@@ -316,17 +325,16 @@
               admitted (atom nil)
               authority (authority-for options)
               _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
-              instance (hosted/environment-runner
-                        (assoc options :load-workflow identity
-                               :placement! (fn [_ id _ resources] (reset! admitted (fixture/plan root id resources)))
-                               :run-placed! (fn [_ _ _ {:keys [acting lease worker-controller session]}]
-                                              (write-native-session! environment acting lease)
-                                              (is (= 2 (:session/turn (worker/send-input! worker-controller acting (:spend-grant @admitted) session "Continue"))))
-                                              :completed)))]
-          (try
-            (is (= (if completed? :completed :failed)
-                   (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
-            (finally (runner/shutdown! instance))))))))
+              pinned (env/pin-lease-controller environment ((:lease-store-pin! authority)))
+              runtime (assoc options :environment pinned :authority (authority-for (assoc options :environment pinned))
+                             :placement! (fn [_ id _ resources] (reset! admitted (fixture/plan root id resources)))
+                             :run-placed! (fn [_ _ _ {:keys [acting lease worker-controller session]}]
+                                            (write-native-session! pinned acting lease)
+                                            (is (= 2 (:session/turn (worker/send-input! worker-controller acting (:spend-grant @admitted) session "Continue"))))
+                                            :completed))]
+          (is (= (if completed? :completed :failed)
+                 (placement/run-workflow! runtime :fixture (random-uuid) {} {})))
+          (is (empty? ((:pending-placements (:authority runtime))))))))))
 
 (deftest ^{:stratum 2} test-claimed-retry-renews-the-credential-of-the-original-process
   (fixture/with-root
