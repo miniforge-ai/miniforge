@@ -28,6 +28,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.store-identity :as identity]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [ai.miniforge.ledger-store.write-probe :as probe]
    [clojure.java.io :as io]))
@@ -81,6 +82,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defrecord ^{:stratum 1} FileLedger [dir unsettled-keys]
+  ledger/DurableLedger
+  (durable? [_] true)
+  ledger/PinnedStore
+  (store-identity! [_ create?] (identity/identity! dir :file create?))
+  (probe-pinned! [_] (identity/probe! dir))
   ledger/LedgerStore
   (read-entry [_ k]
     (anomaly/let-ok [_ (disk/key-refusal k)
