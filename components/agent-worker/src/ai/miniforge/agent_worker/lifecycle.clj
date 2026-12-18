@@ -37,11 +37,12 @@
 
 (defn- ^{:stratum 0} session-for
   [binding worker-kind native turn]
-  {:session/binding binding
-   :session/worker worker-kind
-   :session/native-id (:native/id native)
-   :session/process-ref (:native/process-ref native)
-   :session/turn turn})
+  (cond-> {:session/binding binding
+           :session/worker worker-kind
+           :session/native-id (:native/id native)
+           :session/process-ref (:native/process-ref native)
+           :session/turn turn}
+    (:native/credential-id native) (assoc :session/credential-id (:native/credential-id native))))
 
 (defn- ^{:stratum 0} may-still-run?
   "Whether `result` failed after it may have reached the environment
@@ -52,10 +53,11 @@
 (defn- ^{:stratum 0} steered-session
   "`session`'s next turn, from the native references that turn launched."
   [session native]
-  (assoc session
-         :session/native-id (or (:native/id native) (:session/native-id session))
-         :session/process-ref (:native/process-ref native)
-         :session/turn (inc (:session/turn session))))
+  (cond-> (assoc (dissoc session :session/credential-id)
+                 :session/native-id (or (:native/id native) (:session/native-id session))
+                 :session/process-ref (:native/process-ref native)
+                 :session/turn (inc (:session/turn session)))
+    (:native/credential-id native) (assoc :session/credential-id (:native/credential-id native))))
 
 (defn- ^{:stratum 0} unless-started
   "`record` with `result` as its start result when none is recorded, or

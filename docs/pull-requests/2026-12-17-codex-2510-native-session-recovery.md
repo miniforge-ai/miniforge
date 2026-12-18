@@ -23,8 +23,8 @@ expiry.
 - Enable between-turn resume for the hosted, credential-supplied Codex profile pinned to CLI 0.177.3. The CLI receives
   an explicit UUID and the governed model settings on each turn. Local Codex keeps its existing capability declaration.
 - Issue a fresh short-lived bearer before each native launch and retain its digest in the placement handoff. A trusted
-  supervisor can extend a still-live bearer with `:renew-credential!` using the most recently delivered credential in
-  that controller or an explicit retained digest after recovery. Renewal rechecks the original lease, launch, spend
+  supervisor can extend a still-live bearer with `:renew-credential!` using the credential of the reconciled active turn
+  or an explicit retained digest after recovery. Renewal rechecks the original lease, launch, spend
   grant and placement and cannot resurrect expiry or revocation. Cleanup closes issuance and withdraws every retained
   credential before settling.
 - Keep prompt text and bearer values outside the worker journal. Usage is still observed from the native stream and cost

@@ -61,20 +61,24 @@
 
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
-(defn- ^{:stratum 0} launch-script! [native handle script]
+(defn- ^{:stratum 0} launch-script! [native handle staging script]
   (if-let [credential! (:native/credential! native)]
     (let [token (credential!)]
       (if (governed/credential? token)
-        (let [answer (command/sh! handle (settings/timeout-ms) script (str token "\n"))]
-          ;; A guest can echo its input. Only the expected native reference
-          ;; is consumed, and provider diagnostic bodies never retain the bearer.
-          {:launch/dispatched? true
-           :launch/result (if (anomaly/anomaly? answer)
-                            (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed
-                                                 (msg/t :anomalies.agent-worker/launch-failed) {})
-                            (-> answer
-                                (update :exec/stdout #(if (str/includes? (str %) token) "" %))
-                                (assoc :exec/stderr "")))})
+        (let [digest (content-hash/content-hash token)
+              staged (command/write! handle (shell/turn-file staging "credential-id") digest)]
+          (if (anomaly/anomaly? staged)
+            {:launch/dispatched? false :launch/result staged}
+            (let [answer (command/sh! handle (settings/timeout-ms) script (str token "\n"))]
+              ;; Only the winning shell claim moves the digest beside the
+              ;; process marker. The raw bearer still travels on stdin alone.
+              {:launch/dispatched? true :launch/credential-id digest
+               :launch/result (if (anomaly/anomaly? answer)
+                                (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed
+                                                     (msg/t :anomalies.agent-worker/launch-failed) {})
+                                (-> answer
+                                    (update :exec/stdout #(if (str/includes? (str %) token) "" %))
+                                    (assoc :exec/stderr "")))})))
         {:launch/dispatched? false
          :launch/result (refusal/reason-anomaly :anomalies.agent-worker/worker-preflight-failed
                                                 {:failures [:anomalies.agent-worker/credential-missing]})}))
@@ -112,12 +116,17 @@
    or another submission on the same lease, so it is refused as
    `turn-uncertain`. A key that cannot be read is returned marked
    `:call/may-still-run?`, since the launch it guards may be this call's."
-  [handle dir found key]
-  (let [launched-key (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "owner"))]
+  [native handle dir found key]
+  (let [launched-key (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "owner"))
+        credential-id (when (and (= key launched-key) (:native/credential! native))
+                        (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "credential-id")))]
     (cond
       (anomaly/anomaly? launched-key) (dispatched launched-key)
       (not= key launched-key) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
-      :else found)))
+      (anomaly/anomaly? credential-id) (dispatched credential-id)
+      (and (:native/credential! native) (not (and (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))))
+      (dispatched (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {}))
+      :else (cond-> found credential-id (assoc :native/credential-id credential-id)))))
 
 (defn- ^{:stratum 1} launched-pid
   "`{:launch/pid p :launch/claimed? b}` from a launch's output, claimed when
@@ -213,20 +222,22 @@
         recorded (recorded-launch handle config attempt turn)
         launched (when-not recorded
                    (anomaly/let-ok [_ (write-inputs! native handle staging text key)]
-                     (let [{:launch/keys [dispatched? result]}
-                           (launch-script! native handle (shell/launch-script (:config/workdir config) dir staging
+                     (let [{:launch/keys [dispatched? result credential-id]}
+                           (launch-script! native handle staging (shell/launch-script (:config/workdir config) dir staging
                                                                               (command/argv native config dir native-id)
                                                                               (when (:native/credential! native) governed/credential-env)))]
-                       (cond-> (launched-pid result) dispatched? dispatched))))
+                       (let [pid (cond-> (launched-pid result) dispatched? dispatched)]
+                         (cond-> pid (and credential-id (not (anomaly/anomaly? pid))) (assoc :launch/credential-id credential-id))))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
-        own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found key))]
+        own (when (and found (not (anomaly/anomaly? found))) (own-launch native handle dir found key))]
     (cond
       (anomaly/anomaly? found) (dispatched found)
       (anomaly/anomaly? launched) launched
       (anomaly/anomaly? own) own
       own (assoc own :native/id native-id)
-      :else {:native/id native-id :native/process-ref (shell/process-ref dir (:launch/pid launched))})))
+      :else (cond-> {:native/id native-id :native/process-ref (shell/process-ref dir (:launch/pid launched))}
+              (:launch/credential-id launched) (assoc :native/credential-id (:launch/credential-id launched))))))
 
 (defn ^{:stratum 2} recovered-launch
   "What a start or steer that may have launched `turn` launched: the
@@ -240,7 +251,7 @@
   (let [attempt (:worker/attempt binding)
         found (recorded-launch handle config attempt turn)
         own (when (and found (not (anomaly/anomaly? found)))
-              (own-launch handle (shell/run-dir (:config/workdir config) attempt turn) found (turn-key binding text)))
+              (own-launch native handle (shell/run-dir (:config/workdir config) attempt turn) found (turn-key binding text)))
         prior (when (and own (not (anomaly/anomaly? own)) (< 1 turn))
                 (read-dir native handle (shell/run-dir (:config/workdir config) attempt (dec turn))))]
     (cond

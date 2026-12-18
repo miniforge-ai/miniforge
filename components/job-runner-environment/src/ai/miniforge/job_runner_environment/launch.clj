@@ -46,7 +46,10 @@
       (when (m/validate worker/Session session)
         {:worker-controller wc :session session :acting acting :lease lease
          :renew-credential! (fn
-                              ([] (renew! @credential-id))
+                              ([] ((:with-worker-record! authority) id binding
+                                   (fn [record _]
+                                     (renew! (when-not (:record/uncertain-turn record)
+                                               (get-in record [:record/result :session/credential-id]))))))
                               ([digest] (renew! digest)))}))))
 
 ;------------------------------------------------------------------------------ Layer 1

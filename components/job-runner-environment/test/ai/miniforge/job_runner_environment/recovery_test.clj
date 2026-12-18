@@ -156,15 +156,19 @@
             {:keys [authority plan handoff]} (attach! root options)
             {:keys [acting config prompt]} plan
             {:placement/keys [id lease binding]} handoff
-            identity {:submission/binding binding :submission/config config :submission/prompt-digest (hash/content-hash prompt)}]
+            identity {:submission/binding binding :submission/config config :submission/prompt-digest (hash/content-hash prompt)}
+            credential ((:issue-turn-credential! authority) id acting binding fixture/profile)]
         (is (true? ((:with-worker-record! authority) id binding
                     (fn [_ persist!] (persist! {:record/submission identity :record/result nil})))))
         (env/write-file! environment acting lease (str turn-dir "/owner") (hash/content-hash {:binding binding :text prompt}))
+        (env/write-file! environment acting lease (str turn-dir "/credential-id") (:credential/id credential))
         (env/write-file! environment acting lease (str turn-dir "/launch/pid") (str fixture/pid "\n"))
         (let [peer (authority-for options)
               recovered (hosted/resume-placement! options plan (first ((:pending-placements peer))))]
           (is (= (str turn-dir "#" fixture/pid) (get-in recovered [:session :session/process-ref])))
           (is (empty? (launches commands)))
+          (is (= (:credential/id credential) (get-in recovered [:session :session/credential-id])))
+          (is (= (:credential/id credential) (:credential/id ((:renew-credential! recovered)))))
           (is (= (:session recovered) (:session (hosted/resume-placement! options plan handoff))))
           (is (hosted/recover-placement! environment peer handoff)))))))
 
@@ -323,3 +327,36 @@
             (is (= (if completed? :completed :failed)
                    (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
             (finally (runner/shutdown! instance))))))))
+
+(deftest ^{:stratum 2} test-claimed-retry-renews-the-credential-of-the-original-process
+  (fixture/with-root
+    (fn [root]
+      (let [attempts (atom 0)
+            {:keys [options commands environment]}
+            (fixture/runtime root (fn [command answer]
+                                    (if (:exec/stdin command)
+                                      (if (= 1 (swap! attempts inc))
+                                        (anomaly/anomaly :unavailable "fixture lost launch reply" {})
+                                        (assoc answer :exec/stdout (str fixture/pid " claimed\n")))
+                                      answer)))
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root options)
+            {:keys [acting prompt]} plan
+            {:placement/keys [id lease binding]} handoff]
+        (is (anomaly/anomaly? (hosted/resume-placement! options plan handoff)))
+        (let [first-token (str/trim (:exec/stdin (first (launches commands))))
+              first-digest (hash/content-hash first-token)]
+          ;; The first command claimed the turn, but its PID was not yet
+          ;; readable when recovery and a second launch checked the directory.
+          (env/write-file! environment acting lease (str turn-dir "/owner") (hash/content-hash {:binding binding :text prompt}))
+          (env/write-file! environment acting lease (str turn-dir "/credential-id") first-digest)
+          (let [recovered (hosted/resume-placement! options plan handoff)
+                second-token (str/trim (:exec/stdin (last (launches commands))))
+                digest (get-in recovered [:session :session/credential-id])]
+            (is (= 2 (count (launches commands))))
+            (is (not= first-token second-token))
+            (is (= first-digest digest))
+            (is (= first-digest (:credential/id ((:renew-credential! recovered)))))
+            (is (= first-digest (:credential/id ((:renew-credential! (hosted/resume-placement! options plan handoff))))))
+            (is (= #{(hash/content-hash second-token)} (:placement/renewal-ids (first ((:pending-placements authority))))))
+            (is (hosted/recover-placement! environment authority handoff))))))))

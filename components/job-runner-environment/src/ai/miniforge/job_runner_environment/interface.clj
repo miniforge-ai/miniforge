@@ -95,7 +95,7 @@
    the admitted acting context, request, grants, config, attempt and prompt.
    run-placed! receives the workflow, run ID, inputs and admitted worker
    controller/session/lease and a renewal callback (zero arguments for the
-   most recently delivered credential, or a retained digest for recovery).
+   credential on the reconciled active turn, or an explicit retained digest).
    It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires
