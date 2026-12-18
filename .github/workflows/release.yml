@@ -412,6 +412,16 @@ jobs:
           body: |
             ## Miniforge ${{ needs.version.outputs.version }}
 
+            ### Before upgrading a durable run-fence store
+
+            **Do not mix old and new writers.** An old writer can bypass the
+            launch lock, so a stop may be recorded while a request still starts.
+            Disable guarded dispatch, drain launches and stop every controller,
+            recovery worker and maintenance writer sharing the store. Upgrade
+            them together. Keep unknown versions offline. Legacy records need
+            offline migration before guarded use. Before downgrading, disable
+            and drain again. [Upgrade checklist](https://github.com/${{ github.repository }}/blob/${{ needs.version.outputs.release_tag }}/CHANGELOG.md#durable-run-fence-upgrades)
+
             ### Installation
 
             #### Homebrew (macOS and Linux)

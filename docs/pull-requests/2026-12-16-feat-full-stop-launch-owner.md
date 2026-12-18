@@ -41,6 +41,13 @@ original binding. Do not resume publication with mixed or unknown versions. If a
 an old writer, first disable guarded dispatch and drain all launches. This PR does not perform a rollout or
 migrate existing records.
 
+The maintainer confirmed no deployed run-fence writers under their control on 2026-12-18.
+Independent installations must inventory their own writers. The release template includes a warning
+even when generated notes are omitted, with a link to the [upgrade checklist](../../CHANGELOG.md#durable-run-fence-upgrades).
+The [Darwin](https://github.com/miniforge-ai/miniforge/actions/runs/50207823419/job/154844619782)
+and [Linux ARM64](https://github.com/miniforge-ai/miniforge/actions/runs/50207823419/job/154844620103)
+jobs passed on the preceding implementation commit. The final head still requires its own checks.
+
 The guard requires a live qualified root and the existing protected lock. It returns the callback result or an anomaly.
 The callback must validate the record and start at most one request. It must leave response handling outside the guard.
 This does not authorize a workload, change storage qualification, or report a successful stop.
