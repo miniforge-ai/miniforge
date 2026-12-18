@@ -18,15 +18,26 @@
 (defn- ^{:stratum 0} exited [name]
   {:name name :ready false :state {:terminated {:exitCode 137 :containerID (str "containerd://" name)}}})
 
-(defn- ^{:stratum 0} observe [environment namespace-answer pod-answer]
-  (let [calls (atom [])
-        answers [[["config" "view"] (fx/result 0 fx/server)]
+(defn- ^{:stratum 0} observe-with-calls [calls environment namespace-answer pod-answer]
+  (let [answers [[["config" "view"] (fx/result 0 fx/server)]
                  [["get" "namespace"] namespace-answer]
                  [["get" "pod"] pod-answer]]
         provider (kubernetes/create-provider (fx/settings) (fx/provider-runner calls answers))
         result (kubernetes/observe-workload-termination! provider environment)]
     (is (every? #(contains? #{"get" "config"} (first (:args %))) @calls))
     result))
+
+(defn- ^{:stratum 0} namespace-refusals []
+  (let [isolation (:environment/isolation fx/request)
+        profile (handle/profile-hash (fx/settings) isolation)
+        metadata (fx/namespace-metadata fx/uid (name isolation) profile)
+        advanced (assoc-in metadata [:labels :miniforge.ai/lease-generation] (str (inc fx/generation)))]
+    [fx/unreachable fx/kubectl-interrupted fx/absent-read
+     (fx/result 0 (fx/listing fx/other-cluster-uid metadata))
+     (fx/namespace-read fx/other-uid)
+     (fx/result 0 (fx/listing fx/cluster-uid advanced))
+     (fx/labelled-read fx/uid (name :isolation/shared-kernel))
+     (fx/unlabelled-read fx/uid)]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,13 +70,25 @@
                         :initContainerStatuses [completed] :ephemeralContainerStatuses [(exited "debug")]}))))
 
 (defn- ^{:stratum 1} read-pod [environment pod]
-  (observe environment (fx/namespace-read fx/uid) (fx/result 0 (json/generate-string pod))))
+  (observe-with-calls (atom []) environment (fx/namespace-read fx/uid) (fx/result 0 (json/generate-string pod))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} api-absence-and-cluster-failures-do-not-confirm-termination
+(deftest ^{:stratum 2} test-namespace-refusal-prevents-even-a-terminal-pod-read
+  (let [env (environment)
+        answer (fx/result 0 (json/generate-string (terminal-pod)))]
+    (is (= :containers-exited (:termination/status (observe-with-calls (atom []) env (fx/namespace-read fx/uid) answer))))
+    (doseq [failure (namespace-refusals)]
+      (let [calls (atom [])
+            result (observe-with-calls calls env failure answer)
+            reads (filter #(= "get" (first (:args %))) @calls)]
+        (is (= :unconfirmed (:termination/status result)))
+        (is (= ["namespace"] (mapv #(second (:args %)) reads)))))))
+
+(deftest ^{:stratum 2} test-pod-read-failures-do-not-confirm-termination
   (doseq [failure [fx/not-found fx/kubectl-interrupted (fx/result 0 "")]]
-    (is (= :unconfirmed (:termination/status (observe (environment) (fx/namespace-read fx/uid) failure))))))
+    (let [result (observe-with-calls (atom []) (environment) (fx/namespace-read fx/uid) failure)]
+      (is (= :unconfirmed (:termination/status result))))))
 
 (deftest ^{:stratum 2} only-current-exits-of-the-original-workload-count
   (let [env (environment)
