@@ -19,6 +19,8 @@ A declared mode cannot prove that work ran in a capsule. A new attempt must pres
 - Verify the exact binary artifact, descriptor and producing attempt together.
 - Check observed runtime IDs, classes, modes and constraint digests against protected history.
 - Preserve the original producer when the controller later resumes the run.
+- Scan and redact before dating the bundle. Bind the result to the run, then hash the complete signed record.
+- Require independent link verification and the original observations when checking a publication.
 
 ## Testing Plan
 
@@ -27,6 +29,8 @@ Alter bytes, provenance and owner. Exchange runtime observations between attempt
 ## Deployment Plan
 
 The host must retain protected records and verify the actual runtime before recording an observation.
+The host supplies the expected bundle ID and resolves provenance links against protected records.
+This verifier rejects the optional outer signature profile until it can verify that signature independently.
 This component does not qualify a provider.
 
 ## Related Issues/PRs
