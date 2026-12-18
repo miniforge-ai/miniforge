@@ -25,6 +25,16 @@
   (try+ (operation)
     (catch Object _ (:throwable &throw-context))))
 
+(defn- ^{:stratum 0} prepare-dispatch! [kind runtime prepared input record]
+  (try+
+    (anomaly/let-ok [_committing (audit/record! (:context prepared) (:effects-directory runtime)
+                                                (:effect/id record) (:decision prepared))
+                     observed ((:readiness kind) runtime input)
+                     ready ((:admit kind) (assoc observed :proposal (:effect/proposal record)))
+                     _retained (readiness/retain! kind ready record)]
+      ready)
+    (catch clojure.lang.ArityException _ (admission/refused))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} track-transaction! [runtime operation]
@@ -37,11 +47,7 @@
     (authority/call! admission/current-context! runtime issued ready record current-operation)))
 
 (defn ^{:stratum 1} dispatch! [kind runtime issued prepared input record operation]
-  (let [result (anomaly/let-ok [_committing (audit/record! (:context prepared) (:effects-directory runtime)
-                                                        (:effect/id record) (:decision prepared))
-                                observed ((:readiness kind) runtime input)
-                                ready ((:admit kind) (assoc observed :proposal (:effect/proposal record)))
-                                _retained (readiness/retain! kind ready record)]
+  (let [result (anomaly/let-ok [ready (prepare-dispatch! kind runtime prepared input record)]
                  ((:invoke kind) runtime issued ready record operation))]
     (if (anomaly/anomaly? result) (refused result) result)))
 
