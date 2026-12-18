@@ -75,8 +75,8 @@
       (with-redefs [install/fetch-latest-release (lookups calls "v2026.12.17.1")]
         (is (= "2026.12.17.1" (sut/latest-version! path now)))
         (is (= {:checked-at now :latest "2026.12.17.1"} (sut/read-cache path)))
-        (testing "within a day the kept answer is used"
-          (is (= "2026.12.17.1" (sut/latest-version! path (+ now 1000))))
+        (testing "within a day no notice is due"
+          (is (nil? (sut/latest-version! path (+ now 1000))))
           (is (= 1 @calls)))
         (testing "a day later GitHub is asked again"
           (sut/latest-version! path (+ now policy/check-interval-ms))
@@ -107,6 +107,24 @@
     (testing "a failure is silent"
       (with-redefs [sut/terminal? (fn [] (throw (ex-info "boom" {})))]
         (is (nil? (sut/notify! "2026.12.16.1" ["status"])))))))
+
+(deftest ^{:stratum 1} daily-notice-test
+  (let [path  (temp-cache)
+        calls (atom 0)
+        err   (java.io.StringWriter.)]
+    (with-redefs [sut/terminal?                (constantly true)
+                  sut/environment              (constantly {})
+                  sut/cache-file               (constantly path)
+                  install/fetch-latest-release (lookups calls "v2026.12.17.1")]
+      (binding [*err* err]
+        (sut/notify! "2026.12.16.1" ["status"])
+        (sut/notify! "2026.12.16.1" ["version"])
+        (is (= 1 @calls))
+        (is (= 1 (count (str/split-lines (str err)))))
+        (sut/write-cache! path {:checked-at 0 :latest "2026.12.17.1"})
+        (sut/notify! "2026.12.16.1" ["status"])
+        (is (= 2 @calls))
+        (is (= 2 (count (str/split-lines (str err)))))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.cli.update.check-test))
