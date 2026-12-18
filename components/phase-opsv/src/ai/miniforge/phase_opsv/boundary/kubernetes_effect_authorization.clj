@@ -9,11 +9,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} check-current! [current-context! runtime issued ready record]
-  (anomaly/let-ok [ctx (current-context! runtime)
-                  current (grant/current (:authority-directory runtime) (:grant/id issued))]
-    (if (and (= (admission/snapshot ctx) (admission/snapshot (:context ready)))
-             current
+(defn ^{:stratum 0} current-grant! [runtime id record]
+  (anomaly/let-ok [current (grant/current (:authority-directory runtime) id)]
+    (if (and current (= id (:grant/id current) (:effect/grant-id record))
              (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record)
                                                         :usage/count 1}
                                                 ((:clock runtime)))))
@@ -22,7 +20,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} call! [current-context! runtime issued ready record operation]
+(defn- ^{:stratum 1} check-current! [current-context! runtime issued ready record]
+  (anomaly/let-ok [ctx (current-context! runtime)]
+    (if (= (admission/snapshot ctx) (admission/snapshot (:context ready)))
+      (current-grant! runtime (:grant/id issued) record)
+      (admission/refused))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} call! [current-context! runtime issued ready record operation]
   (let [admitted (try+ (check-current! current-context! runtime issued ready record)
                        (catch clojure.lang.ArityException _ (admission/refused)))]
     (anomaly/let-ok [_admitted admitted] (operation))))

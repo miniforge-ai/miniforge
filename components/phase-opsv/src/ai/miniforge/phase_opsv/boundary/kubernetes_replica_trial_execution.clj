@@ -11,7 +11,6 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-effect :as native]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-schema :as input]
-            [ai.miniforge.phase-opsv.run-control :as control]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -37,8 +36,8 @@
 
 (defn ^{:stratum 2} apply! [runtime input]
   (let [interrupted? (volatile! false)
-        stopped? (partial control/stopped? (:control runtime))
-        trial (assoc operation :native (partial native/patch! interrupted? stopped?))]
+        blocked? (partial dispatch/launch-blocked? runtime)
+        trial (assoc operation :native (partial native/patch! interrupted? blocked?))]
     (try+ (execution/execute-forward! trial runtime input)
       (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
 

@@ -47,11 +47,11 @@
   (reset! reached? true)
   (throw (IllegalArgumentException.)))
 
-(defn- ^{:stratum 0} stop-during-preparation! [prepare scenario reached? settings record]
+(defn- ^{:stratum 0} change-during-preparation! [prepare change scenario reached? settings record]
   (let [prepared (prepare settings record)
-        report (trial/change! :stop scenario)]
-    (is (false? (:effects-settled? report)))
-    (is (some? (:grant/revoked-at (trial/current-grant scenario))))
+        report (trial/change! change scenario)]
+    (when (= :stop change) (is (false? (:effects-settled? report))))
+    (when-not (= :expiry change) (is (some? (:grant/revoked-at (trial/current-grant scenario)))))
     (reset! reached? true)
     prepared))
 
@@ -206,8 +206,9 @@
 (deftest ^{:stratum 2} preparation-exception-is-not-an-unknown-submission
   (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
 
-(deftest ^{:stratum 2} stop-during-request-preparation-prevents-transport-start
-  (trial/with-executable #(check-preparation-refusal! (partial stop-during-preparation! http/prepare %) %)))
+(deftest ^{:stratum 2} loss-of-authority-during-request-preparation-prevents-transport-start
+  (doseq [change [:stop :expiry :revoke]]
+    (trial/with-executable #(check-preparation-refusal! (partial change-during-preparation! http/prepare change %) %))))
 
 (deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
   (doseq [failure [(java.io.IOException.) (AssertionError.)]]
