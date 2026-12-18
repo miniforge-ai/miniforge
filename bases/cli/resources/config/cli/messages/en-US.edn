@@ -137,6 +137,7 @@
   :doctor/hint-checkpoints-gc "{older} unchanged for over {days} days; delete them with '{command}'"
   :doctor/summary-ok "All required checks passed."
   :update/running "Running: {command}"
+  :update/notice "{binary} {version} is out (you have {current}). Run `{binary} update` to get it."
   :update/up-to-date "Already on the latest release ({version})."
   :update/updated "Updated from {from} to {to}. `{binary} update --rollback` puts {from} back."
   :update/check-failed "Couldn't read the latest release from GitHub. Check your connection and try again."

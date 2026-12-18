@@ -76,6 +76,7 @@
    [ai.miniforge.cli.main.commands.runtime :as cmd-runtime]
    [ai.miniforge.cli.main.commands.doctor :as cmd-doctor]
    [ai.miniforge.cli.main.commands.update :as cmd-update]
+   [ai.miniforge.cli.update.check :as update-check]
    ;; N5 command modules
    [ai.miniforge.cli.main.commands.workflow-commands :as cmd-workflow]
    [ai.miniforge.cli.main.commands.policy :as cmd-policy]
@@ -741,8 +742,10 @@
   "CLI entry point. A command-line error exits 2: an unknown command lists
    the available ones, and a bad, unknown or missing option prints that
    command's usage (see `parse-errors`). A command group named without a
-   subcommand lists its subcommands."
+   subcommand lists its subcommands. Once a day, in a terminal, a newer
+   release is named on stderr first (see `update-check`)."
   [& args]
+  (update-check/notify! (:version (version/info)) args)
   (try+
     (cli/dispatch (mapv parse-errors/guard-entry dispatch-table) args)
     #_{:clj-kondo/ignore [:unresolved-symbol]}
