@@ -3,6 +3,7 @@
 (ns ai.miniforge.workflow-identity.recovery-test
   (:require [ai.miniforge.runtime-signing.interface :as signing]
             [ai.miniforge.workflow-identity.interface :as identity]
+            [ai.miniforge.workflow-identity.seal :as seal]
             [ai.miniforge.workflow-identity.seal-test :as vectors]
             [clojure.test :refer [deftest is]]))
 
@@ -32,6 +33,16 @@
     {:source source :authorization authorization :fresh fresh :destination (attestation (controller) fresh)}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} verification-stops-at-the-first-refusal
+  (let [{:keys [source destination authorization]} (scenario)
+        seen (atom [])
+        refuse! (fn [_ _ envelope] (swap! seen conj envelope) nil)]
+    (with-redefs [seal/verified-claims refuse!]
+      (is (nil? (verify source destination {})))
+      (is (empty? @seen))
+      (is (nil? (verify source destination authorization)))
+      (is (= [(:identity source)] @seen)))))
 
 (deftest ^{:stratum 2} exact-protected-lineage-allows-a-narrower-runtime-set
   (let [{:keys [source destination authorization fresh]} (scenario)]

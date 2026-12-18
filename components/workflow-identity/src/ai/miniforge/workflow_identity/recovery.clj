@@ -31,12 +31,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verified-claims [{:keys [source destination authorization]} old-envelope fresh-envelope]
-  (when (schema/closed? authorization-fields authorization)
-    (when-let [old (attested source old-envelope)]
-      (when-let [fresh (attested destination fresh-envelope)]
-        (when (and (not= (:workflow/id old) (:workflow/id fresh))
-                   (= (lineage source authorization) (:identity/recovery-of fresh))
-                   (preserves-constraints? old fresh))
-          fresh)))))
+  (let [authorized-shape? (schema/closed? authorization-fields authorization)
+        old (when authorized-shape? (attested source old-envelope))
+        fresh (when old (attested destination fresh-envelope))]
+    (when (and fresh
+               (not= (:workflow/id old) (:workflow/id fresh))
+               (= (lineage source authorization) (:identity/recovery-of fresh))
+               (preserves-constraints? old fresh))
+      fresh)))
 
 (comment (verified-claims nil nil nil))
