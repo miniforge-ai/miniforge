@@ -21,18 +21,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} launch! [stage settings record]
-  ;; After start! is entered a throw cannot establish non-submission.
-  (when-let [prepared (prepare! settings record)]
-    (vreset! stage ::starting)
-    (http/start! prepared)))
+(defn- ^{:stratum 1} launch! [stage settings record stopped?]
+  ;; A stop can win during preparation. After start! a throw cannot prove non-submission.
+  (let [prepared (prepare! settings record)]
+    (when (and prepared (not (stopped?)))
+      (vreset! stage ::starting)
+      (http/start! prepared))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics]
+(defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics stopped?]
   (let [stage (volatile! ::admitting)
         admission (partial admit! stage dispatch)
-        start! (partial launch! stage settings record)
+        start! (partial launch! stage settings record stopped?)
         result (effect/call-with-provider-handoff! admission start! observe! diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))
 

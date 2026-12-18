@@ -18,8 +18,10 @@ their synchronous observed-result contract.
 A pending HTTP response must not hold the admission scope. It must
 still count as unresolved work when the supervisor reports whether a
 stop has settled. A stop that defeats the last local launch guard sends
-no PATCH. Once the transport owns the request, a stop revokes the grant
-and does not recall the request or declare the effect settled.
+no PATCH. Recheck the run and supervisor fences after HTTP request
+preparation, immediately before start. Once the transport owns the
+request, a stop revokes the grant and does not recall the request or
+declare the effect settled.
 
 ## Changes in detail
 

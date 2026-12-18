@@ -47,6 +47,14 @@
   (reset! reached? true)
   (throw (IllegalArgumentException.)))
 
+(defn- ^{:stratum 0} stop-during-preparation! [prepare scenario reached? settings record]
+  (let [prepared (prepare settings record)
+        report (trial/change! :stop scenario)]
+    (is (false? (:effects-settled? report)))
+    (is (some? (:grant/revoked-at (trial/current-grant scenario))))
+    (reset! reached? true)
+    prepared))
+
 (defn- ^{:stratum 0} capture-fatal! [invoke!]
   (try+ (invoke!) nil (catch Error error error)))
 
@@ -193,6 +201,9 @@
 
 (deftest ^{:stratum 2} preparation-exception-is-not-an-unknown-submission
   (trial/with-executable (partial check-preparation-refusal! fail-preparation!)))
+
+(deftest ^{:stratum 2} stop-during-request-preparation-prevents-transport-start
+  (trial/with-executable #(check-preparation-refusal! (partial stop-during-preparation! http/prepare %) %)))
 
 (deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
   (doseq [failure [(java.io.IOException.) (AssertionError.)]]
