@@ -44,7 +44,27 @@
 (defn ^{:stratum 0} staged? [directory]
   (seq (str/trim (:out (process/shell {:dir directory :out :string} "git" "diff" "--cached" "--name-only")))))
 
+(defn ^{:stratum 0} successful-turn? [attempts id status]
+  (let [matches (filter #(= id (:id %)) attempts)
+        record (first matches)]
+    (cond
+      (str/blank? id) (contains? #{"no_candidate" "daily_budget"} status)
+      (not= 1 (count matches)) false
+      (= "tabled" (:status record)) (contains? #{"factory_reported_already_satisfied" "baseline_already_satisfied"}
+                                              (:reason record))
+      (= "adopted" (:status record)) (and (true? (:experiment_passed record)) (not (str/blank? (:merge_commit record))))
+      (= "pr_open" (:status record)) (true? (:experiment_passed record))
+      :else false)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-outcome! [args]
+  (let [[state id status] args
+        policy (config/load "bases/cli/resources/config/cli/catalog.edn")
+        path (fs/path state (get-in policy [:paths :ledger]))
+        attempts (when (fs/exists? path) (:attempts (json/parse-string (slurp (str path)) true)))]
+    (when-not (successful-turn? attempts id status)
+      (throw (ex-info (str :catalog/unsuccessful-turn) {:attempt-id id :cycle-status status})))))
 
 (defn ^{:stratum 1} configure-repository! [directory name email]
   (command! directory "git" "config" "user.name" name)

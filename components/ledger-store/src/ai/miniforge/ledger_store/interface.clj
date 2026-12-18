@@ -25,14 +25,19 @@
    these stores began."
   (:require
    [ai.miniforge.ledger-store.file :as file]
+   [ai.miniforge.ledger-store.interface.protocol :as protocol]
    [ai.miniforge.ledger-store.history-transfer :as history-transfer]
    [ai.miniforge.ledger-store.journal :as journal]
+   [ai.miniforge.ledger-store.pinned :as pinned]
    [ai.miniforge.ledger-store.memory :as memory]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [ai.miniforge.ledger-store.transfer :as transfer]
    [ai.miniforge.ledger-store.validation :as v]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} durable? [store]
+  (and (satisfies? protocol/DurableLedger store) (protocol/durable? store)))
 
 (defn ^{:stratum 0} memory-ledger
   "An empty ledger store held in memory. It does not survive its process:
@@ -63,6 +68,11 @@
    unavailable."
   [dir]
   (or (v/check v/LocalPath dir) (journal/create dir)))
+
+(defn ^{:stratum 0} pin-store
+  "Guard ledger operations against changes to an acknowledged durable generation."
+  [ledger identity]
+  (pinned/create ledger identity))
 
 (defn ^{:stratum 0} ledger-history
   "Every revision of key `k` in the journal ledger under `dir`, oldest

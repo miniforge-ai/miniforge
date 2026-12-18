@@ -22,6 +22,7 @@
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.refusal :as refusal]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -56,7 +57,7 @@
                  :else
                  (anomaly/let-ok [allowed (injected/called :recovery-authorizer authorize! (authority-context stored))]
                    (if (true? allowed)
-                     (execution/enqueue! svc run request)
+                     (or (write/require-ready svc) (execution/enqueue! svc run request))
                      :unconfirmed-authorization)))))))
 
 ;------------------------------------------------------------------------------ Layer 2

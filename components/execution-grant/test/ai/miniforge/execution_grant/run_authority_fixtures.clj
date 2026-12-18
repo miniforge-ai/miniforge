@@ -40,19 +40,23 @@
 
 (def ^{:stratum 0} root (Object.))
 
+(def ^{:stratum 0} identity-digest (format "%064x" 1))
+
+(def ^{:stratum 0} other-identity-digest (format "%064x" 2))
+
 (defn ^{:stratum 0} reply
   "Mirror the worker's closed reply, including the checksum of the opaque text."
   [status content]
   {:record/status status :record/content content
    :record/checksum (if content (hash/content-hash content) :absent)})
 
-(defn ^{:stratum 0} active [id]
-  {:workflow-run/id id :authority/state :active :authority/created-at now})
-
 (defn ^{:stratum 0} stopped [request]
   (assoc request :authority/state :full-stop))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} active [id]
+  {:workflow-run/id id :authority/state :active :authority/created-at now})
 
 (defn ^{:stratum 1} issued-grant []
   (let [expires-at (.plusSeconds now grant-lifetime-seconds)]

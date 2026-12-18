@@ -70,7 +70,18 @@ Explicit API rejections are recorded separately and can be retried on a later
 run after configuration is fixed. Rate-limit rejections have a cooldown.
 Completed cards are hypotheses from bounded static inspection. Citation checks
 prove anchor integrity. They do not prove benefit, global novelty, or complete
-knowledge of the target. Product review inspects at most six files and reassesses
+knowledge of the target. Product review searches a commit-pinned public archive for Clojure definitions,
+keywords and namespace references in component and base source files. The compressed
+archive counts against the shared collection budget and is discarded after reading.
+The assessment records the three strongest lexical matches per idea when available.
+Matches guide inspection. They cannot establish a missing capability.
+Each assessment records which matches were inspected, ruled out or unresolved.
+To rule out an unselected match, the assessor must give a reason specific to
+that idea and path. Any unresolved match keeps the idea out of the review queue.
+Selected Clojure files share a per-file character budget across matching
+definitions and references. Other supported files, including EDN registries,
+remain available for inspection. Citation checks use each complete selected file.
+The model inspects excerpts from at most six files and reassesses
 at most 16 recent, undecided cards per run. Older cards remain in the catalog.
 Earlier product judgments retain their source and target revisions. Only the
 current batch contributes to the active review queue; earlier judgments are marked stale.
@@ -83,3 +94,18 @@ python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
 
 The tests cover model requests, checkpoint reuse, source and product citations,
 review limits, persistent choices, and escaping untrusted content in the site.
+
+### Reading the evaluation
+
+Each projection writes `products/miniforge/evaluation.json`. Reviewers record a
+scoped capability judgment and supporting symbol in `capability-audits.json`
+for each ranked card and revision pair. The model never sees these labels.
+The December 8 retrospective includes a known retrieval regression and partial
+gaps. It cannot estimate performance on unseen ideas. Uncertain cases reduce
+coverage and stay outside the resolved denominator.
+
+Lifetime rates count distinct attempts including failures and pending work.
+A retry belongs to the same attempt. Improvement requires a recorded pass on
+matched regression receipts. Adoption additionally requires a matching merged
+head. These measure regression outcomes, not general productivity. An empty
+denominator yields null.

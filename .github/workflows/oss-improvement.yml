@@ -3,6 +3,10 @@ name: OSS improvement
 on:
   workflow_dispatch:
     inputs:
+      fresh_after_id:
+        description: Start a new attempt on main after an expired unpublished worker failure
+        required: false
+        type: string
       retry_id:
         description: Replay an unpublished failed attempt after a runtime repair
         required: false
@@ -68,10 +72,12 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_FRESH_AFTER_ID: ${{ inputs.fresh_after_id }}
           OSS_RETRY_ID: ${{ inputs.retry_id }}
         run: >-
           bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
           --request "$GITHUB_WORKSPACE/request.json" --retry-id "$OSS_RETRY_ID"
+          --fresh-after-id "$OSS_FRESH_AFTER_ID"
       - uses: actions/upload-artifact@v4
         if: steps.turn.outputs.worker_required == 'true'
         with:
@@ -297,3 +303,9 @@ jobs:
           path: state/site
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Check the persisted implementation outcome
+        working-directory: source
+        env:
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+          CYCLE_STATUS: ${{ needs.cycle.outputs.status }}
+        run: bb catalog:check-outcome "$GITHUB_WORKSPACE/state" "$ATTEMPT_ID" "$CYCLE_STATUS"

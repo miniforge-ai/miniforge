@@ -54,6 +54,10 @@
   (and (satisfies? protocol/ResourceLimits runner)
        (true? (invoke :resource-limits? protocol/resource-limits? runner []))))
 
+(defn ^{:stratum 1} write-ready? [runner]
+  (or (not (satisfies? protocol/WriteReadiness runner))
+      (true? (invoke :write-ready? protocol/write-ready? runner []))))
+
 (defn- ^{:stratum 1} call [port args-schema output-ok? f adapter args]
   (let [valid? (m/validate args-schema args)
         output (when valid? (invoke port f adapter args))]

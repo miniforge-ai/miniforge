@@ -20,6 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-store.interface :as store]
@@ -232,6 +233,25 @@
           (is (= :not-write-ready (code (service/reconcile-prestart-cancel! fenced scope run-id control-id))))
           (is (= history (store/run-history ledger run-id)))))
       (is (= after (:state (service/reconcile-prestart-cancel! svc scope run-id control-id)))))))
+
+(deftest ^{:stratum 2} test-prestart-cancellation-remains-writable-during-runner-outage
+  (let [ledger (store/memory-store)
+        available? (atom true)
+        adapter (reify runner/JobRunner
+                  (start! [_ launch] {:job-runner/run-id (:launch/run-id launch)})
+                  (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})
+                  runner/WriteReadiness
+                  (write-ready? [_] @available?))
+        svc (service/service (f/ports {:store ledger :runner adapter :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "runner-outage" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (reset! available? false)
+    (is (= {:readiness/write? false} (service/readiness svc)))
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (is (= :applied (:state (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+    (is (= :verified (:state (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+    (is (= :cancelled (get-in (service/inspect svc owner run-id) [:execution :state])))))
 
 (deftest ^{:stratum 2} test-claim-rechecks-ownership-after-a-stale-control-write
   (let [ledger (store/memory-store)

@@ -28,14 +28,19 @@
    [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
+   [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
+   [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.lifecycle.revocation-publisher :as revocation]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
+   [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.ledger-store.interface :as ledger-store]))
+   [clojure.java.io :as io]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,7 +79,12 @@
    of the same request reconciles the reservation with what the provider
    holds before submitting anything new. `:current-grant` is the trusted
    grant authority: `(current-grant grant-id)` returns that grant as it
-   stands now, revocation included, nil when absent, or an anomaly. The
+   stands now, revocation included, nil when absent, or an anomaly. Hosted
+   controllers supply :model-grant-directory and an independently retained
+   :model-authority-pin for the physical store and its local lock domain.
+   That store supplies every hosted grant read and write. Operators fence
+   the old domain before changing the pin. The trusted
+   :verify-model-owner-gone! port verifies that fence for recovery. The
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy, export and judge also need the acquire's grant to still authorize
@@ -120,6 +130,95 @@
    namespace now carries another UID."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/readiness c acting lease)))
+
+(defn ^{:stratum 0} active-lease
+  "The live, ready lease and its expiry. Verify the provider UID and reread
+   the controller ledger for the acquiring principal, generation and active
+   state. Recheck the provision grant and the ledger after that lookup.
+   Returns nil or an anomaly when the lease cannot authorize new work."
+  [c acting lease]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease)
+      (active-lease/active-lease c acting lease)))
+
+(defn ^{:stratum 0} durable-lease-store? [c]
+  (ledger-store/durable? (:controller/ledger c)))
+
+(defn ^{:stratum 0} lease-store-identity! [c create?]
+  (let [ledger (:controller/ledger c)]
+    (when (satisfies? store/PinnedStore ledger) (store/store-identity! ledger create?))))
+
+(defn ^{:stratum 0} probe-lease-store!
+  "Confirm a bounded write beside the lease records; callers bound waiting."
+  [c]
+  (let [ledger (:controller/ledger c)]
+    (when (satisfies? store/PinnedStore ledger) (store/probe-pinned! ledger))))
+
+(defn ^{:stratum 0} pin-lease-controller [c expected]
+  (anomaly/let-ok [ledger (ledger-store/pin-store (:controller/ledger c) expected)]
+    (assoc c :controller/ledger ledger)))
+
+(defn ^{:stratum 0} placement-lease
+  "Recover the exact recorded lease for a trusted placement request, even when expired.
+   Requires the original tenant, principal and placement-tagged request."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
+                   entry (controller/entry c (lease/request-key request))]
+    (when (and (:environment/placement-id request)
+               (= (:acting/tenant-id acting) (:environment/tenant-id request))
+               (= (:acting/principal-id acting) (:environment/principal-id request)))
+      (if (= request (:entry/request entry))
+        (lease/current-lease entry)
+        (some (fn [evidence]
+                (when (and (= (:acting/principal-id acting) (:principal evidence))
+                           (= (lease/request-digest request) (:request-digest evidence)))
+                  (:lease evidence)))
+              (vals (:entry/released-placements entry)))))))
+
+(defn ^{:stratum 0} placement-absent?
+  "Confirm a tagged reservation ended without creating a workload."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
+                   entry (controller/entry c (lease/request-key request))]
+    (and (:environment/placement-id request)
+         (= (:acting/tenant-id acting) (:environment/tenant-id request))
+         (= (:acting/principal-id acting) (:environment/principal-id request))
+         (or (and (= request (:entry/request entry)) (= :state/released (:entry/state entry))
+                  (true? (:entry/no-workload? entry)))
+             (contains? (:entry/no-workload-placements entry) (lease/request-digest request))))))
+
+(defn ^{:stratum 0} placement-deleted?
+  "True when the exact placement's provider deletion is verified in the lease ledger."
+  [c acting lease]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Lease lease)
+                   entry (controller/entry c (lease/lease-key lease))]
+    (or (lease/released-placement? entry acting lease)
+        (and (= lease (lease/current-lease entry))
+             (= (:acting/tenant-id acting) (:lease/tenant-id lease))
+             (= (:acting/principal-id acting) (get-in entry [:entry/request :environment/principal-id]))
+             (cleanup/verified-cleanup? entry lease)))))
+
+(defn ^{:stratum 0} model-authority-store
+  "The verified store identity and path used by the hosted controller."
+  [c]
+  (:controller/model-authority c))
+
+(defn ^{:stratum 0} model-clock
+  "Runtime clock used for the lease and all hosted model authority deadlines."
+  [c]
+  (:controller/clock c))
+
+(defn ^{:stratum 0} model-dispatch!
+  "Admit one trusted synchronous model operation on the live lease and
+   retain the admission until the operation returns. A concurrent cancel or
+   provision revocation either refuses admission or observes it in flight.
+   Persist the effect ID under its recovery lock. Pass dispatch! the
+   provision grant ID, a function that returns the earliest live authority
+   deadline, the acquired lock identity, and a check that the lock and
+   store are still current. The callback returns an anomaly or the
+   :call/value and :call/steps for the operation receipt."
+  [c acting lease effect-id dispatch!]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease :uuid effect-id fn? dispatch!)
+      (lifecycle/model-dispatch! c acting lease effect-id dispatch!)))
 
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
@@ -209,6 +308,10 @@
    This does not release environments or implement N8 full stop."
   [c acting grant-id]
   (or (v/check v/Acting acting :uuid grant-id) (revocation/publish! c acting grant-id)))
+
+(def ^{:stratum 0} finish-cleanup!
+  "Run trusted lease cleanup on a separate thread while retaining the caller's interrupt."
+  support/uninterruptible)
 
 (defn ^{:stratum 0} release!
   "Deprovision the environment. `{:call/outcome :outcome/applied}` only when
@@ -384,6 +487,13 @@
    grant reads and operator revocation use this same store, never a
    caller-selected port. Use the ledger shared by the running workloads."
   [dir opts]
-  (anomaly/let-ok [_ (v/check v/LocalPath dir)
-                   c (create-controller (assoc opts :current-grant (partial grant/current dir)))]
-    (assoc c :controller/revoke-grant! (partial grant/revoke-stored! dir))))
+  (anomaly/let-ok [_ (v/check v/LocalPath dir)]
+    (let [hosted-dir (:model-grant-directory opts)
+          path (fn [d] (.normalize (.toPath (.getAbsoluteFile (io/file d)))))]
+      (cond
+        (nil? hosted-dir)
+        (anomaly/let-ok [c (create-controller (assoc opts :current-grant (partial grant/current dir)))]
+          (assoc c :controller/revoke-grant! (partial grant/revoke-stored! dir)))
+        (and (string? hosted-dir) (= (path dir) (path hosted-dir)))
+        (create-controller opts)
+        :else (refusal/reason-anomaly :anomalies.agent-environment/invalid-input {})))))
