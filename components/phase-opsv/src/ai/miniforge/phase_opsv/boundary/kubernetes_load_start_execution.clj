@@ -19,7 +19,7 @@
   (proposal/prepare! (:context ready) input))
 
 (defn- ^{:stratum 0} patch! [runtime ctx input record dispatch]
-  (let [start! (partial dispatch/start-forward! runtime record)]
+  (let [start! (partial dispatch/start-forward! runtime ctx record)]
     (native/patch-with! start! (provider/from-input ctx input) record dispatch)))
 
 ;------------------------------------------------------------------------------ Layer 1

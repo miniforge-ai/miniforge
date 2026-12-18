@@ -43,7 +43,7 @@
     (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))))
 
 (deftest ^{:stratum 2} authority-loss-during-preparation-refuses-gate-release
-  (doseq [change [:stop :expiry :revoke]]
+  (doseq [change [:stop :expiry :revoke :policy]]
     (start/with-startable (partial check-refusal! start/execute start/mutations change))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))
