@@ -18,8 +18,9 @@
 (defn- ^{:stratum 0} prepare! [ready input]
   (proposal/prepare! (:context ready) input))
 
-(defn- ^{:stratum 0} patch! [ctx input record dispatch]
-  (native/patch! (provider/from-input ctx input) record dispatch))
+(defn- ^{:stratum 0} patch! [runtime ctx input record dispatch]
+  (let [start! (partial dispatch/start-forward! runtime record)]
+    (native/patch-with! start! (provider/from-input ctx input) record dispatch)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -28,7 +29,6 @@
     :effect-id :effect/id
     :readiness admission/readiness!
     :prepare prepare!
-    :native patch!
     :issue authority/issue!
     :invoke dispatch/invoke-tracked!
     :track-transaction dispatch/track-transaction!
@@ -37,7 +37,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} start! [runtime input] (execution/execute-forward! operation runtime input))
+(defn ^{:stratum 2} start! [runtime input]
+  (let [release (assoc operation :native (partial patch! runtime))]
+    (execution/execute-forward! release runtime input)))
 
 (comment
   (start! {} {}))

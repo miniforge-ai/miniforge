@@ -5,6 +5,7 @@
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
+            [ai.miniforge.phase-opsv.kubernetes-load-start-execution-fixtures :as start]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,5 +39,9 @@
 (deftest ^{:stratum 2} authority-loss-during-preparation-refuses-pod-creation
   (doseq [change [:stop :expiry :revoke]]
     (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))))
+
+(deftest ^{:stratum 2} authority-loss-during-preparation-refuses-gate-release
+  (doseq [change [:stop :expiry :revoke]]
+    (start/with-startable (partial check-refusal! start/execute start/mutations change))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))

@@ -23,6 +23,9 @@ and launch at most one PATCH. Observe its receipt after admission
 returns and retain transaction accounting through final audit.
 A receipt confirms gate release, not traffic, SLOs, or recovery.
 Reuse the stop-during-observation fixture for both load operations.
+After request preparation, the same final check as Pod creation
+refuses an expired or revoked grant or a stopped run before launch.
+This forward check does not relax independent recovery admission.
 
 ## Testing plan
 
