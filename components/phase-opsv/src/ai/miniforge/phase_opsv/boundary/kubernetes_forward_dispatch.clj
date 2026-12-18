@@ -13,6 +13,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} launch-blocked? [runtime record]
+  (or (anomaly/anomaly? (authority/current-grant! runtime (:effect/grant-id record) record))
+      (control/stopped? (:control runtime))))
+
 (defn- ^{:stratum 0} refused [failure]
   {:effect/outcome :failed
    :effect/failure (msg/ts :experiment/native-start-refused)
