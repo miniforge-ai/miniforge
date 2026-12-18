@@ -18,9 +18,6 @@
 (defn ^{:stratum 0} unconfirmed []
   (outcome/failure :unknown-outcome :load/cleanup-unconfirmed))
 
-(defn ^{:stratum 0} refused []
-  (outcome/failure :failed :load/cleanup-submission-refused))
-
 (defn- ^{:stratum 0} observation [record response]
   (let [resource (binding/reference record)
         revision (get-in response ["metadata" "resourceVersion"])
