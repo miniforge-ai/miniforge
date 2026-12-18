@@ -34,8 +34,9 @@
 
 (defn ^{:stratum 0} with-current-record!
   "Read an existing record under a caller-held publication fence. Invoke a
-   trusted synchronous accept! once with the observed reply, or refuse. Never
-   await provider completion inside accept!. A failure after callback entry
+   trusted synchronous accept! once with the observed reply, or refuse. Only
+   one local launch may hold the guard across all record IDs. Never await
+   provider completion inside accept!. A failure after callback entry
    does not prove non-submission. Keep the qualified root live throughout."
   [root id budget accept!]
   (if (m/validate record-call/GuardArguments [root id budget accept!])

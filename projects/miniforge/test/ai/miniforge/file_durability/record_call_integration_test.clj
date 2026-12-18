@@ -6,6 +6,7 @@
             [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.anchored-probe :as anchored]
             [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
+            [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
             [ai.miniforge.file-durability.boundary.record-exchange :as exchange]
             [ai.miniforge.file-durability.boundary.record-frames :as frames]
             [ai.miniforge.file-durability.boundary.record-process :as process]
@@ -89,10 +90,16 @@
      (let [handle (qualification/qualify! root)
            child (volatile! nil)
            sent (promise)
+           budgets (atom {})
+           waited (promise)
            budget (assoc fixture/budget :record/startup-timeout-ms faults/timeout-ms)]
        (with-redefs [process/start! (partial faults/start! child :never-ready)
+                     deadline/after-ms (partial faults/track-deadline budgets deadline/after-ms)
+                     deadline/remaining-ms (partial faults/observe-wait budgets waited deadline/remaining-ms)
                      exchange/send-request! (partial faults/observe-send! sent exchange/send-request!)]
          (is (anomaly/anomaly? (durability/operate-record! handle (record/request :reserve) budget))))
+       (is (not= (:record/timeout-ms budget) (:record/startup-timeout-ms budget)))
+       (is (= (:record/startup-timeout-ms budget) (deref waited 0 nil)))
        (is (not (realized? sent)))
        (is (false? (some-> ^Process @child .isAlive)))))))
 
