@@ -111,11 +111,6 @@ jobs:
       # A tag push or dispatch is someone's decision to release, so it
       # always proceeds. A continuous release skips, without failing,
       # while an open issue carries the release-blocker label (or the
-      # label search fails), and when a v* tag already names the commit
-      # (released by hand before its CI run finished).
-      # A tag push or dispatch is someone's decision to release, so it
-      # always proceeds. A continuous release skips, without failing,
-      # while an open issue carries the release-blocker label (or the
       # label lookup fails). It releases main's newest commit, never an
       # older one: when main has moved past the commit this CI run
       # tested, it releases the newer tip instead if the tip's own CI
@@ -159,7 +154,10 @@ jobs:
             fi
             if [[ "$proceed" == true ]]; then
               tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
-                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || tagged=""
+                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || {
+                echo "::error::Could not check existing tags for $release_sha; refusing to release."
+                exit 1
+              }
               if [[ -n "$tagged" ]]; then
                 echo "$release_sha is already released as ${tagged#refs/tags/}; nothing to do."
                 proceed=false
@@ -196,6 +194,7 @@ jobs:
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
             # Today's next N, as `bb release` picks it (release/next-datever):
             # one past the highest whole vYYYY.MM.DD.N tag of the day (UTC).
+            set -o pipefail
             day=$(date -u +%Y.%m.%d)
             n=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$day.*" |
               sed -nE "s#^[0-9a-f]+\trefs/tags/v${day//./\\.}\.([0-9]+)\$#\1#p" |
