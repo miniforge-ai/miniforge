@@ -23,6 +23,7 @@
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.fixture :as fixture]
    [ai.miniforge.job-runner-environment.interface :as hosted]
    [ai.miniforge.worker-model.interface :as model]
@@ -129,6 +130,12 @@
               (is (anomaly/anomaly? ((:renew-credential! restarted) digest)))
               (is (not (anomaly/anomaly? (grant/revoke-stored! root (:grant/id spend-grant) :revocation/operator @now))))
               (is (anomaly/anomaly? ((:renew-credential! restarted) (hash/content-hash token))))
+              (let [wc (:worker-controller restarted)
+                    refused (worker/send-input! wc acting spend-grant next "A revoked grant cannot launch")]
+                (is (= :anomalies.agent-worker/worker-preflight-failed (anomaly/subtype refused)))
+                (is (not (true? (get-in refused [:anomaly/data :call/may-still-run?]))))
+                (is (= :state/completed (:status/state (worker/inspect wc acting next))))
+                (is (= 2 (count (launches commands)))))
               (is (not (str/includes? (pr-str (fixture/ledger-entries root)) token)))
               (let [record ((:with-worker-record! peer) id binding (fn [retained _] retained))
                     encoded (pr-str record)]
@@ -264,3 +271,55 @@
                   :placement/renewal-ids #{(:credential/id renewed)}}
                  ((:close-placement! authority) (:placement/id handoff))))
           (is (hosted/recover-placement! (:environment options) authority handoff)))))))
+
+(deftest ^{:stratum 2} test-concurrent-supervisors-share-one-native-start
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root options)
+            entered (promise)
+            release (promise)
+            publish! durability/publish-bytes!]
+        (with-redefs [durability/publish-bytes!
+                      (fn [tmp bytes place!]
+                        (when (str/includes? (String. ^bytes bytes "UTF-8") ":record/submission")
+                          (deliver entered true) @release)
+                        (publish! tmp bytes place!))]
+          (let [winner (future (hosted/resume-placement! options plan handoff))]
+            (try
+              (is (true? (deref entered 5000 false)))
+              (is (= :anomalies.execution-grant/admission-busy
+                     (anomaly/subtype (hosted/resume-placement! options plan handoff))))
+              (is (empty? (launches commands)))
+              (finally (deliver release true)))
+            (let [started (deref winner 10000 nil)
+                  recovered (hosted/resume-placement! options plan handoff)]
+              (is (= 1 (:session/turn (:session started))))
+              (is (= (:session started) (:session recovered)))
+              (is (= 1 (count (launches commands))))
+              (is (hosted/recover-placement! (:environment options) authority handoff)))))))))
+
+(deftest ^{:stratum 2} test-business-acceptance-checks-the-latest-native-turn
+  (doseq [completed? [true false]]
+    (fixture/with-root
+      (fn [root]
+        (let [{:keys [options environment]} (fixture/runtime root
+                                             (fn [command answer]
+                                               (let [script (last (:exec/argv command))]
+                                                 (if (and (not completed?) (str/includes? script "1-2") (str/includes? script "'status'"))
+                                                   (assoc answer :exec/stdout "1\n") answer))))
+              admitted (atom nil)
+              authority (authority-for options)
+              _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+              instance (hosted/environment-runner
+                        (assoc options :load-workflow identity
+                               :placement! (fn [_ id _ resources] (reset! admitted (fixture/plan root id resources)))
+                               :run-placed! (fn [_ _ _ {:keys [acting lease worker-controller session]}]
+                                              (write-native-session! environment acting lease)
+                                              (is (= 2 (:session/turn (worker/send-input! worker-controller acting (:spend-grant @admitted) session "Continue"))))
+                                              :completed)))]
+          (try
+            (is (= (if completed? :completed :failed)
+                   (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+            (finally (runner/shutdown! instance))))))))

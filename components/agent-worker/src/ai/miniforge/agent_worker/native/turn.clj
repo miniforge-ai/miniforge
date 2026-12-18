@@ -53,9 +53,9 @@
    the command may have started the harness before it failed, as when the
    environment answers with its ledger's failure because it cannot clear the
    call's admission, the shell is killed after the start and exits nonzero,
-   or the pid cannot be printed. A launch that started nothing, refused
-   before any provider or whose inputs could not move, is marked too;
-   recovery then finds nothing launched."
+   or the pid cannot be printed. A call to the environment that was refused
+   before reaching the provider is marked conservatively too. A known
+   credential refusal before calling the environment is not dispatched."
   [pid]
   (cond-> pid (anomaly/anomaly? pid) (assoc-in [:anomaly/data :call/may-still-run?] true)))
 
@@ -65,19 +65,20 @@
   (if-let [credential! (:native/credential! native)]
     (let [token (credential!)]
       (if (governed/credential? token)
-        (let [answer (command/sh! handle (settings/timeout-ms)
-                                  script (str token "\n"))]
+        (let [answer (command/sh! handle (settings/timeout-ms) script (str token "\n"))]
           ;; A guest can echo its input. Only the expected native reference
           ;; is consumed, and provider diagnostic bodies never retain the bearer.
-          (if (anomaly/anomaly? answer)
-            (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed
-                                 (msg/t :anomalies.agent-worker/launch-failed) {})
-            (-> answer
-                (update :exec/stdout #(if (str/includes? (str %) token) "" %))
-                (assoc :exec/stderr ""))))
-        (refusal/reason-anomaly :anomalies.agent-worker/worker-preflight-failed
-                                {:failures [:anomalies.agent-worker/credential-missing]})))
-    (command/sh! handle (settings/timeout-ms) script)))
+          {:launch/dispatched? true
+           :launch/result (if (anomaly/anomaly? answer)
+                            (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed
+                                                 (msg/t :anomalies.agent-worker/launch-failed) {})
+                            (-> answer
+                                (update :exec/stdout #(if (str/includes? (str %) token) "" %))
+                                (assoc :exec/stderr "")))})
+        {:launch/dispatched? false
+         :launch/result (refusal/reason-anomaly :anomalies.agent-worker/worker-preflight-failed
+                                                {:failures [:anomalies.agent-worker/credential-missing]})}))
+    {:launch/dispatched? true :launch/result (command/sh! handle (settings/timeout-ms) script)}))
 
 (defn- ^{:stratum 0} write-inputs!
   "Write the turn's prompt, its `turn-key` and, for a settings-file backend,
@@ -212,9 +213,11 @@
         recorded (recorded-launch handle config attempt turn)
         launched (when-not recorded
                    (anomaly/let-ok [_ (write-inputs! native handle staging text key)]
-                     (dispatched (launched-pid (launch-script! native handle (shell/launch-script (:config/workdir config) dir staging
-                                                                                        (command/argv native config dir native-id)
-                                                                                        (when (:native/credential! native) governed/credential-env)))))))
+                     (let [{:launch/keys [dispatched? result]}
+                           (launch-script! native handle (shell/launch-script (:config/workdir config) dir staging
+                                                                              (command/argv native config dir native-id)
+                                                                              (when (:native/credential! native) governed/credential-env)))]
+                       (cond-> (launched-pid result) dispatched? dispatched))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
         own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found key))]
