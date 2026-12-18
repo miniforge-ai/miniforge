@@ -31,7 +31,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} admit!
+(defn- ^{:stratum 1} resolved-claims [controller request resolution snapshots]
+  (merge (select-keys controller [:tenant/id :authority/root-id])
+         (select-keys resolution [:principal/id :policy/revision])
+         (select-keys request [:workflow/id])
+         (definition-claims resolution)
+         (mode-claims request resolution)
+         (inputs/hashes snapshots)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} admit!
   "Issue a fresh identity only after pinning every admitted input. :resolve-inputs authenticates
    the actor, resolves exact revisions and enforces task and policy restrictions in the controller."
   [{:keys [resolve-inputs authorize?] :as controller} request actor]
@@ -41,12 +51,7 @@
              (not (contains? request :identity/recovery-of)))
     (when-let [resolution (resolve-inputs request actor)]
       (when-let [snapshots (inputs/freeze (:inputs resolution))]
-        (let [claims (merge (select-keys controller [:tenant/id :authority/root-id])
-                            (select-keys resolution [:principal/id :policy/revision])
-                            (select-keys request [:workflow/id])
-                            (definition-claims resolution)
-                            (mode-claims request resolution)
-                            (inputs/hashes snapshots))]
+        (let [claims (resolved-claims controller request resolution snapshots)]
           (when (and (schema/claims? claims)
                      (true? (authorize? :admit claims nil actor))
                      (inputs/retain! controller claims snapshots))
