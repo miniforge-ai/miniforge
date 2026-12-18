@@ -38,6 +38,7 @@
    [ai.miniforge.agent-environment-kubernetes.release :as release]
    [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment-kubernetes.termination :as termination]
    [ai.miniforge.agent-environment-kubernetes.workload :as workload]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -243,6 +244,12 @@
         check-pods (check-pod/cleared! run (:target/namespace placed))]
     {:stop/workload workload
      :stop/check-pods check-pods}))
+
+(defn ^{:stratum 1} observe-termination! [provider environment]
+  (if (termination/bound-environment? environment)
+    (let [budget (get-in provider [:settings :kubernetes/command-timeout-ms])]
+      (termination/observe! (runner-for provider budget :operation) environment))
+    termination/unresolved))
 
 (defn- ^{:stratum 1} guarded
   "`(f run placed)` only while a read through `run` on the target's cluster

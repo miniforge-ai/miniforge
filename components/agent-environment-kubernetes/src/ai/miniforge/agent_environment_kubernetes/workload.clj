@@ -29,12 +29,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} matches-placement?
+(defn ^{:stratum 0} matches-placement?
   [expected observed]
   (let [placement [:namespace :name :ownerReferences]
         labels (:labels observed)]
     (and (= (select-keys expected placement) (select-keys observed placement))
-         (nil? (:deletionTimestamp observed))
          (map? labels)
          (every? (fn [[k value]] (= value (get labels (keyword k)))) (:labels expected)))))
 
@@ -63,6 +62,7 @@
         metadata (:metadata created)
         uid (:uid metadata)]
     (when (and (string? uid) (not (str/blank? uid)) (not (str/includes? uid "/"))
+               (nil? (:deletionTimestamp metadata))
                (= (:apiVersion manifest) (:apiVersion created))
                (= (:kind manifest) (:kind created))
                (matches-placement? (:metadata manifest) metadata))
