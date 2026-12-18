@@ -1,0 +1,26 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.phase-opsv.boundary.kubernetes-grant-window
+  (:require [ai.miniforge.execution-grant.interface :as grant])
+  (:import [java.time Duration]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} monotonic-nanos [] (System/nanoTime))
+
+(defn- ^{:stratum 0} allowed? [current record now]
+  (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record) :usage/count 1} now)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} unchanged-and-live? [runtime current record]
+  ;; Charge clock and storage latency against launch authority, never the response timeout.
+  (let [start (monotonic-nanos)
+        now ((:clock runtime))]
+    (and (allowed? current record now)
+         (= current (grant/current (:authority-directory runtime) (:grant/id current)))
+         (let [lifetime (Duration/between now (:grant/expires-at current))
+               elapsed (Duration/ofNanos (unchecked-subtract (monotonic-nanos) start))]
+           (pos? (.compareTo lifetime elapsed))))))
+
+(comment ::launch-time-only-never-a-response-timeout)

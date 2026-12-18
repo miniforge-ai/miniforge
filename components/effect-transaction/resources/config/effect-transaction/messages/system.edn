@@ -17,6 +17,7 @@
   :record/not-found "EffectTransaction does not exist in the durable store"
   :record/transition-conflict "EffectTransaction changed before its durable transition could be claimed"
   :proposal/no-store "propose! requires :dir — refusing to write records to the process working directory"
+  :proposal/policy-apply-binding-required "Permanent policy apply requires the exact typed proposal binding"
   :proposal/id-conflict "EffectTransaction identity is already durable and cannot be replaced"
   :store/read-failed "EffectTransaction durable record could not be read"
   :store/write-failed "EffectTransaction durable record could not be written"

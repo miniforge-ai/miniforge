@@ -2,16 +2,13 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.run-authority-fixtures
-  "Shared fixtures for the project-level filesystem scenarios."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.messages :as msg]
-            [ai.miniforge.file-durability.interface :as durability]
-            [clojure.java.io :as io]
-            [clojure.test :refer [is]])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]
-           [java.time Instant]))
+            [ai.miniforge.execution-grant.run-record :as record]
+            [clojure.java.io :as io])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,23 +38,25 @@
 (defn ^{:stratum 0} io-failure [& _]
   (anomaly/anomaly :fault (msg/t :run/write-failed) {}))
 
-(defn ^{:stratum 0} call-with-root [verify!]
-  (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "run-authority" (into-array FileAttribute []))))]
-    (try
-      (when (= :posix (durability/filesystem-profile root)) (verify! root))
-      (finally
-        (doseq [file (reverse (file-seq root))] (.delete ^java.io.File file))))))
+(def ^{:stratum 0} root (Object.))
 
-(defn ^{:stratum 0} stop-before-registration! [root request write! directory record replace?]
-  (when (= :active (:authority/state record))
-    (is (anomaly/anomaly? (grant/full-stop-run-authority! root request))))
-  (write! directory record replace?))
+(def ^{:stratum 0} identity-digest (format "%064x" 1))
+
+(def ^{:stratum 0} other-identity-digest (format "%064x" 2))
+
+(defn ^{:stratum 0} reply
+  "Mirror the worker's closed reply, including the checksum of the opaque text."
+  [status content]
+  {:record/status status :record/content content
+   :record/checksum (if content (hash/content-hash content) :absent)})
+
+(defn ^{:stratum 0} stopped [request]
+  (assoc request :authority/state :full-stop))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} publish-then-fail [publish! & args]
-  (apply publish! args)
-  (io-failure))
+(defn ^{:stratum 1} active [id]
+  {:workflow-run/id id :authority/state :active :authority/created-at now})
 
 (defn ^{:stratum 1} issued-grant []
   (let [expires-at (.plusSeconds now grant-lifetime-seconds)]
@@ -74,6 +73,9 @@
    :authority/stopped-at now
    :authority/reason reason})
 
+(defn ^{:stratum 1} observed [authority]
+  (reply :observed (record/encode authority)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} invalid-stop-requests []
@@ -84,3 +86,5 @@
      (assoc request :authority/stopped-at nil)
      (assoc request :authority/reason "")
      (assoc request :authority/state :active)]))
+
+(comment (observed (active (random-uuid))))

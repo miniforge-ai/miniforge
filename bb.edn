@@ -845,6 +845,11 @@
    :requires ([oss-operations])
    :task (oss-operations/configure! *command-line-args*)}
 
+  catalog:check-outcome
+  {:doc "Check the persisted result of the current implementation turn"
+   :requires ([oss-operations])
+   :task (oss-operations/check-outcome! *command-line-args*)}
+
   catalog:publish
   {:doc "Publish product implementation outcomes without model calls"
    :requires ([oss-operations])
@@ -917,6 +922,7 @@
                  "components/execution-grant/resources"
                  "components/conformance/src"
                  "components/runtime-signing/src"
+                 "components/workflow-identity/src"
                  "components/runtime-signing/resources"
                  "components/kubernetes-target/src"
                  "components/file-durability/src"

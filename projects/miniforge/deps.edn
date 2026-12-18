@@ -156,6 +156,7 @@
   ;; Not under :test: Polylith runs :test paths as project tests, so
   ;; `poly test :all` would run them a second time inside `bb test:all`.
   :integration {:extra-paths ["test" "integration"
+                              "../../components/execution-grant/test"
                               "../../components/file-durability/test"
                               "../../components/dag-executor/test"
                               "../../components/gate/test"

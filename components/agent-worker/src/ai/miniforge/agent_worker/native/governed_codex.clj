@@ -18,12 +18,28 @@
 (ns ai.miniforge.agent-worker.native.governed-codex
   "The explicit native Codex profile for the sandbox Responses gateway."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json])
   (:import [java.net URI URISyntaxException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} credential-env "MINIFORGE_MODEL_TOKEN")
+
+(defn ^{:stratum 0} credential? [token]
+  (and (string? token) (boolean (re-matches #"[A-Za-z0-9_-]{43}" token))))
+
+(defn ^{:stratum 0} diagnostic [native result message]
+  (if (and (:native/governed-base-url native) (anomaly/anomaly? result))
+    (let [data (:anomaly/data result)
+          line (:stream/line data)]
+      (assoc (select-keys result [:anomaly/type :anomaly/subtype :anomaly/at])
+             :anomaly/message message
+             :anomaly/data (cond-> {}
+                             (and (= :anomalies.agent-worker/stream-unparseable (anomaly/subtype result)) (pos-int? line))
+                             (assoc :stream/line line)
+                             (true? (:call/may-still-run? data)) (assoc :call/may-still-run? true))))
+    result))
 
 (def ^{:stratum 0} version-output "codex-cli 0.177.3")
 

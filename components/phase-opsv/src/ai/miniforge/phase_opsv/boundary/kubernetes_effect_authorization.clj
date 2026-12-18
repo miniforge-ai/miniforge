@@ -5,6 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-grant-window :as window]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -14,11 +15,7 @@
                   current (grant/current (:authority-directory runtime) id)]
     (if (and (= (admission/snapshot ctx) (admission/snapshot expected))
              current (= id (:grant/id current) (:effect/grant-id record))
-             (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record)
-                                                        :usage/count 1}
-                                                ((:clock runtime))))
-             ;; The host clock may yield while a revocation is published.
-             (= current (grant/current (:authority-directory runtime) id)))
+             (window/unchanged-and-live? runtime current record))
       current
       (admission/refused))))
 
