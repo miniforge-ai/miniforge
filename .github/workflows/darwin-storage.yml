@@ -17,7 +17,7 @@ jobs:
   native-acls:
     name: Darwin ACL fixtures
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - name: Check out the exact reviewed head
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

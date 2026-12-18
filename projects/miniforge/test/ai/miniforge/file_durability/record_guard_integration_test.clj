@@ -47,13 +47,28 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} attempt-overlap! [handle observed]
+(defn- ^{:stratum 1} attempt-overlap! [_root handle observed]
   (is (= :observed (:record/status observed)))
   (is (= (record/content record/original) (:record/content observed)))
   (is (anomaly/anomaly? (guard! handle unexpected!)))
   (is (= :busy (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
   (is (= :busy (:record/status (reserve! handle))))
   observed)
+
+(defn- ^{:stratum 1} attempt-alias! [root handle observed]
+  (let [other (str (random-uuid))
+        original (storage/lock-file root)
+        alias (storage/lock-file root other)
+        opened (promise)
+        open! lock/open-launch!]
+    (fs/move original alias)
+    (try
+      (with-redefs [lock/open-launch! (fn [path] (deliver opened true) (open! path))]
+        (is (anomaly/anomaly? (durability/with-current-record! handle other fixture/budget unexpected!))))
+      (finally (fs/move alias original)))
+    (is (not (realized? opened)))
+    (is (= :busy (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
+    observed))
 
 (defn- ^{:stratum 1} check-refusals! [root]
   (let [handle (qualification/qualify! root)]
@@ -102,20 +117,24 @@
         (is (= [:refused :refused] @outcomes))
         (is (= (:record/checksum original) (:record/checksum (guard! handle identity))))))))
 
+(defn- ^{:stratum 1} check-exclusion! [attempt! root]
+  (let [handle (qualification/qualify! root)
+        created (reserve! handle)
+        observed (guard! handle (partial attempt! root handle))]
+    (is (= :created (:record/status created)))
+    (is (= (:record/checksum created) (:record/checksum observed)))
+    (is (= :written (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
+    (is (= (record/content record/replacement) (:record/content (guard! handle identity))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} test-launch-owner-excludes-independent-publication-workers
-  (support/with-root
-    (fn [root]
-      (let [handle (qualification/qualify! root)
-            created (reserve! handle)
-            observed (guard! handle (partial attempt-overlap! handle))]
-        (is (= :created (:record/status created)))
-        (is (= (:record/checksum created) (:record/checksum observed)))
-        (is (= :written (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
-        (is (= (record/content record/replacement) (:record/content (guard! handle identity))))))))
+  (support/with-root (partial check-exclusion! attempt-overlap!)))
 
 (deftest ^{:stratum 2 :integration true} test-no-callback-for-missing-authority-or-released-root
   (support/with-root check-refusals!))
+
+(deftest ^{:stratum 2 :integration true} test-another-run-cannot-close-the-launch-owners-descriptor
+  (support/with-root (partial check-exclusion! attempt-alias!)))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.record-guard-integration-test))
