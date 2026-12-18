@@ -10,15 +10,26 @@
 
 Use the provider handoff in the native replica trial. Admission owns
 at most one start; the owned response is observed after admission
-returns.
+returns. The public replica and baseline-restoration callbacks keep
+their synchronous observed-result contract.
 
 ## Motivation
 
-A pending HTTP response must not hold the admission scope. It must,
-however, still count as unresolved work when the supervisor reports
-whether a stop has settled.
+A pending HTTP response must not hold the admission scope. It must
+still count as unresolved work when the supervisor reports whether a
+stop has settled. A stop that defeats the last local launch guard sends
+no PATCH. Recheck the run and supervisor fences after HTTP request
+preparation, immediately before start. Once the transport owns the
+request, a stop revokes the grant and does not recall the request or
+declare the effect settled.
 
 ## Changes in detail
+
+Preflight refusals retain a specific reason: unverified baseline or
+proposal, rejected provider configuration or binding, interruption, or
+unexpected preflight failure. Each refusal goes from proposed to failed
+without a committing event or PATCH. No provider secrets or exception
+text are copied into the failure message.
 
 Keep the existing forward authority checks. Count the replica attempt
 from before the durable proposal through final audit. If stop wins
@@ -28,17 +39,26 @@ propagating failures to the existing cleanup. Preserve the distinction
 between known refusal and a launch whose outcome is unconfirmed.
 An authority exception before the launch callback records a
 non-submission or authority-refusal diagnostic rather than asking
-for reconciliation. The authority recheck handles its own arity
-error before invoking the operation; a malformed caller callback
-still returns invalid input.
+for reconciliation. Readiness and the authority recheck handle their
+own arity errors before invoking the operation; a malformed caller
+callback still returns invalid input.
+
+The claimed proposal and provider settings are checked before entering
+dispatch. A refusal or interruption during that preflight is a failed
+trial, not an uncertain PATCH. Restore interruption after journaling and
+grant cleanup. Never apply that classification to a transport start.
 The provider diagnostics are API surface class 1 (internal EDN).
 
 ## Testing plan
 
-Use mocked transport and the retained transaction fixture to verify
-the durable refusal, fatal-error propagation, and stop reporting both
-while observing an owned response and after it settles. Run both
-supported runtimes and the normal PR gates.
+Use mocked transport and retained transactions to verify durable
+refusal and fatal-error propagation. Check stop reporting at proposal
+audit, after the grant recheck, during response observation, and
+before final audit. Assert that admission has returned when response
+observation begins. A separate worker must return from stop while the
+reply is still pending. Then one reply is released and the effect
+settles. A separate test verifies restoration's callback can
+inspect the observed result. Run both supported runtimes and normal gates.
 
 ## Deployment plan
 
