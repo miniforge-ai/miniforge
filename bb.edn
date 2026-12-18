@@ -922,6 +922,7 @@
                  "components/execution-grant/resources"
                  "components/conformance/src"
                  "components/runtime-signing/src"
+                 "components/workflow-identity/src"
                  "components/runtime-signing/resources"
                  "components/kubernetes-target/src"
                  "components/file-durability/src"
