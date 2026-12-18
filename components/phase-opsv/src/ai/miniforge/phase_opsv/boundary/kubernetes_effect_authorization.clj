@@ -16,7 +16,9 @@
              current (= id (:grant/id current) (:effect/grant-id record))
              (grant/authorized? (grant/authorize current {:effect/scope (:effect/proposal record)
                                                         :usage/count 1}
-                                                ((:clock runtime)))))
+                                                ((:clock runtime))))
+             ;; The host clock may yield while a revocation is published.
+             (= current (grant/current (:authority-directory runtime) id)))
       current
       (admission/refused))))
 
