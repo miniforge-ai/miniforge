@@ -5,7 +5,8 @@
   "API surface class 1. Trusted controller operations on v1 workflow identities."
   (:require [ai.miniforge.workflow-identity.schema :as schema]
             [ai.miniforge.workflow-identity.seal :as seal]
-            [ai.miniforge.workflow-identity.binding :as binding]))
+            [ai.miniforge.workflow-identity.binding :as binding]
+            [ai.miniforge.workflow-identity.admission :as admission]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,5 +29,13 @@
 (def ^{:stratum 0} record-valid?
   "Verify the content, owner, kind, ID and signature of a stored record."
   binding/record-valid?)
+
+(def ^{:stratum 0} admit!
+  "Reserve and publish an immutable identity from resolved inputs. No execution authority."
+  admission/admit!)
+
+(def ^{:stratum 0} load-admission
+  "Verify the protected identity and return exact private copies of its admitted inputs."
+  admission/load-admission)
 
 (comment (claims? {}))

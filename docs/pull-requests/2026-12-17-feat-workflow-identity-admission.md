@@ -17,12 +17,17 @@ Retrying an interrupted request must never issue a second identity for the same 
 ## Changes in Detail
 
 - Require a durable ledger and independent host qualification before issuing an identity.
+- Resolve the exact definition, specification, contract, intent, constraints and policy through trusted host functions.
+- Default fresh requests to governed mode. Require explicit policy approval for local execution.
+- Verify retained bytes before signing and return private copies on subsequent reads.
 - Reserve each UUID before signing. Keep the reservation if issuance fails.
 - Read back and verify the exact published record. Reject rewrites and foreign roots.
 
 ## Testing Plan
 
 Race initial registration, reopen the ledger and check missing keys, rewrites and interrupted issuance.
+
+Change each retained input, deny policy and request invalid versions. Verify that none permits an admission or trusted read.
 
 ## Deployment Plan
 
