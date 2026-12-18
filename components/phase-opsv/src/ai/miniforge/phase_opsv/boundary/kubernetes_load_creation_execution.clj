@@ -13,26 +13,26 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} create-pod! [_ctx input record dispatch]
-  (native/create! (:creation/provider input) record dispatch))
+(defn- ^{:stratum 0} create-pod! [runtime _ctx input record dispatch]
+  (let [start! (partial dispatch/start-forward! runtime record)]
+    (native/create-with! start! (:creation/provider input) record dispatch)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1 :private true} operation
+(def ^{:stratum 0 :private true} operation
   (kind/definition input/Input
     :effect-id input/effect-id
     :readiness admission/readiness!
     :prepare admission/prepare!
-    :native create-pod!
     :issue authority/issue!
     :invoke dispatch/invoke-tracked!
     :track-transaction dispatch/track-transaction!
     :material [:native-load-creation-readiness :opsv-verification-report :opsv/native-load-creation-readiness]
     :observation-key :target/observation))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 2} create! [runtime input] (execution/execute-forward! operation runtime input))
+(defn ^{:stratum 1} create! [runtime input]
+  (let [creation (assoc operation :native (partial create-pod! runtime))]
+    (execution/execute-forward! creation runtime input)))
 
 (comment
   (create! {} {}))

@@ -24,6 +24,10 @@
 
 (defn ^{:stratum 1} unconfirmed [] (failure :unknown-outcome :replicas/unconfirmed))
 
+(defn ^{:stratum 1} refused [] (failure :failed :replicas/submission-refused))
+
+(defn ^{:stratum 1} trial-refused [reason] (failure :failed reason))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} report [record deployment]

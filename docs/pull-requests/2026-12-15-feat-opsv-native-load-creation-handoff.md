@@ -23,6 +23,9 @@ Keep the existing exact authorization and POST body, and require the
 same HTTP 201 receipt with the Pod UID and preserved scheduling gate.
 Count the full durable transaction through final audit. Distinguish
 known non-submission from uncertainty after launch without retrying.
+Recheck the exact stored grant, its expiry and both stop fences after
+HTTP preparation. The host supplies the opaque control handle, never
+the serialized request. Loss of authority here sends no POST.
 
 ## Testing plan
 

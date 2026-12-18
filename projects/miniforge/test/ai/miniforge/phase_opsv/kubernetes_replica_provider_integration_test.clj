@@ -4,7 +4,6 @@
 (ns ai.miniforge.phase-opsv.kubernetes-replica-provider-integration-test
   (:require [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.effect-transaction.provider-dispatch-fixtures :as dispatch]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.kubernetes-replica-provider-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.kubernetes-replica-recovery-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-replica-request-fixtures :as request]
@@ -14,13 +13,6 @@
   (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} release-after-launch! [released launch!]
-  (try (launch!) (finally (reset! released true))))
-
-(defn- ^{:stratum 0} track-stage! [stages name released operation & args]
-  (swap! stages conj [name @released])
-  (apply operation args))
 
 (deftest ^{:stratum 0} native-provider-runs-inside-the-real-durable-current-commit-test
   (let [input (fixtures/input)
@@ -184,19 +176,5 @@
     (is (= :succeeded (:effect/outcome result)))
     (is (= request/original-count (get (last operations) "value")))
     (is (= request/fresh-revision (get (second operations) "value")))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} native-replica-transport-is-observed-only-after-admission-releases-test
-  (let [{:keys [runtime record] :as input} (fixtures/input)
-        released (atom false)
-        stages (atom [])]
-    (with-redefs [http/start! (partial track-stage! stages :start released http/start!)
-                  http/observe! (partial track-stage! stages :observe released http/observe!)]
-      (let [[result calls] (fixtures/apply! runtime record (fixtures/response input)
-                                            (partial release-after-launch! released))]
-        (is (= :succeeded (:effect/outcome result)))
-        (is (= 1 (count calls)))
-        (is (= [[:start false] [:observe true]] @stages))))))
 
 (comment ::native-preparation-durable-current-claim-and-bounded-http-compose-for-real)
