@@ -1,0 +1,213 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-runner-environment.recovery-test
+  (:require
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as hash]
+   [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.job-runner-environment.fixture :as fixture]
+   [ai.miniforge.job-runner-environment.interface :as hosted]
+   [ai.miniforge.worker-model.interface :as model]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is]])
+  (:import [java.time Instant]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} thread-id "12345678-1234-4123-8123-123456789abc")
+
+(def ^{:stratum 0} turn-dir "/work/.miniforge/worker/1-1")
+
+(defn- ^{:stratum 0} authority-for [options]
+  (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds])))
+
+(defn- ^{:stratum 0} launches [commands]
+  (filterv :exec/stdin @commands))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} attach! [root options]
+  (let [authority (authority-for options)
+        {:keys [acting request attempt config spend-grant provision-grant] :as plan} (fixture/plan root (random-uuid) {})
+        _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+        {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
+        lease (:environment/lease (env/acquire! (:environment options) acting provision-grant request))
+        binding (worker/bind acting lease spend-grant config attempt)]
+    (is (:ledger/revision ((:record-placement-lease! authority) id lease binding)))
+    (is (:ledger/revision ((:record-launch! authority) binding fixture/profile (:gateway-url options))))
+    {:authority authority :plan plan :handoff (first ((:pending-placements authority)))}))
+
+(defn- ^{:stratum 1} write-native-session! [environment acting lease]
+  (env/write-file! environment acting lease (str turn-dir "/out.jsonl")
+                   (str "{\"type\":\"thread.started\",\"thread_id\":\"" thread-id "\"}\n"
+                        "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":30,\"output_tokens\":40}}\n")))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-fresh-supervisor-reconciles-and-renews-before-continuation
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands environment]} (fixture/runtime root)
+            now (atom (Instant/now))
+            options (assoc options :environment (assoc environment :controller/clock #(deref now))
+                           :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root options)
+            {:keys [acting spend-grant]} plan
+            {:placement/keys [id lease binding]} handoff
+            started (hosted/resume-placement! options plan handoff)
+            first-token (str/trim (:exec/stdin (first (launches commands))))
+            digest (:placement/credential-id (first ((:pending-placements authority))))]
+        (is (= 1 (:session/turn (:session started))))
+        (is (= 1 (count (launches commands))))
+        (write-native-session! (:environment options) acting lease)
+        (let [peer-options (update options :environment assoc :controller/ledger (env/file-ledger (str root "/leases"))
+                                   :controller/id (random-uuid))
+              peer (authority-for peer-options)
+              recovered (hosted/resume-placement! peer-options plan (first ((:pending-placements peer))))
+              initial (:session recovered)
+              wc (:worker-controller recovered)
+              input "fixture context"
+              effect-id (fixture/approve! root authority acting binding input)]
+          (is (= (:session started) initial))
+          (is (= 1 (count (launches commands))))
+          (is (nil? (hosted/resume-placement! options (assoc-in plan [:config :config/model] "changed") handoff)))
+          (is (nil? (hosted/resume-placement! (assoc options :gateway-url "https://other.fixture.invalid/v1") plan handoff)))
+          (is (nil? (hosted/resume-placement! options plan (update-in handoff [:placement/lease :lease/generation] inc))))
+          (is (= {:usage/status :usage/partial :usage/input-tokens 30 :usage/output-tokens 40 :usage/cost-usd nil}
+                 (worker/usage wc acting initial)))
+          (swap! now #(.plusSeconds ^Instant % 30))
+          (is (= digest (:credential/id ((:renew-credential! recovered) digest))))
+          (swap! now #(.plusSeconds ^Instant % 35))
+          (is (= effect-id (:model/effect-id ((:prepare! peer) first-token fixture/profile input))))
+          (is (true? ((:with-worker-record! peer) id binding
+                      (fn [record persist!]
+                        (persist! (assoc record :record/turn-starting? true
+                                         :record/uncertain-turn {:turn/number 2 :turn/text-digest (hash/content-hash "Finish the fixture")}))))))
+          (is (= :anomalies.agent-worker/turn-uncertain (anomaly/subtype (worker/inspect wc acting initial))))
+          (is (= :anomalies.agent-worker/turn-uncertain (anomaly/subtype (worker/send-input! wc acting spend-grant initial "Different text"))))
+          (let [next (worker/send-input! wc acting spend-grant initial "Finish the fixture")
+                token (str/trim (:exec/stdin (last (launches commands))))
+                updated (first ((:pending-placements peer)))]
+            (is (= 2 (:session/turn next)))
+            (is (= thread-id (:session/native-id next)))
+            (is (= 2 (count (launches commands))))
+            (is (str/includes? (last (:exec/argv (last (launches commands)))) (str "'resume' '" thread-id "' '-'")))
+            (is (not= first-token token))
+            (is (= #{(hash/content-hash token)} (:placement/renewal-ids updated)))
+            (is (= (hash/content-hash token) (:credential/id ((:renew-credential! recovered)))))
+            (let [restarted (hosted/resume-placement! peer-options plan updated)]
+              (is (= next (:session restarted)))
+              (is (= next (worker/send-input! (:worker-controller restarted) acting spend-grant initial "Finish the fixture")))
+              (is (= 2 (count (launches commands))))
+              (swap! now #(.plusSeconds ^Instant % 26))
+              (is (anomaly/anomaly? ((:renew-credential! restarted) digest)))
+              (is (not (anomaly/anomaly? (grant/revoke-stored! root (:grant/id spend-grant) :revocation/operator @now))))
+              (is (anomaly/anomaly? ((:renew-credential! restarted) (hash/content-hash token))))
+              (is (not (str/includes? (pr-str (fixture/ledger-entries root)) token)))
+              (let [record ((:with-worker-record! peer) id binding (fn [retained _] retained))
+                    encoded (pr-str record)]
+                (is (not (str/includes? encoded token)))
+                (is (not (str/includes? encoded first-token)))
+                (is (not (str/includes? encoded (:prompt plan))))
+                (is (not (str/includes? encoded "Finish the fixture"))))
+              (is (hosted/recover-placement! (:environment options) peer updated))
+              (is (anomaly/anomaly? ((:renew-credential! restarted) digest)))
+              (is (empty? ((:pending-placements peer))))
+              (is (nil? (:model/effect-id ((:prepare! peer) token fixture/profile input)))))))))))
+
+(deftest ^{:stratum 2} test-reconcile-launch-after-host-loss-before-session-publication
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands environment]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root options)
+            {:keys [acting config prompt]} plan
+            {:placement/keys [id lease binding]} handoff
+            identity {:submission/binding binding :submission/config config :submission/prompt-digest (hash/content-hash prompt)}]
+        (is (true? ((:with-worker-record! authority) id binding
+                    (fn [_ persist!] (persist! {:record/submission identity :record/result nil})))))
+        (env/write-file! environment acting lease (str turn-dir "/owner") (hash/content-hash {:binding binding :text prompt}))
+        (env/write-file! environment acting lease (str turn-dir "/launch/pid") (str fixture/pid "\n"))
+        (let [peer (authority-for options)
+              recovered (hosted/resume-placement! options plan (first ((:pending-placements peer))))]
+          (is (= (str turn-dir "#" fixture/pid) (get-in recovered [:session :session/process-ref])))
+          (is (empty? (launches commands)))
+          (is (= (:session recovered) (:session (hosted/resume-placement! options plan handoff))))
+          (is (hosted/recover-placement! environment peer handoff)))))))
+
+(deftest ^{:stratum 2} test-worker-record-recovers-interrupted-publication
+  (doseq [record-written? [false true]]
+    (fixture/with-root
+      (fn [root]
+        (let [{:keys [options]} (fixture/runtime root)
+              {:keys [authority plan handoff]} (attach! root options)
+              {:placement/keys [id binding]} handoff
+              record {:record/submission {:submission/binding binding :submission/config (:config plan)
+                                          :submission/prompt-digest (hash/content-hash (:prompt plan))}
+                      :record/result nil}
+              publish! durability/publish-bytes!
+              lost? (atom false)
+              outage (anomaly/anomaly :unavailable "fixture publication interrupted" {})
+              target (if record-written? ":publication/committed-revision" ":record/submission")
+              failed (with-redefs [durability/publish-bytes!
+                                   (fn [tmp bytes place!]
+                                     (cond
+                                       @lost? outage
+                                       (str/includes? (String. ^bytes bytes "UTF-8") target)
+                                       (do (reset! lost? true) outage)
+                                       :else (publish! tmp bytes place!)))]
+                       ((:with-worker-record! authority) id binding (fn [_ persist!] (persist! record))))
+              peer (authority-for options)]
+          (is @lost?)
+          (is (anomaly/anomaly? failed))
+          (is (true? ((:with-worker-record! peer) id binding
+                      (fn [retained persist!]
+                        (is (= (when record-written? record) retained))
+                        (persist! record)))))
+          (is (= record ((:with-worker-record! peer) id binding (fn [retained _] retained)))))))))
+
+(deftest ^{:stratum 2} test-interrupted-credential-renewal-can-be-withdrawn
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)
+            {:keys [authority plan handoff]} (attach! root options)
+            {:placement/keys [id binding]} handoff
+            acting (:acting plan)
+            credential ((:issue-turn-credential! authority) id acting binding fixture/profile)
+            digest (:credential/id credential)
+            publish! durability/publish-bytes!
+            lost? (atom false)
+            outage (anomaly/anomaly :unavailable "fixture renewal interrupted" {})]
+        (is (string? digest))
+        (is (anomaly/anomaly?
+             (with-redefs [durability/publish-bytes!
+                           (fn [tmp bytes place!]
+                             (cond
+                               @lost? outage
+                               (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
+                               (do (publish! tmp bytes place!) (reset! lost? true) outage)
+                               :else (publish! tmp bytes place!)))]
+               ((:renew-placement-credential! authority) id acting binding fixture/profile digest))))
+        (is @lost?)
+        (let [peer (authority-for options)]
+          (is (hosted/recover-placement! (:environment options) peer handoff))
+          (is (empty? ((:pending-placements peer))))
+          (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting binding fixture/profile digest))))))))
