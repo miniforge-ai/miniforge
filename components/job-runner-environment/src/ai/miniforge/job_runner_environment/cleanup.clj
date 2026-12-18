@@ -33,7 +33,7 @@
 
 (defn ^{:stratum 0} settle-without-lease! [authority id absent?]
   (let [closed ((:close-placement! authority) id)]
-    (when (and (map? closed) (not (anomaly/anomaly? closed)) (nil? (:placement/credential-id closed))
+    (when (and (map? closed) (not (anomaly/anomaly? closed)) (nil? (:placement/credential-id closed)) (empty? (:placement/renewal-ids closed))
                (or (true? absent?) (true? (:placement/no-acquisition? closed))))
       (let [settled ((:finish-placement! authority) id)]
         (and settled (not (anomaly/anomaly? settled)))))))

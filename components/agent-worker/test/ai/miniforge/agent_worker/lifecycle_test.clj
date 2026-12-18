@@ -202,7 +202,7 @@
       (is (true? (controller/reserve-turn! (:wc w) started "first"))))
     (testing "given a record that moved on to a later turn with its own reservation → a late settle leaves it"
       (let [moved {:record/result later :record/earlier [started] :record/turn-starting? true}]
-        (is (= moved (controller/turn-settled moved started (assoc later :session/native-id "x") nil)))))
+        (is (= moved (controller/turn-settled moved started (assoc later :session/native-id "x") nil false)))))
     (testing "given the record moved on to turn 2 with an uncertain turn 3 → a steer from turn 1 is refused and recovers nothing"
       (swap! (:worker/ledger (:wc w)) update k assoc :record/result later :record/turn-starting? false
              :record/uncertain-turn {:turn/number 3 :turn/text-digest (content-hash/content-hash "Go on.")})

@@ -31,11 +31,20 @@
 (def ^{:stratum 0} prefix :worker-model/placement)
 
 (defn- ^{:stratum 0} renewal-id [row]
-  (let [[_ _ phase digest] (:ledger/key row)]
-    (when (= :renewal phase) digest)))
+  (when (= :renewal (nth (:ledger/key row) 2 nil))
+    (get-in row [:ledger/entry :placement/credential-id])))
 
 (defn- ^{:stratum 0} phase-key [prefix id phase]
   (into [prefix id] (if (vector? phase) phase [phase])))
+
+(defn- ^{:stratum 0} renewal-slots! [authority-ledger id close-slot!]
+  ;; Slots are contiguous under the placement lock. A pending, unacknowledged
+  ;; reservation cannot have issued a bearer, and is abandoned before advancing.
+  (loop [slot 1 ids #{}]
+    (anomaly/let-ok [entry (close-slot! authority-ledger id [:renewal slot] {:placement/no-credential? true})]
+      (if entry
+        (recur (inc slot) (cond-> ids (:placement/credential-id entry) (conj (:placement/credential-id entry))))
+        {:next-slot slot :ids ids}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -111,13 +120,13 @@
   (with-placement! options id
     #(anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
                       attached (phase-entry authority-ledger id :lease)
-                      closing (phase-entry authority-ledger id :closing)
-                      first-credential (when renew? (phase-entry authority-ledger id :credential))]
+                      closing (phase-entry authority-ledger id :closing)]
        (if (and (nil? closing) (= acting (:placement/acting intent))
                 (= binding (:placement/binding attached))
                 (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
-         (anomaly/let-ok [_ (when first-credential (publish! authority-ledger id :renewals-present {:placement/renewals-present? true}))]
-           (publish! authority-ledger id (if first-credential [:renewal credential-id] :credential)
+         (anomaly/let-ok [first-credential (when renew? (close-unconfirmed authority-ledger id :credential {:placement/no-credential? true}))
+                          slots (when first-credential (renewal-slots! authority-ledger id close-unconfirmed))]
+           (publish! authority-ledger id (if first-credential [:renewal (:next-slot slots)] :credential)
                      {:placement/binding binding :placement/credential-id credential-id}))
          (credential/denied)))))
 
@@ -125,12 +134,12 @@
   [{:keys [authority-ledger] :as options} id binding digest]
   (with-placement! options id
     #(anomaly/let-ok [closing (phase-entry authority-ledger id :closing)
-                      attached (phase-entry authority-ledger id :lease)
-                      initial (phase-entry authority-ledger id :credential)
-                      renewed (when (not= digest (:placement/credential-id initial))
-                                (phase-entry authority-ledger id [:renewal digest]))]
-       (and (nil? closing) (= binding (:placement/binding attached))
-            (= digest (:placement/credential-id (or renewed initial)))))))
+                      attached (phase-entry authority-ledger id :lease)]
+       (when (and (nil? closing) (= binding (:placement/binding attached)))
+         (anomaly/let-ok [initial (phase-entry authority-ledger id :credential)
+                          slots (when (not= digest (:placement/credential-id initial))
+                                  (renewal-slots! authority-ledger id close-unconfirmed))]
+           (or (= digest (:placement/credential-id initial)) (contains? (:ids slots) digest)))))))
 
 (defn ^{:stratum 2} with-worker-record!
   "Serialize one placement's worker operations across hosts. An acknowledged
@@ -163,9 +172,8 @@
        (if intent
          (anomaly/let-ok [_ (publish! authority-ledger id :closing {:placement/closing? true})
                           credential (close-unconfirmed authority-ledger id :credential {:placement/no-credential? true})
-                          renewal-marker (close-unconfirmed authority-ledger id :renewals-present {:placement/renewals-present? true})
-                          rows (when (:placement/renewals-present? renewal-marker) (control/entries-for authority-ledger prefix))]
-           (let [renewals (into #{} (comp (filter (fn [row] (= id (second (:ledger/key row))))) (keep renewal-id)) rows)]
+                          slots (renewal-slots! authority-ledger id close-unconfirmed)]
+           (let [renewals (:ids slots)]
              (cond-> (merge (select-keys intent [:placement/no-acquisition?])
                             (select-keys credential [:placement/credential-id]))
                (seq renewals) (assoc :placement/renewal-ids renewals))))

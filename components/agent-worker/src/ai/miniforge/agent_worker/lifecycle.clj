@@ -186,7 +186,7 @@
         native (when (and uncertain same? (not stale?))
                  (protocol/recover worker handle (:record/submission record) (:turn/number uncertain) text))
         steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))
-        settled (when steered (controller/settle! wc binding #(controller/turn-settled % session steered nil)))]
+        settled (when steered (controller/settle! wc binding #(controller/turn-settled % session steered nil false)))]
     (cond
       (anomaly/anomaly? settled) settled
       stale? (refusal/reason-anomaly :anomalies.agent-worker/unknown-session {})
@@ -224,6 +224,7 @@
   (let [binding (:session/binding session)
         digest (content-hash/content-hash text)
         refused (turn-refusal wc acting grant session worker handle)
+        new-reservation? (and (:worker/persist! wc) (nil? (:record/uncertain-turn (controller/record wc binding))))
         reservation (when-not refused (controller/reserve-turn! wc session digest))
         reserved? (true? reservation)
         submission (:record/submission (controller/record wc binding))
@@ -231,7 +232,7 @@
         steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))
         uncertain (when (may-still-run? native) {:turn/number (inc (:session/turn session)) :turn/text-digest digest})
         other-text (get-in (controller/record wc binding) [:record/uncertain-turn :turn/text-digest])
-        settled (when reserved? (controller/settle! wc binding #(controller/turn-settled % session steered uncertain)))]
+        settled (when reserved? (controller/settle! wc binding #(controller/turn-settled % session steered uncertain new-reservation?)))]
     (cond
       refused refused
       (anomaly/anomaly? reservation) reservation

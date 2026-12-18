@@ -95,8 +95,8 @@
    is kept in `:record/earlier` and any uncertain steer is cleared. When the
    steer failed but may still have launched, `uncertain` is kept in
    `:record/uncertain-turn` until a retry settles it; a plain failure leaves
-   that as it was."
-  [record session steered uncertain]
+   that as it was unless `new-reservation?` created it before dispatch."
+  [record session steered uncertain new-reservation?]
   (let [current? (= session (:record/result record))]
     (cond-> record
       current? (dissoc :record/turn-starting?)
@@ -105,7 +105,8 @@
                                  (cond-> (:record/uncertain-turn record)
                                    (assoc :record/last-turn-digest (get-in record [:record/uncertain-turn :turn/text-digest])))
                                  (dissoc :record/uncertain-turn))
-      (and current? uncertain (not steered)) (assoc :record/uncertain-turn uncertain))))
+      (and current? uncertain (not steered)) (assoc :record/uncertain-turn uncertain)
+      (and current? new-reservation? (nil? uncertain) (nil? steered)) (dissoc :record/uncertain-turn))))
 
 (defn ^{:stratum 0} turns
   "Every session of `record`'s attempt, oldest first: the turns steering
