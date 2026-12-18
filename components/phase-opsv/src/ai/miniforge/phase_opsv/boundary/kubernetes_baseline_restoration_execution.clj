@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration-execution
   "API surface class 1: independently governed compensation, not verified recovery."
-  (:require [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration :as proposal]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration-provider :as native]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-admission :as admission]
@@ -19,9 +20,10 @@
 (defn- ^{:stratum 0} prepare! [ready input]
   (proposal/prepare! (:context ready) input))
 
-(defn- ^{:stratum 0} restore! [ctx input record dispatch]
+(defn- ^{:stratum 0} restore! [host ctx input record admit!]
   (let [runtime (provider/from-input ctx input)]
-    (native/restore! runtime record dispatch)))
+    (anomaly/let-ok [launch! (native/prepare-handoff runtime record admit!)]
+      (launch! (partial dispatch/launch-blocked? host ctx record)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -31,7 +33,6 @@
     :readiness admission/restoration-readiness!
     :prepare prepare!
     :admit effect-admission/admit!
-    :native restore!
     :issue authority/issue!
     :invoke dispatch/invoke!
     :track-commit dispatch/track-commit!
@@ -42,7 +43,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} apply! [runtime input]
-  (execution/execute-forward! operation runtime input))
+  (execution/execute-forward! (assoc operation :native (partial restore! runtime)) runtime input))
 
 (comment
   (apply! {} {}))
