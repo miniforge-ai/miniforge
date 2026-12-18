@@ -13,8 +13,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} create-pod! [runtime _ctx input record dispatch]
-  (let [start! (partial dispatch/start-forward! runtime record)]
+(defn- ^{:stratum 0} create-pod! [runtime ctx input record dispatch]
+  (let [start! (partial dispatch/start-forward! runtime ctx record)]
     (native/create-with! start! (:creation/provider input) record dispatch)))
 
 (def ^{:stratum 0 :private true} operation
