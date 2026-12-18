@@ -158,9 +158,8 @@
       (not (succeeded? (run-script! handle cli-probe)))
       (conj (if governed? :anomalies.agent-worker/codex-version-unavailable :anomalies.agent-worker/cli-missing))
 
-      (not (if-let [credential! (:native/credential! native)]
-             (governed/credential? (credential!))
-             (succeeded? (run-script! handle (shell/credential-script credentials)))))
+      (not (or (:native/credential! native)
+               (succeeded? (run-script! handle (shell/credential-script credentials)))))
       (conj :anomalies.agent-worker/credential-missing)
 
       (not (succeeded? (run-script! handle (shell/process-probe-script))))

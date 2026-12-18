@@ -212,6 +212,13 @@
         (is (= recorded (#'lifecycle/recorded-turn {:record/result recorded :record/earlier [started]}
                                                    (assoc later :session/native-id "native-7"))))))))
 
+(deftest ^{:stratum 1} test-durable-claim-must-be-acknowledged-before-dispatch
+  (let [w (fresh)
+        denied (anomaly/anomaly :unavailable "fixture journal unavailable" {})
+        wc (assoc (:wc w) :worker/with-record! (fn [_ run!] (run! nil (constantly denied))))]
+    (is (= denied (fx/start! (assoc w :wc wc) fake-config 1 prompt)))
+    (is (zero? (fake/starts (:worker w))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-spend-grant-bounds-the-attempt

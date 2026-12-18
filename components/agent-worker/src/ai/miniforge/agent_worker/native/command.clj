@@ -89,5 +89,8 @@
   (let [{:keys [cmd args-fn]} (backend settings)
         args (args-fn (request-for settings config dir native-id))]
     (if-let [url (:native/governed-base-url settings)]
-      (into (into [cmd] (pop args)) (conj (governed/args url) (peek args)))
+      (into (into [cmd] (pop args))
+            (cond-> (governed/args url)
+              native-id (into ["resume" native-id])
+              true (conj (peek args))))
       (into [cmd] args))))
