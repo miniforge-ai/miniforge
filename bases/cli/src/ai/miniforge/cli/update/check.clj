@@ -10,7 +10,7 @@
    the way of the command the user ran.
 
    Layer 0: the cache file, the lookup's timeout, the terminal and env
-   Layer 1: the latest version, from the cache or GitHub
+   Layer 1: the version to consider on a due check
    Layer 2: the notice"
   (:require [ai.miniforge.cli.app-config :as app-config]
             [ai.miniforge.cli.messages :as messages]
@@ -67,18 +67,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} latest-version!
-  "The latest release's version: the cached answer while it is under a day
-   old, else GitHub's, which is cached with the time `now-ms`. When GitHub
-   does not answer, the last known version is kept and the check waits a
-   day."
+  "Return nil between daily checks so a cached version does not trigger
+   another notice. When due, ask GitHub and fall back to the last known
+   version if offline. Cache the attempt time in either case."
   [path now-ms]
   (let [{:keys [checked-at latest]} (read-cache path)]
-    (if (policy/check-due? checked-at now-ms)
+    (when (policy/check-due? checked-at now-ms)
       (let [fetched (policy/release-version (install/fetch-latest-release lookup-timeout-ms))
             known   (or fetched latest)]
         (write-cache! path {:checked-at now-ms :latest known})
-        known)
-      latest)))
+        known))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
