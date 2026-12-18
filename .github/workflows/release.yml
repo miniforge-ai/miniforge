@@ -10,6 +10,28 @@ on:
         description: 'Version to release (DateVer: YYYY.MM.DD.N)'
         required: true
         type: string
+  # Continuous release: every push to main whose CI run passed is
+  # released. The gate job filters out pull request runs and failed runs,
+  # which workflow_run also delivers.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# One release at a time, so two runs never take the same DateVer N. A
+# run waiting here is replaced by a newer one, so a burst of merges
+# releases only its newest green commit. Running releases are never
+# cancelled. A run the gate will skip (CI failed, or CI ran for anything
+# but a push to main, such as a pull request from a branch named main)
+# gets a group of its own rather than displace a waiting release.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.conclusion != 'success' ||
+         github.event.workflow_run.event != 'push' ||
+         github.event.workflow_run.head_branch != 'main') &&
+        format('release-skip-{0}', github.run_id) || 'release' }}
+  cancel-in-progress: false
 
 # Read-only by default. Only the `release` job, which creates the tag and
 # GitHub release, gets `contents: write`; the Homebrew and Scoop jobs
@@ -20,19 +42,31 @@ permissions:
 jobs:
   # Refuses to release a commit that is not on main, or whose newest
   # ci.yml push run on main did not pass. Tag pushes and manual
-  # dispatches both release github.sha. `bb release` (tasks/release.clj)
-  # applies the same CI rule before it tags. No checkout or toolchain:
-  # `gh` is preinstalled on the runner.
+  # dispatches release github.sha; a CI run releases main's tip (the
+  # commit it tested, or a newer green one; see the last step). Every
+  # later job builds and tags the `sha`
+  # output. `bb release` (tasks/release.clj) applies the same CI rule
+  # before it tags. No checkout or toolchain: `gh` is preinstalled on
+  # the runner.
   gate:
     name: Release gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     permissions:
       contents: read
       actions: read
+      issues: read
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      proceed: ${{ steps.release.outputs.proceed }}
     env:
       GH_TOKEN: ${{ github.token }}
-      SHA: ${{ github.sha }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Commit is on main
         run: |
@@ -74,12 +108,73 @@ jobs:
             sleep 30
           done
 
+      # A tag push or dispatch is someone's decision to release, so it
+      # always proceeds. A continuous release skips, without failing,
+      # while an open issue carries the release-blocker label (or the
+      # label lookup fails). It releases main's newest commit, never an
+      # older one: when main has moved past the commit this CI run
+      # tested, it releases the newer tip instead if the tip's own CI
+      # push run has passed, and otherwise leaves the release to the
+      # tip's run. It also skips when a v* tag already names the commit
+      # it would release.
+      - name: Decide whether to release
+        id: release
+        run: |
+          set -euo pipefail
+          release_sha=$SHA
+          proceed=true
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            # The issues list, not search: search lags behind a label
+            # just applied. Pull requests are listed too, so drop them.
+            blockers=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/issues" \
+              -f state=open -f labels=release-blocker -f per_page=100 \
+              --jq '.[] | select(.pull_request | not) | .number' | wc -l) || blockers=unknown
+            blockers=${blockers//[[:space:]]/}
+            tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1) || tip=""
+            if [[ -n "$tip" && "$tip" != "$SHA" ]]; then
+              # CI runs finish out of order, and a waiting release can be
+              # displaced by an older commit's run, so look at the tip.
+              tip_ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$tip&event=push&branch=main&per_page=100" \
+                --jq '.workflow_runs | sort_by(.id) | last | "\(.status) \(.conclusion)"') || tip_ci=unknown
+              echo "main is at $tip, past $SHA; tip's newest ci.yml push run: $tip_ci"
+            fi
+            if [[ "$blockers" != "0" ]]; then
+              echo "::warning::Release blockers open (${blockers}); not releasing."
+              proceed=false
+            elif [[ -z "$tip" ]]; then
+              echo "::warning::Could not read main's tip; not releasing."
+              proceed=false
+            elif [[ "$tip" != "$SHA" ]]; then
+              if [[ "$tip_ci" == "completed success" ]]; then
+                release_sha=$tip
+              else
+                echo "Leaving the release to $tip's own CI run."
+                proceed=false
+              fi
+            fi
+            if [[ "$proceed" == true ]]; then
+              tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
+                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || {
+                echo "::error::Could not check existing tags for $release_sha; refusing to release."
+                exit 1
+              }
+              if [[ -n "$tagged" ]]; then
+                echo "$release_sha is already released as ${tagged#refs/tags/}; nothing to do."
+                proceed=false
+              fi
+            fi
+          fi
+          echo "sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
+          echo "Release $release_sha: $proceed"
+
   # Resolves the release version once, before any build, so every
   # artifact is stamped with it (MINIFORGE_VERSION -> miniforge/version.edn
   # in the jar, read by `mf version`).
   version:
     name: Determine version
     needs: gate
+    if: needs.gate.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -96,6 +191,16 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             VERSION="$INPUT_VERSION"
             RELEASE_TAG="v${VERSION}"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            # Today's next N, as `bb release` picks it (release/next-datever):
+            # one past the highest whole vYYYY.MM.DD.N tag of the day (UTC).
+            set -o pipefail
+            day=$(date -u +%Y.%m.%d)
+            n=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$day.*" |
+              sed -nE "s#^[0-9a-f]+\trefs/tags/v${day//./\\.}\.([0-9]+)\$#\1#p" |
+              sort -n | tail -n1)
+            VERSION="$day.$(( 10#${n:-0} + 1 ))"   # base 10: a tag may end in .08
+            RELEASE_TAG="v${VERSION}"
           else
             VERSION="${GITHUB_REF#refs/tags/v}"
             RELEASE_TAG="${GITHUB_REF_NAME}"
@@ -111,7 +216,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.os }}-${{ matrix.arch }}
-    needs: version
+    needs: [gate, version]
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -126,6 +231,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Set up Java
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
@@ -202,7 +309,7 @@ jobs:
   # see docs/platform-support.md.
   build-windows:
     name: Build windows-x86_64 (preview)
-    needs: version
+    needs: [gate, version]
     runs-on: windows-latest
     continue-on-error: true
     # Set only when every step through the upload succeeded; the scoop
@@ -213,6 +320,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Set up Java
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
@@ -317,7 +426,7 @@ jobs:
     name: Create GitHub Release
     # Wait on both, but allow release to ship even if the Windows preview
     # build fails — Mac/Linux builds remain the gating dependency.
-    needs: [version, build, build-windows]
+    needs: [gate, version, build, build-windows]
     if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -330,6 +439,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Download all artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -345,7 +456,7 @@ jobs:
           find artifacts -type f -name 'miniforge-*' -exec cp {} release/ \;
           ls -lh release/
 
-      # The gate checked github.sha, so the release tag must point there.
+      # The gate checked its `sha` output, so the release tag must point there.
       # GitHub ignores target_commitish when the tag already exists (a
       # dispatch reusing a version, or a tag push), so check the tag
       # itself: create it at the gated commit when absent, and refuse to
@@ -354,7 +465,7 @@ jobs:
       - name: Pin the release tag to the gated commit
         env:
           TAG: ${{ needs.version.outputs.release_tag }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ needs.gate.outputs.sha }}
         run: |
           set -euo pipefail
           tag_commit() {
@@ -469,9 +580,11 @@ jobs:
 
   homebrew:
     name: Update Homebrew Formula
-    needs: release
+    needs: [gate, release]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_run'
 
     steps:
       - name: Generate GitHub App token
@@ -494,6 +607,7 @@ jobs:
       - name: Checkout bb.edn
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           path: miniforge
           sparse-checkout: bb.edn
           sparse-checkout-cone-mode: false
@@ -604,7 +718,8 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       needs.build-windows.outputs.built == 'true' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+       github.event_name == 'workflow_run')
 
     steps:
       - name: Generate GitHub App token
