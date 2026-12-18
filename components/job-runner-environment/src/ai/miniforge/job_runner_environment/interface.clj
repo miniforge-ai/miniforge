@@ -24,6 +24,7 @@
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.placement :as placement]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
+   [ai.miniforge.job-runner-environment.launch :as launch]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.worker-model.interface :as model]
    [malli.core :as m]))
@@ -67,12 +68,35 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} resume-placement!
+  "Trusted supervisor recovery of an attached placement. The supervisor
+   supplies the original admitted plan and pending handoff, then owns its
+   business acceptance and calls recover-placement! for verified cleanup."
+  [{:keys [environment generate! credential-ttl-seconds] :as options}
+   {:keys [acting spend-grant config attempt] :as plan}
+   {:placement/keys [id lease binding]}]
+  (when (and (m/validate Options options) (m/validate placement/Plan plan)
+             (m/validate env/Lease lease) (string? id)
+             (= binding (worker/bind acting lease spend-grant config attempt)))
+    (when-let [authority (model/hosted-authority {:environment environment :generate! generate!
+                                                  :credential-ttl-seconds credential-ttl-seconds})]
+      (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
+                       live (env/active-lease pinned acting lease)
+                       launched ((:launch-matches? authority) binding (:model-profile options) (:gateway-url options))]
+        (when (and (:environment/lease live) launched)
+          (when-let [hosted (model/hosted-authority {:environment pinned :generate! generate!
+                                                     :credential-ttl-seconds credential-ttl-seconds})]
+            (launch/start-worker! (assoc options :environment pinned :authority hosted)
+                                  plan lease id binding (volatile! nil))))))))
+
 (defn ^{:stratum 1} environment-runner
   "Queue a claimed workflow before acquiring resources. The trusted placement
    port takes workflow, run ID, inputs and requested resources, and returns
    the admitted acting context, request, grants, config, attempt and prompt.
    run-placed! receives the workflow, run ID, inputs and admitted worker
-   controller/session/lease and is responsible for independent business
+   controller/session/lease and a renewal callback (zero arguments for the
+   most recently delivered credential, or a retained digest for recovery).
+   It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires
    a durable lease ledger. Pass the JobRunner settings EDN as the second arg."

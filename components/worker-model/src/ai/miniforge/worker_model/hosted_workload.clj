@@ -44,28 +44,34 @@
 
 (def ^{:stratum 0} Launch
   [:map {:closed true} [:launch/state [:= :launch/admitted]]
-   [:launch/binding worker/Binding] [:launch/profile schema/profile]])
+   [:launch/binding worker/Binding] [:launch/profile schema/profile]
+   [:launch/gateway-digest {:optional true} [:re #"[0-9a-f]{64}"]]])
 
 (defn ^{:stratum 0} launch-key [binding]
   [:worker-model/launch (hash/content-hash binding)])
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} launch-matches? [{:keys [authority-ledger]} binding profile]
-  (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry authority-ledger (launch-key binding))]
-    (and (m/validate Launch entry)
-         (= binding (:launch/binding entry))
-         (= (dissoc profile :model/policy-revision)
-            (dissoc (:launch/profile entry) :model/policy-revision)))))
+(defn ^{:stratum 1} launch-matches?
+  ([options binding profile] (launch-matches? options binding profile nil))
+  ([{:keys [authority-ledger]} binding profile gateway-url]
+   (anomaly/let-ok [{:ledger/keys [entry]} (ledger/read-entry authority-ledger (launch-key binding))]
+     (and (m/validate Launch entry)
+          (= binding (:launch/binding entry))
+          (= (dissoc profile :model/policy-revision)
+             (dissoc (:launch/profile entry) :model/policy-revision))
+          (or (nil? gateway-url) (= (hash/content-hash gateway-url) (:launch/gateway-digest entry)))))))
 
 (defn ^{:stratum 1} record-launch!
-  "Retain a trusted launch reservation once. Withdraw access through the
-   bearer or worker grant revocation ports."
-  [{:keys [authority-ledger]} binding profile]
-  (let [entry {:launch/state :launch/admitted :launch/binding binding :launch/profile profile}]
-    (if (m/validate Launch entry)
-      (ledger/write-entry! authority-ledger (launch-key binding) nil entry)
-      (credential/denied))))
+  "Retain a trusted launch reservation once. The hosted runner also retains
+   its gateway identity so a recovered controller cannot redirect a bearer."
+  ([options binding profile] (record-launch! options binding profile nil))
+  ([{:keys [authority-ledger]} binding profile gateway-url]
+   (let [entry (cond-> {:launch/state :launch/admitted :launch/binding binding :launch/profile profile}
+                 gateway-url (assoc :launch/gateway-digest (hash/content-hash gateway-url)))]
+     (if (m/validate Launch entry)
+       (ledger/write-entry! authority-ledger (launch-key binding) nil entry)
+       (credential/denied)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -84,5 +90,14 @@
     (if allowed?
       (credential/issue! options acting binding profile reserve!)
       (credential/denied)))))
+
+(defn ^{:stratum 2} renew! [options placement-id acting binding profile digest retained?]
+  (credential/renew! options digest (:worker/grant-id binding)
+    (fn [entry]
+      (when (= [placement-id acting binding profile]
+               ((juxt :credential/placement-id :model/acting :model/binding :model/profile) entry))
+        (anomaly/let-ok [retained (retained? digest)
+                         launched (when retained (launch-matches? options binding profile))]
+          (when launched (session-grant options entry)))))))
 
 (comment ::current-workload)

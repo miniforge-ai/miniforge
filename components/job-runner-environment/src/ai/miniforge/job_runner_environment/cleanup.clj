@@ -77,11 +77,14 @@
            revoked (try
                      (let [evidence (vreset! closed ((:close-placement! authority) id))]
                        (when-let [digest (:placement/credential-id evidence)] (vreset! retained-id digest))
-                       (if @retained-id (revoke! @retained-id) true))
+                       (let [ids (cond-> (or (:placement/renewal-ids evidence) #{}) @retained-id (conj @retained-id))]
+                         (mapv (fn [digest] [digest (revoke! digest)]) ids)))
                      (finally
                        (when-not (anomaly/anomaly? pinned)
                          (vreset! release (env/release! pinned acting lease)))))
-           final (retry-withdrawal! revoke! @retained-id revoked)
+           final (reduce (fn [all? [digest initial]]
+                           (let [result (retry-withdrawal! revoke! digest initial)]
+                             (and all? result (not (anomaly/anomaly? result))))) true revoked)
            released (when (and (not (anomaly/anomaly? pinned)) final (not (anomaly/anomaly? final)))
                       (retry-drain! pinned acting lease @release))]
        (when (and (map? @closed) (not (anomaly/anomaly? @closed))

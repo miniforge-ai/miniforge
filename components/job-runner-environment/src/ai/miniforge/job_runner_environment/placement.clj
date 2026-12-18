@@ -39,7 +39,7 @@
    [:prompt [:and :string [:fn seq]]]])
 
 (defn- ^{:stratum 0} run-in-lease! [{:keys [environment authority run-placed!] :as runtime}
-                                       {:keys [acting] :as plan} id lease workflow run-id inputs]
+                                       {:keys [acting spend-grant config prompt] :as plan} id lease workflow run-id inputs]
   (let [credential-id (volatile! nil)
         cleaned? (volatile! false)
         outcome (try
@@ -48,8 +48,12 @@
                       (let [answer (run-placed! workflow run-id inputs
                                                 (assoc started :acting acting :lease lease))]
                         (if (and (= :completed answer)
-                                 (not= :state/completed (:status/state (worker/inspect (:worker-controller started)
-                                                                                       acting (:session started)))))
+                                 (let [wc (:worker-controller started)
+                                       latest (worker/start! wc acting spend-grant lease
+                                                             {:submission/binding (get-in started [:session :session/binding])
+                                                              :submission/config config :submission/prompt prompt})]
+                                   (or (not (m/validate worker/Session latest))
+                                       (not= :state/completed (:status/state (worker/inspect wc acting latest))))))
                           :failed
                           answer))
                       :failed))

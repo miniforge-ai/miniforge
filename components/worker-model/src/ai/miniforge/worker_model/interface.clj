@@ -119,6 +119,7 @@
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
+       :launch-matches? (partial workload/launch-matches? bound)
        :issue-credential! (partial workload/issue! bound)
        :placement-ready? (placement-ledger/bounded-probe
                           (fn []
@@ -138,7 +139,15 @@
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]
                                       (workload/issue! (assoc bound :placement-id id) acting binding profile
-                                                       (partial (placement-port owner placements open-placement! placement/reserve-credential!) id acting binding)))
+                                                       (fn [digest] ((placement-port owner placements open-placement! placement/reserve-credential!) id acting binding digest false))))
+       :issue-turn-credential! (fn [id acting binding profile]
+                                 (anomaly/let-ok [pinned (lease-authority/environment-for bound {:credential/placement-id id})]
+                                   (workload/issue! (assoc bound :environment pinned :placement-id id) acting binding profile
+                                                    (fn [digest] ((placement-port owner placements open-placement! placement/reserve-credential!) id acting binding digest true)))))
+       :renew-placement-credential! (fn [id acting binding profile digest]
+                                      (workload/renew! bound id acting binding profile digest
+                                                       (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)))
+       :with-worker-record! (placement-port owner placements open-placement! placement/with-worker-record!)
        :close-placement! (placement-port owner placements open-placement! placement/close!)
        :finish-placement! (placement-port owner placements open-placement! placement/finish!)
        :pending-placements (placement-port owner placements open-placement! placement/pending)

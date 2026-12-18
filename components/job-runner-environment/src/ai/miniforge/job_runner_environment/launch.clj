@@ -26,35 +26,36 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} start-with-credential!
-  [{:keys [environment gateway-url]} {:keys [acting spend-grant config prompt]} lease binding
-   {:credential/keys [token expires-at]}]
-  (let [secret (volatile! token)
-        clock (env/model-clock environment)
-        supply! #(when (.isAfter ^Instant expires-at ^Instant (clock)) @secret)]
-    (try
-      (anomaly/let-ok [native (worker/governed-codex-worker gateway-url supply!)
-                       wc (worker/create-controller {:workers {:worker/codex native}
-                                                     :environment environment :clock clock})
-                       session (worker/start! wc acting spend-grant lease
-                                              {:submission/binding binding :submission/config config
-                                               :submission/prompt prompt})]
-        (when (m/validate worker/Session session)
-          {:worker-controller wc :session session}))
-      (finally (vreset! secret nil)))))
+(defn ^{:stratum 0} start-worker!
+  [{:keys [environment gateway-url authority model-profile]} {:keys [acting spend-grant config prompt]} lease id binding credential-id]
+  (let [clock (env/model-clock environment)
+        renew! (partial (:renew-placement-credential! authority) id acting binding model-profile)
+        supply! (fn []
+                  (let [credential ((:issue-turn-credential! authority) id acting binding model-profile)
+                        {:credential/keys [token expires-at]} credential
+                        cid (or (:credential/id credential) (get-in credential [:anomaly/data :credential/id]))]
+                    (when cid (vreset! credential-id cid))
+                    (when (and (string? token) (instance? Instant expires-at) (.isAfter ^Instant expires-at ^Instant (clock))) token)))]
+    (anomaly/let-ok [native (worker/governed-codex-worker gateway-url supply!)
+                     wc (worker/create-controller {:workers {:worker/codex native}
+                                                   :with-record! (partial (:with-worker-record! authority) id)
+                                                   :environment environment :clock clock})
+                     session (worker/start! wc acting spend-grant lease
+                                            {:submission/binding binding :submission/config config
+                                             :submission/prompt prompt})]
+      (when (m/validate worker/Session session)
+        {:worker-controller wc :session session :acting acting :lease lease
+         :renew-credential! (fn
+                              ([] (renew! @credential-id))
+                              ([digest] (renew! digest)))}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} start-placed!
-  [{:keys [authority model-profile] :as runtime} {:keys [acting spend-grant config attempt] :as plan}
+  [{:keys [authority model-profile gateway-url] :as runtime} {:keys [acting spend-grant config attempt] :as plan}
    lease id credential-id]
   (anomaly/let-ok [binding (worker/bind acting lease spend-grant config attempt)
                    attached ((:record-placement-lease! authority) id lease binding)
-                   recorded (when (:ledger/revision attached) ((:record-launch! authority) binding model-profile))]
+                   recorded (when (:ledger/revision attached) ((:record-launch! authority) binding model-profile gateway-url))]
     (when (:ledger/revision recorded)
-      (let [credential ((:issue-placement-credential! authority) id acting binding model-profile)
-            {:credential/keys [token expires-at]} credential
-            cid (or (:credential/id credential) (get-in credential [:anomaly/data :credential/id]))]
-        (when cid (vreset! credential-id cid))
-        (when (and (not (anomaly/anomaly? credential)) (string? cid) (string? token) (instance? Instant expires-at))
-          (start-with-credential! runtime plan lease binding credential))))))
+      (start-worker! runtime plan lease id binding credential-id))))
