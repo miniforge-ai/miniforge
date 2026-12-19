@@ -40,7 +40,7 @@ The composed job-service test queues and reconciles cancellation of a real
 durable successor attachment, including credential withdrawal and the applied
 and verified control states. A terminal failed successor without admission
 refuses its queued cancellation and preserves the failed job outcome. Focused component tests passed 18 tests /
-171 assertions, and project integration passed 4 tests / 91 assertions.
+171 assertions, and project integration passed 6 tests / 125 assertions.
 
 ## Deployment plan
 

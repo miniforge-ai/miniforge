@@ -68,7 +68,11 @@
 (defn ^{:stratum 1} settled? [{:keys [environment authority supervised-outcome-fencing? successor-fencing?] :as options} identity
                                {:placement/keys [id acting lease stop-fence] :as target}]
   (anomaly/let-ok [handoff (placement-evidence/read-attachment environment id)
-                   fenced (when stop-fence (fenced-target! options identity))
+                   fenced (when stop-fence
+                            (let [observed (fenced-target! options identity)]
+                              (if (= :anomalies.job-control/not-dispatched (anomaly/subtype observed))
+                                (binding/unavailable)
+                                observed)))
                    _ (when (or (and (or (true? supervised-outcome-fencing?) (true? successor-fencing?)) (nil? stop-fence))
                                (and stop-fence (not= target fenced)))
                        (binding/unavailable))

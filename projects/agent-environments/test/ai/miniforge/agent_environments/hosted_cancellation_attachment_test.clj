@@ -35,6 +35,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model.interface :as model]
    [ai.miniforge.worker-model.interface.checkpoint-acceptance :as acceptance]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is]])
   (:import [java.time Instant]))
 
@@ -255,3 +256,30 @@
         (is (= :failed (get-in (service/inspect svc owner run-id) [:execution :state])))
         (is (empty? (store/entries receipts)))
         (is (true? (env/placement-deleted? environment acting lease)))))))
+
+(deftest ^{:stratum 1} terminal-cancellation-with-no-placement-confirms-non-dispatch
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment authority]} (runtime root)
+            job-ledger (ledger/file-ledger (str root "/jobs"))
+            job-store (job-store/ledger-backed-store job-ledger)
+            receipts (ledger/file-ledger (str root "/receipts"))
+            pin (store/store-identity! receipts true)
+            owner (fixture-owner)
+            {:keys [svc reconcile!]} (attached-service (service-options job-ledger) authority environment receipts pin)
+            {:keys [run-id scope control-id request]} (admit! svc owner job-store)
+            placements (io/file (grant/model-control-directory (env/model-authority-store environment)) "placements")]
+        (is (= :queued (:state (service/queue-control! svc owner run-id request))))
+        (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
+        (is (= 3 (get-in (job-store/append-event! job-store run-id 2 {:event/dimension :execution :event/to :failed
+                                                                    :event/at (Instant/now)}) [:job-store/run :run/revision])))
+        (doseq [directory [(io/file root "receipts") placements]]
+          (let [moved (io/file (.getParentFile directory) (str "unavailable-" (random-uuid)))]
+            (is (.renameTo directory moved))
+            (try
+              (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
+              (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
+              (finally (is (.renameTo moved directory))))))
+        (with-redefs [env/cancel! fixture/no-reapply!]
+          (is (= :refused (:state (reconcile! scope run-id control-id)))))
+        (is (empty? (store/entries receipts)))))))

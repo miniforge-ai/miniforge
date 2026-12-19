@@ -108,7 +108,7 @@
     (anomaly/let-ok [{:keys [root-ledger] :as options} (evidence/open-existing (env/model-authority-store environment))
                      initial (index/lookup! options (:stop/run-id root) (:stop/job-attempt root))]
       (cond
-        (and (= :read mode) (:placement/absent? initial)) nil
+        (and (= :read mode) (:placement/absent? initial)) (record/not-dispatched)
         (and root-attachment (not (same-attachment? root-attachment initial))) (credential/denied)
         :else
         (loop [handoff initial remaining max-chain-depth]
