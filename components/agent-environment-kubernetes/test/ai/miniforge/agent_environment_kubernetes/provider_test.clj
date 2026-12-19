@@ -585,7 +585,7 @@
         runtime (get-in settings [:kubernetes/runtimes (:environment/isolation fx/request)])
         placed (assoc fx/target :target/uid fx/uid)
         uid (str (random-uuid))
-        created (assoc-in (manifests/pod-manifest settings runtime placed fx/request) [:metadata :uid] uid)
+        created (assoc-in (manifests/pod-manifest settings runtime placed fx/request (java.time.Instant/now)) [:metadata :uid] uid)
         retained-pod-uid #(:provision/workload-uid (provision-observing % uid))
         original (provision-observing created uid)
         replaced (provision-observing created fx/other-uid)]

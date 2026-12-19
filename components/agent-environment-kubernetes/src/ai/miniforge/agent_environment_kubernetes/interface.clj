@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.egress :as egress]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]
    [ai.miniforge.anomaly.interface :as anomaly]))
@@ -69,7 +70,15 @@
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
-   (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))
+   (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
+
+(defn ^{:stratum 0} api-server
+  "The `:receivers-in` of `agent-environment`'s `run-egress-conformance`
+   for a cluster: the API server, at the address Kubernetes gives every
+   container, as a receiver no sandbox may reach. `run` runs an argv in the
+   sandbox."
+  [run]
+  (egress/api-server run))
 
 (defn ^{:stratum 0} observe-workload-termination!
   "Read current container exit evidence using the trusted provider and

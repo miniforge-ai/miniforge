@@ -311,6 +311,8 @@ jobs:
     name: Build windows-x86_64 (preview)
     needs: [gate, version]
     runs-on: windows-latest
+    # Publication waits for this optional job even when it fails.
+    timeout-minutes: 15
     continue-on-error: true
     # Set only when every step through the upload succeeded; the scoop
     # job keys on it rather than on needs.build-windows.result, which
@@ -329,39 +331,38 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      # Exact toolchain versions live in .github/tool-versions.json.
-      - name: Read pinned tool versions
-        id: tools
+      # setup-clojure stalled saving its tool caches in release run 50395917993.
+      # Install the pinned binaries directly. Java ProcessBuilder needs an
+      # executable on PATH, so deps.clj supplies both CLI names.
+      - name: Install Babashka and deps.clj (Windows)
+        id: windows-tools
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          (Get-Content -Raw .github/tool-versions.json | ConvertFrom-Json).PSObject.Properties |
-            ForEach-Object { "$($_.Name)=$($_.Value)" } >> $env:GITHUB_OUTPUT
-
-      - name: Install Clojure + bb (Windows)
-        uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
-        with:
-          cli: ${{ steps.tools.outputs.clojure-cli }}
-          bb: ${{ steps.tools.outputs.babashka }}
-
-      # `bb build:cli` shells out to `clojure` through Java
-      # ProcessBuilder. On GitHub-hosted Windows runners setup-clojure
-      # exposes the Clojure CLI as a PowerShell module, not a real
-      # executable, so install deps.clj as clojure.exe / clj.exe.
-      - name: Install deps.clj shim (Windows)
-        shell: pwsh
-        run: |
-          $toolVersions = Get-Content -Raw ".github/tool-versions.json" | ConvertFrom-Json
-          $depsVersion = $toolVersions.'deps-clj'
-          $depsDir = "$env:USERPROFILE\.deps-clj"
-          New-Item -ItemType Directory -Force -Path $depsDir | Out-Null
-          Invoke-WebRequest `
-            -Uri "https://github.com/borkdude/deps.clj/releases/download/v${depsVersion}/deps.clj-${depsVersion}-windows-amd64.zip" `
-            -OutFile deps.zip
-          Expand-Archive deps.zip -DestinationPath $depsDir -Force
-          Copy-Item "$depsDir\deps.exe" "$depsDir\clojure.exe"
-          Copy-Item "$depsDir\deps.exe" "$depsDir\clj.exe"
-          "$depsDir" >> $env:GITHUB_PATH
-          Write-Host "clojure/clj installed at $depsDir (via deps.clj $depsVersion)"
+          $tools = Get-Content -Raw .github/tool-versions.json | ConvertFrom-Json
+          $bin = Join-Path $env:RUNNER_TEMP 'windows-tools'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          function Install-ReleaseTool($repo, $version, $exe) {
+            $name = $repo.Split('/')[-1]
+            $asset = "$name-$version-windows-amd64.zip"
+            $url = "https://github.com/$repo/releases/download/v$version/$asset"
+            $zip = Join-Path $env:RUNNER_TEMP $asset
+            foreach ($suffix in @('', '.sha256')) {
+              curl.exe -fsSL --retry 2 --max-time 45 "$url$suffix" -o "$zip$suffix"
+              if ($LASTEXITCODE -ne 0) { throw "Download failed for $asset$suffix" }
+            }
+            $expected = ((Get-Content -Raw "$zip.sha256").Trim() -split '\s+')[0]
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
+              throw "Checksum mismatch for $asset"
+            }
+            Expand-Archive -Path $zip -DestinationPath $bin -Force
+            if (!(Test-Path "$bin\$exe" -PathType Leaf)) { throw "Missing $exe in $asset" }
+          }
+          Install-ReleaseTool 'babashka/babashka' $tools.babashka 'bb.exe'
+          Install-ReleaseTool 'borkdude/deps.clj' $tools.'deps-clj' 'deps.exe'
+          Copy-Item "$bin\deps.exe" "$bin\clojure.exe"
+          Copy-Item "$bin\deps.exe" "$bin\clj.exe"
+          $bin >> $env:GITHUB_PATH
 
       - name: Cache Clojure dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

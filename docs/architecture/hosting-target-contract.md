@@ -75,10 +75,15 @@ Where agent environments run: one namespace and one pod per environment.
    administrators keep those rights. The owner's policy engine enforces
    this, whichever one they use.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
-   declares. Enforcement is the target's, for example the platform-owned
-   namespace envelope in #2505; the provider creates no NetworkPolicy. The
-   egress check stays unrun until it has run against the target's own
-   sandbox data path, whoever installs the policy.
+   declares. Another environment, the cloud metadata address and, without a
+   namespace key, the Kubernetes API are never among them.
+   1. Enforcement is the target's, for example the platform-owned namespace
+      envelope in #2505. The provider adds network policies of its own only
+      to a namespace with a key.
+   2. `run-egress-conformance` (`agent-environment` interface) tries TCP
+      from inside a sandbox on the target's own data path, whoever installs
+      the policy. The owner names receivers that a sandbox may reach and
+      ones that it may not. Without one of each, the check is unrun.
 8. Preflight (`probe`) reports `cluster-unreachable`, `runtime-class-missing`
    or `no-eligible-nodes`. An isolation level whose RuntimeClass is not
    installed fails preflight instead of running on the node default.
@@ -145,10 +150,13 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: planned. Each adapter has its own tests today, but no
-   fixture runs the same checks against any store. One fixture per port
-   comes first, publication's after its port; an object-store adapter then
-   qualifies by passing it.
+5. Conformance: `run-conformance` (`ledger-store` interface) checks any
+   `LedgerStore`. Writers race for one revision, and one must win. The
+   adapter's owner supplies how to reopen a store, cut it off from its
+   storage, and write as another identity. Without those, their checks are
+   unrun, so the memory ledger cannot qualify a target. The `ArtifactStore`
+   and publication fixtures are planned, publication's after its port. An
+   object-store adapter then qualifies by passing them.
 
 ### 4. Key custody
 
