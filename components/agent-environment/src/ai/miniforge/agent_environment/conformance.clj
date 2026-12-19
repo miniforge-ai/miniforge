@@ -172,7 +172,7 @@
   [[id check w] & [clean!]]
   (let [cleaned (volatile! false)
         result (try (check w)
-                    (catch Exception e (fx/result id false {:thrown (str e)}))
+                    (catch Exception e (fx/result id false {:thrown (.getName (class e))}))
                     (finally (vreset! cleaned ((or clean! fx/release-all!) w))))]
     [result @cleaned]))
 
@@ -340,13 +340,13 @@
 (defn ^{:stratum 1} run-egress
   "The egress check, apart from `run`: it says what a cluster's network
    does, not what a provider does. See `interface/run-egress-conformance`.
-   Its cleanup has no bound of its own, as in `run`: it deletes three
+   Its cleanup has no bound of its own, as in `run`: it deletes four
    environments, and one it gave up on would stay."
   [{:keys [make-provider allowed refused] :as opts}]
   (if (and (seq allowed) (seq refused))
     (let [w (fx/world (make-provider) (get opts :isolation default-isolation))
           check #(egress/confined % (merge {:await-ready call-once} opts))
-          [result cleaned] (checked [:check/egress-confined (answered-in :check/egress-confined fx/check-answer-ms check) w])]
+          [result cleaned] (checked [:check/egress-confined (answered-in :check/egress-confined (get opts :egress-check-answer-ms fx/egress-check-answer-ms) check) w])]
       [result (receipts-unqualified [w]) (cleanup-confirmed [cleaned])])
     [(unrun :check/egress-confined)]))
 

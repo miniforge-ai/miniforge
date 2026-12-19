@@ -4,6 +4,7 @@
 (ns ai.miniforge.agent-environment.egress-conformance-test
   (:require
    [ai.miniforge.agent-environment.conformance.egress :as egress]
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
@@ -220,3 +221,22 @@
 
 (deftest ^{:stratum 2} a-cleanup-that-is-not-confirmed-fails-test
   (is (= :check/failed (:check/outcome (last (results (network confining) {:make-provider #(env/fake-provider {:fake/uncertain-deletes? true})}))))))
+
+(deftest ^{:stratum 2} egress-has-its-own-configurable-aggregate-budget-test
+  (let [budgets (atom [])
+        within fx/within
+        timed (fn [ms f]
+                (swap! budgets conj ms)
+                (within ms f))
+        custom-ms 900000]
+    (with-redefs [fx/within timed]
+      (is (= :check/passed (outcome (results (network confining)))))
+      (is (= :check/passed (outcome (results (network confining) {:egress-check-answer-ms custom-ms})))))
+    (is (= [fx/egress-check-answer-ms custom-ms] @budgets))
+    (is (> fx/egress-check-answer-ms fx/check-answer-ms))))
+
+(deftest ^{:stratum 2} an-egress-hook-exception-does-not-expose-its-message-test
+  (let [found (results (network confining)
+                       {:answers (fn [_] (throw (IllegalStateException. "synthetic-private-address")))})]
+    (is (= :check/failed (outcome found)))
+    (is (= {:thrown "java.lang.IllegalStateException"} (answer found)))))

@@ -92,6 +92,10 @@
    reaches it."
   600000)
 
+(def ^{:stratum 0} egress-check-answer-ms
+  "Aggregate deadline for four serial acquisitions, readiness waits and network probes."
+  (* 60 60 1000))
+
 (def ^{:stratum 0} no-answer "A bounded call's value when the suite had to interrupt it." :conformance/no-answer)
 
 (def ^{:stratum 0} absent-check "A readiness check on a Service no environment has."

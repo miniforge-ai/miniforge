@@ -57,6 +57,10 @@ function in `agent-environment-kubernetes`. Only tests call them.
 6. The cleanup has no time limit of its own, as in `run-conformance`. With the readiness
    suite's 61 seconds, two live runs each left one of the three environments behind.
 
+7. The egress check has its own configurable aggregate deadline (one hour by default).
+   The deadline covers all four acquisitions, readiness waits and probes. Hook
+   failures report the exception class alone.
+
 ## Testing Plan
 
 1. Thirteen unit tests run the check over a stand-in network. Each kind of opening is the only

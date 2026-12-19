@@ -374,6 +374,8 @@
    optional, are for an image without busybox's `nc`: an argv that exits 0
    once connected to the host and port added to it, and one that leaves a
    listener running on the port added to it.
+   `:egress-check-answer-ms`, optional, bounds the whole check including all
+   four acquisitions, readiness waits and probes (default one hour).
    The result shape is `run-conformance`'s. Its detail names receivers as
    the owner did, not by address."
   [opts]
