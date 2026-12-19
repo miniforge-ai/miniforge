@@ -87,7 +87,8 @@
    The optional :runner-factory builds an opt-in runner from runner-settings.
    The required :recovery settings supply a bounded candidate page source,
    reauthorization, polling interval and shutdown deadline. A trusted
-   :reconcile-control! callback may also receive the service, exact stored
+   Candidates with :running? true are offered to the runner's running
+   recovery queue. A :reconcile-control! callback may also receive the service, exact stored
    scope, run ID and control ID for candidates with a :control-id. Fence
    each durable mutation through :write-fence! on the supplied service.
    The fence treats the mutation thunk and its refusal as a single choice.

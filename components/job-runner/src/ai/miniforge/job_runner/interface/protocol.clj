@@ -54,3 +54,9 @@
 (defprotocol ^{:stratum 0} WriteReadiness
   (write-ready? [runner]
     "Confirm the runner's required write stores are available."))
+
+(defprotocol ^{:stratum 0} RunningRecovery
+  (recover! [runner launch]
+    "Queue recovery of an exact running attempt, if supported. The same
+     queue and run-ID exclusion as start! apply. A pending recovery does
+     not publish a terminal outcome."))

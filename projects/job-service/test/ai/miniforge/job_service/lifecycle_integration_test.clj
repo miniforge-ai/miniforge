@@ -541,5 +541,38 @@
             (deliver release true)
             (when stop! (stop!))))))))
 
+(deftest ^{:stratum 2} test-supervisor-retries-running-candidates-without-claiming-a-new-attempt
+  (let [captured (promise)
+        stopped-listener (promise)
+        candidate (atom nil)
+        entered (promise)
+        recovered (promise)
+        attempts (atom [])
+        recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
+                  :read-page! (fn [_ _] {:candidates (if-let [row @candidate] [row] []) :next-cursor nil})
+                  :authorize! (constantly true)}
+        opts (-> (ports (constantly true) (constantly nil)
+                        (fn [_ id _] (deliver entered id) :pending) {:recovery recovery})
+                 (assoc-in [:runner-ports :recover-workflow!]
+                           (fn [_ id inputs _ attempt]
+                             (let [seen (swap! attempts conj [id inputs attempt])]
+                               (if (= 1 (count seen)) :pending
+                                 (do (deliver recovered true) :completed))))))
+        storage (store/ledger-backed-store (:ledger opts))]
+    (with-redefs [listener/start! (capture-listener captured stopped-listener)]
+      (let [running (composition/start! opts)
+            stop! (:stop! running)
+            svc (deref captured wait-ms nil)]
+        (try
+          (let [id (submit svc "running-recovery")]
+            (is (= id (deref entered wait-ms nil)))
+            (reset! candidate {:scope (:job-store/scope (store/read-run storage id)) :run-id id :running? true})
+            (is (true? (deref recovered wait-ms false)))
+            (is (empty? (get-in (stop!) [:runner/shutdown :job-runner/unfinished])))
+            (is (= [[id {"task" "running-recovery"} 1] [id {"task" "running-recovery"} 1]] @attempts))
+            (is (= :completed (get-in (store/read-run storage id) [:job-store/run :run/dimensions :execution :state])))
+            (is (= 1 (get-in (store/read-run storage id) [:job-store/run :run/attempt]))))
+          (finally (when stop! (stop!))))))))
+
 (comment
   (test-shutdown-fences-a-claim-with-a-pending-readiness-probe))

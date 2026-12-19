@@ -70,11 +70,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start! [runner launch]
-  (call :start! [:tuple schema/Launch] queued?
+  (call :start! [:tuple [:and schema/Launch [:fn #(not (contains? % :launch/recovery-attempt))]]] queued?
         (fn [adapter request]
           (if (and (seq (:launch/resources request)) (not (resource-limits? adapter)))
             (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
             (protocol/start! adapter request)))
+        runner [launch]))
+
+(defn ^{:stratum 2} recover! [runner launch]
+  (call :recover! [:tuple [:and schema/Launch [:fn :launch/recovery-attempt]]] queued?
+        (fn [adapter request]
+          (if (satisfies? protocol/RunningRecovery adapter)
+            (protocol/recover! adapter request)
+            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-recovery {})))
         runner [launch]))
 
 (defn ^{:stratum 2} shutdown! [runner]
