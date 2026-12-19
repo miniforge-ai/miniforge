@@ -74,9 +74,13 @@
       (finally (run! io/delete-file (reverse (file-seq out)))))))
 
 (deftest ^{:stratum 0} no-shared-fallback-for-hosted-egress-test
-  (let [settings (update (:cluster/settings config) :kubernetes/runtimes dissoc :isolation/dedicated-kernel)
-        probe (cluster/probe settings endpoint-runner config cluster/worker-scope)]
-    (is (= [:check/unrun] (mapv :check/outcome probe)))))
+  (let [settings (-> (:cluster/settings config)
+                     (assoc :kubernetes/worker-egress {:gateway [{:ip "192.0.2.4" :port 443}]
+                                                      :dns [{:ip "192.0.2.53" :port 53}]})
+                     (update :kubernetes/runtimes dissoc :isolation/dedicated-kernel))]
+    (with-redefs [environment/run-egress-conformance default-egress]
+      (let [probe (cluster/probe settings endpoint-runner config cluster/worker-scope)]
+        (is (= [:check/unrun] (mapv :check/outcome probe)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
