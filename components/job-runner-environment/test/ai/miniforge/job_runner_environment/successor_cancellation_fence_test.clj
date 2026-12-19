@@ -335,3 +335,35 @@
             (is (true? (:placement/no-acquisition? indexed))))
           (is (= :anomalies.job-control/not-dispatched
                  (anomaly/subtype (fence/read-root-fence! environment job)))))))))
+
+(deftest ^{:stratum 2} terminal-settlement-refuses-cancellation-with-an-unresolved-lease-write
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            {:keys [acting provision-grant spend-grant config attempt] :as plan} (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            {:placement/keys [id request]} (root-placement! authority plan options)
+            lease (:environment/lease (env/acquire! environment acting provision-grant request))
+            binding (worker/bind acting lease spend-grant config attempt)
+            lost? (atom false) publish! durability/publish-bytes!
+            outage (anomaly/anomaly :unavailable "fixture lease publication interrupted" {})]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (cond
+                                                   @lost? outage
+                                                   (str/includes? (String. ^bytes bytes "UTF-8") ":placement/lease")
+                                                   (do (reset! lost? true) outage)
+                                                   :else (publish! tmp bytes place!)))]
+          (is (anomaly/anomaly? ((:record-placement-lease! authority) id lease binding))))
+        (is @lost?)
+        (let [handoff ((:supervised-placement! authority) (:stop/run-id job) 1)]
+          (is (contains? (:placement/unresolved handoff) :lease))
+          (is (not= :anomalies.job-control/not-dispatched (anomaly/subtype (fence/read-fence! environment job))))
+          (is (true? ((:record-placement-outcome! authority) id :failed)))
+          (is (true? (hosted/recover-placement! environment authority handoff))))
+        (let [settled ((:supervised-placement! authority) (:stop/run-id job) 1)]
+          (is (= :settled (:placement/state settled)))
+          (is (contains? (:placement/unresolved settled) :lease)))
+        (is (true? (env/placement-deleted? environment acting lease)))
+        (is (= :anomalies.job-control/not-dispatched (anomaly/subtype (fence/read-fence! environment job))))))))

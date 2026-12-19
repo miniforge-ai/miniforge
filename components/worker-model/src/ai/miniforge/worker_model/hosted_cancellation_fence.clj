@@ -63,7 +63,9 @@
 
 (defn- ^{:stratum 0} terminal-unattached? [{:stop/keys [scope run-id]} expected
                                             {:placement/keys [acting request attempt lease binding state closing? outcome unresolved] :as handoff}]
-  (and (= :settled state) (true? closing?) (= :failed outcome) (empty? unresolved)
+  ;; A failed outcome and absent stop marker prove non-admission even when
+  ;; a lease publication remains unresolved after acknowledged settlement.
+  (and (= :settled state) (true? closing?) (= :failed outcome) (empty? (disj unresolved :lease))
        (nil? lease) (nil? binding) (= (:placement/id expected) (:placement/id handoff) (:environment/placement-id request))
        (= (:placement/attempt expected) attempt) (= run-id (:environment/run-id request))
        (= scope (mapv str [(:acting/tenant-id acting) (:acting/principal-id acting)]))
