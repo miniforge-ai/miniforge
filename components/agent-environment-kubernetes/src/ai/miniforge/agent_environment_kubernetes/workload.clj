@@ -46,14 +46,14 @@
         original (when (or (nil? uid) (= uid (:pod/uid seen))) seen)]
     (readiness/steps settings runtime (name isolation) original)))
 
+(defn- ^{:stratum 0} applied? [steps]
+  (every? #(= :outcome/applied (:step/outcome %)) steps))
+
 (defn- ^{:stratum 0} pod-access
   "Establish pod access and, when requested, bootstrap the room before create."
   [settings run placed request]
   (let [access (cluster/create! run (manifests/pod-access-manifest placed request))
-        setup (cond
-                (not (cluster/ok? access)) nil
-                (:target/placement-id placed) (guard/install! settings run placed)
-                (room/requested? request) (room-setup/bootstrap! settings run placed))]
+        setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))]
     (into [(step/named :step/pod-access (cluster/created-outcome access))] setup)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -80,12 +80,16 @@
   [settings run isolation placed request clock]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         access (pod-access settings run placed request)
-        now (when (every? #(= :outcome/applied (:step/outcome %)) access) (clock))
+        policy (when (and (:target/placement-id placed) (applied? access)) (guard/install! settings run placed))
+        setup (into access (:policy/steps policy))
+        now (when (applied? setup) (clock))
         ended? (and now (room/requested? request) (< (room/deadline-seconds request now) 1))
         manifest (when (and now (not ended?)) (manifests/pod-manifest settings runtime placed request now))
+        manifest (cond-> manifest
+                   (and manifest policy) (assoc-in [:metadata :annotations "miniforge.ai/worker-policy-uid"] (:policy/uid policy)))
         pod (when manifest (cluster/create! run manifest))
         uid (when pod (created-uid manifest pod))
-        steps (cond-> access
+        steps (cond-> setup
                 ended? (conj (step/named :step/workload :outcome/failed))
                 pod (conj (step/named :step/workload (cluster/created-outcome pod)))
                 (and pod (:target/placement-id placed)) (conj (step/checked :step/workload-identity uid))

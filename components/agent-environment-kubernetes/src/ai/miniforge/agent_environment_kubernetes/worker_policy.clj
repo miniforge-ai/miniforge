@@ -10,9 +10,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} api "networking.k8s.io/v1")
+(def ^{:stratum 0} api
+  "The stable NetworkPolicy API for both creation and unfiltered listing."
+  "networking.k8s.io/v1")
 
-(def ^{:stratum 0} policy-name "miniforge-worker")
+(def ^{:stratum 0} policy-name
+  "The only worker policy name accepted by provider admission."
+  "miniforge-worker")
 
 (defn ^{:stratum 0} destinations [{:keys [gateway dns]}]
   (concat (for [{:keys [ip port]} gateway] [ip port "TCP"])
@@ -27,7 +31,8 @@
 
 (defn- ^{:stratum 1} sole-policy [run namespace]
   (let [path (str "/apis/" api "/namespaces/" namespace "/networkpolicies")
-        {:keys [apiVersion kind metadata items]} (cluster/parsed (run ["get" "--raw" path] nil))
+        result (run ["get" "--raw" path] nil)
+        {:keys [apiVersion kind metadata items]} (when (integer? (:kubectl/exit result)) (cluster/parsed result))
         version (:resourceVersion metadata)]
     (when (and (= api apiVersion) (= "NetworkPolicyList" kind)
                (string? version) (not (str/blank? version))
@@ -53,7 +58,7 @@
 
 (defn ^{:stratum 2} verified?
   "Compare the complete spec. Typed Kubernetes lists can omit item TypeMeta."
-  [run expected]
+  [run expected uid]
   (let [metadata (:metadata expected)
         live (sole-policy run (:namespace metadata))
         seen (:metadata live)]
@@ -61,7 +66,7 @@
          (= (:spec expected) (:spec live))
          (= api (get live :apiVersion api))
          (= "NetworkPolicy" (get live :kind "NetworkPolicy"))
-         (string? (:uid seen)) (not (str/blank? (:uid seen)))
+         (string? uid) (not (str/blank? uid)) (= uid (:uid seen))
          (nil? (:deletionTimestamp seen))
          (= metadata (select-keys seen (keys metadata))))))
 

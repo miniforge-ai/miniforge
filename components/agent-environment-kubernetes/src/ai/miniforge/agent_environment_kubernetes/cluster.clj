@@ -257,12 +257,13 @@
       (unreadable result))))
 
 (defn ^{:stratum 2} pod-state
-  "`{:pod/uid s-or-nil :pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil
-   :pod/containers {name bool}}` for `pod`; a pod that cannot be read is
-   not ready and lists no containers."
+  "Read readiness, placement and metadata together so the worker policy
+   check uses the same pod. An unreadable pod is never ready."
   [run namespace pod]
   (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
     {:pod/uid (get-in pod [:metadata :uid])
+     :pod/metadata (:metadata pod)
+     :pod/host-network? (get-in pod [:spec :hostNetwork])
      :pod/ready? (ready? pod)
      :pod/containers (containers-ready pod)
      :pod/runtime-class (get-in pod [:spec :runtimeClassName])

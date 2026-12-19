@@ -5,6 +5,7 @@
   "Check the hosted placement against the ledger and live Kubernetes objects."
   (:require [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
             [ai.miniforge.agent-environment-kubernetes.handle :as handle]
+            [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
             [ai.miniforge.agent-environment-kubernetes.step :as step]
             [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]))
 
@@ -30,12 +31,12 @@
 (defn ^{:stratum 1} install! [settings run placed]
   (let [expected (policy/manifest settings placed)
         created (cluster/create! run expected)
-        applied? (cluster/ok? created)
-        verified? (and applied? (get-in (cluster/parsed created) [:metadata :uid])
-                       (policy/verified? run expected)
+        uid (get-in (cluster/parsed created) [:metadata :uid])
+        verified? (and uid (policy/verified? run expected uid)
                        (current? settings placed (cluster/namespace-identity run (:target/namespace placed))))]
-    [(step/named :step/worker-policy (cluster/created-outcome created))
-     (step/checked :step/worker-policy-verified verified?)]))
+    {:policy/uid uid
+     :policy/steps [(step/named :step/worker-policy (cluster/created-outcome created))
+                    (step/checked :step/worker-policy-verified verified?)]}))
 
 (defn ^{:stratum 1} allowed?
   "Read the namespace again after the policy list to fence namespace reuse."
@@ -45,7 +46,14 @@
             placed (assoc target :target/uid (:handle/namespace-uid bound) :target/cluster-uid (:handle/cluster-uid bound))]
         (and (some? workload-uid) (= workload-uid (:pod/uid pod))
              (current? settings placed known)
-             (policy/verified? run (policy/manifest settings placed))
+             (not (:pod/host-network? pod))
+             (= (str (:target/generation target)) (get-in pod [:pod/metadata :labels :miniforge.ai/lease-generation]))
+             (= namespace (get-in pod [:pod/metadata :namespace]))
+             (= (manifests/pod-name (:target/uid placed)) (get-in pod [:pod/metadata :name]))
+             (= [(manifests/namespace-owner namespace (:target/uid placed))] (get-in pod [:pod/metadata :ownerReferences]))
+             (= placement-id (get-in pod [:pod/metadata :annotations :miniforge.ai/placement-id]))
+             (policy/verified? run (policy/manifest settings placed)
+                               (get-in pod [:pod/metadata :annotations :miniforge.ai/worker-policy-uid]))
              (= known (cluster/namespace-identity run namespace))))))
 
 (comment

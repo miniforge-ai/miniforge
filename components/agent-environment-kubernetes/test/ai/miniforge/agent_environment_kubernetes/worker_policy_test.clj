@@ -36,17 +36,20 @@
   (let [settings (assoc (fx/settings) :kubernetes/worker-egress endpoints)
         expected (policy/manifest settings (assoc fx/placed :target/placement-id "placement"))
         answer (listed expected)
-        verified? #(policy/verified? (constantly (fx/result 0 (json/generate-string %))) expected)]
+        verified? #(policy/verified? (constantly (fx/result 0 (json/generate-string %))) expected "policy-uid")]
     (is (= {:podSelector {}
             :policyTypes ["Egress"]
             :egress [{:to [{:ipBlock {:cidr "192.0.2.4/32"}}] :ports [{:protocol "TCP" :port 8443}]}
                      {:to [{:ipBlock {:cidr "192.0.2.53/32"}}] :ports [{:protocol "TCP" :port 53}]}
                      {:to [{:ipBlock {:cidr "192.0.2.53/32"}}] :ports [{:protocol "UDP" :port 53}]}]}
            (:spec expected)))
+    (doseq [failure [nil fx/unsent fx/unreachable (fx/result 0 "not json")]]
+      (is (not (policy/verified? (constantly failure) expected "policy-uid"))))
     (is (verified? answer))
     (is (verified? (update-in answer [:items 0] dissoc :apiVersion :kind)))
     (doseq [bad [nil {} (assoc answer :items []) (assoc-in answer [:metadata :continue] "more")
                  (update answer :items conj {:spec {:egress [{}]}})
+                 (assoc-in answer [:items 0 :metadata :uid] "replacement")
                  (assoc-in answer [:items 0 :metadata :namespace] "foreign")
                  (assoc-in answer [:items 0 :metadata :ownerReferences 0 :uid] fx/other-uid)
                  (assoc-in answer [:items 0 :metadata :deletionTimestamp] fx/deleted-at)
