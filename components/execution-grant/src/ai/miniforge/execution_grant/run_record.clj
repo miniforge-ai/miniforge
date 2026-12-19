@@ -53,8 +53,8 @@
 (defn ^{:stratum 2} reserve! [root id content]
   (exchange! root id (assoc (request id :reserve) :record/content content)))
 
-(defn ^{:stratum 2} compare-and-write! [root id expected content]
-  (exchange! root id (assoc (request id :compare-and-write)
+(defn ^{:stratum 2} compare-and-write! [root id expected content operation]
+  (exchange! root id (assoc (request id operation)
                             :record/expected expected :record/content content)))
 
 (comment (request (random-uuid) :read))
