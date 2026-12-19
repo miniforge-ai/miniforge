@@ -45,6 +45,18 @@
         (is (= :succeeded (:effect/state result)))
         (is (= result (effect/read-record (:effects-directory runtime) (:effect/id request))))))))
 
+(deftest ^{:stratum 0} test-permit-close-failure-disposes-the-submission-without-replay
+  (trial/with-executable
+    (fn [fixture]
+      (let [pending (java.util.concurrent.CompletableFuture.)
+            permit! dispatch/launch-if-current!
+            fail! (fn [& args] (apply permit! args) (throw (java.io.IOException.)))]
+        (with-redefs [dispatch/launch-if-current! fail!]
+          (let [[result calls] (trial/execute-response fixture pending (constantly nil))]
+            (is (= 1 (count (trial/mutations calls))))
+            (is (.isCancelled pending))
+            (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-response-retains-the-http-deadline-after-launch-authority-expires

@@ -3,15 +3,13 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff
   "Preserve fatal admission failures without reclassifying a transport start."
   (:require [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} submit! [stage prepared]
-  (when (compare-and-set! stage ::admitting ::starting)
-    (http/start! prepared)))
 
 (defn- ^{:stratum 0} admit! [stage dispatch launch!]
   (try+ (dispatch launch!)
@@ -19,15 +17,25 @@
       (compare-and-set! stage ::admitting error)
       (throw+ error))))
 
+(defn- ^{:stratum 0} with-permit! [stage prepared permit!]
+  (let [owned (volatile! nil)
+        submit! #(when (compare-and-set! stage ::admitting ::starting)
+                   (vreset! owned (http/start! prepared)))]
+    (try+
+      (permit! submit!)
+      @owned
+      (catch Object _
+        (if-let [pending (::http/pending @owned)]
+          (cleanup/after-failure! (:throwable &throw-context) (partial transport/release! pending))
+          (throw+))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch! [stage settings record permit!]
   ;; Authority can lapse during preparation. After start! a throw cannot prove non-submission.
   (try+
     (when-let [prepared (http/prepare settings record)]
-      (let [handle (permit! (partial submit! stage prepared))]
-        ;; A busy grant lock returns an anomaly without calling submit!.
-        (when (= ::starting @stage) handle)))
+      (with-permit! stage prepared permit!))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (when (= ::starting @stage) (throw+ e)))
