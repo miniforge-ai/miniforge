@@ -64,14 +64,15 @@
               (anomaly/let-ok [saved (store/write-entry! receipt-store (cancellation-key identity) revision record)]
                 (assoc saved :ledger/entry record))))))
 
-(defn ^{:stratum 2} read-proof [receipt-store settled? binding]
+(defn ^{:stratum 2} read-proof [receipt-store settled? supervised-outcome-fencing? binding]
   (if-let [identity (binding/identity-for binding)]
     (anomaly/let-ok [{:ledger/keys [entry] :as row} (read-record receipt-store identity)
                      proof (confirmed-receipt identity entry)]
       (or proof
-          (when-let [target (:cancel/target entry)]
+          (if-let [target (:cancel/target entry)]
             (anomaly/let-ok [settled (settled? identity target)]
-              (when (true? settled) (publish! receipt-store identity target row))))))
+              (when (true? settled) (publish! receipt-store identity target row)))
+            (when (and (nil? entry) (true? supervised-outcome-fencing?)) (binding/not-dispatched)))))
     (binding/stale)))
 
-(comment (read-proof nil (constantly false) {}))
+(comment (read-proof nil (constantly false) false {}))

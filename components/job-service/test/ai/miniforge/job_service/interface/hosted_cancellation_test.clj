@@ -132,7 +132,7 @@
         attached (hosted/attach (assoc opts :recovery {:reconcile-control! prior!}) cancellation)
         other! (get-in attached [:recovery :reconcile-control!])
         without (fixture {})]
-    (is (= :not-write-ready (f/error-code ((:queue! without) :input (random-uuid)))))
+    (is (= :unsupported (f/error-code ((:queue! without) :input (random-uuid)))))
     (is (= :queued (:state (queue! :input id))))
     (is (= :not-found (f/error-code (other! svc [(str (random-uuid))] run-id id))))
     (is (= :applied (:state (other! svc scope run-id id))))
@@ -202,5 +202,15 @@
     (reset! on-fence (on-second-fence #(reset! on-probe (fn [] (reset! policy "r2")))))
     (is (= :stale (f/error-code (reconcile! id))))
     (is (empty? @effects))))
+
+(deftest ^{:stratum 2} delegated-legacy-controls-remain-non-provider-backed
+  (let [{:keys [opts cancellation acting run-id scope store]} (fixture {})
+        prior! (fn [& args] (last args))
+        attached (hosted/attach (assoc opts :recovery {:reconcile-control! prior!}) cancellation)
+        svc (service/service (:service-ports attached)) id (random-uuid)]
+    (is (= :queued (:state (service/queue-control! svc acting run-id (f/provider-control-request :input id)))))
+    (is (not (contains? (get-in (store/read-run store run-id) [:job-store/run :run/controls id]) :provider-attempt)))
+    (is (= id ((get-in attached [:recovery :reconcile-control!]) svc scope run-id id)))
+    (is (anomaly/anomaly? (hosted/attach (assoc opts :recovery {:reconcile-control! :invalid}) cancellation)))))
 
 (comment (fixture {}))

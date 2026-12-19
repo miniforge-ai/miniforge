@@ -161,8 +161,8 @@
         (is (= :queued (:state (service/queue-control! svc owner run-id request))))
         (with-redefs [env/cancel! fixture/no-reapply!]
           (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
-          (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
+          (is (= :refused (:state (reconcile! scope run-id control-id)))))
         (is (nil? (get-in (first (store/entries receipt-store)) [:ledger/entry :cancel/proof])))
-        (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
+        (is (= :refused (:state (service/inspect-control svc owner run-id control-id))))
         (is (= :completed (get-in (service/inspect svc owner run-id) [:execution :state])))
         (is (true? (env/placement-deleted? environment (:placement/acting handoff) (:placement/lease handoff))))))))

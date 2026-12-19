@@ -44,7 +44,7 @@
            (or (not (true? supervised-outcome-fencing?))
                (every? fn? ((juxt :record-placement-outcome! :reconcile-placement-outcome!) authority))))
     (anomaly/let-ok [pinned (ledger/pin-store receipt-store receipt-store-pin)]
-      {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options))
+      {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options) supervised-outcome-fencing?)
        :apply-provider-control! (partial apply-control! (assoc options :receipt-store pinned))})
     (binding/unavailable)))
 

@@ -59,7 +59,7 @@
     (cond
       (not= target (binding/target-for identity handoff)) (binding/unavailable)
       (and (true? supervised-outcome-fencing?) (not= :cancelled outcome))
-      (if (#{:completed :failed} outcome) (binding/stale) false)
+      (if (#{:completed :failed} outcome) (binding/not-dispatched) false)
       (and (= :pending (:placement/state handoff))
            (or (= :cancelled outcome) (true? (:placement/closing? handoff))))
       (cleaned! pinned authority target)

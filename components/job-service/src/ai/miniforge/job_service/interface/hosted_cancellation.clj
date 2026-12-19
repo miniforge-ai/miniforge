@@ -22,6 +22,7 @@
    [ai.miniforge.job-service.control :as control]
    [ai.miniforge.job-service.hosted-cancellation-authority :as authority]
    [ai.miniforge.job-service.interface :as service]
+   [ai.miniforge.job-service.provider-control-kinds :as provider-kinds]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-store.interface :as store])
   (:import [java.time Instant]))
@@ -36,6 +37,12 @@
 
 (defn- ^{:stratum 0} unsupported-recovery []
   (refusal/refusal :unsupported :anomalies.job-service/hosted-control-recovery-unsupported {}))
+
+(defn- ^{:stratum 0} confirm-control! [ports other! acting job request]
+  (let [kind (:kind request)]
+    (if (and (#{:approval-decision :input} kind) (not (or other! (contains? (provider-kinds/configured ports) kind))))
+      (refusal/error :unsupported :anomalies.job-service/hosted-control-recovery-unsupported :unsupported {})
+      ((:confirm-control-target! ports) acting job request))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,12 +66,6 @@
     other! (other! binding)
     :else (unsupported-recovery)))
 
-(defn- ^{:stratum 1} confirm-control! [ports acting job request]
-  (let [other-provider? (#{:approval-decision :input} (:kind request))]
-    (if (and other-provider? (not (control-pair? ports)))
-      (authority/unavailable)
-      ((:confirm-control-target! ports) acting job request))))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} attach
@@ -85,6 +86,10 @@
   (anomaly/let-ok [_ (when-not (and (fn? cancellation-ports!) (fn? (:supervised-placement! authority))
                                    (fn? (:confirm-control-target! service-ports))
                                    (fn? (:write-fence! service-ports))
+                                   (or (not (contains? recovery :reconcile-control!)) (fn? (:reconcile-control! recovery)))
+                                   (or (not (contains? service-ports :provider-control-kinds))
+                                       (and (control-pair? service-ports) (set? (:provider-control-kinds service-ports))
+                                            (every? provider-kinds/supported (:provider-control-kinds service-ports))))
                                    (or (control-pair? service-ports)
                                        (not-any? #(contains? service-ports %) [:read-control-proof! :apply-provider-control!])))
                       (authority/unavailable))
@@ -98,7 +103,8 @@
                    _ (when-not (control-pair? callbacks) (authority/unavailable))]
     (assoc options
            :service-ports (assoc service-ports
-                                 :confirm-control-target! (partial confirm-control! service-ports)
+                                 :confirm-control-target! (partial confirm-control! service-ports (:reconcile-control! recovery))
+                                 :provider-control-kinds (conj (provider-kinds/configured service-ports) :cancel)
                                  :read-control-proof! (partial route (:read-control-proof! callbacks) (:read-control-proof! service-ports))
                                  :apply-provider-control! (partial route (:apply-provider-control! callbacks) (:apply-provider-control! service-ports)))
            :recovery (assoc recovery :reconcile-control! (partial reconcile! (:reconcile-control! recovery))))))
