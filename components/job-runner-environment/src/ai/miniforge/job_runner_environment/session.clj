@@ -54,10 +54,10 @@
   (let [pool (scheduler)
         interval (max 1 (quot (* 1000 credential-ttl-seconds) 3))]
     (try
-      (when (:recovered? started) (renew! (:renew-credential! started)))
+      (renew! (:renew-credential! started))
       (.scheduleWithFixedDelay pool ^Runnable #(renew! (:renew-credential! started))
                                interval interval TimeUnit/MILLISECONDS)
-      (let [answer (try (run-placed! workflow run-id inputs (dissoc started :recovered?))
+      (let [answer (try (run-placed! workflow run-id inputs started)
                         (finally
                           (.shutdown pool)
                           (when-not (.awaitTermination pool 1000 TimeUnit/MILLISECONDS)
@@ -66,7 +66,8 @@
           (let [status (native-status plan started)]
             (cond
               (= :state/completed (:status/state status)) :completed
-              (and recover-plan! (or (nil? status) (anomaly/anomaly? status))) :pending
+              (and recover-plan! (or (nil? status) (anomaly/anomaly? status)
+                                     (#{:state/unknown :state/running} (:status/state status)))) :pending
               :else :failed))
           answer))
       (finally (.shutdownNow pool)))))

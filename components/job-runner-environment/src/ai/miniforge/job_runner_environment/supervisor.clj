@@ -88,7 +88,7 @@
               (cond
                 (:session started)
                 (placement/finish-outcome! authority id
-                                           (session/execute! runtime plan (assoc started :recovered? true)
+                                           (session/execute! runtime plan started
                                                              workflow run-id inputs)
                                            #(cleanup! handoff))
                 (false? ((:launch-recorded? authority) (:placement/binding handoff)))

@@ -39,7 +39,8 @@ ports from #3090 and #3098.
   path. A new expired placement can be fenced on a previously released key
   without replacing old lease evidence. A stale reservation is reconciled
   against the provider first and a confirmed absent workload also fences
-  stale-clock retries.
+  stale-clock retries. Reserving the same unexpired placement again invalidates
+  its earlier absence evidence atomically.
 - The same host-owned run lock covers normal execution and replay. A
   supervisor reopens the original placement, reattaches the pinned worker,
   and invokes the trusted workflow. That workflow reconciles its own
@@ -51,9 +52,11 @@ ports from #3090 and #3098.
   expiry or cleanup. An interrupted launch publication is reconciled from
   its exact pinned payload before attempting session recovery. Terminal and
   expired placements can be cleaned even if the original workflow cannot
-  load. Uncertain recovery remains running for another pass.
-- A dedicated per-active-workflow renewal task runs at one third of the
-  configured credential lifetime. Renewal of the active session uses the
+  load. An unresolved or still-running native status remains pending for
+  another pass.
+- The supervisor renews immediately on entry for both fresh and recovered
+  sessions. A renewal task then runs at one third of the configured
+  credential lifetime. Renewal of the active session uses the
   existing lease, grant and credential fences. Expired or revoked bearers
   remain refused. The task stops when the workflow exits.
 
@@ -64,8 +67,8 @@ recovery, exclusive ownership, a real retained bearer across its original
 expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
-- Final focused recovery, job-service execution and JobRunner port suites
-  passed 37 tests and 394 assertions after the review fixes.
+- Final focused recovery, placement, job-service execution and JobRunner
+  port suites passed 55 tests and 558 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
   suites passed 50 tests and 182 assertions.
@@ -76,7 +79,8 @@ pass and exact-attempt reauthorization.
   Further regressions cover older released generations, lost reservations
   with and without an observed provider
   workload, interrupted launch publication, and terminal cleanup when the
-  workflow loader is unavailable.
+  workflow loader is unavailable. The fourth review adds retry before expiry,
+  unresolved native status and delayed fresh-session handoff.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions.
 - CI and current-head review cover the final PR.
