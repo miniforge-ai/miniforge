@@ -32,6 +32,7 @@
    [ai.miniforge.worker-model.hosted-successor :as successor]
    [ai.miniforge.worker-model.hosted-successor-restore :as successor-restore]
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
+   [ai.miniforge.worker-model.placement-admission :as admission]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
@@ -121,10 +122,11 @@
         spend-dir (grant/model-effect-directory owner)
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
         authority-ledger (when owner (grant/with-model-store! owner (fn [_] (control-ledger/open owner))))
-        bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
-                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger)
         placements (atom nil)
-        open-placement! #(placement-ledger/open owner authority-ledger)]
+        open-placement! #(placement-ledger/open owner authority-ledger)
+        bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
+                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger
+                     :placement-admissible? (placement-port owner placements open-placement! admission/worker-admissible?))]
     (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
@@ -150,20 +152,20 @@
        :begin-placement! (placement-port owner placements open-placement! placement/begin!)
        :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
        :issue-placement-credential! (fn [id acting binding profile]
-                                      (workload/issue! (assoc bound :placement-id id) acting binding profile
+                                      (workload/issue! (assoc bound :placement-id id :placement-lock-id (admission/lock-id id)) acting binding profile
                                                        (fn [digest] ((placement-port owner placements open-placement! placement/reserve-credential!) id acting binding digest false))))
        :issue-turn-credential! (fn [id acting binding profile]
                                  (anomaly/let-ok [pinned (lease-authority/environment-for bound {:credential/placement-id id})]
-                                   (workload/issue! (assoc bound :environment pinned :placement-id id) acting binding profile
+                                   (workload/issue! (assoc bound :environment pinned :placement-id id :placement-lock-id (admission/lock-id id)) acting binding profile
                                                     (fn [digest] ((placement-port owner placements open-placement! placement/reserve-credential!) id acting binding digest true)))))
        :renew-placement-credential! (fn [id acting binding profile digest]
-                                      (workload/renew! bound id acting binding profile digest
+                                      (workload/renew! (assoc bound :placement-lock-id (admission/lock-id id)) id acting binding profile digest
                                                        (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)))
        :renew-active-placement-credential! (fn [id acting binding profile]
                                              (let [active! (partial (placement-port owner placements open-placement! placement/active-worker-credential) id binding)
                                                    retained? (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)]
                                                (anomaly/let-ok [digest (active!)]
-                                                 (workload/renew! bound id acting binding profile digest
+                                                 (workload/renew! (assoc bound :placement-lock-id (admission/lock-id id)) id acting binding profile digest
                                                                   (fn [candidate]
                                                                     (anomaly/let-ok [active (active!)]
                                                                       (when (= candidate active) (retained? candidate))))))))

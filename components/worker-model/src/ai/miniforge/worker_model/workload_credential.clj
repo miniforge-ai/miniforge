@@ -122,9 +122,9 @@
 (defn ^{:stratum 2} renew!
   "Extend a still-live bearer by digest under the same admission lock as
    revocation and model dispatch. Never resurrect an expired or revoked bearer."
-  [{:keys [authority-ledger authority-store clock credential-ttl-seconds] :as options} id grant-id authorize!]
+  [{:keys [authority-ledger authority-store clock credential-ttl-seconds placement-lock-id] :as options} id grant-id authorize!]
   (if (and (string? id) (re-matches #"[0-9a-f]{64}" id))
-    (grant/with-model-admission! authority-store [(lock-id id) grant-id]
+    (grant/with-model-admission! authority-store (cond-> [(lock-id id) grant-id] placement-lock-id (conj placement-lock-id))
       (fn [current?]
         (let [key [::bearer id]]
           (anomaly/let-ok [{:ledger/keys [entry revision]} (ledger/read-entry authority-ledger key)]
@@ -147,7 +147,7 @@
 
 (defn ^{:stratum 2} issue!
   ([options acting binding profile] (issue! options acting binding profile (constantly true)))
-  ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds placement-id]} acting worker-binding profile reserve!]
+  ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds placement-id placement-lock-id]} acting worker-binding profile reserve!]
    (let [auth (cond-> {:model/audience audience :model/acting acting :model/binding worker-binding
                         :model/profile profile}
                  placement-id (assoc :credential/placement-id placement-id))
@@ -164,7 +164,7 @@
                 k (credential-key token)]
             (if (.isAfter ^Instant expiry ^Instant (clock))
               (let [id (second k)
-                    result (grant/with-model-admission! authority-store [(lock-id id)]
+                    result (grant/with-model-admission! authority-store (cond-> [(lock-id id)] placement-lock-id (conj placement-lock-id))
                              (fn [current?]
                                (anomaly/let-ok [reserved (reserve! id)]
                                  (if (and reserved (current?))

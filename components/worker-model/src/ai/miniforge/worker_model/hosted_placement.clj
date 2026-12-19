@@ -24,11 +24,12 @@
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.worker-model.control-ledger :as control]
+   [ai.miniforge.worker-model.placement-admission :as admission]
    [ai.miniforge.worker-model.workload-credential :as credential]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} prefix :worker-model/placement)
+(def ^{:stratum 0} prefix admission/prefix)
 
 (defn ^{:stratum 0} placement-intent [acting request attempt config spend-id]
   (let [id (hash/content-hash [request attempt config spend-id])]
@@ -62,6 +63,34 @@
       (when (and (= binding (:session/binding session)) (nil? (:record/uncertain-turn record)))
         (:session/credential-id session)))))
 
+(defn ^{:stratum 0} with-placement! [options id f]
+  (grant/with-model-admission! (:authority-store options) [(admission/lock-id id)]
+    (fn [_] (f))))
+
+(defn ^{:stratum 0} with-worker-record!
+  "Serialize one placement's worker operations across hosts. An acknowledged
+   record is published before a launch or session result can be returned."
+  [{:keys [authority-ledger authority-store] :as options} id binding run!]
+  (grant/with-model-admission! authority-store [(effect/attempt-id [control/worker-record-prefix id] 0)]
+    (fn [current?]
+      (anomaly/let-ok [allowed (admission/worker-admissible? options id binding)]
+        (if allowed
+          (let [key [control/worker-record-prefix id]
+                stored (ledger/read-entry authority-ledger key)]
+            (anomaly/let-ok [row (if (anomaly/anomaly? stored) (control/recover-worker-record! authority-ledger key) stored)]
+              (let [revision (volatile! (:ledger/revision row))
+                    persist! (fn [record]
+                               (if (current?)
+                                 (let [result (ledger/write-entry! authority-ledger key @revision record)
+                                       confirmed (if (anomaly/anomaly? result)
+                                                   (or (control/resume-pending! authority-ledger key record) result) result)]
+                                   (if (:ledger/revision confirmed)
+                                     (do (vreset! revision (:ledger/revision confirmed)) true)
+                                     confirmed))
+                                 (credential/denied)))]
+                (run! (:ledger/entry row) persist!))))
+          (credential/denied))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} placement-row [[id rows]]
@@ -72,10 +101,6 @@
                    (:closing acknowledged) (:outcome acknowledged) (:settled acknowledged))
       (seq unresolved) (assoc :placement/unresolved unresolved)
       (some renewal-id rows) (assoc :placement/renewal-ids (into #{} (keep renewal-id) rows)))))
-
-(defn ^{:stratum 1} with-placement! [options id f]
-  (grant/with-model-admission! (:authority-store options) [(effect/attempt-id [prefix id] 0)]
-    (fn [_] (f))))
 
 (defn- ^{:stratum 1} phase-entry [authority-ledger id phase]
   (anomaly/let-ok [stored (ledger/read-entry authority-ledger (phase-key prefix id phase))]
@@ -97,14 +122,7 @@
         (if (:ledger/revision replaced) marker result))
       (:ledger/entry result))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} pending [{:keys [authority-ledger]}]
-  (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
-    (into [] (comp (map placement-row) (remove #(= :settled (:placement/state %))))
-          (group-by #(second (:ledger/key %)) rows))))
-
-(defn ^{:stratum 2} reconcile-outcome! [{:keys [authority-ledger] :as options} id]
+(defn ^{:stratum 1} reconcile-outcome! [{:keys [authority-ledger] :as options} id]
   (with-placement! options id
     #(let [key [prefix id :outcome]
            existing (ledger/read-entry authority-ledger key)]
@@ -116,6 +134,13 @@
                    outcome))
                [:completed :cancelled :failed])
          (get-in existing [:ledger/entry :placement/outcome])))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} pending [{:keys [authority-ledger]}]
+  (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
+    (into [] (comp (map placement-row) (remove #(= :settled (:placement/state %))))
+          (group-by #(second (:ledger/key %)) rows))))
 
 (defn ^{:stratum 2} record-outcome! [{:keys [authority-ledger] :as options} id outcome]
   (when (#{:completed :failed :cancelled} outcome)
@@ -160,55 +185,27 @@
       (credential/denied))))
 
 (defn ^{:stratum 2} reserve-credential!
+  "Reserve issuance under the caller's placement and bearer admission locks."
   [{:keys [authority-ledger] :as options} id acting binding credential-id renew?]
-  (with-placement! options id
-    #(anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
-                      attached (phase-entry authority-ledger id :lease)
-                      closing (phase-entry authority-ledger id :closing)]
-       (if (and (nil? closing) (= acting (:placement/acting intent))
-                (= binding (:placement/binding attached))
-                (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
-         (anomaly/let-ok [first-credential (when renew? (close-unconfirmed authority-ledger id :credential {:placement/no-credential? true}))
-                          slots (when first-credential (renewal-slots! authority-ledger id close-unconfirmed))]
-           (publish! authority-ledger id (if first-credential [:renewal (:next-slot slots)] :credential)
-                     {:placement/binding binding :placement/credential-id credential-id}))
-         (credential/denied)))))
+  (anomaly/let-ok [intent (phase-entry authority-ledger id :intent)
+                   allowed (admission/worker-admissible? options id binding)]
+    (if (and allowed (= acting (:placement/acting intent))
+             (string? credential-id) (re-matches #"[0-9a-f]{64}" credential-id))
+      (anomaly/let-ok [first-credential (when renew? (close-unconfirmed authority-ledger id :credential {:placement/no-credential? true}))
+                       slots (when first-credential (renewal-slots! authority-ledger id close-unconfirmed))]
+        (publish! authority-ledger id (if first-credential [:renewal (:next-slot slots)] :credential)
+                  {:placement/binding binding :placement/credential-id credential-id}))
+      (credential/denied))))
 
 (defn ^{:stratum 2} retained-credential?
+  "Verify renewal under the caller's placement and bearer admission locks."
   [{:keys [authority-ledger] :as options} id binding digest]
-  (with-placement! options id
-    #(anomaly/let-ok [closing (phase-entry authority-ledger id :closing)
-                      attached (phase-entry authority-ledger id :lease)]
-       (when (and (nil? closing) (= binding (:placement/binding attached)))
-         (anomaly/let-ok [initial (phase-entry authority-ledger id :credential)
-                          slots (when (not= digest (:placement/credential-id initial))
-                                  (renewal-slots! authority-ledger id close-unconfirmed))]
-           (or (= digest (:placement/credential-id initial)) (contains? (:ids slots) digest)))))))
-
-(defn ^{:stratum 2} with-worker-record!
-  "Serialize one placement's worker operations across hosts. An acknowledged
-   record is published before a launch or session result can be returned."
-  [{:keys [authority-ledger authority-store]} id binding run!]
-  (grant/with-model-admission! authority-store [(effect/attempt-id [control/worker-record-prefix id] 0)]
-    (fn [current?]
-      (anomaly/let-ok [attached (phase-entry authority-ledger id :lease)
-                       closing (phase-entry authority-ledger id :closing)]
-        (if (and (= binding (:placement/binding attached)) (nil? closing))
-          (let [key [control/worker-record-prefix id]
-                stored (ledger/read-entry authority-ledger key)]
-            (anomaly/let-ok [row (if (anomaly/anomaly? stored) (control/recover-worker-record! authority-ledger key) stored)]
-              (let [revision (volatile! (:ledger/revision row))
-                    persist! (fn [record]
-                               (if (current?)
-                                 (let [result (ledger/write-entry! authority-ledger key @revision record)
-                                       confirmed (if (anomaly/anomaly? result)
-                                                   (or (control/resume-pending! authority-ledger key record) result) result)]
-                                   (if (:ledger/revision confirmed)
-                                     (do (vreset! revision (:ledger/revision confirmed)) true)
-                                     confirmed))
-                                 (credential/denied)))]
-                (run! (:ledger/entry row) persist!))))
-          (credential/denied))))))
+  (anomaly/let-ok [allowed (admission/worker-admissible? options id binding)]
+    (when allowed
+      (anomaly/let-ok [initial (phase-entry authority-ledger id :credential)
+                       slots (when (not= digest (:placement/credential-id initial))
+                               (renewal-slots! authority-ledger id close-unconfirmed))]
+        (or (= digest (:placement/credential-id initial)) (contains? (:ids slots) digest))))))
 
 (defn ^{:stratum 2} close! [{:keys [authority-ledger] :as options} id]
   (with-placement! options id
