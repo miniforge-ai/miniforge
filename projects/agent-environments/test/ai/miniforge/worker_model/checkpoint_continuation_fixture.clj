@@ -35,7 +35,7 @@
 
 (defn ^{:stratum 0} with-directory [f]
   (let [dir (.toFile (Files/createTempDirectory "worker-checkpoint" (make-array FileAttribute 0)))]
-    (try (f (str dir))
+    (try (f (.getCanonicalPath dir))
          (finally (doseq [entry (reverse (file-seq dir))] (io/delete-file entry))))))
 
 (def ^{:stratum 0} expires
@@ -102,11 +102,19 @@
     {:acting acting :environment environment :request request :provision provision :spend spend
      :source source :artifacts artifacts :wc (controller environment)}))
 
-(defn ^{:stratum 2} unknown-effect! [dir acting source]
-  (let [id (random-uuid) proposal {:model/binding source}
+(defn ^{:stratum 2} unknown-effect! [owner acting source]
+  (let [dir (grant/model-effect-directory owner)
+        id (random-uuid) proposal {:model/binding source}
         issued (issue acting :effect/spend (assoc proposal :effect/id id))
-        envelope (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow})
-        tx (effect/propose! dir {:effect-id id :effect-class :effect/spend :grant-id (:grant/id issued)
-                                 :envelope-id (:envelope/id envelope) :envelope envelope :proposal proposal} now)]
-    (effect/commit! dir tx issued {} now (fn [] (throw (ex-info "fixture response lost" {}))))
+        envelope (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow})]
+    (grant/with-model-owner! owner id true
+      (fn [backend]
+        (let [tx (effect/save-signed-proposal! dir nil {:effect-id id :effect-class :effect/spend :grant-id (:grant/id issued)
+                                                       :owner-store-id (:store/id owner) :envelope-id (:envelope/id envelope)
+                                                       :envelope envelope :proposal proposal} now)]
+          (effect/commit-guarded! dir tx (constantly now)
+                                  (fn [claim!]
+                                    (claim! issued #(hash-map :admission/backend backend :admission/expires-at expires
+                                                              :admission/current? (partial grant/model-owner-current? owner id backend))))
+                                  (constantly {:effect/outcome :unknown-outcome})))))
     (effect/read-record dir id)))

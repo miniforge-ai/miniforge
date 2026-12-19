@@ -12,11 +12,18 @@
 (defn- ^{:stratum 0} refused []
   (binding/refused :conflict :anomalies.worker-model/checkpoint-effects-unsettled))
 
-(defn- ^{:stratum 0} reconcile-record! [reconcile! record]
-  (when (effect/reconcilable-states (:effect/state record))
-    (reconcile! (:effect/id record))))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} confirm-record! [reconcile! confirmed record]
+  (let [id (:effect/id record)
+        state (:effect/state record)
+        settled (when (or (effect/reconcilable-states state) (effect/terminal-states state))
+                  (reconcile! id))]
+    (cond
+      (anomaly/anomaly? settled) (reduced settled)
+      (and (effect/valid? settled) (= id (:effect/id settled)) (effect/terminal-states (:effect/state settled)))
+      (assoc confirmed id settled)
+      :else (reduced (refused)))))
 
 (defn- ^{:stratum 1} task-effects! [read-effects! source]
   (anomaly/let-ok [records (read-effects! source)]
@@ -29,12 +36,8 @@
 
 (defn ^{:stratum 2} require-settled! [{:keys [read-effects! reconcile!]} source]
   (anomaly/let-ok [before (task-effects! read-effects! source)
-                   _ (reduce (fn [_ record]
-                               (let [answer (reconcile-record! reconcile! record)]
-                                 (when (anomaly/anomaly? answer) (reduced answer)))) nil before)
+                   confirmed (reduce (partial confirm-record! reconcile!) {} before)
                    after (task-effects! read-effects! source)]
-    (let [ids (set (map :effect/id after))]
-      (if (and (= ids (set (map :effect/id before)))
-               (every? #(effect/terminal-states (:effect/state %)) after))
-        ids
-        (refused)))))
+    (if (= confirmed (into {} (map (juxt :effect/id identity)) after))
+      (set (keys confirmed))
+      (refused))))

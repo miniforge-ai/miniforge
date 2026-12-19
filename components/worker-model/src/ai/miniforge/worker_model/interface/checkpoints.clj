@@ -33,8 +33,9 @@
    source-owned artifact record, or anomaly).
    :read-effects! takes the source binding and returns the complete inventory
    of all governed effects for its task from pinned stores, or an anomaly
-   if any store is unavailable. :reconcile! takes an effect ID and returns
-   owned durable reconciliation evidence or an anomaly. The worker supplies none
+   if any store is unavailable. For both unsettled and terminal effects,
+   :reconcile! takes an effect ID and returns its owner-confirmed terminal
+   record or an anomaly. Confirm terminal bytes without another provider probe. The worker supplies none
    of these ports. Call after fencing source effect admission and reserving the
    destination attempt. The supervisor verifies/restores the named immutable
    artifacts and checkpoint, then starts this exact submission using worker/start!.

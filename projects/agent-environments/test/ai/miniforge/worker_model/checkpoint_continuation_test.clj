@@ -7,6 +7,9 @@
             [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.file-durability.interface :as durability]
+            [clojure.java.io :as io]
             [ai.miniforge.worker-model.checkpoint-continuation-fixture :as f]
             [ai.miniforge.worker-model.interface.checkpoints :as checkpoint]
             [clojure.test :refer [deftest is testing]]))
@@ -15,21 +18,24 @@
 
 (deftest ^{:stratum 0} accepted-portable-state-reaches-a-fresh-fake-worker
   (f/with-directory
-    (fn [dir]
+    (fn [root]
       (let [{:keys [acting environment source provision request spend artifacts] :as f} (f/fixture)
             candidate (f/source-candidate! f)
             id (ffirst (:checkpoint/artifacts candidate))
             accepted (atom nil)
             proof (f/acceptance-proof candidate)
             observed (atom nil)
-            tx (f/unknown-effect! dir acting (:checkpoint/source candidate))
+            owner (grant/open-admission-store! root)
+            dir (grant/model-effect-directory owner)
+            tx (f/unknown-effect! owner acting (:checkpoint/source candidate))
+            probes (atom 0)
             ports {:environment environment :read-accepted! (fn [binding] (when (= binding (:checkpoint/source candidate)) @accepted))
                    :read-checkpoint! (constantly (:checkpoint/workflow candidate))
                    :read-artifact-digest! (fn [binding id]
                                             (when (= binding (:checkpoint/source candidate))
                                               (some-> (get @artifacts id) hash/content-hash)))
                    :read-effects! (fn [_] (effect/list-records dir))
-                   :reconcile! (fn [id] (effect/reconcile! dir {:effect/id id} (fn [_] @observed) f/now))}
+                   :reconcile! (fn [id] (effect/reconcile-owned! owner id (fn [_] (swap! probes inc) @observed) f/now))}
             _ (env/release! environment acting source)
             destination (:environment/lease (env/acquire! environment acting provision
                                                          (assoc request :environment/placement-id (hash/content-hash :destination))))
@@ -49,11 +55,22 @@
         (is (= :unknown-outcome (:effect/state (effect/read-record dir (:effect/id tx)))))
         (let [inventory (atom [[tx] []])
               dropped (assoc ports :read-effects! (fn [_] (let [read (first @inventory)] (swap! inventory rest) read))
-                                   :reconcile! (constantly nil))]
+                                   :reconcile! (constantly (assoc tx :effect/state :reconciled)))]
           (is (= :anomalies.worker-model/checkpoint-effects-unsettled
                  (anomaly/subtype (checkpoint/prepare-continuation! dropped acting candidate fresh)))
               "A missing effect on reread cannot count as settled"))
         (reset! observed {:effect/observed {:fixture/result :confirmed} :effect/matched? true})
+        (testing "terminal bytes do not establish owner-confirmed durability after a failed publication"
+          (let [real-confirm! durability/confirm!
+                effect-file (str (:effect/id tx) ".edn")
+                refusal (anomaly/anomaly :unavailable "fixture confirmation failed" {})
+                before @probes]
+            (with-redefs [durability/confirm! (fn [file]
+                                               (if (= effect-file (.getName (io/file file))) refusal (real-confirm! file)))]
+              (is (= refusal (prepare)))
+              (is (= :reconciled (:effect/state (effect/read-record dir (:effect/id tx)))))
+              (is (= refusal (prepare)))
+              (is (= (inc before) @probes)))))
         (let [plan (prepare) new-worker (f/controller environment)]
           (is (= #{(:effect/id tx)} (:continuation/effect-ids plan)))
           (is (= :reconciled (:effect/state (effect/read-record dir (:effect/id tx)))))

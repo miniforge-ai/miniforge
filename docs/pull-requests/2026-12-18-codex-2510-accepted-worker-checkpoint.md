@@ -18,7 +18,8 @@ effects before it can restore material into another worker.
   The gate requires the same receipt and content digest before and after effect reconciliation.
 - The gate verifies the source's deletion via the environment ledger, rechecks stored material, and reconciles pending
   governed effects using the existing effect transaction vocabulary and owned reconciliation.
-  It rereads the complete inventory and requires the same effect IDs in terminal states.
+  The receiver confirms durable terminal records even on retry. The gate rereads the complete inventory and requires
+  an exact match with the confirmed records.
 - The successor retains the tenant, principal, run, task and configuration digest, uses the next attempt and a different
   environment UID with a higher lease generation, and must have a live lease.
 - An accepted checkpoint is portable data. The fresh submission contains no resumed native session or process reference.
