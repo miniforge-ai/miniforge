@@ -172,11 +172,11 @@
         namespace (conj "-n" namespace))])))
 
 (defn ^{:stratum 0} bindings-to
-  "Role bindings to each of `roles` but the two that the provider may bind,
-   using the provider's fixed binding name before it is stored."
-  [own roles]
-  (into {} (for [role roles :when (not (#{manifests/pod-access-role room/role} role))]
-             [[:refusal/bind role] (assoc-in own [:roleRef :name] role)])))
+  "Bindings to named Roles or ClusterRoles under the provider's fixed name.
+   Only the two configured ClusterRoles may be bound."
+  [own kind roles]
+  (into {} (for [role roles :when (not (and (= "ClusterRole" kind) (#{manifests/pod-access-role room/role} role)))]
+             [[kind role] (update own :roleRef assoc :kind kind :name role)])))
 
 (def ^{:stratum 0} commands
   "Running a command in some pod, for each verb a client may use."
@@ -184,7 +184,9 @@
 
 (def ^{:stratum 0} namespace-deletion ["delete" "namespaces"])
 
-(def ^{:stratum 0} role-binding ["bind" "clusterroles.rbac.authorization.k8s.io"])
+(def ^{:stratum 0} role-bindings
+  {"ClusterRole" ["bind" "clusterroles.rbac.authorization.k8s.io"]
+   "Role" ["bind" "roles.rbac.authorization.k8s.io"]})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -221,6 +223,7 @@
     {:refusal/other-role (assoc-in own [:roleRef :name] "view")
      :refusal/room-role (assoc-in own [:roleRef :name] room/role)
      :refusal/unowned-namespace (assoc-in own [:metadata :namespace] unowned-namespace)
+     :refusal/account-namespace (assoc-in own [:metadata :namespace] account-namespace)
      :refusal/other-account (assoc own :subjects [(assoc account :name "default")])
      :refusal/same-account-elsewhere (assoc own :subjects [(assoc account :namespace unowned-namespace)])
      :refusal/second-subject (update own :subjects conj (assoc account :name "default"))

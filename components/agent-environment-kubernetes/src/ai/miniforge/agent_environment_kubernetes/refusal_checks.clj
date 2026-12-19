@@ -65,8 +65,9 @@
     (into {} (for [[scope namespace] namespaces
                    :let [rules (naming scope)
                          binding (assoc-in (:own/binding own) [:metadata :namespace] namespace)]
-                   [[_ role] answer] (target/created t (refusals/bindings-to binding (grants/named rules [refusals/role-binding])))]
-               [[:refusal/bind scope role] answer]))))
+                   [kind question] refusals/role-bindings
+                   [[_ role] answer] (target/created t (refusals/bindings-to binding kind (grants/named rules [question])))]
+               [[:refusal/bind scope kind role] answer]))))
 
 (defn- ^{:stratum 0} tried-by-name
   "The admission answers for named foreign pod commands and namespace deletion."
@@ -193,28 +194,32 @@
 
 (defn ^{:stratum 2} run-checks
   "See `interface/run-refusal-checks`. Each isolation level gets a namespace
-   labelled for its positive controls; the namespaces are removed in turn.
-   Binding dry runs precede the provider's own binding creation."
+   labelled for its positive controls. Binding dry runs precede the provider's
+   own binding creation; without a configured level the checks are unrun."
   [settings run {:keys [other-class]}]
   (let [levels (keys (:kubernetes/runtimes settings))
+        before-bind [[:check/foreign-bindings-refused bindings-refused]
+                     [:check/named-grants-refused named-grants-refused]]
+        after-bind [[:check/foreign-namespaces-refused namespaces-refused]
+                    [:check/foreign-pods-refused foreign-pods-refused]
+                    [:check/host-access-refused (pods-refused refusals/host-access)]
+                    [:check/privileges-refused (pods-refused refusals/privileges)]
+                    [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
+                    [:check/runtime-class-refused classes-refused]
+                    [:check/placement-refused placements-refused]
+                    [:check/other-verbs-refused verbs-refused]]
         run-level (fn [level]
                     (target/with-target settings run level
                       (fn [t]
                         (let [asked (assoc t :classes (delay (target/classes t other-class)))
                               found (fn [checks] (conformance/run checks (constantly asked)))
-                              bindings (found [[:check/foreign-bindings-refused bindings-refused]])
-                              named (first (found [[:check/named-grants-refused named-grants-refused]]))]
+                              [binding named] (found before-bind)]
                           (target/bind! t)
-                          (-> bindings
-                              (into (found [[:check/foreign-namespaces-refused namespaces-refused]
-                                            [:check/foreign-pods-refused foreign-pods-refused]
-                                            [:check/host-access-refused (pods-refused refusals/host-access)]
-                                            [:check/privileges-refused (pods-refused refusals/privileges)]
-                                            [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
-                                            [:check/runtime-class-refused classes-refused]
-                                            [:check/placement-refused placements-refused]
-                                            [:check/other-verbs-refused verbs-refused]]))
-                              (conj named))))))
-        results (mapv run-level levels)]
-    (or (some #(when (anomaly/anomaly? %) %) results)
-        (apply mapv (fn [& checks] (combine-levels levels checks)) results))))
+                          (conj (into [binding] (found after-bind)) named)))))]
+    (if (seq levels)
+      (let [results (mapv run-level levels)]
+        (or (some #(when (anomaly/anomaly? %) %) results)
+            (apply mapv (fn [& checks] (combine-levels levels checks)) results)))
+      (conformance/run (mapv #(vector (first %) (constantly nil))
+                             (concat [(first before-bind)] after-bind [(second before-bind)]))
+                       (constantly nil)))))

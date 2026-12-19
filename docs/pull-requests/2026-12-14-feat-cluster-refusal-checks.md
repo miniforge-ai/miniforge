@@ -139,9 +139,13 @@ the opt-in `agent-environments` project uses it.
 19. Each configured toleration is independently changed in operator, value and
     effect. An isolation-level failure is retained in the check's detail.
 
+20. Named bindings cover Roles and ClusterRoles, and the foreign-binding
+    check includes the provider account's own namespace. Without a configured
+    isolation level, the checks are unrun and no namespace is created.
+
 ## Testing Plan
 
-1. Twenty unit tests run the checks against a scripted API server that
+1. Twenty-three unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

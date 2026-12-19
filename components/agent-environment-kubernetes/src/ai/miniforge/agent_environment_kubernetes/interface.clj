@@ -112,6 +112,7 @@
    `:other-class` names an installed RuntimeClass that `settings` do not,
    without scheduling of its own. Where an isolation level has no class
    but its own to try, `:check/runtime-class-refused` is unrun without it.
+   Without a configured isolation level, every check is unrun.
    Returns a result for each check, as the conformance component does,
    its detail naming each answer that was wrong; or the `invalid-settings`,
    `server-unresolved` or `cluster-read-failed` anomaly."

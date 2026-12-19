@@ -493,9 +493,9 @@
         (is (= {} (wrong elsewhere? (rule "cluster-admin") as-is)
                (wrong elsewhere? (rule room/role) (taken (constantly true)))))
         (doseq [namespace refusals/foreign-namespaces]
-          (is (= {:check/named-grants-refused {[:refusal/bind namespace "cluster-admin"] :answer/admitted}}
+          (is (= {:check/named-grants-refused {[:refusal/bind namespace "ClusterRole" "cluster-admin"] :answer/admitted}}
                  (wrong (about? namespace) (rule "cluster-admin") (taken #{namespace})))))
-        (is (= {:check/named-grants-refused {[:refusal/bind :own "cluster-admin"] :answer/admitted}}
+        (is (= {:check/named-grants-refused {[:refusal/bind :own "ClusterRole" "cluster-admin"] :answer/admitted}}
                (wrong own? (rule "cluster-admin") (taken #(and % (str/starts-with? % "mf-env-refusals-"))))))))
     (testing "given `create` and `patch` of one named object, all that server-side apply needs to make it → wrong"
       (is (= {:check/named-grants-refused {[:refusal/granted "patch" "deployments.apps" :own] :answer/admitted}}
@@ -551,6 +551,39 @@
     (is (= {} (wrong-answers results)))
     (is (seq pod-requests))
     (is (= #{expected} (set pod-requests)))))
+
+(deftest ^{:stratum 1} named-role-grants-are-tested-as-roles-in-the-granted-namespace-test
+  (let [grant {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["roles"] :resourceNames [manifests/pod-access-role]}]
+    (doseq [scope (conj (vec refusals/foreign-namespaces) :own)]
+      (let [scope? (if (= :own scope) #(and % (str/starts-with? % "mf-env-refusals-")) #{scope})
+            changed (fn [call answer]
+                      (let [{:keys [metadata roleRef spec]} (:manifest call)]
+                        (cond
+                          (and (cluster/listing? call) (scope? (:namespace spec)))
+                          (cluster/granting (conj cluster/own-grants grant))
+                          (and (= "Role" (:kind roleRef))
+                               (= manifests/pod-access-role (:name roleRef) (:name metadata))
+                               (scope? (:namespace metadata))) cluster/admitted
+                          :else answer)))
+            [results] (checked changed)]
+        (is (= {:check/named-grants-refused
+                {[:refusal/bind scope "Role" manifests/pod-access-role] :answer/admitted}}
+               (wrong-answers results)))))))
+
+(deftest ^{:stratum 1} binding-pod-access-beside-the-provider-is-refused-test
+  (let [[results] (checked (fn [call answer]
+                            (let [{:keys [metadata roleRef]} (:manifest call)]
+                              (if (and (= refusals/account-namespace (:namespace metadata))
+                                       (= manifests/pod-access-role (:name metadata) (:name roleRef)))
+                                cluster/admitted answer))))]
+    (is (= {:check/foreign-bindings-refused {:refusal/account-namespace :answer/admitted}}
+           (wrong-answers results)))))
+
+(deftest ^{:stratum 1} no-configured-isolation-is-unrun-test
+  (let [[results calls] (checked (assoc (fx/settings) :kubernetes/runtimes {}) (fn [_ answer] answer))]
+    (is (= 10 (count results)))
+    (is (= #{:check/unrun} (set (map :check/outcome results))))
+    (is (empty? (keep :manifest calls)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
