@@ -28,7 +28,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} expiry-during-the-final-durable-read-refuses-the-patch
+(deftest ^{:stratum 1} test-expiry-during-the-final-durable-read-refuses-the-patch
   (doseq [boundary [:admission :launch]]
     (trial/with-executable (partial check-expiry! boundary))))
 
