@@ -89,10 +89,15 @@
   "The provider target an entry names; before an environment exists, its
    namespace is the one derived from the request."
   [entry]
-  {:target/namespace (or (get-in entry [:entry/environment :environment/namespace])
-                         (lease/namespace-name (:entry/request entry)))
-   :target/uid (get-in entry [:entry/environment :environment/uid])
-   :target/generation (:entry/generation entry)})
+  (let [request (:entry/request entry)
+        environment (:entry/environment entry)
+        namespace (or (:environment/namespace environment) (lease/namespace-name request))]
+    (cond-> {:target/namespace namespace
+             :target/uid (:environment/uid environment)
+             :target/generation (:entry/generation entry)}
+      (:environment/placement-id request)
+      (assoc :target/placement-id (:environment/placement-id request)
+             :target/workload-uid (:environment/workload-uid environment)))))
 
 (defn- ^{:stratum 0} claimed
   "The entry a claim leaves: a reservation under `claim` when `request` has

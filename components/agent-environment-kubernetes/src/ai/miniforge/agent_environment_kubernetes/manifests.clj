@@ -225,7 +225,9 @@
   [target request profile]
   (let [metadata (cond-> {:name (:target/namespace target) :labels (merge (labels target request) pod-security-labels)}
                    (room/requested? request) (assoc-in [:labels room/label] "true")
-                   profile (assoc :annotations {handle/profile-annotation profile}))]
+                   (:environment/placement-id request)
+                   (assoc-in [:annotations "miniforge.ai/placement-id"] (:environment/placement-id request))
+                   profile (assoc-in [:annotations handle/profile-annotation] profile))]
     {:apiVersion "v1"
      :kind "Namespace"
      :metadata metadata}))
@@ -262,7 +264,9 @@
                         :labels owner
                         :ownerReferences [owned-by]}
                  (room/requested? request)
-                 (assoc :annotations {room/config-annotation (room/client-config (:target/namespace target))}))
+                 (assoc :annotations {room/config-annotation (room/client-config (:target/namespace target))})
+                 (:environment/placement-id request)
+                 (assoc-in [:annotations "miniforge.ai/placement-id"] (:environment/placement-id request)))
      :spec spec}))
 
 (defn ^{:stratum 2} check-pod-manifest

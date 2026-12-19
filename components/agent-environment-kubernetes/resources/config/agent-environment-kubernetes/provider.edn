@@ -12,6 +12,9 @@
   ;; PID 1 of the workload container: one process that starts no children,
   ;; so cancel can stop every other process without guessing which is which.
   :kubernetes/keep-alive ["tail" "-f" "/dev/null"]
+  ;; For hosted workers also set :kubernetes/worker-egress in the deployment
+  ;; settings used by install-access! and create-provider. See the hosting
+  ;; target contract for gateway and cluster DNS requirements.
   :kubernetes/runtimes {:isolation/shared-kernel {:runtime/class nil :runtime/node-selector {}}}
   :kubernetes/max-limits {:limits/cpu-millicores 4000
                           :limits/memory-mib 8192
