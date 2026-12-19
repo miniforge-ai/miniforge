@@ -11,6 +11,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} failed-source? [handoff]
+  (and (:placement/id handoff) (= :settled (:placement/state handoff)) (= :failed (:placement/outcome handoff))))
+
 (defn- ^{:stratum 0} expired? [environment successor]
   (let [expiry (get-in successor [:placement/request :environment/expires-at])]
     (and (inst? expiry) (<= (inst-ms expiry) (inst-ms ((env/model-clock environment)))))))
@@ -72,13 +75,16 @@
         (and (nil? accepted) (:placement/absent? successor)) :failed
         (nil? accepted) :pending
         (#{:completed :cancelled :pending} outcome) outcome
-        (= :failed outcome) (recur successor)
+        (= :failed outcome)
+        (let [current ((:successor-placement! authority) id)]
+          (if (and (failed-source? current) (= (:placement/id successor) (:placement/id current)))
+            (recur current) :pending))
         :else
         (let [result (launch! runtime cleanup! load! run-id inputs resources source accepted successor)]
           (if (= :failed result)
             (let [next ((:successor-placement! authority) id)]
               (cond
-                (:placement/id next) (recur next)
+                (failed-source? next) (recur next)
                 (:placement/absent? next) :failed
                 :else :pending))
             result))))))

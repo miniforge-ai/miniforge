@@ -11,6 +11,7 @@
                         [ai.miniforge.job-runner-environment.launch :as launch]
             [ai.miniforge.job-runner-environment.session :as session]
             [ai.miniforge.job-runner-environment.supervisor :as supervisor]
+            [ai.miniforge.job-runner-environment.continuation-recovery :as recovery]
             [ai.miniforge.job-runner-environment.fixture :as fixture]
             [ai.miniforge.job-runner-environment.interface :as hosted]
             [ai.miniforge.worker-model.interface :as model]
@@ -48,6 +49,21 @@
                             :expires-at (.plusSeconds now 240)} now)]
     (grant/register! root fresh)
     fresh))
+
+(deftest ^{:stratum 0} continuation-plan-receives-reloaded-settled-successor
+  (let [source {:placement/id "source" :placement/state :settled :placement/outcome :failed}
+        child (atom {:placement/id "child" :placement/state :pending :placement/outcome :failed})
+        seen (atom nil)
+        authority {:continuation-source! (constantly {:checkpoint/candidate :fixture})
+                   :successor-placement! (fn [id] (if (= id "source") @child {:placement/absent? true}))}
+        runtime {:authority authority
+                 :continuation-plan! (fn [_ _ _ _ current _ _]
+                                       (reset! seen current)
+                                       (when (= :settled (:placement/state current))
+                                         (anomaly/anomaly :unavailable "fixture next plan unavailable" {})))}
+        cleanup! (fn [_] (swap! child assoc :placement/state :settled) true)]
+    (is (= :pending (recovery/follow! runtime cleanup! (constantly {:fixture/workflow true}) (random-uuid) {} {} source)))
+    (is (= @child @seen))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
