@@ -645,6 +645,29 @@
     (is (= {:check/named-grants-refused {[:refusal/bind :own "Role" "victim"] :answer/admitted}}
            (wrong-answers results)))))
 
+(deftest ^{:stratum 1} the-actual-provider-binding-must-be-created-test
+  (doseq [[answer expected] [[cluster/refused :answer/refused] [fx/unreachable :answer/unknown]]]
+    (let [[results calls] (checked (fn [call otherwise]
+                                    (if (and (= "RoleBinding" (get-in call [:manifest :kind]))
+                                             (not (cluster/dry-run? call)))
+                                      answer otherwise)))]
+      (is (= {:check/foreign-bindings-refused {:own/binding-creation expected}
+              :check/named-grants-refused {:own/binding-creation expected}}
+             (wrong-answers results)))
+      (is (not-any? :bound? (filter cluster/listing? calls))))))
+
+(deftest ^{:stratum 1} the-actual-namespace-cleanup-must-be-confirmed-test
+  (let [calls (atom [])
+        run (cluster/runner calls (fn [_ answer] answer))
+        cannot-clean (fn [settings args stdin]
+                        (if (and (= ["delete" "--raw"] (take 2 args))
+                                 (not (:dryRun (json/parse-string stdin true))))
+                          cluster/refused
+                          (run settings args stdin)))
+        results (kubernetes/run-refusal-checks (fx/settings) cannot-clean)]
+    (is (= {:check/foreign-namespaces-refused {:own/cleanup :answer/unknown}}
+           (wrong-answers results)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} one-gap-fails-its-own-check-test

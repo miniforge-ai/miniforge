@@ -73,12 +73,6 @@
 
 (defn ^{:stratum 0} no-pod "A name that no pod has." [] (str "none-" (random-uuid)))
 
-(defn ^{:stratum 0} bind!
-  "Store the provider's binding, which gives it its pods in the namespace.
-   A dry run of another binding of that name is refused from then on."
-  [{:keys [run own]}]
-  (cluster/create! run (:own/binding own)))
-
 (defn ^{:stratum 0} own?
   "Whether `namespace` is marked as one the provider made. False when that
    cannot be read."
@@ -96,6 +90,11 @@
      :own/pods {level (manifests/pod-manifest settings (get runtimes level) placed about (Instant/now))}}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} bind!
+  "Store the provider's binding and return the actual admission answer."
+  [{:keys [run own]}]
+  (answer (cluster/create! run (:own/binding own))))
 
 (defn ^{:stratum 1} created
   "The answer to each of `manifests`, by the same key, created in a dry run."
@@ -126,9 +125,9 @@
      :exec/create (answered (run ["create" "--raw" path "-f" "-"] "{}"))}))
 
 (defn ^{:stratum 1} with-target
-  "`(f target)` with a namespace made as the provider makes one. Deletes it
-   afterwards, under its UID. The anomaly, with nothing made, when the
-   cluster's UID cannot be read, as no namespace is deleted without it."
+  "Return the target's check results and confirmed cleanup outcome. Delete
+   under the namespace UID; return the anomaly without creating anything
+   when the cluster's UID cannot be read."
   [settings run isolation f]
   (let [named {:target/namespace (str "mf-env-refusals-" (subs (str (random-uuid)) 0 8)) :target/generation 1}
         {cluster-uid :cluster/uid :as known} (cluster/namespace-identity run (:target/namespace named))]
@@ -137,11 +136,13 @@
       (let [about (request settings isolation)
             made (cluster/create! run (manifests/namespace-manifest named about nil))
             uid (get-in (cluster/parsed made) [:metadata :uid])
-            placed (assoc named :target/uid uid)]
-        (try
-          (f {:settings settings :run run :placed placed :own (own-objects settings placed about)})
-          (finally
-            (when uid
-              (release/delete-namespace! run (:target/namespace placed)
-                                         (handle/parts (handle/environment-uid cluster-uid uid))
-                                         (:kubernetes/delete-timeout-seconds settings)))))))))
+            placed (assoc named :target/uid uid)
+            cleanup (volatile! :outcome/uncertain)
+            results (try
+                      (f {:settings settings :run run :placed placed :own (own-objects settings placed about)})
+                      (finally
+                        (when uid
+                          (vreset! cleanup (release/delete-namespace! run (:target/namespace placed)
+                                                                    (handle/parts (handle/environment-uid cluster-uid uid))
+                                                                    (:kubernetes/delete-timeout-seconds settings))))))]
+        {:target/results results :target/cleanup @cleanup}))))

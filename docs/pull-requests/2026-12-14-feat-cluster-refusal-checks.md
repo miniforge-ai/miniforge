@@ -151,9 +151,13 @@ the opt-in `agent-environments` project uses it.
 22. The positive-control workload uses the current pod-manifest API, including
     the clock argument introduced in #3046.
 
+23. Actual binding creation must be admitted before the post-binding named
+    scan runs. Actual namespace cleanup must be confirmed for the namespace
+    check to pass.
+
 ## Testing Plan
 
-1. Twenty-seven unit tests run the checks against a scripted API server that
+1. Twenty-nine unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

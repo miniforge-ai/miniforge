@@ -114,6 +114,12 @@
       unrun? (assoc first-result :check/outcome :check/unrun :check/detail {})
       :else first-result)))
 
+(defn- ^{:stratum 0} control-answer
+  [id control answer]
+  (first (conformance/run [[id (constantly [(= :answer/admitted answer)
+                                            {:wrong-answers (if (= :answer/admitted answer) {} {control answer})}])]]
+                          (constantly nil))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} namespaces-refused [{:keys [own] :as t}]
@@ -192,6 +198,16 @@
     (verdict (target/created t (:own/pods own))
              (target/created t (at-each-level (:own/pods own) (fn [_ pod] (shapes pod)))))))
 
+(defn- ^{:stratum 1} cleanup-checked
+  [{:target/keys [results cleanup]}]
+  (let [answer (if (= :outcome/applied cleanup) :answer/admitted :answer/unknown)
+        checked (assoc-in (control-answer :check/foreign-namespaces-refused :own/cleanup answer)
+                          [:check/detail :cleanup/outcome] cleanup)]
+    (mapv #(if (= :check/foreign-namespaces-refused (:check/id %))
+             (combine-results :by-namespace-stage [:dry-run :cleanup] [% checked])
+             %)
+          results)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-checks
@@ -216,17 +232,21 @@
                       (fn [t]
                         (let [asked (assoc t :classes (delay (target/classes t other-class)))
                               found (fn [checks] (conformance/run checks (constantly asked)))
-                              [binding named-before] (found before-bind)]
-                          (target/bind! t)
-                          (let [checks (found after-bind)
-                                named-after (first (conformance/run [(second before-bind)]
+                              [binding named-before] (found before-bind)
+                              bound (target/bind! t)
+                              activation (control-answer :check/foreign-bindings-refused :own/binding-creation bound)
+                              binding (combine-results :by-binding-stage [:dry-run :creation] [binding activation])
+                              checks (found after-bind)
+                              named-after (if (= :answer/admitted bound)
+                                            (first (conformance/run [(second before-bind)]
                                                                    (constantly (assoc asked :after-binding? true))))
-                                named (combine-results :by-binding-stage [:before :after] [named-before named-after])]
-                            (conj (into [binding] checks) named))))))]
+                                            (assoc activation :check/id :check/named-grants-refused))
+                              named (combine-results :by-binding-stage [:before :after] [named-before named-after])]
+                          (conj (into [binding] checks) named)))))]
     (if (seq levels)
       (let [results (mapv run-level levels)]
         (or (some #(when (anomaly/anomaly? %) %) results)
-            (apply mapv (fn [& checks] (combine-results :by-isolation levels checks)) results)))
+            (apply mapv (fn [& checks] (combine-results :by-isolation levels checks)) (mapv cleanup-checked results))))
       (conformance/run (mapv #(vector (first %) (constantly nil))
                              (concat [(first before-bind)] after-bind [(second before-bind)]))
                        (constantly nil)))))

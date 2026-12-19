@@ -115,7 +115,10 @@
           (= "config" (first args)) (fx/result 0 fx/server)
           (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 (json/generate-string {:kind "RuntimeClass"}))
           (= "Namespace" kind) (do (reset! made {:name (:name metadata) :uid fx/uid :labels (:labels metadata)}) (fx/created fx/uid))
-          (= "RoleBinding" kind) (do (swap! made assoc :bound (:name metadata)) admitted)
+          (= "RoleBinding" kind) (let [result (change call admitted)]
+                                        (when (= 0 (:kubectl/exit result))
+                                          (swap! made assoc :bound (:name metadata)))
+                                        result)
           (one-namespace? call) (change call missing)
           (= ["get" "namespace"] (take 2 args)) (fx/result 0 (fx/listing fx/cluster-uid @made))
           (raw-delete? call) (do (reset! made nil) admitted)

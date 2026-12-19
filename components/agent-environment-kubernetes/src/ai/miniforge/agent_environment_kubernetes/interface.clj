@@ -115,7 +115,8 @@
    each afterwards. The rest are server dry runs, questions about
    permissions, and requests for commands
    that cannot run, so nothing more is stored and no pod runs. A
-   namespace it could not delete stays, named `mf-env-refusals-` and an id.
+   namespace it could not delete stays, named `mf-env-refusals-` and an id,
+   and fails the namespace check.
    `:other-class` names an installed RuntimeClass that `settings` do not,
    without scheduling of its own. Where an isolation level has no class
    but its own to try, `:check/runtime-class-refused` is unrun without it.
