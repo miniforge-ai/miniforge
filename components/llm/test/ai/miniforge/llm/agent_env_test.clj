@@ -92,8 +92,11 @@
 
 (deftest ^{:stratum 0} capsule-exec-refuses-env-entries-test
   (let [seen (atom nil)
-        exec (impl/capsule-exec-fn (fn [_executor _env-id cmd opts] (reset! seen (assoc opts :cmd cmd)) {:data {:stdout "ok"}})
-                                   :executor "env-1" "/workspace")]
+        exec (impl/capsule-exec-fn {:execute! (fn [_executor _env-id cmd opts]
+                                                (reset! seen (assoc opts :cmd cmd))
+                                                {:ok? true :data {:stdout "ok"}})
+                                    :copy-to! (fn [& _] {:ok? true :data {}})
+                                    :executor :executor :env-id "env-1" :workdir "/workspace"})]
     (testing "a call carrying env entries is refused, not run without its permissions or with them in argv"
       (let [result (exec ["opencode" "run" "p"] {:env {"OPENCODE_CONFIG_CONTENT" "{\"k\":\"secret\"}"}})]
         (is (= 1 (:exit result)))
@@ -101,7 +104,7 @@
         (is (not (re-find #"secret" (:err result))) "the error names the entries, not their values")))
     (testing "a call without them runs in the capsule as before"
       (is (= "ok" (:out (exec ["claude" "-p" "x"] {:stdin "x"}))))
-      (is (= "/workspace" (:workdir @seen))))))
+      (is (= ["/workspace" "claude" "-p" "x"] (concat [(nth (:cmd @seen) 4)] (take-last 3 (:cmd @seen))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

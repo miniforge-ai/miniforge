@@ -1,0 +1,154 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(llm): exec functions that run the agent CLI in the task capsule
+
+## Overview
+
+Part of the governed-mode fix (N11 §6.1, §6.2). #2847 makes a governed run refuse to start an agent CLI on the
+host. This PR adds the exec functions a governed client needs to run the CLI in the capsule instead, for both
+the buffered and the streaming call: `llm/capsule-exec-fn` and the new `llm/capsule-stream-exec-fn`. Both run
+the CLI in the capsule's checkout and deliver a prompt read on stdin as a file in the capsule. It does not give
+them to a governed run's client yet: that wiring, the session-file mounts and the capsule preflight come in the
+next PRs. Governed agent calls stay refused until then.
+
+It uses `TaskExecutor/exec-argv` from #2966 (merged): the host argv that runs a command in an environment the
+way `execute!` runs it.
+
+## Motivation
+
+A streaming call reads the CLI's output line by line while it runs, so the host runs the runtime's own exec
+process (`podman exec`, `kubectl exec`) with the CLI inside the capsule. That process must not start in the
+capsule's workdir path on the host, must reach the runtime the executor uses, and the in-capsule command must
+stop when the host process is stopped.
+
+## Changes in Detail
+
+1. New namespace `llm-client.capsule-exec`. A capsule is a map of the executor, its environment id, the
+   capsule workdir and the executor functions it needs (`:execute!`, `:copy-to!`, `:exec-argv`), so llm does
+   not depend on dag-executor.
+2. Both functions wrap the CLI in `sh -c` that changes to the capsule workdir first. With a prompt on stdin,
+   the prompt is copied into the capsule as `/tmp/miniforge-prompt-<uuid>.txt` (the host copy is owner-only
+   and removed after the copy), and the wrapper opens it as the CLI's stdin and removes it. Before this, the
+   buffered capsule function dropped `:stdin`, so a Codex call (prompt on stdin) got no prompt; and the
+   Kubernetes executor ignores `:workdir`, so a buffered call there ran in the pod's default directory.
+3. `capsule-stream-exec-fn` gets the argv from `exec-argv` with the stream's own total deadline (the progress
+   monitor's `:max-total-ms`; the default when the monitor is missing or its value is nil or not positive, so
+   the capsule deadline is never unbounded) and runs it through `stream-exec-fn` with `:runtime-exec` set to
+   the argv's first element, the runtime binary the executor resolved, and no host working directory (the
+   call's `:workdir` is a capsule path).
+4. `stream-exec-fn` takes `:runtime-exec`, the runtime binary. Only a command whose first element is that
+   binary is treated as the runtime's exec process; any other command gets the agent environment and its
+   stdin as before, whatever the option says, so the option cannot hand an agent CLI the host's environment
+   by mistake. The runtime's exec process:
+   1. Keeps this process's environment, as the executor's own `execute!`, `copy-to!` and pod lookup do.
+      The agent environment allowlist would drop `KUBECONFIG`, `CONTAINER_HOST`, `DOCKER_HOST` and `AWS_*`,
+      so `kubectl` or `podman` would reach a different cluster or engine. The runtime does not pass the host
+      environment into the capsule.
+   2. Gets nothing on its stdin, which stays open until the process ends (the JDK closes it then). The
+      deadline supervisor reads that stdin and stops the CLI when it closes, so stopping the host process
+      stops the CLI in the capsule. Checked with podman 5.8.2 on this machine: `podman exec -i` returns when
+      the command ends even while its stdin is still open.
+5. `capsule-exec-fn` now takes the capsule map. It moved from `completion` to `capsule-exec`;
+   `completion/capsule-exec?` still reads the mark. The one `src` caller,
+   `runner-preparation/assemble-initial-context`, passes `dag-exec/execute!` and `dag-exec/copy-to!`. Nothing
+   in `src` reads the `:execution/exec-fn` it builds, so no run changes.
+6. Catalog keys `:capsule/env-refused`, `:capsule/prompt-copy-failed`, `:capsule/exec-failed` and
+   `:capsule/exec-argv-failed`. A failed call returns `{:exit 1 :err <message>}`, as the exec functions do.
+
+## Known Limits
+
+1. `capsule-stream-exec-fn` has no `src` caller in this PR. The next governed-mode PR gives it and
+   `capsule-exec-fn` to a governed run's client.
+2. The prompt copy needs `sh` and a writable `/tmp` in the capsule (OCI writes it with `exec -i ... cat`;
+   Kubernetes uses `kubectl cp`, which also needs `tar`). The image contract PR states these.
+3. The capsule functions do not check the executor's kind. Given a worktree executor, `capsule-exec-fn` would
+   run the CLI on the host through `execute!` and still carry the capsule mark (`capsule-stream-exec-fn` gets
+   `:unsupported` from `exec-argv` and runs nothing). `runner-environment` refuses a worktree executor when it
+   selects one (N11 §7.4), but a caller that passes its own `:executor` and `:environment-id` skips that
+   selection, and `governed-capsule?` checks only that both are present. The PR that gives these functions to
+   a governed run's client refuses a host executor there, however it was chosen.
+4. `stream-exec-fn` checks the command against the binary the caller names, not against the runtime
+   registry, which belongs to dag-executor. A caller that names the agent CLI itself as the runtime binary
+   would give it this process's environment; the one caller names the first element of the executor's
+   exec argv.
+
+## Testing Plan
+
+### New tests
+
+`llm.capsule-exec-test`:
+
+1. Buffered: the prompt is copied (text checked), the host copy is removed, and `execute!` gets the wrapper
+   with the workdir, the prompt path and the CLI; without stdin nothing is copied; a failed copy runs nothing and
+   removes the host copy;
+   an executor error is a failed result with the catalog message.
+2. `:env` entries are refused before any executor function is called, buffered and streaming, with the
+   catalog message.
+3. The wrapper run by the host's `sh`: the command runs in the workdir with the prompt file as stdin, and the
+   file is gone afterwards; a missing workdir runs nothing, with or without a prompt file.
+4. The capsule deadline: the monitor's `:max-total-ms`; the default with no monitor, or a nil or zero one.
+5. Streaming, with `agent-processes/start!` recording each `ProcessBuilder`: the host starts only the exec
+   argv, with this process's environment, `.directory` nil, and nothing written to its stdin; `exec-argv` gets
+   the wrapped command and the monitor's deadline. The started process prints a line, then reads one from its
+   stdin; the test writes that line when the first arrives, so the second line shows the stdin was not closed
+   before then. The test replaces `subprocess/write-process-stdin!` with a counter, so a writer that closed the
+   stdin itself would be caught by the nothing-written check, not by the second line.
+6. `stream-exec-fn` given `:runtime-exec`, with real `sh -c true` processes: a command that runs the named
+   binary keeps this process's environment and gets nothing on its stdin; with another binary named, or
+   none, it gets the agent environment (a stand-in) and its stdin.
+7. Streaming with no argv from the executor, or with a failed prompt copy: a failed result with the catalog
+   message, and no host start; with no argv the prompt is not copied, so no file is left in the capsule.
+8. Both functions carry the capsule mark.
+
+### Updated tests
+
+The tests that build a capsule exec function pass the capsule map: `agent-env-test`, `system-prompt-test`,
+`governed-client-test` (which now finds the CLI name in the wrapped command) and
+`workflow.runner-preparation-test`, which now sends a prompt on stdin: it is copied into the capsule's
+environment, and the command ends with the capsule workdir, the copied prompt and the CLI.
+
+### Counts and mutants
+
+The llm brick suite (344 tests, 2052 assertions) and the workflow brick suite (1177 tests, 4510 assertions), one run on
+the final head. Their only failures (5 failures, 1 error) are in tests this PR does not change:
+`probe-through-local-proxy-test`, `probe-through-proxy-that-cannot-reach-provider-test`,
+`the-announced-path-is-absolute-for-a-relative-root`. The same two suites on main (`a235fba21`), run the same way on
+this machine, fail those tests too: a probe through a local proxy reports `:unreachable`; the checkpoint writer refuses
+the `/Volumes/Work` ancestor of the relative root as unsafe.
+Each mutant below replaced one function, or one form in a source file, for a run of
+the new tests, and each made them fail:
+
+1. `env-refusal` that refuses nothing.
+2. `capsule-command` that returns the CLI without the workdir wrapper.
+3. `copy-prompt!` that copies nothing.
+4. `stream-deadline-ms` that returns a fixed default instead of the monitor's deadline.
+5. `stream-deadline-ms` that passes a nil deadline through, and one that passes a zero deadline through.
+6. `stream-exec-fn` given the capsule workdir as the host process's directory.
+7. `start-stream-process!` without `:runtime-exec`.
+8. `start-stream-process!` that always applies the agent environment, and one that always writes the
+   stdin.
+9. `start-stream-process!` that honors `:runtime-exec` without checking the command's first element.
+10. The stream path running the CLI after a failed prompt copy.
+11. `assemble-initial-context` building the capsule without `:copy-to!`.
+12. The stream path copying the prompt before it checks the exec argv.
+13. `copy-prompt!` that removes the host copy only after a copy that worked.
+
+## Deployment Plan
+
+No runtime change: the new functions are not given to any run's client yet.
+
+## Related Issues/PRs
+
+1. #2847 (merged): governed runs refuse a host CLI.
+2. #2966 (merged): `TaskExecutor/exec-argv`.
+3. Next: the session-file mounts, then the governed client wiring and capsule preflight, then the image
+   contract.
+
+## Checklist
+
+1. [x] Failures returned as data, with messages from the catalogs.
+2. [x] No host process gets the capsule's workdir as its directory, and tested.
