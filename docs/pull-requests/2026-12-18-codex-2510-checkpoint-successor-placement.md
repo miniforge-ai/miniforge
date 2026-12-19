@@ -42,7 +42,11 @@ The plan callback must be able to reopen the exact admitted successor plan and g
 publication. The supervisor supplies the trusted checkpoint and effect readers, and restores verified accepted
 material to approved destinations. It recovers a terminal successor outcome through the original job attempt.
 Job-service composition supplies the application-specific workflow checkpoint inspection, accepted artifact reads and
-trusted restore destinations. Live target qualification remains separate.
+trusted restore destinations. Before enabling hosted continuation through the service, cancellation must resolve the
+current successor under the original job run lock and correlate the service control attempt with its root job attempt
+and the successor attachment with its current worker attempt. The exact cancellation binding in #3111 currently
+requires equal job and worker attempts; the successor-aware control adapter and its fault tests belong to a follow-up.
+Live target qualification remains separate.
 
 ## Related issues and PRs
 
