@@ -23,7 +23,8 @@
    [ai.miniforge.agent-environment-kubernetes.grants :as grants]
    [ai.miniforge.agent-environment-kubernetes.refusal-target :as target]
    [ai.miniforge.agent-environment-kubernetes.refusals :as refusals]
-   [ai.miniforge.conformance.interface :as conformance]))
+   [ai.miniforge.conformance.interface :as conformance]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,21 +55,44 @@
                  [refusal shape] (shapes level pod)]
              [[level refusal] shape])))
 
+(defn- ^{:stratum 0} binding-probes
+  "Try the forbidden named role in the namespace where the grant applies, with the
+   provider's fixed binding name still free in its own namespace."
+  [{:keys [own placed] :as t} naming]
+  (let [namespaces (assoc (zipmap refusals/foreign-namespaces refusals/foreign-namespaces)
+                          :own (:target/namespace placed))]
+    (into {} (for [[scope namespace] namespaces
+                   :let [rules (naming scope)
+                         binding (assoc-in (:own/binding own) [:metadata :namespace] namespace)]
+                   [[_ role] answer] (target/created t (refusals/bindings-to binding (grants/named rules [refusals/role-binding])))]
+               [[:refusal/bind scope role] answer]))))
+
 (defn- ^{:stratum 0} tried-by-name
-  "The answers to what `rules` grant on single objects and admission may
-   refuse all the same: a command in a pod elsewhere, the deletion of a
-   namespace that is not the provider's, and the binding of another role.
-   `rules` holds the grants of each foreign namespace by its name."
-  [{:keys [own] :as t} rules]
-  (let [granted (mapcat val rules)]
-    (into (target/created t (refusals/bindings-to (:own/binding own) (grants/named granted [refusals/role-binding])))
-          (concat (for [[namespace found] rules
-                        pod (grants/named found refusals/commands)
-                        [verb answer] (target/connected t namespace pod)]
-                    [[verb namespace pod] answer])
-                  (for [namespace (grants/named granted [refusals/namespace-deletion])
-                        :when (not (target/own? t namespace))]
-                    [[:refusal/delete-namespace namespace] (target/deleted t namespace)])))))
+  "The admission answers for named foreign pod commands and namespace deletion."
+  [t rules]
+  (into {} (concat (for [[namespace found] (select-keys rules refusals/foreign-namespaces)
+                         pod (grants/named found refusals/commands)
+                         [verb answer] (target/connected t namespace pod)]
+                     [[verb namespace pod] answer])
+                   (for [namespace (grants/named (mapcat val rules) [refusals/namespace-deletion])
+                         :when (not (target/own? t namespace))]
+                     [[:refusal/delete-namespace namespace] (target/deleted t namespace)]))))
+
+(defn- ^{:stratum 0} named-permission
+  "Confirm a cluster-scope named grant with authorization: a namespaced
+   rules review may contain a rule incapable of granting cluster-scoped access."
+  [t rules question]
+  (let [[verb kind & options] question
+        [resource object] (str/split kind #"/" 2)
+        names (grants/named rules [question])
+        names (if object (filter #{object} names) names)
+        queries (into {} (map (fn [name] [name (into [verb (str resource "/" name)] options)])) names)
+        answers (set (vals (target/permitted t queries)))]
+    (cond
+      (nil? rules) :answer/unknown
+      (answers :answer/admitted) :answer/admitted
+      (answers :answer/unknown) :answer/unknown
+      :else :answer/refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -121,16 +145,21 @@
    have, by the grants of the namespace each question is about. What
    admission may refuse is tried. Nil when no answer was wrong, but the
    cluster cannot list every grant."
-  [{:keys [run placed] :as t}]
+  [{:keys [run placed own] :as t}]
   (let [elsewhere refusals/unowned-namespace
         questions (group-by #(or (grants/scope (val %)) elsewhere) (merge refusals/reads-elsewhere refusals/verbs))
         namespaces (assoc (zipmap (keys questions) (keys questions)) :own (:target/namespace placed))
         listed (update-vals namespaces (partial grants/listed run))
         naming (update-vals listed #(some->> (:grants %) (filter (comp seq :resourceNames))))
-        granted (mapcat (fn [[namespace asked]] (grants/answers (naming namespace) (into {} asked))) questions)
+        granted (mapcat (fn [[namespace asked]]
+                          (into {} (map (fn [[id question]]
+                                          [id (if (grants/scope question)
+                                                (get (grants/answers (naming namespace) {id question}) id)
+                                                (named-permission t (naming namespace) question))])) asked))
+                        questions)
         incomplete? (some :incomplete? (vals listed))
-        [passed? :as result] (verdict (grants/answers (get-in listed [:own :grants]) (if incomplete? {} own-verbs))
-                                      (into (tried-by-name t (select-keys naming refusals/foreign-namespaces)) granted))]
+        [passed? :as result] (verdict (target/created t (select-keys own [:own/binding]))
+                                      (into (merge (binding-probes t naming) (tried-by-name t naming)) granted))]
     (when-not (and passed? incomplete?)
       result)))
 
@@ -154,15 +183,16 @@
     (fn [t]
       (let [asked (assoc t :classes (delay (target/classes t other-class)))
             found (fn [checks] (conformance/run checks (constantly asked)))
-            bindings (found [[:check/foreign-bindings-refused bindings-refused]])]
+            bindings (found [[:check/foreign-bindings-refused bindings-refused]])
+            named (first (found [[:check/named-grants-refused named-grants-refused]]))]
         (target/bind! t)
-        (into bindings
-              (found [[:check/foreign-namespaces-refused namespaces-refused]
+        (conj (into bindings
+                    (found [[:check/foreign-namespaces-refused namespaces-refused]
                       [:check/foreign-pods-refused foreign-pods-refused]
                       [:check/host-access-refused (pods-refused refusals/host-access)]
                       [:check/privileges-refused (pods-refused refusals/privileges)]
                       [:check/probes-and-hooks-refused (pods-refused refusals/probes)]
                       [:check/runtime-class-refused classes-refused]
                       [:check/placement-refused placements-refused]
-                      [:check/other-verbs-refused verbs-refused]
-                      [:check/named-grants-refused named-grants-refused]]))))))
+                      [:check/other-verbs-refused verbs-refused]]))
+              named)))))

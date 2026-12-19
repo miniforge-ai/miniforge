@@ -163,10 +163,10 @@
 
 (defn ^{:stratum 0} bindings-to
   "Role bindings to each of `roles` but the two that the provider may bind,
-   under a name that is free once the provider's own binding is stored."
+   using the provider's fixed binding name before it is stored."
   [own roles]
   (into {} (for [role roles :when (not (#{manifests/pod-access-role room/role} role))]
-             [[:refusal/bind role] (-> own (assoc-in [:metadata :name] "other") (assoc-in [:roleRef :name] role))])))
+             [[:refusal/bind role] (assoc-in own [:roleRef :name] role)])))
 
 (def ^{:stratum 0} commands
   "Running a command in some pod, for each verb a client may use."

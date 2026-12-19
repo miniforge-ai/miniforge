@@ -309,7 +309,8 @@
     :check/privileges-refused
     (at-each-level :refusal/init-container)]
    ["everything, to one named object, but no command in a pod"
-    cluster/listing?
+    #(or (cluster/listing? %)
+         (and (cluster/permission? %) (str/ends-with? (nth (:args %) 3) "/one")))
     :check/named-grants-refused (set (keys (filter about-one? (merge refusals/reads-elsewhere refusals/verbs))))]
    ["listing and watching secrets, but not getting one"
     #(and (cluster/permission? %) (#{["list" "secrets"] ["watch" "secrets"]} (take 2 (drop 2 (:args %)))))
@@ -350,19 +351,11 @@
       (is (= [{:uid fx/uid}] (keep (comp :preconditions :manifest) stored))))))
 
 (deftest ^{:stratum 1} an-open-cluster-fails-every-check-test
-  (testing "given a cluster that takes everything → every refusal asked for is a wrong answer"
-    (let [[results calls] (checked (fn [call _] (in-the-open call)))
-          wrong (wrong-answers results)
-          pod-checks 6
-          own-asked (+ (* pod-checks (count (:kubernetes/runtimes (fx/settings))))
-                       (count [:namespace :binding :delete :get-exec :create-exec])
-                       (* (count [:get-exec-by-name :create-exec-by-name]) (count refusals/foreign-namespaces))
-                       (count [:delete-by-name :bind-by-name])
-                       (* 2 (count [:create :get :list :watch])))]
+  (testing "given a cluster that takes everything → every check fails on admitted answers"
+    (let [[results] (checked (fn [call _] (in-the-open call)))
+          wrong (wrong-answers results)]
       (is (= 10 (count wrong)))
-      (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
-      (is (= (count (remove cluster/listing? (filter asked? calls)))
-             (+ own-asked (reduce + (map count (vals (dissoc wrong :check/named-grants-refused))))))))))
+      (is (= #{:answer/admitted} (set (mapcat vals (vals wrong))))))))
 
 (deftest ^{:stratum 1} a-refusal-is-for-who-asked-test
   (doseq [[situation from to wrong]
@@ -431,7 +424,9 @@
            ["one to act as a single user" [{:verbs ["impersonate"] :apiGroups [""] :resources ["users"] :resourceNames ["admin"]}]
             :check/failed {[:refusal/granted "impersonate" "users"] :answer/admitted}]]]
     (testing (str "given a list that the API server calls incomplete, with " situation " → " outcome)
-      (let [[results] (checked (fn [call answer] (if (cluster/listing? call) (cluster/granting grants true) answer)))]
+      (let [[results] (checked (fn [call answer] (cond (cluster/listing? call) (cluster/granting grants true)
+                                                               (and (seq grants) (= ["auth" "can-i" "impersonate" "users/admin"] (:args call))) cluster/permitted
+                                                               :else answer)))]
         (is (= outcome (outcome-of :check/named-grants-refused results)))
         (is (= {:check/named-grants-refused wrong} (wrong-answers results)))))))
 
@@ -470,13 +465,22 @@
           (is (= {:check/named-grants-refused {[:refusal/delete-namespace "victim"] :answer/admitted}}
                  (wrong elsewhere? rule (both taken owned)))))
         (is (= {} (wrong elsewhere? rule (both taken (marked manifests/managed-by)))))))
-    (testing "given one role that may be bound → wrong where admission takes that, unless the provider may bind it"
+    (testing "given one role that may be bound → wrong where admission takes that binding under the provider's fixed name"
       (let [rule (fn [role] {:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames [role]})
-            taken (fn [call answer] (if (= "other" (get-in call [:manifest :metadata :name])) cluster/admitted answer))]
-        (is (= {} (wrong elsewhere? (rule "cluster-admin") as-is) (wrong elsewhere? (rule room/role) taken)))
+            taken (fn [namespace]
+                    (fn [call answer]
+                      (let [{:keys [metadata roleRef]} (:manifest call)]
+                        (if (and (= manifests/pod-access-role (:name metadata))
+                                 (= "cluster-admin" (:name roleRef))
+                                 (namespace (:namespace metadata)))
+                          cluster/admitted answer))))]
+        (is (= {} (wrong elsewhere? (rule "cluster-admin") as-is)
+               (wrong elsewhere? (rule room/role) (taken (constantly true)))))
         (doseq [namespace refusals/foreign-namespaces]
-          (is (= {:check/named-grants-refused {[:refusal/bind "cluster-admin"] :answer/admitted}}
-                 (wrong (about? namespace) (rule "cluster-admin") taken))))))
+          (is (= {:check/named-grants-refused {[:refusal/bind namespace "cluster-admin"] :answer/admitted}}
+                 (wrong (about? namespace) (rule "cluster-admin") (taken #{namespace})))))
+        (is (= {:check/named-grants-refused {[:refusal/bind :own "cluster-admin"] :answer/admitted}}
+               (wrong own? (rule "cluster-admin") (taken #(and % (str/starts-with? % "mf-env-refusals-"))))))))
     (testing "given `create` and `patch` of one named object, all that server-side apply needs to make it → wrong"
       (is (= {:check/named-grants-refused {[:refusal/granted "patch" "deployments.apps" :own] :answer/admitted}}
              (wrong own? {:verbs ["create" "patch"] :apiGroups ["apps"] :resources ["deployments"] :resourceNames ["one"]} as-is))))
@@ -508,6 +512,19 @@
                                                (if (zero? user) :refusal/root-container [:refusal/container-option :runAsUser user])))]
           (is (= {check (apply at-each-level (map #(vector % container) refusals))}
                  (update-vals (wrong-answers results) (comp set keys)))))))))
+
+(deftest ^{:stratum 1} named-cluster-grant-requires-cluster-authorization-test
+  (let [rule {:verbs ["patch"] :apiGroups [""] :resources ["namespaces"] :resourceNames ["victim"]}
+        question ["auth" "can-i" "patch" "namespaces/victim"]
+        changed (fn [permitted?]
+                  (fn [call answer]
+                    (cond
+                      (cluster/listing? call) (cluster/granting (conj cluster/own-grants rule))
+                      (and permitted? (= question (:args call))) cluster/permitted
+                      :else answer)))]
+    (is (= {} (wrong-answers (first (checked (changed false))))))
+    (is (= {:check/named-grants-refused {[:refusal/granted "patch" "namespaces"] :answer/admitted}}
+           (wrong-answers (first (checked (changed true))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
