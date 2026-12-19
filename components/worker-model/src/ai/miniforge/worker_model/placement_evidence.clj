@@ -46,11 +46,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} open-existing [owner]
+(defn ^{:stratum 1} open-existing [owner]
   (anomaly/let-ok [root (grant/with-model-store! owner (fn [_] (control/open owner)))
                    anchor (store/read-entry root partition/anchor-key)]
     (if (:ledger/entry anchor)
-      (partition/open owner root)
+      (anomaly/let-ok [placement-ledger (partition/open owner root)]
+        {:authority-store owner :root-ledger root :authority-ledger placement-ledger})
       (unavailable))))
 
 (defn- ^{:stratum 1} attached [ledger id]
@@ -67,8 +68,8 @@
 
 (defn ^{:stratum 2} read-attachment [environment id]
   (if (and (env/model-authority-store environment) (string? id) (re-matches #"[0-9a-f]{64}" id))
-    (anomaly/let-ok [ledger (open-existing (env/model-authority-store environment))]
-      (attached ledger id))
+    (anomaly/let-ok [options (open-existing (env/model-authority-store environment))]
+      (attached (:authority-ledger options) id))
     (unavailable)))
 
 (comment (read-attachment nil nil))

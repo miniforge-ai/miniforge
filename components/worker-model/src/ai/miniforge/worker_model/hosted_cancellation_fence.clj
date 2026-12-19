@@ -1,0 +1,121 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.worker-model.hosted-cancellation-fence
+  "Fence successor reservation against the exact current supervised attachment."
+  (:require
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.tenancy.interface :as tenancy]
+   [ai.miniforge.worker-model.control-ledger :as control]
+   [ai.miniforge.worker-model.hosted-cancellation-record :as record]
+   [ai.miniforge.worker-model.hosted-placement :as placement]
+   [ai.miniforge.worker-model.hosted-placement-index :as index]
+   [ai.miniforge.worker-model.hosted-successor :as successor]
+   [ai.miniforge.worker-model.hosted-successor-record :as link]
+   [ai.miniforge.worker-model.placement-evidence :as evidence]
+   [ai.miniforge.worker-model.workload-credential :as credential]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} max-chain-depth 256)
+
+(defn- ^{:stratum 0} valid-root? [{:stop/keys [scope run-id job-attempt] :as root}]
+  (and (= #{:stop/scope :stop/run-id :stop/job-attempt} (set (keys root)))
+       (vector? scope) (= 2 (count scope))
+       (every? #(and (string? %) (uuid? (parse-uuid %))) scope)
+       (uuid? run-id) (pos-int? job-attempt)))
+
+(defn- ^{:stratum 0} attached? [{:stop/keys [scope run-id]} expected handoff]
+  (let [{:placement/keys [acting request lease binding attempt unresolved]} handoff]
+    (and (= (:placement/id expected) (:placement/id handoff))
+         (= (:placement/attempt expected) attempt (:worker/attempt binding))
+         (m/validate tenancy/ActingContext acting) (m/validate env/Request request)
+         (m/validate env/Lease lease) (m/validate worker/Binding binding)
+         (= (:placement/id handoff) (:environment/placement-id request))
+         (= scope (mapv str [(:acting/tenant-id acting) (:acting/principal-id acting)]))
+         (= run-id (:environment/run-id request) (:lease/run-id lease) (:worker/run-id binding))
+         (= (:acting/tenant-id acting) (:environment/tenant-id request) (:lease/tenant-id lease) (:worker/tenant-id binding))
+         (= (:acting/principal-id acting) (:environment/principal-id request) (:worker/principal-id binding))
+         (= (:environment/task-id request) (:lease/task-id lease) (:worker/task-id binding))
+         (= (:lease/environment-uid lease) (:worker/environment-uid binding))
+         (= (:lease/generation lease) (:worker/lease-generation binding))
+         (= (:placement/grant-id handoff) (:worker/grant-id binding))
+         (= (:placement/config-digest handoff) (:worker/config-digest binding))
+         (not-any? #{:intent :lease} unresolved))))
+
+(defn- ^{:stratum 0} next? [handoff candidate]
+  (and (string? (:placement/id candidate)) (= (:placement/id handoff) (:placement/predecessor-id candidate))
+       (= (inc (:placement/attempt handoff)) (:placement/attempt candidate))))
+
+(defn- ^{:stratum 0} leaf-marker! [ledger root root-id handoff mode stored]
+  (let [key (record/key-for (:placement/id handoff))
+        marker (record/marker root root-id handoff)
+        fenced (assoc handoff :placement/stop-fence marker)]
+    (cond
+      (and (= 1 (:ledger/revision stored)) (= marker (:ledger/entry stored))) fenced
+      (anomaly/anomaly? stored)
+      (anomaly/let-ok [resumed (control/resume-pending! ledger key marker)]
+        (if (:ledger/revision resumed) fenced stored))
+      (= ledger/absent stored)
+      (when (= :fence mode)
+        (anomaly/let-ok [_ (index/ensure-entry! ledger key marker)]
+          fenced))
+      :else (credential/denied))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode]
+  (let [id (:placement/id expected)]
+    (placement/with-placement! options id
+      #(anomaly/let-ok [linked (ledger/read-entry authority-ledger (link/key-for id))]
+         (let [marker (ledger/read-entry authority-ledger (record/key-for id))]
+           (cond
+             (not= ledger/absent linked) (if (= ledger/absent marker) :follow (credential/denied))
+             (and (= :read mode) (= ledger/absent marker)) nil
+             :else
+             (anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
+                              _ (when-not (= id (get-in intent [:ledger/entry :placement/request :environment/placement-id]))
+                                  (credential/denied))
+                              handoff (index/read-placement authority-ledger (:ledger/entry intent))]
+               (if (and (attached? root expected handoff)
+                        (or (not= ledger/absent marker) (empty? (:placement/unresolved handoff))))
+                 (leaf-marker! authority-ledger root root-id handoff mode marker)
+                 (credential/denied)))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} resolve! [environment root mode]
+  (if (and (valid-root? root) (env/model-authority-store environment))
+    (anomaly/let-ok [{:keys [root-ledger] :as options} (evidence/open-existing (env/model-authority-store environment))
+                     initial (index/lookup! options (:stop/run-id root) (:stop/job-attempt root))]
+      (if (and (= :read mode) (:placement/absent? initial))
+        nil
+        (loop [handoff initial remaining max-chain-depth]
+          (if (and (pos? remaining) (string? (:placement/id handoff)))
+            (anomaly/let-ok [result (leaf! options root (:placement/id initial) handoff mode)]
+              (if (= :follow result)
+                (anomaly/let-ok [next (successor/lookup! options root-ledger environment (:placement/id handoff))]
+                  (if (next? handoff next) (recur next (dec remaining)) (credential/denied)))
+                result))
+            (credential/denied)))))
+    (credential/denied)))
+
+(comment (resolve! nil {} :read))

@@ -1,0 +1,57 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(worker-model): fence successor reservation for hosted cancellation
+
+## Overview
+
+Resolve the exact supervised root job attempt and its acknowledged successor
+links. Retain a cancellation marker for its current attached leaf under the
+same placement lock used to reserve a successor.
+
+## Motivation
+
+A cancellation that only reads the current successor can race a later successor
+reservation. A root job attempt also differs from the worker attempt of its
+replacement placement.
+
+## Changes in detail
+
+- Add a nested worker-model cancellation-fence interface that resolves and
+  retains the root scope, root job attempt, exact leaf ID, worker attempt and
+  attachment digest. Read confirms existing matching evidence.
+- Refuse reservations after a leaf fence, including unresolved fence publication.
+- Follow acknowledged successor links only. Traversal is bounded to 256 placements;
+  an unattached, unconfirmed or deeper chain remains unresolved.
+
+## Testing plan
+
+Synthetic durable authority tests exercise competing reservation while the stop
+marker is being published, exact successor selection, wrong tenant refusal,
+refusal before attachment, and retained evidence after settlement. Interrupt
+marker publication and confirm that reservation remains fenced while the exact
+marker is recovered.
+
+## Deployment plan
+
+The fence is an application prerequisite to successor-aware cancellation. The
+cancellation adapter must still use the existing fenced environment cancellation,
+credential withdrawal and verified deletion path for the returned leaf. Keep
+checkpoint continuation disabled in service composition until the successor-aware
+adapter and composition land.
+
+## Related issues and PRs
+
+- Refs #2515.
+- Depends on #3123 (checkpoint successor placement).
+- Base: #3123 while developing, main before merge.
+- Live native/EKS fault, acquisition and broader resource qualification remain open.
+
+## Checklist
+
+- [x] Focused synthetic tests pass.
+- [x] Adversarial and rules reviews complete.
+- [x] Normal pre-commit checks pass.
