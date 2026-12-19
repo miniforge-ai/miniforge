@@ -475,7 +475,7 @@
         "shepherd-agents-shepherd-retained-candidate-settlement"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "30045ca2028dd5dc99973bdd",
@@ -548,7 +548,7 @@
         "shepherd-agents-shepherd-landlock-probed-write-grants"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "6544d47df775fc053e1ad6f4",
@@ -626,22 +626,22 @@
     {
       "id": "7a83627ff18f695a99c715e8",
       "repo": "dagster-io/dagster",
-      "commit": "f8208c851fa6c9d5b3146ce5e51bf73877027ba0",
-      "title": "Dependency-linked ETL assets with materialization previews",
-      "mechanism": "The example declares dependent assets that fetch story IDs, retrieve records, and compute word frequencies. It passes data through local JSON and CSV files and returns record counts, a Markdown preview, and a plot as materialization metadata. A separate schedule definition targets an asset job with a daily cron expression.",
-      "benefit": "Provides a reusable pattern for expressing ETL stages and attaching inspectable summaries to their outputs.",
+      "commit": "8ba0d556ebf177694e3fdf5d965bd917449d061b",
+      "title": "File-staged asset pipeline with materialization metadata",
+      "mechanism": "The example declares dependent assets that fetch story IDs, fetch the corresponding stories, and calculate word frequencies. Intermediate results are stored in local files. Materialization results attach a record count, a Markdown table preview, and a Markdown-embedded plot. A schedule definition associates an asset job with a daily cron expression.",
+      "benefit": "Provides a reusable pattern for expressing ETL dependencies and attaching inspection artifacts to materializations.",
       "conditions": [
-        "Dagster must load the assets and schedule for orchestration; that wiring is not shown in the supplied files.",
-        "Stages require access to the same local data directory and the Hacker News API."
+        "Requires Dagster, requests, pandas, matplotlib, network access to the Hacker News API, and a writable data directory shared by the asset executions.",
+        "The schedule and assets must be included in a runnable Dagster deployment; their registration is not shown."
       ],
       "baggage": [
-        "Repository license supplied as Apache-2.0.",
-        "Depends on Dagster, requests, pandas, and matplotlib; Markdown table rendering may require additional pandas dependencies."
+        "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
+        "The example fetches items sequentially and uses local JSON and CSV files for intermediate state.",
+        "HTTP calls have no explicit timeout, status check, or retry handling; missing files, malformed responses, or missing titles can cause failures."
       ],
       "uncertainties": [
-        "The HTTP calls specify no timeout, status check, or retry; network or malformed-response failures can interrupt processing.",
-        "The word-count stage assumes a usable title column and string titles; missing or null data can fail processing.",
-        "The supplied files do not establish deployment, schedule activation, or execution results."
+        "Deployment, scheduler timezone, execution isolation, and production suitability are not established by the supplied files.",
+        "No tests or performance measurements are supplied."
       ],
       "evidence": [
         {
@@ -652,96 +652,108 @@
           "start_line": 26,
           "end_line": 26,
           "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
-          "url": "https://github.com/dagster-io/dagster/blob/f8208c851fa6c9d5b3146ce5e51bf73877027ba0/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L26-L26"
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L26-L26"
         },
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
           "anchor": "\"num_records\": len(df),  # Metadata can be any key-value pair\n            \"preview\": MetadataValue.md(str(df.head().to_markdown())),",
-          "claim": "The story asset returns a record count and Markdown preview as metadata.",
+          "claim": "The story-fetching asset returns record-count and Markdown-preview metadata.",
           "kind": "implementation",
           "start_line": 48,
           "end_line": 49,
           "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
-          "url": "https://github.com/dagster-io/dagster/blob/f8208c851fa6c9d5b3146ce5e51bf73877027ba0/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L48-L49"
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L48-L49"
         },
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
           "anchor": "return MaterializeResult(metadata={\"plot\": MetadataValue.md(md_content)})",
-          "claim": "The word-frequency asset attaches its generated plot as Markdown metadata.",
+          "claim": "The word-frequency asset returns plot content as Markdown metadata.",
           "kind": "implementation",
           "start_line": 96,
           "end_line": 96,
           "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
-          "url": "https://github.com/dagster-io/dagster/blob/f8208c851fa6c9d5b3146ce5e51bf73877027ba0/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L96-L96"
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L96-L96"
         },
         {
           "path": "examples/quickstart_etl/src/quickstart_etl/defs/schedules.py",
           "anchor": "job=define_asset_job(name=\"all_assets_job\"), cron_schedule=\"0 0 * * *\"",
-          "claim": "The schedule definition specifies an asset job and a daily cron expression.",
+          "claim": "The example defines an asset job schedule with a daily cron expression.",
           "kind": "implementation",
           "start_line": 4,
           "end_line": 4,
           "source_sha256": "c8dc66b20f9744b5691cf4305da7e40feb71de9d0be090171aac3a506a62d1e0",
-          "url": "https://github.com/dagster-io/dagster/blob/f8208c851fa6c9d5b3146ce5e51bf73877027ba0/examples/quickstart_etl/src/quickstart_etl/defs/schedules.py#L4-L4"
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/schedules.py#L4-L4"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "dagster-io-dagster-quickstart-asset-etl",
       "key": "7a83627ff18f695a99c715e8",
       "source_ids": [
-        "dagster-io-dagster-quickstart-asset-etl"
+        "dagster-io-dagster-quickstart-asset-etl",
+        "dagster-io-dagster-quickstart-etl-asset-pipeline"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "4f5c089114db29ed013dee77",
       "repo": "dagster-io/dagster",
-      "commit": "f8208c851fa6c9d5b3146ce5e51bf73877027ba0",
-      "title": "Configurable freshness warning and failure windows",
-      "mechanism": "The example constructs Dagster freshness policies with separate warning and failure time windows. Its module documentation says freshness policies automatically create checks for materialization timeliness; the supplied implementation only defines policies and does not attach them to assets.",
-      "benefit": "Offers a reusable way to specify distinct warning and failure thresholds for data timeliness.",
+      "commit": "8ba0d556ebf177694e3fdf5d965bd917449d061b",
+      "title": "Reusable freshness warning and failure windows",
+      "mechanism": "The example constructs daily and hourly Dagster freshness policies with separate warning and failure durations. Its module documentation says freshness policies automatically create checks for materialization within the expected window; the supplied implementation does not show these policies attached to assets.",
+      "benefit": "Offers a reusable way to define timeliness thresholds separately from asset implementation.",
       "conditions": [
-        "Requires Dagster and application of the policies to assets; attachment and execution are not shown."
+        "Requires Dagster and assets configured to use the policies; attachment and deployment are not shown."
       ],
       "baggage": [
-        "Repository license supplied as Apache-2.0.",
-        "Depends on Dagster's FreshnessPolicy API."
+        "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
+        "The chosen durations may need adjustment for the actual update cadence and operational requirements."
       ],
       "uncertainties": [
-        "Automatic check creation is a documentation claim, not verified by the supplied implementation.",
-        "The supplied files do not show alerting, check evaluation, or behavior when thresholds are crossed."
+        "Automatic check creation and runtime warning or failure behavior are documented claims, not demonstrated by the supplied implementation.",
+        "Alert routing, policy evaluation, and handling of missing materializations are not shown."
       ],
       "evidence": [
         {
           "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
-          "anchor": "daily_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=24),\n    warn_window=timedelta(hours=12),\n)",
-          "claim": "The example defines a daily policy with 12-hour warning and 24-hour failure windows.",
-          "kind": "implementation",
-          "start_line": 15,
-          "end_line": 18,
-          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
-          "url": "https://github.com/dagster-io/dagster/blob/f8208c851fa6c9d5b3146ce5e51bf73877027ba0/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L15-L18"
-        },
-        {
-          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
           "anchor": "FreshnessPolicy automatically creates checks that verify assets are\nmaterialized within the expected time window.",
-          "claim": "The module documentation claims policies automatically create timeliness checks.",
+          "claim": "The module documentation describes automatic freshness checks.",
           "kind": "docs",
           "start_line": 6,
           "end_line": 7,
           "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
-          "url": "https://github.com/dagster-io/dagster/blob/f8208c851fa6c9d5b3146ce5e51bf73877027ba0/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L6-L7"
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L6-L7"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "daily_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=24),\n    warn_window=timedelta(hours=12),\n)",
+          "claim": "The daily policy is constructed with 12-hour warning and 24-hour failure windows.",
+          "kind": "implementation",
+          "start_line": 15,
+          "end_line": 18,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L15-L18"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "hourly_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=2),\n    warn_window=timedelta(hours=1),\n)",
+          "claim": "The hourly policy is constructed with one-hour warning and two-hour failure windows.",
+          "kind": "implementation",
+          "start_line": 21,
+          "end_line": 24,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L21-L24"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "dagster-io-dagster-example-freshness-windows",
       "key": "4f5c089114db29ed013dee77",
       "source_ids": [
-        "dagster-io-dagster-example-freshness-windows"
+        "dagster-io-dagster-example-freshness-windows",
+        "dagster-io-dagster-freshness-policy-windows"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "cde1be1ee2f5d6c9d9e28957",
@@ -1178,121 +1190,125 @@
     {
       "id": "4b821144ed97de539b3e8f54",
       "repo": "apache/airflow",
-      "commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+      "commit": "ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d",
       "title": "Detect workflow cycles without hydrating graph objects",
-      "mechanism": "Traverse downstream IDs with an iterative depth-first search and three visitation states. An edge to an in-progress node returns the ID of the node closing the cycle; an acyclic traversal returns None.",
-      "benefit": "Can validate serialized or otherwise callback-accessible workflow graphs without constructing node objects or relying on Python recursion depth.",
+      "mechanism": "An iterative depth-first traversal uses a node-ID list, a downstream-edge callback, and three visitation states. An edge to an in-progress node returns the ID of the node whose edge closes a cycle; an acyclic traversal returns None.",
+      "benefit": "Can validate serialized workflow graphs without constructing node objects, while avoiding Python recursion-depth limits on long chains.",
       "conditions": [
-        "Supply all node IDs to cover disconnected components and a callback returning each node's downstream IDs.",
-        "The callback must support repeated calls for a node and provide consistent graph data during traversal."
+        "Supply every node ID to cover disconnected components and a downstream callback that can be called repeatedly and returns consistent edges.",
+        "The graph and callback results must permit traversal to finish."
       ],
       "baggage": [
-        "Apache-2.0 licensed; the selected implementation uses Python standard-library collections and typing."
+        "The supplied source is Apache-2.0 licensed and uses Python standard-library collections and typing."
       ],
       "uncertainties": [
-        "Callback failures propagate, and the returned ID does not describe the complete cycle.",
-        "Repeated downstream scans may add cost for nodes with many edges; performance is not measured in the supplied evidence."
+        "Callback exceptions propagate, and the result identifies a closing-edge source rather than the full cycle.",
+        "The implementation rescans a node's downstream edges when returning from children; performance depends on graph shape and callback cost.",
+        "No integration or runtime behavior beyond the supplied source was verified."
       ],
       "evidence": [
         {
           "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
           "anchor": "The graph is described by callbacks rather than by node objects so that callers\n    holding a serialized Dag can answer from raw data without hydrating it.",
-          "claim": "The interface is intended to support cycle checks against serialized graph data.",
+          "claim": "The callback interface supports working from serialized DAG data.",
           "kind": "implementation",
           "start_line": 38,
           "end_line": 39,
           "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L38-L39"
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L38-L39"
         },
         {
           "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
-          "anchor": "if visited[downstream_id] == _IN_PROGRESS:\n                    return current_id",
-          "claim": "An edge to an in-progress node causes the traversal to return the current node ID.",
-          "kind": "implementation",
-          "start_line": 61,
-          "end_line": 62,
-          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L61-L62"
-        },
-        {
-          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
-          "anchor": "# Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
-          "claim": "The implementation uses an iterative traversal to avoid recursive stack-depth limits.",
+          "anchor": "Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
+          "claim": "Traversal is iterative to avoid recursion-depth limits.",
           "kind": "implementation",
           "start_line": 52,
           "end_line": 53,
           "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L52-L53"
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L52-L53"
+        },
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "if visited[downstream_id] == _IN_PROGRESS:\n                    return current_id",
+          "claim": "An edge to an in-progress node returns the current node ID.",
+          "kind": "implementation",
+          "start_line": 61,
+          "end_line": 62,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L61-L62"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "apache-airflow-dagnode-callback-cycle-detection",
       "key": "4b821144ed97de539b3e8f54",
       "source_ids": [
-        "apache-airflow-dagnode-callback-cycle-detection"
+        "apache-airflow-dagnode-callback-cycle-detection",
+        "apache-airflow-iterative-callback-cycle-detection"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "2447eb9013adef972f5801f4",
       "repo": "apache/airflow",
-      "commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+      "commit": "ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d",
       "title": "Discover and validate installed provider metadata",
-      "mechanism": "Scan provider entry points, canonicalize distribution names, optionally skip incompatible distributions, call each provider entry point, and validate its metadata before registration. Invalid metadata and missing package names are logged and skipped; a package-name mismatch raises an error.",
-      "benefit": "Offers an extensibility pattern that isolates schema validation failures for individual providers while retaining a hard check on package identity.",
+      "mechanism": "Discovery scans a named package entry-point group, canonicalizes distribution names, optionally skips incompatible distributions, loads provider metadata, validates it against a supplied schema, and registers accepted metadata with its version and documentation URL.",
+      "benefit": "Provides an extensibility pattern that can continue past individual providers with schema-invalid or missing package-name metadata.",
       "conditions": [
-        "Providers must be installed with the apache_airflow_provider entry point and return metadata accepted by the supplied runtime schema validator.",
-        "Provider metadata must include a package-name matching the canonicalized distribution name."
+        "Providers must expose the expected entry point and return metadata accepted by the supplied validator.",
+        "The metadata package-name must be present and match the canonicalized distribution name.",
+        "Entry-point code must be trusted: discovery loads and calls it."
       ],
       "baggage": [
-        "Apache-2.0 licensed; the implementation depends on packaging, jsonschema, and Airflow's entry_points_with_dist helper.",
-        "Entry-point code executes before its returned metadata is validated, so validation does not sandbox providers."
+        "The supplied source is Apache-2.0 licensed.",
+        "The implementation uses packaging, jsonschema, an internal entry-point helper, and a provider-info schema resource."
       ],
       "uncertainties": [
-        "Only jsonschema.ValidationError is caught around validation; entry-point loading errors, schema errors, and package-name mismatches can interrupt discovery.",
-        "The supplied files do not establish transactional rollback or isolation for providers registered before an interruption."
+        "Only jsonschema ValidationError is caught around validation; entry-point loading errors, schema errors, and package-name mismatches can interrupt discovery.",
+        "Existing provider dictionary entries are skipped; behavior of the internal entry-point helper is not supplied.",
+        "No provider packages or runtime behavior were verified."
       ],
       "evidence": [
         {
           "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
           "anchor": "for entry_point, dist in entry_points_with_dist(\"apache_airflow_provider\"):",
-          "claim": "Discovery scans the provider entry-point group.",
+          "claim": "Discovery scans the named provider entry-point group.",
           "kind": "implementation",
           "start_line": 250,
           "end_line": 250,
           "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L250-L250"
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L250-L250"
         },
         {
           "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
-          "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)",
-          "claim": "Provider entry-point code runs before validation of the returned metadata.",
+          "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)\n        except jsonschema.ValidationError:",
+          "claim": "Discovery executes the entry point and catches schema-validation failures.",
           "kind": "implementation",
           "start_line": 261,
-          "end_line": 263,
+          "end_line": 264,
           "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L261-L263"
-        },
-        {
-          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
-          "anchor": "except jsonschema.ValidationError:\n            # One provider's malformed metadata must not stop the others from loading.",
-          "claim": "Schema validation errors are caught so malformed provider metadata can be skipped.",
-          "kind": "implementation",
-          "start_line": 264,
-          "end_line": 265,
-          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L264-L265"
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L261-L264"
         },
         {
           "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
           "anchor": "if package_name != provider_info_package_name:\n            raise ValueError(",
-          "claim": "A mismatch between distribution and provider package names raises an error.",
+          "claim": "A distribution and provider metadata name mismatch raises an error.",
           "kind": "implementation",
           "start_line": 285,
           "end_line": 286,
           "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
-          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L285-L286"
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L285-L286"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "provider_info[\"documentation-url\"] = documentation_url",
+          "claim": "Discovery adds the distribution's documentation URL to provider metadata.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L303-L303"
         }
       ],
       "license": "Apache-2.0",
@@ -1302,141 +1318,141 @@
         "apache-airflow-schema-validated-provider-discovery"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "a93a04547e03995aebafc35a",
       "repo": "kestra-io/kestra",
-      "commit": "c1d5d0704780010bbff58537592317fe50417344",
+      "commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
       "title": "Deterministic dependency graph layout",
-      "mechanism": "Deduplicate node IDs, rank nodes by their ranked predecessors, and order each column by priority and predecessor barycenter. Optional pinned nodes are moved to a leading column; cycles are broken deterministically for ranking.",
-      "benefit": "Provides reusable node coordinates for workflow or ETL dependency views without a separate layout library.",
+      "mechanism": "Computes left-to-right node positions using predecessor ranks, priority and barycenter ordering, with optional nodes in a leading column. It filters invalid edges and breaks ranking deadlocks deterministically when cycles occur.",
+      "benefit": "Provides reusable positioning logic for workflow dependency visualizations, including graphs that contain cycles.",
       "conditions": [
-        "Supply node IDs, directed edges, column and row spacing, and optional priority and pinning functions.",
-        "The output contains node-center positions; rendering nodes and edges is the caller's responsibility."
+        "Callers provide node IDs, edges, column and row gaps, and optionally priority and own-column callbacks.",
+        "Stable output requires stable node IDs and callback results."
       ],
       "baggage": [
         "The supplied repository license is Apache-2.0.",
-        "Edges with unknown endpoints or self-loops are excluded from ranking; duplicate edges are collapsed using a space-separated key.",
-        "Cycle breaking produces a layout rather than reporting invalid graphs; pinned-node cycle edges are also excluded from ranking."
+        "The implementation is TypeScript and uses JavaScript Map and Set."
       ],
       "uncertainties": [
-        "The supplied files do not show how callers render excluded edges or validate the resulting layout.",
-        "Space-separated edge keys can collide if node IDs contain spaces."
+        "Cycles are broken for layout rather than reported as errors; the resulting ranks need not represent every dependency.",
+        "If every node is selected for its own column, the leading-column selection is disabled.",
+        "Edge deduplication joins source and target with a space, so IDs containing spaces can produce key collisions.",
+        "No rendering integration, performance limits, or tests are supplied."
       ],
       "evidence": [
         {
           "path": "ui/src/components/dependencies/utils/dagLayout.ts",
-          "anchor": "const ids = [...new Set(nodeIDs)].sort()",
+          "anchor": "const ids = [...new Set(nodeIDs)].sort()\n    const known = new Set(ids)",
           "claim": "Node IDs are deduplicated and sorted before layout.",
           "kind": "implementation",
           "start_line": 28,
-          "end_line": 28,
+          "end_line": 29,
           "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L28-L28"
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L28-L29"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": ".filter((edge) => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target)\n                .filter((edge) => !closesPinnedCycle(edge))",
+          "claim": "Unknown endpoints, self-edges, and edges identified as closing pinned-node cycles are excluded from ranking links.",
+          "kind": "implementation",
+          "start_line": 59,
+          "end_line": 60,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L59-L60"
         },
         {
           "path": "ui/src/components/dependencies/utils/dagLayout.ts",
           "anchor": "const wave = ready.length ? ready : [pending[0]]",
-          "claim": "When no pending node is ready, the first pending node is selected to break a ranking deadlock.",
+          "claim": "When no pending node is ready, ranking proceeds from the first pending ID instead of stalling.",
           "kind": "implementation",
           "start_line": 79,
           "end_line": 79,
           "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L79-L79"
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L79-L79"
         },
         {
           "path": "ui/src/components/dependencies/utils/dagLayout.ts",
-          "anchor": "const sorted = index === 0\n            ? [...column].sort((a, b) => byPriority(a, b) || byID(a, b))\n            : [...column].sort((a, b) => byPriority(a, b) || barycenter(a) - barycenter(b) || byID(a, b))",
-          "claim": "Column ordering uses priority, predecessor barycenter for later columns, and ID as a tie-breaker.",
+          "anchor": "byPriority(a, b) || barycenter(a) - barycenter(b) || byID(a, b)",
+          "claim": "Later columns are ordered by priority, predecessor barycenter, and ID.",
           "kind": "implementation",
-          "start_line": 106,
+          "start_line": 108,
           "end_line": 108,
           "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L106-L108"
-        },
-        {
-          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
-          "anchor": "positions.set(id, {x: index * columnGap, y: (position - offset) * rowGap})",
-          "claim": "The function computes spaced, vertically centered node positions.",
-          "kind": "implementation",
-          "start_line": 124,
-          "end_line": 124,
-          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L124-L124"
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L108-L108"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "kestra-io-kestra-dag-layout-longest-path",
       "key": "a93a04547e03995aebafc35a",
       "source_ids": [
-        "kestra-io-kestra-dag-layout-longest-path"
+        "kestra-io-kestra-dag-layout-longest-path",
+        "kestra-io-kestra-deterministic-dag-layout"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
     },
     {
       "id": "d600f27fc9e2111c92d0617b",
       "repo": "kestra-io/kestra",
-      "commit": "c1d5d0704780010bbff58537592317fe50417344",
-      "title": "Seed a workflow as an MCP tool",
-      "mechanism": "Build a starter workflow YAML with an input, output-producing task, output, and MCP tool trigger, then navigate to flow creation with that YAML as a blueprint and the selected server ID in the trigger.",
-      "benefit": "Offers a starting point for exposing a workflow as an MCP tool through the flow-creation UI.",
+      "commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+      "title": "MCP tool workflow creation starter",
+      "mechanism": "Builds a starter flow YAML with a string input, greeting output, and MCP tool trigger, then passes it to the flow creation route as blueprint query data. A separate computed value exposes whether creation is allowed by the UI's edition or user-action check.",
+      "benefit": "Offers a starting pattern for creating a workflow exposed as an MCP tool.",
       "conditions": [
-        "The flow-creation route must accept the supplied blueprint query parameters.",
-        "The starter references Kestra's OutputValues task and McpToolTrigger types.",
-        "The composable exposes a creation capability flag based on OSS edition or FLOW CREATE permission."
+        "The consuming application needs the flow creation route and support for the referenced blueprint and trigger.",
+        "The server ID comes from the route, defaulting to \"default\"; a tenant route parameter is forwarded when present.",
+        "Callers must use the exposed permission value appropriately; createToolFlow itself does not check it."
       ],
       "baggage": [
         "The supplied repository license is Apache-2.0.",
-        "The UI code depends on Vue, Vue Router, Kestra stores and models, and the referenced Kestra plugin types.",
-        "The server ID is interpolated directly into YAML; unusual or untrusted values may require escaping or validation.",
-        "The creation function itself does not check the exposed permission flag; callers must use it appropriately."
+        "The implementation depends on Vue, Vue Router, application stores and models, and Kestra flow and trigger types."
       ],
       "uncertainties": [
-        "The supplied code does not establish whether the backend enforces authorization or validates the generated YAML.",
-        "MCP server registration and tool execution behavior are not shown."
+        "The supplied source does not establish backend authorization, blueprint consumption, or MCP trigger runtime behavior.",
+        "The server ID is interpolated into YAML without visible escaping; unusual values could affect the generated YAML."
       ],
       "evidence": [
         {
           "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
-          "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world\n    title: Hello World greeting tool",
-          "claim": "The starter YAML includes an MCP tool trigger with tool metadata.",
+          "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world",
+          "claim": "The starter YAML declares an MCP tool trigger.",
           "kind": "implementation",
           "start_line": 31,
-          "end_line": 33,
+          "end_line": 32,
           "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L31-L33"
-        },
-        {
-          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
-          "anchor": "const serverId = (route.params.id as string | undefined) ?? \"default\"",
-          "claim": "The server ID comes from the route, falling back to default.",
-          "kind": "implementation",
-          "start_line": 50,
-          "end_line": 50,
-          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L50-L50"
-        },
-        {
-          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
-          "anchor": "blueprintId: \"mcp-tool-trigger\",\n                blueprintSourceYaml: starterFlow(serverId)",
-          "claim": "Navigation passes the generated YAML and blueprint ID to flow creation.",
-          "kind": "implementation",
-          "start_line": 54,
-          "end_line": 55,
-          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L54-L55"
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L31-L32"
         },
         {
           "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
           "anchor": "isOSS.value || Boolean(authStore.user?.hasAnyAction?.(resource.FLOW, action.CREATE))",
-          "claim": "The exposed capability flag permits OSS or a user with FLOW CREATE action.",
+          "claim": "The UI permission value permits OSS edition or a user with the flow-create action.",
           "kind": "implementation",
           "start_line": 46,
           "end_line": 46,
           "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
-          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L46-L46"
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L46-L46"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "blueprintId: \"mcp-tool-trigger\",\n                blueprintSourceYaml: starterFlow(serverId),",
+          "claim": "Navigation supplies the blueprint ID and generated starter YAML as query values.",
+          "kind": "implementation",
+          "start_line": 54,
+          "end_line": 55,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L54-L55"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "const serverId = (route.params.id as string | undefined) ?? \"default\"",
+          "claim": "The route ID selects the server, with a default when absent.",
+          "kind": "implementation",
+          "start_line": 50,
+          "end_line": 50,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L50-L50"
         }
       ],
       "license": "Apache-2.0",
@@ -1446,7 +1462,364 @@
         "kestra-io-kestra-mcp-tool-flow-starter"
       ],
       "first_seen": "2026-12-08T21:29:00+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T20:23:13+00:00"
+    },
+    {
+      "id": "0df28fee1c46578dd5092fe9",
+      "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+      "commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+      "title": "Shell-aware managed PATH block",
+      "mechanism": "Select a shell startup file by shell and OS, strip an existing marker-delimited block, and append a replacement PATH block. Track startup files created by the installer and provide a migration function for an older macOS bash location.",
+      "benefit": "Provides a reusable pattern for maintaining CLI startup configuration without repeatedly appending the same managed block.",
+      "conditions": [
+        "Requires Bash, awk, writable startup files, and a correctly detected login shell.",
+        "The supplied source is truncated before the complete installation flow; invocation and downstream uninstall behavior are not shown."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT.",
+        "Modifies shell startup files and invokes npm at shell startup when npm is available."
+      ],
+      "uncertainties": [
+        "If a begin marker has no matching end marker, the stripping logic skips the remaining lines.",
+        "Rewriting with cat is not atomic; an interruption or write failure can leave a partial file.",
+        "The visible install_shell_block function does not itself back up the selected file; an earlier backup call may exist outside the supplied excerpt.",
+        "Created-file tracking does not establish that an uninstall implementation is present or correct."
+      ],
+      "evidence": [
+        {
+          "path": "install.sh",
+          "anchor": "detect_shell_rc() {\n  local kind os; kind=\"$(detect_shell_kind)\"; os=\"$(detect_os)\"",
+          "claim": "Startup-file selection uses detected shell and OS.",
+          "kind": "implementation",
+          "start_line": 270,
+          "end_line": 271,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L270-L271"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "skip { if (line == e) skip = 0; next }\n    line == b { skip = 1; if (pend > 0) pend--; next }",
+          "claim": "The stripping function skips content between exact marker lines; a missing end marker leaves it skipping to end of file.",
+          "kind": "implementation",
+          "start_line": 405,
+          "end_line": 406,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L405-L406"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "[[ -e \"$rc\" ]] || record_created \"$rc\"\n  touch \"$rc\"",
+          "claim": "The installer records a startup file when it does not already exist.",
+          "kind": "implementation",
+          "start_line": 453,
+          "end_line": 454,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L453-L454"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "strip_block \"$rc\" >\"$tmp\"\n    cat \"$tmp\" >\"$rc\"",
+          "claim": "An existing managed block is stripped through a temporary file and the startup file is rewritten in place.",
+          "kind": "implementation",
+          "start_line": 458,
+          "end_line": 459,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L458-L459"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "sunnatbekyusupovtech-sunnatbeecli-managed-shell-block",
+      "key": "0df28fee1c46578dd5092fe9",
+      "source_ids": [
+        "sunnatbekyusupovtech-sunnatbeecli-managed-shell-block"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T20:23:13+00:00"
+    },
+    {
+      "id": "571c173ecc99cbf76238fe8c",
+      "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+      "commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+      "title": "Best-effort optional dependency bootstrap",
+      "mechanism": "Check for fzf on PATH or in the local bin directory; if absent, attempt a platform-specific release download, then brew or winget. Temporarily disable strict error handling around this optional step and restore it afterward.",
+      "benefit": "Offers a pattern for attempting to provision an enhanced CLI dependency without making its availability a mandatory installation gate.",
+      "conditions": [
+        "Direct installation requires a supported OS and architecture, curl or wget, network access, writable local storage, and an appropriate archive extractor.",
+        "Package-manager fallbacks require brew or winget.",
+        "The source comments describe a numeric-menu fallback, but the menu implementation is not supplied."
+      ],
+      "baggage": [
+        "Repository license supplied as MIT; fzf and any package managers are separate dependencies with their own licensing and operational requirements.",
+        "The download uses the latest release tag when available and a fallback tag otherwise; the shown code does not verify a checksum or signature.",
+        "On MINGW, MSYS, or CYGWIN, curl is invoked with --ssl-no-revoke."
+      ],
+      "uncertainties": [
+        "Unsupported platforms, download or extraction errors, or failed package-manager installation can leave fzf unavailable.",
+        "The supplied excerpt does not establish the behavior of the application when fzf is unavailable."
+      ],
+      "evidence": [
+        {
+          "path": "install.sh",
+          "anchor": "readonly FZF_FALLBACK_TAG=\"v0.73.1\"",
+          "claim": "The bootstrap has a fixed fallback release tag.",
+          "kind": "implementation",
+          "start_line": 75,
+          "end_line": 75,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L75-L75"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "url=\"https://github.com/junegunn/fzf/releases/download/${tag}/fzf-${ver}-${os}_${arch}.${ext}\"",
+          "claim": "The direct-download URL is constructed from the selected release, OS, architecture, and archive type.",
+          "kind": "implementation",
+          "start_line": 133,
+          "end_line": 133,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L133-L133"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "case \"$(uname -s 2>/dev/null)\" in MINGW*|MSYS*|CYGWIN*) norevoke=(--ssl-no-revoke) ;; esac",
+          "claim": "The curl download path disables certificate revocation checks on the listed Windows-like environments.",
+          "kind": "implementation",
+          "start_line": 115,
+          "end_line": 115,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L115-L115"
+        },
+        {
+          "path": "install.sh",
+          "anchor": "ensure_fzf() {\n  trap - ERR\n  set +e\n  _ensure_fzf\n  set -Eeuo pipefail",
+          "claim": "The wrapper disables the ERR trap and errexit for the optional dependency step, then restores strict shell options.",
+          "kind": "implementation",
+          "start_line": 214,
+          "end_line": 218,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L214-L218"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "sunnatbekyusupovtech-sunnatbeecli-optional-fzf-bootstrap",
+      "key": "571c173ecc99cbf76238fe8c",
+      "source_ids": [
+        "sunnatbekyusupovtech-sunnatbeecli-optional-fzf-bootstrap"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T20:23:13+00:00"
+    },
+    {
+      "id": "7c2b89638fff84e86edcca1a",
+      "repo": "stanfordnlp/dspy",
+      "commit": "7137cc4306e2414fcb9def5d9979810c9a6f9c9c",
+      "title": "Configurable parallel batch wrapper",
+      "mechanism": "Module.batch converts dictionaries or selected Example inputs into module/input pairs and delegates execution to Parallel, passing through thread, error, timeout and straggler settings.",
+      "benefit": "Provides a batch-processing interface that could be reused for independent workflow or ETL-style records.",
+      "conditions": [
+        "Inputs must be dictionaries or DSPy Examples; Example fields must be selected using with_inputs().",
+        "The wrapped module must accept each record's selected fields as keyword arguments."
+      ],
+      "baggage": [
+        "Repository license is supplied as MIT; dependency licenses and versions were not supplied.",
+        "Execution depends on the separate DSPy Parallel implementation, which was not supplied."
+      ],
+      "uncertainties": [
+        "Input-order results, error limits and straggler resubmission are documented by the wrapper but cannot be independently verified without Parallel.",
+        "The documentation says timed-out stragglers are resubmitted; side-effecting tasks may therefore require idempotency.",
+        "Actual cancellation, retry and partial-failure semantics are not established by the supplied implementation."
+      ],
+      "evidence": [
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "exec_pairs = [(self, ex if isinstance(ex, dict) else ex.inputs()) for ex in examples]",
+          "claim": "The wrapper builds execution pairs from dictionaries or selected Example inputs.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L303-L303"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "timeout=timeout,\n            straggler_limit=straggler_limit,\n        )\n        return parallel(exec_pairs)",
+          "claim": "Timeout and straggler settings are passed to Parallel, whose result is returned.",
+          "kind": "implementation",
+          "start_line": 310,
+          "end_line": 313,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L310-L313"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "Run the module in parallel and return results in input order.",
+          "claim": "The wrapper documentation claims parallel execution with input-order results.",
+          "kind": "docs",
+          "start_line": 284,
+          "end_line": 284,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L284-L284"
+        },
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "timeout: Seconds before a straggler task is resubmitted. Set to 0 to disable.",
+          "claim": "The wrapper documentation describes timeout-based straggler resubmission.",
+          "kind": "docs",
+          "start_line": 295,
+          "end_line": 295,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L295-L295"
+        }
+      ],
+      "license": "MIT",
+      "source_id": "stanfordnlp-dspy-module-parallel-batch-wrapper",
+      "key": "7c2b89638fff84e86edcca1a",
+      "source_ids": [
+        "stanfordnlp-dspy-module-parallel-batch-wrapper"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T20:23:13+00:00"
+    },
+    {
+      "id": "e401c151ce8ed4f052ff6024",
+      "repo": "pantsbuild/pants",
+      "commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+      "title": "Incremental dependency-graph invalidation",
+      "mechanism": "Clear started nodes selected as invalidation roots, remove their outgoing edges, and mark transitive dependents dirty while retaining their edges for possible cleaning. Retry a node request after an invalidation error.",
+      "benefit": "Provides a reusable basis for incrementally recomputing affected workflow or build nodes rather than clearing the entire graph.",
+      "conditions": [
+        "Dependencies must be represented as graph edges from a dependent to its dependency.",
+        "Nodes must expose started, running and restartable state, plus clear and dirty operations."
+      ],
+      "baggage": [
+        "The supplied source carries an Apache-2.0 license header.",
+        "The implementation depends on Pants graph types, petgraph, Tokio and a task executor."
+      ],
+      "uncertainties": [
+        "The supplied file does not show Entry cleaning internals or establish when a dirty value can be reused.",
+        "Traversal stops through a running non-restartable node; suitability depends on the caller's restart semantics.",
+        "Repeated invalidation can cause repeated delayed retries; no retry limit is visible in the supplied code."
+      ],
+      "evidence": [
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "if predicate(node) && self.unsafe_entry_for_id(entry_id).is_started()",
+          "claim": "Only matching entries that have started are collected as invalidation roots.",
+          "kind": "implementation",
+          "start_line": 275,
+          "end_line": 275,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L275-L275"
+        },
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "!entry.node().restartable() && entry.is_running()",
+          "claim": "The transitive walk stops through running, non-restartable nodes.",
+          "kind": "implementation",
+          "start_line": 292,
+          "end_line": 292,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L292-L292"
+        },
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "Dirty transitive entries, but do not yet clear their output edges.",
+          "claim": "The implementation marks transitive entries dirty while initially preserving their outgoing edges.",
+          "kind": "implementation",
+          "start_line": 323,
+          "end_line": 323,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L323-L323"
+        },
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "if err == N::Error::invalidated()",
+          "claim": "Invalidation errors trigger the retry branch in node retrieval.",
+          "kind": "implementation",
+          "start_line": 535,
+          "end_line": 535,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L535-L535"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-graph-transitive-invalidation",
+      "key": "e401c151ce8ed4f052ff6024",
+      "source_ids": [
+        "pantsbuild-pants-graph-transitive-invalidation"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T20:23:13+00:00"
+    },
+    {
+      "id": "6e1c62cdd2b1c1af9b55e602",
+      "repo": "pantsbuild/pants",
+      "commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+      "title": "Resolve-aware Protobuf import dependency inference",
+      "mechanism": "Index stripped Protobuf file names by owning target and resolve partition, retaining ambiguous owners separately. Parse imports, intersect possible owners across the importing target's resolves, and use explicit dependencies to disambiguate remaining candidates.",
+      "benefit": "Can populate SDLC dependency edges from imports while avoiding arbitrary selection among ambiguous owners.",
+      "conditions": [
+        "Targets need source paths and dependency fields, and dependency inference must be enabled.",
+        "Owners must be indexed under stripped file names and compatible resolve partitions."
+      ],
+      "baggage": [
+        "The supplied source carries an Apache-2.0 license header.",
+        "The implementation is coupled to Pants target resolution, source hydration, rule and union APIs."
+      ],
+      "uncertainties": [
+        "Import parsing is regex-based rather than a full Protobuf parser; behavior on comments and unusual syntax requires validation.",
+        "Imports with no candidate owners are skipped, and ambiguous imports may remain unresolved.",
+        "The implementation asserts that hydration yields exactly one source file."
+      ],
+      "evidence": [
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "# Remove files with ambiguous owners in each resolve.",
+          "claim": "Ambiguous names are removed from the unambiguous per-resolve mapping and retained separately.",
+          "kind": "implementation",
+          "start_line": 196,
+          "end_line": 196,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L196-L196"
+        },
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "return FrozenOrderedSet(IMPORT_REGEX.findall(file_content))",
+          "claim": "Import extraction uses regex matches collected into an ordered set.",
+          "kind": "implementation",
+          "start_line": 233,
+          "end_line": 233,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L233-L233"
+        },
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "owners = owners_in_resolve if owners is None else owners & owners_in_resolve",
+          "claim": "Candidates are intersected across resolve partitions.",
+          "kind": "implementation",
+          "start_line": 313,
+          "end_line": 313,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L313-L313"
+        },
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "maybe_disambiguated = explicitly_provided_deps.disambiguated(ambiguous)",
+          "claim": "Explicit dependencies are consulted to resolve remaining ambiguity.",
+          "kind": "implementation",
+          "start_line": 332,
+          "end_line": 332,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L332-L332"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "pantsbuild-pants-protobuf-resolve-aware-inference",
+      "key": "6e1c62cdd2b1c1af9b55e602",
+      "source_ids": [
+        "pantsbuild-pants-protobuf-resolve-aware-inference"
+      ],
+      "first_seen": "2026-12-19T20:23:13+00:00",
+      "last_seen": "2026-12-19T20:23:13+00:00"
     }
   ]
 }

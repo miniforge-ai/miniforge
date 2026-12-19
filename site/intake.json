@@ -1,47 +1,52 @@
 {
-  "query": "topic:etl",
-  "checked_at": 1796765342.1868153,
+  "query": "topic:ai-agents",
+  "checked_at": 1797711793.524672,
   "screened": 12,
   "eligible": [
     {
-      "repo": "apache/airflow",
-      "id": 33884891,
-      "reason": "topic:etl"
+      "repo": "stablyai/orca",
+      "id": 1183888342,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "kestra-io/kestra",
-      "id": 204164353,
-      "reason": "topic:etl"
+      "repo": "SunnatbekYusupovTech/sunnatbeeCLI",
+      "id": 1268293402,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "subsquid/squid-sdk",
-      "id": 436957635,
-      "reason": "topic:etl"
+      "repo": "metask-ai/metacodes",
+      "id": 1344919197,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "ArteVisualenVivo/fabric-pipeline-express-7",
-      "id": 1448345885,
-      "reason": "topic:etl"
+      "repo": "hproxy-com/free-proxy-list",
+      "id": 1271491651,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "mixpanel/mixpanel-headless",
-      "id": 1119960555,
-      "reason": "topic:etl"
+      "repo": "yantrikos/yantrikdb-hermes-plugin",
+      "id": 1211008223,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "pavel-v-sobolev/dbmerge",
-      "id": 1131686403,
-      "reason": "topic:etl"
+      "repo": "pyrite-wiki/pyrite",
+      "id": 1165150658,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "koralium/flowtide",
-      "id": 708535366,
-      "reason": "topic:etl"
+      "repo": "tastyeffectco/sandboxd",
+      "id": 1258621567,
+      "reason": "topic:ai-agents"
     },
     {
-      "repo": "KrishivAI/krishiv-engine",
-      "id": 1422194682,
-      "reason": "topic:etl"
+      "repo": "hivecommons/hive",
+      "id": 1213602620,
+      "reason": "topic:ai-agents"
+    },
+    {
+      "repo": "ZaxbyHub/opencode-swarm",
+      "id": 1143461873,
+      "reason": "topic:ai-agents"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"

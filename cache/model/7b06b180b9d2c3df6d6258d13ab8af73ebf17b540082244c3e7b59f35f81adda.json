@@ -1,0 +1,37 @@
+{
+  "result": {
+    "files": [
+      "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+      "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+      "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+      "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+      "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+      "components/codex/src/ai/miniforge/codex/graph.clj"
+    ],
+    "why": "Inspect the strongest supplied matches before assessing reuse: candidate retention and workspace settlement; DAG executor workspace persistence and parallel batching; worker write probes and its execution-grant dependency; cycle detection; lint and repair feedback; and graph ranking for repository context. These are symbol matches, not verified implementation behavior. The README's claims about task DAGs and automatic repair are likewise unverified in this pass."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797711798-LTLk3mNyJO9MsHy8Xhfc",
+  "usage": {
+    "input_tokens": 13756,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13753
+    },
+    "output_tokens": 419,
+    "output_tokens_details": {
+      "reasoning_tokens": 193
+    },
+    "total_tokens": 14175,
+    "cost": 0.01928925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01928925,
+      "upstream_inference_input_cost": 0.01719425,
+      "upstream_inference_output_cost": 0.002095
+    }
+  },
+  "request_sha256": "7b06b180b9d2c3df6d6258d13ab8af73ebf17b540082244c3e7b59f35f81adda"
+}

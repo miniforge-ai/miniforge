@@ -1,0 +1,1852 @@
+{
+  "target": "miniforge-ai/miniforge",
+  "commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+  "scope": "Public Clojure symbol search with up to six file excerpts",
+  "symbol_matches": {
+    "5e9e6c31d2eaf16777b02f20": [
+      {
+        "path": "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "symbols": [
+          "candidate/retain-until",
+          "ai.miniforge.artifact.candidate",
+          "candidate-version",
+          "candidate/denied"
+        ]
+      },
+      {
+        "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "symbols": [
+          "persist-workspace!",
+          "restore-workspace!",
+          "retained",
+          "review-approved"
+        ]
+      },
+      {
+        "path": "components/phase-opsv/src/ai/miniforge/phase_opsv/retained_preparation.clj",
+        "symbols": [
+          "original-retained-baseline-never-reconstructed-from-candidate-observations",
+          "ai.miniforge.phase-opsv.retained-preparation"
+        ]
+      }
+    ],
+    "30045ca2028dd5dc99973bdd": [
+      {
+        "path": "bases/cli/src/ai/miniforge/cli/workflow_runner/preflight_retry.clj",
+        "symbols": [
+          "ai.miniforge.cli.workflow-runner.preflight-probe",
+          "ai.miniforge.cli.workflow-runner.preflight",
+          "ai.miniforge.cli.workflow-runner.preflight-retry",
+          "ai.miniforge.cli.workflow-runner.preflight-support"
+        ]
+      },
+      {
+        "path": "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "symbols": [
+          "worker-model/root-write-probe",
+          "ai.miniforge.execution-grant.interface",
+          "current-grant",
+          "grant-directory"
+        ]
+      },
+      {
+        "path": "bases/cli/src/ai/miniforge/cli/workflow_runner/preflight.clj",
+        "symbols": [
+          "ai.miniforge.cli.workflow-runner.preflight-probe",
+          "workflow-runner/backend-preflight-failed",
+          "ai.miniforge.cli.workflow-runner.preflight",
+          "ai.miniforge.cli.workflow-runner.preflight-retry"
+        ]
+      }
+    ],
+    "7a83627ff18f695a99c715e8": [
+      {
+        "path": "bases/cli/src/ai/miniforge/cli/update/assets.clj",
+        "symbols": [
+          "ai.miniforge.cli.update.assets",
+          "asset-url",
+          "assets",
+          "staged-jar"
+        ]
+      },
+      {
+        "path": "components/workflow/src/ai/miniforge/workflow/release.clj",
+        "symbols": [
+          "files-staged",
+          "code/files",
+          "delete-file!",
+          "file"
+        ]
+      },
+      {
+        "path": "components/release-executor/src/ai/miniforge/release_executor/core.clj",
+        "symbols": [
+          "ai.miniforge.release-executor.metadata",
+          "code/files",
+          "files-written",
+          "format-files-changed"
+        ]
+      }
+    ],
+    "4f5c089114db29ed013dee77": [
+      {
+        "path": "components/phase-opsv/src/ai/miniforge/phase_opsv/verification_preparation.clj",
+        "symbols": [
+          "correlation-does-not-establish-freshness-or-authority"
+        ]
+      },
+      {
+        "path": "components/phase-opsv/src/ai/miniforge/phase_opsv/boundary/kubernetes_partition.clj",
+        "symbols": [
+          "pure-captured-partition-not-freshness-configuration-health-or-authority"
+        ]
+      },
+      {
+        "path": "components/self-healing/src/ai/miniforge/self_healing/backend_health.clj",
+        "symbols": [
+          "default-failure-recency-window-ms",
+          "failure-recency-window-ms",
+          "last-failure",
+          "recent-failure?"
+        ]
+      }
+    ],
+    "4b821144ed97de539b3e8f54": [
+      {
+        "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "symbols": [
+          "cycle-detected",
+          "cycle-nodes",
+          "ai.miniforge.dag-primitives.graph",
+          "process-node"
+        ]
+      },
+      {
+        "path": "components/task/src/ai/miniforge/task/graph.clj",
+        "symbols": [
+          "detect-cycle",
+          "task/cycle-detected",
+          "cycle-node",
+          "ai.miniforge.task.graph"
+        ]
+      },
+      {
+        "path": "components/pipeline/src/ai/miniforge/pipeline/dag.clj",
+        "symbols": [
+          "pipeline/cycle-detected",
+          "edges"
+        ]
+      }
+    ],
+    "2447eb9013adef972f5801f4": [
+      {
+        "path": "components/connector-github/src/ai/miniforge/connector_github/schema.clj",
+        "symbols": [
+          "validate-metadata",
+          "validate",
+          "validate-config",
+          "ai.miniforge.connector-github.schema"
+        ]
+      },
+      {
+        "path": "bases/cli/src/ai/miniforge/cli/backends.clj",
+        "symbols": [
+          "backends/install-line",
+          "backends/not-installed-docs-line",
+          "backends/not-installed-howto-header",
+          "backends/not-installed-install-line"
+        ]
+      },
+      {
+        "path": "components/bb-test-runner/src/ai/miniforge/bb_test_runner/interface.clj",
+        "symbols": [
+          "coverage-install-args",
+          "discover-test-namespaces",
+          "install-coverage-tool",
+          "ai.miniforge.bb-test-runner.test-discovery"
+        ]
+      }
+    ],
+    "a93a04547e03995aebafc35a": [
+      {
+        "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation/graph.clj",
+        "symbols": [
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.graph",
+          "build-dependency-graph",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation",
+          "circular-dependency"
+        ]
+      },
+      {
+        "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation.clj",
+        "symbols": [
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.graph",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.trust",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.versions"
+        ]
+      },
+      {
+        "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "symbols": [
+          "ai.miniforge.dag-primitives.graph",
+          "predecessor-counts"
+        ]
+      }
+    ],
+    "d600f27fc9e2111c92d0617b": [
+      {
+        "path": "bases/mcp-context-server/src/ai/miniforge/mcp_context_server/codex_tool.clj",
+        "symbols": [
+          "ai.miniforge.mcp-context-server.codex-tool"
+        ]
+      },
+      {
+        "path": "bases/mcp-context-server/src/ai/miniforge/mcp_context_server/interface.clj",
+        "symbols": [
+          "ai.miniforge.mcp-context-server.tools",
+          "ai.miniforge.mcp-context-server.interface",
+          "ai.miniforge.mcp-context-server.server",
+          "handle-tool-call"
+        ]
+      },
+      {
+        "path": "bases/lsp-mcp-bridge/src/ai/miniforge/lsp_mcp_bridge/mcp/server.clj",
+        "symbols": [
+          "ai.miniforge.lsp-mcp-bridge.mcp.tools",
+          "ai.miniforge.lsp-mcp-bridge.mcp.protocol",
+          "ai.miniforge.lsp-mcp-bridge.mcp.server",
+          "handle-tools-call"
+        ]
+      }
+    ],
+    "0df28fee1c46578dd5092fe9": [
+      {
+        "path": "components/agent/src/ai/miniforge/agent/tool_policy.clj",
+        "symbols": [
+          "tool/managed-config-paths",
+          "managed-config-aliases",
+          "path-candidates",
+          "path-ok"
+        ]
+      },
+      {
+        "path": "components/observer/src/ai/miniforge/observer/alert_delivery.clj",
+        "symbols": [
+          "profile-aware-alert-delivery"
+        ]
+      },
+      {
+        "path": "components/progress-detector/src/ai/miniforge/progress_detector/supervisor.clj",
+        "symbols": [
+          "action-aware-tuple",
+          "select-controlling",
+          "select-controlling-by-action"
+        ]
+      }
+    ],
+    "571c173ecc99cbf76238fe8c": [
+      {
+        "path": "bases/cli/src/ai/miniforge/cli/workflow_runner/gc_hooks.clj",
+        "symbols": [
+          "enqueue-workflow-gc-best-effort!",
+          "run-gc-pass-best-effort!"
+        ]
+      },
+      {
+        "path": "components/reliability/src/ai/miniforge/reliability/schema.clj",
+        "symbols": [
+          "best-effort",
+          "dependency/class",
+          "dependency/failure-count",
+          "dependency/id"
+        ]
+      },
+      {
+        "path": "components/event-stream/src/ai/miniforge/event_stream/boundary/delivery.clj",
+        "symbols": [
+          "best-effort-delivery"
+        ]
+      }
+    ],
+    "7c2b89638fff84e86edcca1a": [
+      {
+        "path": "components/dag-executor/src/ai/miniforge/dag_executor/parallel.clj",
+        "symbols": [
+          "select-parallel-batch",
+          "ai.miniforge.dag-executor.parallel",
+          "can-run-parallel?",
+          "lock/timeout"
+        ]
+      },
+      {
+        "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "symbols": [
+          "select-parallel-batch",
+          "ai.miniforge.dag-executor.parallel",
+          "max-parallel",
+          "ci-passed"
+        ]
+      },
+      {
+        "path": "components/workflow/src/ai/miniforge/workflow/configurable_defaults.clj",
+        "symbols": [
+          "ai.miniforge.workflow.configurable-defaults",
+          "configurable/defaults"
+        ]
+      }
+    ],
+    "e401c151ce8ed4f052ff6024": [
+      {
+        "path": "components/task/src/ai/miniforge/task/graph.clj",
+        "symbols": [
+          "clear-graph",
+          "remove-dependency",
+          "add-dependency",
+          "ai.miniforge.task.graph"
+        ]
+      },
+      {
+        "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation/graph.clj",
+        "symbols": [
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.graph",
+          "build-dependency-graph",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation",
+          "circular-dependency"
+        ]
+      },
+      {
+        "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation.clj",
+        "symbols": [
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.graph",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.trust",
+          "ai.miniforge.policy-pack.rules.pack-dependency-validation.versions"
+        ]
+      }
+    ],
+    "6e1c62cdd2b1c1af9b55e602": [
+      {
+        "path": "components/observer/src/ai/miniforge/observer/alert_delivery.clj",
+        "symbols": [
+          "profile-aware-alert-delivery"
+        ]
+      },
+      {
+        "path": "components/deliberation-workspace/src/ai/miniforge/deliberation_workspace/semantics.clj",
+        "symbols": [
+          "inference",
+          "resolves",
+          "anomalies.deliberation/target-type",
+          "anomaly/target-type"
+        ]
+      },
+      {
+        "path": "components/workflow/src/ai/miniforge/workflow/dag_loop.clj",
+        "symbols": [
+          "import",
+          "with-stop-aware-wait",
+          "partition-results",
+          "task/exclusive-files"
+        ]
+      }
+    ],
+    "234c239ee17a9d2dbdf06b53": [
+      {
+        "path": "components/governance-provenance/src/ai/miniforge/governance_provenance/interface.clj",
+        "symbols": [
+          "policy-context.",
+          "repository",
+          "repository/revision",
+          "repository/root"
+        ]
+      },
+      {
+        "path": "components/codex/src/ai/miniforge/codex/graph.clj",
+        "symbols": [
+          "ai.miniforge.codex.graph",
+          "horizon-rank",
+          "match-situations"
+        ]
+      },
+      {
+        "path": "components/governance-provenance/src/ai/miniforge/governance_provenance/core.clj",
+        "symbols": [
+          "coverage/symbols",
+          "repository/root",
+          "symbol",
+          "symbol-resolution-unavailable"
+        ]
+      }
+    ],
+    "897825f791b8dfc8b71fdc6c": [
+      {
+        "path": "components/file-durability/src/ai/miniforge/file_durability/boundary/probe_failure_context.clj",
+        "symbols": [
+          "ai.miniforge.file-durability.boundary.probe-failure-context",
+          "contextual",
+          "durability/primary-failure",
+          "operation-context"
+        ]
+      },
+      {
+        "path": "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "symbols": [
+          "lint",
+          "repair-cycles",
+          "repair-requested",
+          "task/earlier-gate-failures"
+        ]
+      },
+      {
+        "path": "components/agent/src/ai/miniforge/agent/implementer/response.clj",
+        "symbols": [
+          "repair-attempt",
+          "repair-attempt?",
+          "review-feedback",
+          "task/review-feedback"
+        ]
+      }
+    ],
+    "22c33b9a504f91aca92fb8da": [
+      {
+        "path": "components/file-durability/src/ai/miniforge/file_durability/boundary/linux_mount_table.clj",
+        "symbols": [
+          "ai.miniforge.file-durability.boundary.linux-mount-table",
+          "mount-table"
+        ]
+      },
+      {
+        "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "symbols": [
+          "select-parallel-batch",
+          "ai.miniforge.dag-executor.parallel",
+          "max-parallel",
+          "partial"
+        ]
+      },
+      {
+        "path": "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/interface.clj",
+        "symbols": [
+          "analyze-rules-parallel",
+          "max-parallel",
+          "semantic/judge-failure",
+          "path"
+        ]
+      }
+    ]
+  },
+  "indexed_files": 2675,
+  "assessments": [
+    {
+      "id": "234c239ee17a9d2dbdf06b53",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Symbol-reference ranking could prioritize repository context for an editing agent.",
+      "rationale": "The supplied codex graph is a different graph, while the target context-pack and repository analysis implementations were not inspected. A distinct ranking gap remains unconfirmed.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Upstream relevance is unmeasured, symbol names can conflate definitions, and modification-time caching can miss changes. Complete rendering and token-budget behavior were not supplied.",
+      "evidence": [
+        {
+          "path": "components/codex/src/ai/miniforge/codex/graph.clj",
+          "anchor": "\"Walking and viewing the codex node graph: reachability over\n   routes-to/exposes edges (Codex SPEC T1 \u00a73.2), horizon discipline",
+          "kind": "implementation",
+          "sha256": "29c4097ae8b97e56f5782fc7c02af68e36c3f1877ede379c29899b8016f2698a",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/codex/src/ai/miniforge/codex/graph.clj#L19"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "aider/repomap.py",
+          "anchor": "# Some tags files only provide defs (cpp, for example)\n        # Use pygments to backfill refs",
+          "claim": "Pygments is used to backfill references when definitions are present without references.",
+          "kind": "implementation",
+          "start_line": 344,
+          "end_line": 345,
+          "source_sha256": "a5d4befe70445114b9f62da47b0eeb2a5384f9e84a0c083c77a4b339caf61ecd",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L344-L345"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/governance-provenance/src/ai/miniforge/governance_provenance/interface.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/codex/src/ai/miniforge/codex/graph.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/governance-provenance/src/ai/miniforge/governance_provenance/core.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "897825f791b8dfc8b71fdc6c",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Line-targeted source context might make lint repair feedback more actionable.",
+      "rationale": "The target already has syntax/lint gates and passes gate failures into implementation tasks; the formatting and context-building paths were not supplied, so a specific missing enrichment is unproven.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "The recorded implementation job failed, but no valid comparative result is supplied; it is not evidence against the mechanism. Upstream diagnostic parsing depends on filename-and-line formats and repair benefit is unmeasured.",
+      "evidence": [
+        {
+          "path": "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+          "anchor": "gate-failures\n               (assoc :task/gate-failures (vec gate-failures))",
+          "kind": "implementation",
+          "sha256": "14e6e6bda2ba8183cb96665474025bd00b4fec66bf41c613110ab4f472c507dd",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj#L126"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "aider/linter.py",
+          "anchor": "filenames_linenums = find_filenames_and_linenums(errors, [rel_fname])",
+          "claim": "External diagnostics are scanned for line references to the relative filename.",
+          "kind": "implementation",
+          "start_line": 75,
+          "end_line": 75,
+          "source_sha256": "b798f0599d5dbc8cd1b628359134a3ce5eaed4b45fc347b5f6ac0d21e9f68c08",
+          "url": "https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/linter.py#L75-L75"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/file-durability/src/ai/miniforge/file_durability/boundary/probe_failure_context.clj",
+          "status": "irrelevant",
+          "reason": "Probe failure context concerns file durability operations, not lint diagnostics."
+        },
+        {
+          "path": "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/agent/src/ai/miniforge/agent/implementer/response.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "22c33b9a504f91aca92fb8da",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Collecting successful mount handles before rollback could limit leaks after partial workspace setup failure.",
+      "rationale": "The target exposes environment acquisition and release, but its provisioning and cleanup implementations were not supplied. Existing partial-failure handling remains unexamined.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Upstream cleanup is best effort, cancellation behavior needs review, mounts are writable, and the VM uses full networking.",
+      "evidence": [
+        {
+          "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+          "anchor": "\"Execute a function within an acquired environment.\n   Automatically acquires and releases the environment.",
+          "kind": "implementation",
+          "sha256": "b77329b69b10bcdaa36e6ffad60a2d76fe33343e7c31871a0f67754868bc2b14",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-executor/src/ai/miniforge/dag_executor/interface.clj#L520"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "src/magentic_ui/sandbox/_quicksand.py",
+          "anchor": "network_mode=NetworkMode.FULL,\n            port_forwards=self._port_forwards,",
+          "claim": "The VM is configured with full networking and optional port forwards.",
+          "kind": "implementation",
+          "start_line": 93,
+          "end_line": 94,
+          "source_sha256": "f7ffe2540daf219a3449d18041243283e5943289dd71f15050a2eb92826bde97",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/sandbox/_quicksand.py#L93-L94"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/file-durability/src/ai/miniforge/file_durability/boundary/linux_mount_table.clj",
+          "status": "irrelevant",
+          "reason": "A Linux mount-table match concerns mount observation, not session mount provisioning and rollback."
+        },
+        {
+          "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/interface.clj",
+          "status": "irrelevant",
+          "reason": "Parallel rule analysis is unrelated to session mount rollback."
+        }
+      ],
+      "source_commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "58bac860822ec3b330f65683",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Browser-specific state could help resume an interactive browser agent.",
+      "rationale": "The target already reconstructs workflow context and workspace provenance, but the supplied snapshot does not establish a browser-agent integration. A browser checkpoint should not replace existing workflow recovery.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Browser support and existing browser persistence are unknown. Upstream writes are not shown to be atomic and may contain sensitive state.",
+      "evidence": [
+        {
+          "path": "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+          "anchor": "Pure reconstruction of execution context from recorded event streams.",
+          "kind": "implementation",
+          "sha256": "0321e5ac9c200fdd2a5d3602e7af029c077aaa9a3d6b48bc979e1f382ade4aab",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj#L19"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+          "anchor": "self._state_path: Path | None = (\n            state_dir / \"fara_state.json\" if state_dir else None\n        )",
+          "claim": "The state file is optional and derived from the configured state directory.",
+          "kind": "implementation",
+          "start_line": 100,
+          "end_line": 102,
+          "source_sha256": "c1fbb4c9c528de939f35fe25b9162ef55af681bf3427fd243746c8f57c114097",
+          "url": "https://github.com/microsoft/magentic-ui/blob/7904a8396e418295458cc0c8a51000c5e14e73a9/src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py#L100-L102"
+        }
+      ],
+      "source_commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "bac9fed77abff9e4ce4ef1bf",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "Could give candidate comparisons reproducible per-example evidence rather than aggregate metrics alone.",
+      "rationale": "The supplied evaluation comparator accepts metric distributions but does not show dataset execution. Adapt per-example result capture upstream of that comparator; avoid importing DSPy for a general workflow evaluation path.",
+      "effort": "medium",
+      "experiment": "Run the same labeled, side-effect-free cases through baseline and candidate, retain case-level outputs and failures, and feed comparable scores to the comparator. Test empty datasets explicitly without inventing an aggregate, and compare sequential with bounded parallel execution.",
+      "uncertainties": "Existing target runners and result storage were not inspected. Upstream executor retries and cancellation were not verified; side-effecting workflows need explicit repeat-execution controls.",
+      "evidence": [
+        {
+          "path": "components/evaluation/src/ai/miniforge/evaluation/comparator.clj",
+          "anchor": "(defn compare-results\n  \"Compare baseline vs candidate metric distributions.",
+          "kind": "implementation",
+          "sha256": "ab3ce925027ef04d1052997ff293adfb82da2d31b141243bd421447f5fb6b6c5",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/evaluation/src/ai/miniforge/evaluation/comparator.clj#L63"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "dspy/evaluate/evaluate.py",
+          "anchor": "def process_item(example):\n            prediction = program(**example.inputs())\n            score = metric(example, prediction)\n            return prediction, score",
+          "claim": "Each item is processed by invoking the program with example inputs and scoring its prediction.",
+          "kind": "implementation",
+          "start_line": 186,
+          "end_line": 189,
+          "source_sha256": "369f878780cf1a3b1f0dd9b73e9bcd4879526bbc583c724df0e9575752c9deb9",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/evaluate/evaluate.py#L186-L189"
+        }
+      ],
+      "source_commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "review"
+    },
+    {
+      "id": "0f5958c4b3bb0045578a75a7",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Candidate lineage could make feedback-guided optimization easier to audit.",
+      "rationale": "The target already compares baseline and candidate scores. Per-example evaluation is the more directly evidenced next step; the upstream optimizer's proposal and trace behavior are documented but not verified in the supplied implementation excerpt.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Existing candidate generation and lineage are unknown. Validation quality, proposal safety and optimizer execution were not established.",
+      "evidence": [
+        {
+          "path": "components/evaluation/src/ai/miniforge/evaluation/comparator.clj",
+          "anchor": "baseline-vals  - vector of metric values from baseline heuristic\n     candidate-vals - vector of metric values from candidate heuristic",
+          "kind": "implementation",
+          "sha256": "ab3ce925027ef04d1052997ff293adfb82da2d31b141243bd421447f5fb6b6c5",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/evaluation/src/ai/miniforge/evaluation/comparator.clj#L67"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "dspy/teleprompt/gepa/gepa.py",
+          "anchor": "candidates=[adapter.build_program(c) for c in gepa_result.candidates],\n            parents=gepa_result.parents,\n            val_aggregate_scores=gepa_result.val_aggregate_scores,",
+          "claim": "Result conversion rebuilds candidates and retains their lineage and aggregate validation scores.",
+          "kind": "implementation",
+          "start_line": 172,
+          "end_line": 174,
+          "source_sha256": "8fe81892f81a29196783f1f938c656af94bb759b9eae27feda17623e0650da81",
+          "url": "https://github.com/stanfordnlp/dspy/blob/e014d6766b38919b7c1c8717d8d6e7dd0b2c0840/dspy/teleprompt/gepa/gepa.py#L172-L174"
+        }
+      ],
+      "source_commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "5e9e6c31d2eaf16777b02f20",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Candidate settlement could support review and combination of independent changes.",
+      "rationale": "The target already retains unaccepted candidates and exposes workspace persistence; the supplied excerpts do not establish whether settlement or equivalent merge handling exists.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Inspect retained preparation and workspace settlement before identifying a gap. Upstream examples demonstrate API use, not select/apply implementation.",
+      "evidence": [
+        {
+          "path": "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+          "anchor": "\"Runtime-owned labels and scope for retained, unaccepted candidate content.\"",
+          "kind": "implementation",
+          "sha256": "bb0c3cff516002bdf45f2e5f0786005f2c1604ecd77f93a6ef97a2f9c938e504",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/artifact/src/ai/miniforge/artifact/candidate.clj#L5"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "examples/quickstart/agent_task.py",
+          "anchor": "output = run.output()\n    changed = \", \".join(output.changeset().changed_paths)",
+          "claim": "The quickstart obtains a retained run output and inspects its changed paths.",
+          "kind": "implementation",
+          "start_line": 46,
+          "end_line": 47,
+          "source_sha256": "dc9676e3cfb14107b18ea07523e4f194cba493d98e8e2152329c1e4158ff38e6",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/examples/quickstart/agent_task.py#L46-L47"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/phase-opsv/src/ai/miniforge/phase_opsv/retained_preparation.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "30045ca2028dd5dc99973bdd",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Linux write-root confinement might add a boundary for executed tasks.",
+      "rationale": "Existing backend preflight and execution containment alternatives were not inspected. A ledger write probe is not evidence of filesystem confinement.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Landlock omits specified mutation rights and network restrictions; its probe can confuse unrelated failures with denial and removes fixed canary paths. Production probe ordering is unknown.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+          "anchor": "landlock_confine(writable_roots)\n    except OSError:\n        return _CONFINE_FAILED_RC",
+          "claim": "The runner returns a confinement-failure code instead of executing the command when setup raises OSError.",
+          "kind": "implementation",
+          "start_line": 206,
+          "end_line": 208,
+          "source_sha256": "38eb7a20b21a33fc526ead6fb12a391e4372ec38c64602677b4044e6a816e0e9",
+          "url": "https://github.com/shepherd-agents/shepherd/blob/d34d5ca334871dfcb5a3dc76dd78045829fa4e56/vcs-core/packages/core/src/vcs_core/_landlock_containment.py#L206-L208"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "bases/cli/src/ai/miniforge/cli/workflow_runner/preflight_retry.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "bases/cli/src/ai/miniforge/cli/workflow_runner/preflight.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "6544d47df775fc053e1ad6f4",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "A delayed race might reduce latency from slow remote cache reads.",
+      "rationale": "The supplied target snapshot contains no remote action-cache or execution-future integration. Upstream implementation handles cache read errors and failure-cache policy, but the complete runner and cancellation behavior are not supplied.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Target caching, latency distribution and execution cost are unknown within this limited inspection.",
+      "evidence": [
+        {
+          "path": "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+          "anchor": "{:path path\n   :blob-sha blob-sha\n   :size size",
+          "kind": "implementation",
+          "sha256": "0eac6237a3c7f8f9494253067ae8db8e9daea7dc6754c52645a8069e5a0d32c8",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/repo-index/src/ai/miniforge/repo_index/factory.clj#L32"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+          "anchor": "self.log_cache_error(err.to_string(), CacheErrorType::ReadError);\n                    None",
+          "claim": "A cache-read error is logged and treated as no usable cached result.",
+          "kind": "implementation",
+          "start_line": 407,
+          "end_line": 408,
+          "source_sha256": "301e271935896e050900fe0154c577665ff768e3053c0b89fdcabd1ad063196b",
+          "url": "https://github.com/pantsbuild/pants/blob/1c4ee3fdf48a68681672fe4e56ce84e05f502d89/src/rust/process_execution/remote/src/remote_cache.rs#L407-L408"
+        }
+      ],
+      "source_commit": "1c4ee3fdf48a68681672fe4e56ce84e05f502d89",
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/phase/src/ai/miniforge/phase/agent_behavior.clj",
+        "components/workspace/src/ai/miniforge/workspace/core.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/data-quality/src/ai/miniforge/data_quality/core.clj",
+        "components/dataset/src/ai/miniforge/dataset/artifact_bridge.clj"
+      ],
+      "assessed_at": "2026-12-03T21:09:14+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "7a83627ff18f695a99c715e8",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Materialization counts and previews could make ETL results easier to inspect.",
+      "rationale": "The target has generic dependency-graph primitives, but its data materialization and artifact metadata paths were not inspected. The example alone does not establish a measurable product gap.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Deployment and scheduling are not shown upstream; the example uses sequential HTTP requests without explicit timeout or retry handling.",
+      "evidence": [
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+          "anchor": "\"Generic Kahn's algorithm for topological sort.\n   Operates on a plain dependency map \u2014 no domain types.\"",
+          "kind": "implementation",
+          "sha256": "59efb3ffa37981d6e2c1b3725670a8a3d7e236c9df76ea3e7e8ea484e6806ee7",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj#L19"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+          "anchor": "\"num_records\": len(df),  # Metadata can be any key-value pair\n            \"preview\": MetadataValue.md(str(df.head().to_markdown())),",
+          "claim": "The story-fetching asset returns record-count and Markdown-preview metadata.",
+          "kind": "implementation",
+          "start_line": 48,
+          "end_line": 49,
+          "source_sha256": "c77d5e041077e7f137b473064b7a16b15577e474a3650e02cb614f42a0929083",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/quickstart_etl/src/quickstart_etl/defs/assets.py#L48-L49"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "bases/cli/src/ai/miniforge/cli/update/assets.clj",
+          "status": "irrelevant",
+          "reason": "The asset-url and staged-jar matches concern software update assets, not data materializations."
+        },
+        {
+          "path": "components/workflow/src/ai/miniforge/workflow/release.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/release-executor/src/ai/miniforge/release_executor/core.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "8ba0d556ebf177694e3fdf5d965bd917449d061b",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "4f5c089114db29ed013dee77",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Separate warning and failure windows could express data timeliness expectations.",
+      "rationale": "No target materialization or freshness-policy implementation was supplied; a missing lexical match does not establish a useful gap.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Upstream automatic check creation is a documentation claim; policy attachment, missing-data behavior, and alert routing are not shown.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "daily_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=24),\n    warn_window=timedelta(hours=12),\n)",
+          "claim": "The daily policy is constructed with 12-hour warning and 24-hour failure windows.",
+          "kind": "implementation",
+          "start_line": 15,
+          "end_line": 18,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L15-L18"
+        },
+        {
+          "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+          "anchor": "FreshnessPolicy automatically creates checks that verify assets are\nmaterialized within the expected time window.",
+          "claim": "The module documentation describes automatic freshness checks.",
+          "kind": "docs",
+          "start_line": 6,
+          "end_line": 7,
+          "source_sha256": "c31b82c2c75fdd5ea52cf78b34771ed2ea4db7d97b5efb035b9d88461ef066de",
+          "url": "https://github.com/dagster-io/dagster/blob/8ba0d556ebf177694e3fdf5d965bd917449d061b/examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py#L6-L7"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/phase-opsv/src/ai/miniforge/phase_opsv/verification_preparation.clj",
+          "status": "irrelevant",
+          "reason": "The match discusses whether correlation establishes freshness or authority, not materialization-age policies."
+        },
+        {
+          "path": "components/phase-opsv/src/ai/miniforge/phase_opsv/boundary/kubernetes_partition.clj",
+          "status": "irrelevant",
+          "reason": "The match describes a captured Kubernetes partition rather than data freshness thresholds."
+        },
+        {
+          "path": "components/self-healing/src/ai/miniforge/self_healing/backend_health.clj",
+          "status": "irrelevant",
+          "reason": "Failure-recency window symbols concern backend failures, not asset materialization freshness."
+        }
+      ],
+      "source_commit": "8ba0d556ebf177694e3fdf5d965bd917449d061b",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "cde1be1ee2f5d6c9d9e28957",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Trace-linked fingerprints could help audit which supplied files changed around an operation.",
+      "rationale": "The target already records workspace branch, bundle and commit provenance for resume. The incremental value of separate file hashes and trace linkage is not established in the supplied snapshot.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Trace integration and existing fingerprints are unknown. Upstream hashes do not restore files, and unreadable files can be skipped silently.",
+      "evidence": [
+        {
+          "path": "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+          "anchor": ":bundle-path (:workspace/bundle-path event)\n                                 :commit-sha (:workspace/commit-sha event)",
+          "kind": "implementation",
+          "sha256": "0321e5ac9c200fdd2a5d3602e7af029c077aaa9a3d6b48bc979e1f382ade4aab",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj#L88"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "sdk/python/agenttrace/checkpoint.py",
+          "anchor": "content_hash = hashlib.sha256(content).hexdigest()",
+          "claim": "Existing readable files are fingerprinted with SHA-256.",
+          "kind": "implementation",
+          "start_line": 130,
+          "end_line": 130,
+          "source_sha256": "00c0c3dff7664745a7499156493e573ab9d056492a6c2535b6715d8f45f46548",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/python/agenttrace/checkpoint.py#L130-L130"
+        }
+      ],
+      "source_commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "b4b02d247360cfd6272b494e",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Bounded batching could aggregate telemetry before transport.",
+      "rationale": "Workflow resume relies on recorded events, but the target event transport was not supplied. The upstream implementation drops full-queue events and does not requeue failed sends, so it is unsuitable as an assumed durable resume stream.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Target telemetry volume, delivery requirements and existing batching are unknown; upstream transport guarantees were not supplied. Unsupported product citation was removed.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "sdk/typescript/src/transport/batch.ts",
+          "anchor": "if (this.queue.length >= this.maxQueueSize) {\n      console.warn('Event queue is full, dropping event');",
+          "claim": "The queue rejects new events at its configured capacity.",
+          "kind": "implementation",
+          "start_line": 45,
+          "end_line": 46,
+          "source_sha256": "823cfa872180d06e1ad40e95192938eb9017e39079bb423c34079ab0879d89b2",
+          "url": "https://github.com/josedab/agenttrace/blob/1100b45b7fb17c54c77ce2104a8e03ddb567ccd9/sdk/typescript/src/transport/batch.ts#L45-L46"
+        }
+      ],
+      "source_commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "cf8ac220f1fcd0605f9c4d02",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "File-linked prior lessons could surface relevant context immediately before edits.",
+      "rationale": "The target has repo-index search result structures, but no supplied edit-hook or project-memory implementation. The value depends on the availability and quality of file-linked lessons, not merely on adding a hook.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Existing memory capture, edit integration and lesson quality are unknown; the upstream hook provides context, not enforcement.",
+      "evidence": [
+        {
+          "path": "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+          "anchor": "(defn ^{:stratum 0} ->search-hit\n  \"Create a search hit result map.\"",
+          "kind": "implementation",
+          "sha256": "0eac6237a3c7f8f9494253067ae8db8e9daea7dc6754c52645a8069e5a0d32c8",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/repo-index/src/ai/miniforge/repo_index/factory.clj#L100"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "src/projectmem/edit_hook.py",
+          "anchor": "if relative in files or (relative in mention_text and mentioned.search(mention_text)):\n                found[kind].append(event)",
+          "claim": "Lessons are matched by cited file or bounded summary mention.",
+          "kind": "implementation",
+          "start_line": 98,
+          "end_line": 99,
+          "source_sha256": "fe1be0b70d811b28303e5db994e323fe75a8cb30bbaf675f6f5ffa5f0cbedd0d",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/edit_hook.py#L98-L99"
+        }
+      ],
+      "source_commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "071108e10faf9641d8012b48",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Git-history flags could prompt review of potentially stale file-linked knowledge.",
+      "rationale": "This complements the edit-time lesson idea rather than proving a separate target need. The supplied target has Git-oriented workspace provenance, but does not establish a file-linked knowledge store to assess.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Target memory and freshness handling are unknown. Commit counts are only a heuristic, and Git failures can suppress upstream warnings.",
+      "evidence": [
+        {
+          "path": "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+          "anchor": "Workspace persistence records emitted at phase boundaries.",
+          "kind": "implementation",
+          "sha256": "0321e5ac9c200fdd2a5d3602e7af029c077aaa9a3d6b48bc979e1f382ade4aab",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj#L76"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "src/projectmem/staleness.py",
+          "anchor": "STALE_COMMIT_THRESHOLD = 3",
+          "claim": "The default staleness threshold is three commits.",
+          "kind": "implementation",
+          "start_line": 33,
+          "end_line": 33,
+          "source_sha256": "6e334a942d48e44a9a2919e4cd75ef717f15412e7229aac9e3de0da4ec9a80f6",
+          "url": "https://github.com/riponcm/projectmem/blob/d0d6f29d26e580d39640ed6c82a88f61d99eb739/src/projectmem/staleness.py#L33-L33"
+        }
+      ],
+      "source_commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "ce0c4626f333098592dad98b",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "Could limit filesystem effects of agent tool execution in addition to admission-time authorization.",
+      "rationale": "The supplied admission code checks identity, grants and declared capabilities; it does not show path enforcement. Adapt the canonical-target and process-wrapper ideas at an agent-environment execution provider, rather than adopt the Bun-specific implementation. Preserve grant rechecks and the ability to cancel and release after revocation.",
+      "effort": "large",
+      "experiment": "Prototype a restricted provider and test direct writes and child processes against allowed roots, traversal, symlinks, exact-target approvals and unavailable runners. Verify revocation still blocks exec while cancellation and release remain possible.",
+      "uncertainties": "Only admission code was inspected; existing provider enforcement is unknown. Upstream Windows enforcement is partial, and path checks alone do not resolve race conditions or network isolation.",
+      "evidence": [
+        {
+          "path": "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+          "anchor": "{:environment/exec :effect/provision\n   :environment/copy :effect/provision\n   :environment/persist-artifacts :effect/provision}",
+          "kind": "implementation",
+          "sha256": "47c4518e0145aa24c67dc6f6292fd2d2a8de002bdb6947ec7dfdd47e4d941b7e",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/agent-environment/src/ai/miniforge/agent_environment/admission.clj#L40"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (this.allowApprovedWrites && approval?.approvalGranted === true && approval.approvedTarget === target) return;",
+          "claim": "An approved-write exception requires the exact canonical target and explicit configuration.",
+          "kind": "implementation",
+          "start_line": 167,
+          "end_line": 167,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L167-L167"
+        }
+      ],
+      "source_commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "review"
+    },
+    {
+      "id": "cca02b5d5e24eb1e5e66398e",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Locked append and torn-tail recovery could improve local history recovery after interruption.",
+      "rationale": "The target already reconstructs from an event stream, but its storage and locking implementation was not supplied. Replacing or duplicating that mechanism without inspecting it risks weakening existing recovery guarantees.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Target durability and torn-tail behavior are unknown; upstream lock semantics and partial-write guarantees were not established.",
+      "evidence": [
+        {
+          "path": "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+          "anchor": "[ai.miniforge.event-stream.interface :as es]",
+          "kind": "implementation",
+          "sha256": "0321e5ac9c200fdd2a5d3602e7af029c077aaa9a3d6b48bc979e1f382ade4aab",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/462a5ff92d84432d72b755f5a1925aeacefd8fcd/components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj#L38"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "if (parsed.tornTail) {\n      const complete = text.lastIndexOf(\"\\n\") + 1;\n      truncateSync(this.path, Buffer.byteLength(text.slice(0, complete), \"utf8\"));",
+          "claim": "A parser-reported torn tail is truncated to the last complete line.",
+          "kind": "implementation",
+          "start_line": 281,
+          "end_line": 283,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L281-L283"
+        }
+      ],
+      "source_commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+      "target_commit": "462a5ff92d84432d72b755f5a1925aeacefd8fcd",
+      "scope": "Public snapshot; six-file bounded static review",
+      "inspected_files": [
+        "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+        "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+        "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+        "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+        "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+      ],
+      "assessed_at": "2026-12-08T21:29:00+00:00",
+      "stale": true,
+      "previous_disposition": "defer"
+    },
+    {
+      "id": "4b821144ed97de539b3e8f54",
+      "disposition": "suppress",
+      "priority": 0,
+      "category": "already_present",
+      "mode": "none",
+      "benefit": "Iterative cycle validation avoids recursive graph traversal.",
+      "rationale": "The supplied target implementation already performs iterative topological sorting on plain dependency maps and returns a cycle error. No distinct serialized-graph or long-chain gap has been demonstrated.",
+      "effort": "small",
+      "experiment": "",
+      "uncertainties": "Callback-based validation could differ for a particular serialized representation, but no such integration need or measurement is supplied.",
+      "evidence": [
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+          "anchor": "\"Generic Kahn's algorithm for topological sort.\n   Operates on a plain dependency map \u2014 no domain types.\"",
+          "kind": "implementation",
+          "sha256": "59efb3ffa37981d6e2c1b3725670a8a3d7e236c9df76ea3e7e8ea484e6806ee7",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj#L19"
+        },
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+          "anchor": "(result/err :cycle-detected\n                       \"Dependency cycle detected\"\n                       {:cycle-nodes (set/difference all-nodes (set result))})",
+          "kind": "implementation",
+          "sha256": "59efb3ffa37981d6e2c1b3725670a8a3d7e236c9df76ea3e7e8ea484e6806ee7",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj#L75"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
+          "claim": "Traversal is iterative to avoid recursion-depth limits.",
+          "kind": "implementation",
+          "start_line": 52,
+          "end_line": 53,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L52-L53"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/task/src/ai/miniforge/task/graph.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/pipeline/src/ai/miniforge/pipeline/dag.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "2447eb9013adef972f5801f4",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Validated provider metadata could support extensibility with some per-provider error isolation.",
+      "rationale": "Target backend and connector registration implementations were not supplied, so an equivalent extension mechanism remains unexamined.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Upstream entry points execute trusted code; loading errors and package-name mismatches can interrupt discovery.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)\n        except jsonschema.ValidationError:",
+          "claim": "Discovery executes the entry point and catches schema-validation failures.",
+          "kind": "implementation",
+          "start_line": 261,
+          "end_line": 264,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L261-L264"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/connector-github/src/ai/miniforge/connector_github/schema.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "bases/cli/src/ai/miniforge/cli/backends.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/bb-test-runner/src/ai/miniforge/bb_test_runner/interface.clj",
+          "status": "irrelevant",
+          "reason": "Test-namespace discovery and coverage installation are not provider metadata discovery."
+        }
+      ],
+      "source_commit": "ecc5bfdc9bda75d62552e6de0a6b0c0161efe95d",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "a93a04547e03995aebafc35a",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Deterministic positioning could improve repeatability of dependency visualizations.",
+      "rationale": "The target has dependency graph primitives, but no visualization or layout implementation was supplied. A consumer and a comparative need are unconfirmed.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Upstream breaks cycles for layout rather than reporting them; edge keys can collide for IDs containing spaces.",
+      "evidence": [
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+          "anchor": "\"Kahn's algorithm on a generic dependency map.\n\n   dep-map: {node-id #{predecessor-node-id ...}}",
+          "kind": "implementation",
+          "sha256": "59efb3ffa37981d6e2c1b3725670a8a3d7e236c9df76ea3e7e8ea484e6806ee7",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj#L49"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "const ids = [...new Set(nodeIDs)].sort()\n    const known = new Set(ids)",
+          "claim": "Node IDs are deduplicated and sorted before layout.",
+          "kind": "implementation",
+          "start_line": 28,
+          "end_line": 29,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/dependencies/utils/dagLayout.ts#L28-L29"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation/graph.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "d600f27fc9e2111c92d0617b",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "A starter could help users expose workflows as MCP tools.",
+      "rationale": "MCP server symbols exist, but their implementations and any workflow creation interface were not supplied. The upstream starter is coupled to Kestra routes and trigger types.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Backend authorization and trigger behavior are not established; the upstream creator does not itself check the exposed permission value.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world",
+          "claim": "The starter YAML declares an MCP tool trigger.",
+          "kind": "implementation",
+          "start_line": 31,
+          "end_line": 32,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/cdbbec3574c01bee664cda3c48a3486f28e2219b/ui/src/components/admin/mcp/useToolFlowCreation.ts#L31-L32"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "bases/mcp-context-server/src/ai/miniforge/mcp_context_server/codex_tool.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "bases/mcp-context-server/src/ai/miniforge/mcp_context_server/interface.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "bases/lsp-mcp-bridge/src/ai/miniforge/lsp_mcp_bridge/mcp/server.clj",
+          "status": "unresolved"
+        }
+      ],
+      "source_commit": "cdbbec3574c01bee664cda3c48a3486f28e2219b",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "0df28fee1c46578dd5092fe9",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "A managed shell block could avoid repeated PATH additions during CLI setup.",
+      "rationale": "Target installation and uninstall scripts were not supplied, so existing PATH management and a concrete integration point are unknown.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "The upstream strip operation can remove the rest of a file after an unmatched marker; rewriting is not atomic and uninstall behavior is not shown.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "install.sh",
+          "anchor": "skip { if (line == e) skip = 0; next }\n    line == b { skip = 1; if (pend > 0) pend--; next }",
+          "claim": "The stripping function skips content between exact marker lines; a missing end marker leaves it skipping to end of file.",
+          "kind": "implementation",
+          "start_line": 405,
+          "end_line": 406,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L405-L406"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/agent/src/ai/miniforge/agent/tool_policy.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/observer/src/ai/miniforge/observer/alert_delivery.clj",
+          "status": "irrelevant",
+          "reason": "Profile-aware alert delivery is unrelated to shell startup profiles."
+        },
+        {
+          "path": "components/progress-detector/src/ai/miniforge/progress_detector/supervisor.clj",
+          "status": "irrelevant",
+          "reason": "Action selection symbols do not describe shell configuration."
+        }
+      ],
+      "source_commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "571c173ecc99cbf76238fe8c",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "An optional dependency could be attempted without blocking installation.",
+      "rationale": "Neither a target need for fzf nor the target installer and fallback behavior were supplied.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "The upstream download has no shown checksum or signature verification; the documented numeric-menu fallback was not inspected.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "install.sh",
+          "anchor": "url=\"https://github.com/junegunn/fzf/releases/download/${tag}/fzf-${ver}-${os}_${arch}.${ext}\"",
+          "claim": "The direct-download URL is constructed from the selected release, OS, architecture, and archive type.",
+          "kind": "implementation",
+          "start_line": 133,
+          "end_line": 133,
+          "source_sha256": "3853b08286a22d13d2aacd0ef4b198137eb67609aafba8f4ff19c1792b82a89c",
+          "url": "https://github.com/SunnatbekYusupovTech/sunnatbeeCLI/blob/09c04561a4266cd9063b6a01d8e5efe7887815e4/install.sh#L133-L133"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "bases/cli/src/ai/miniforge/cli/workflow_runner/gc_hooks.clj",
+          "status": "irrelevant",
+          "reason": "Best-effort workflow garbage collection is not dependency installation."
+        },
+        {
+          "path": "components/reliability/src/ai/miniforge/reliability/schema.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/event-stream/src/ai/miniforge/event_stream/boundary/delivery.clj",
+          "status": "irrelevant",
+          "reason": "Best-effort event delivery is not dependency bootstrap."
+        }
+      ],
+      "source_commit": "09c04561a4266cd9063b6a01d8e5efe7887815e4",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "7c2b89638fff84e86edcca1a",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "A record-oriented parallel wrapper could simplify independent batch calls.",
+      "rationale": "The target already exposes conflict-aware parallel task batch selection. Its record batching and execution semantics remain unexamined, so a distinct gap is not established.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Upstream Parallel implementation is absent; ordering, retries, cancellation, and side-effect safety are not verified.",
+      "evidence": [
+        {
+          "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+          "anchor": "\"Select a batch of tasks that can run in parallel.\n   Given ready tasks, returns subset that don't conflict with each other.\"",
+          "kind": "implementation",
+          "sha256": "b77329b69b10bcdaa36e6ffad60a2d76fe33343e7c31871a0f67754868bc2b14",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-executor/src/ai/miniforge/dag_executor/interface.clj#L329"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "dspy/primitives/module.py",
+          "anchor": "exec_pairs = [(self, ex if isinstance(ex, dict) else ex.inputs()) for ex in examples]",
+          "claim": "The wrapper builds execution pairs from dictionaries or selected Example inputs.",
+          "kind": "implementation",
+          "start_line": 303,
+          "end_line": 303,
+          "source_sha256": "92e39060a0442c207076110accfdf6a631ac14033595100b874ad2e13a5012b7",
+          "url": "https://github.com/stanfordnlp/dspy/blob/7137cc4306e2414fcb9def5d9979810c9a6f9c9c/dspy/primitives/module.py#L303-L303"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/dag-executor/src/ai/miniforge/dag_executor/parallel.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+          "status": "inspected"
+        },
+        {
+          "path": "components/workflow/src/ai/miniforge/workflow/configurable_defaults.clj",
+          "status": "irrelevant",
+          "reason": "Configurable defaults are not evidence of record-oriented parallel execution."
+        }
+      ],
+      "source_commit": "7137cc4306e2414fcb9def5d9979810c9a6f9c9c",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "e401c151ce8ed4f052ff6024",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Dependency-aware invalidation could reduce unnecessary recomputation.",
+      "rationale": "The target has graph primitives, but its execution state, caching, and invalidation implementation were not supplied. A full-clear baseline and measurable recomputation gap are unestablished.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Upstream cleaning internals are absent; traversal stops through running non-restartable nodes and repeated invalidations may cause repeated retries.",
+      "evidence": [
+        {
+          "path": "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+          "anchor": "\"Generic Kahn's algorithm for topological sort.\n   Operates on a plain dependency map \u2014 no domain types.\"",
+          "kind": "implementation",
+          "sha256": "59efb3ffa37981d6e2c1b3725670a8a3d7e236c9df76ea3e7e8ea484e6806ee7",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/e2d1edeafe39e607a4672f744566845ff6021604/components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj#L19"
+        }
+      ],
+      "source_evidence": [
+        {
+          "path": "src/rust/graph/src/lib.rs",
+          "anchor": "!entry.node().restartable() && entry.is_running()",
+          "claim": "The transitive walk stops through running, non-restartable nodes.",
+          "kind": "implementation",
+          "start_line": 292,
+          "end_line": 292,
+          "source_sha256": "f64766f79d8e6555cf66f0f222a9b0cf8ed3fdd3e0086495d2df8bd01ccdac48",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/rust/graph/src/lib.rs#L292-L292"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/task/src/ai/miniforge/task/graph.clj",
+          "status": "unresolved"
+        },
+        {
+          "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation/graph.clj",
+          "status": "irrelevant",
+          "reason": "The lexical matches concern policy-pack dependency validation, not executor cache invalidation."
+        },
+        {
+          "path": "components/policy-pack/src/ai/miniforge/policy_pack/rules/pack_dependency_validation.clj",
+          "status": "irrelevant",
+          "reason": "The lexical matches concern policy-pack validation, not invalidation of execution results."
+        }
+      ],
+      "source_commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    },
+    {
+      "id": "6e1c62cdd2b1c1af9b55e602",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Resolve-aware import inference could avoid arbitrary dependency ownership choices.",
+      "rationale": "The supplied target evidence does not establish a Protobuf dependency-inference use case or inspect existing source analysis.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Upstream uses regex import extraction, skips imports without owners, and can leave ambiguity unresolved. Empty candidate sets must remain legitimate.",
+      "evidence": [],
+      "source_evidence": [
+        {
+          "path": "src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py",
+          "anchor": "return FrozenOrderedSet(IMPORT_REGEX.findall(file_content))",
+          "claim": "Import extraction uses regex matches collected into an ordered set.",
+          "kind": "implementation",
+          "start_line": 233,
+          "end_line": 233,
+          "source_sha256": "06805ca7f35b827cccb66ff0de62d378ea745a98256129b551e0c30db097e520",
+          "url": "https://github.com/pantsbuild/pants/blob/e0cdc28225df5abaf0dfd306bf7316c3d4ede15e/src/python/pants/backend/codegen/protobuf/protobuf_dependency_inference.py#L233-L233"
+        }
+      ],
+      "lead_coverage": [
+        {
+          "path": "components/observer/src/ai/miniforge/observer/alert_delivery.clj",
+          "status": "irrelevant",
+          "reason": "Profile-aware alert delivery is unrelated to Protobuf import ownership."
+        },
+        {
+          "path": "components/deliberation-workspace/src/ai/miniforge/deliberation_workspace/semantics.clj",
+          "status": "irrelevant",
+          "reason": "The inference and resolves matches concern deliberation semantics, not Protobuf imports."
+        },
+        {
+          "path": "components/workflow/src/ai/miniforge/workflow/dag_loop.clj",
+          "status": "irrelevant",
+          "reason": "The import match is a workflow source lexical match, not evidence of Protobuf import parsing."
+        }
+      ],
+      "source_commit": "e0cdc28225df5abaf0dfd306bf7316c3d4ede15e",
+      "target_commit": "e2d1edeafe39e607a4672f744566845ff6021604",
+      "scope": "Public Clojure symbol search with up to six file excerpts",
+      "inspected_files": [
+        "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+        "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+        "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+        "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+        "components/codex/src/ai/miniforge/codex/graph.clj"
+      ],
+      "assessed_at": "2026-12-19T20:23:13+00:00",
+      "stale": false
+    }
+  ],
+  "inspected_files": [
+    "components/artifact/src/ai/miniforge/artifact/candidate.clj",
+    "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj",
+    "components/worker-model/src/ai/miniforge/worker_model/interface.clj",
+    "components/dag-primitives/src/ai/miniforge/dag_primitives/kahn.clj",
+    "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj",
+    "components/codex/src/ai/miniforge/codex/graph.clj"
+  ],
+  "review_ids": []
+}
