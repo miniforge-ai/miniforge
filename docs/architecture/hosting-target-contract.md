@@ -318,6 +318,34 @@ after the sandbox attempts. For a hosted target, set `:target/origin` to
 `:target/owner`. The egress deadline may be set with
 `:cluster/egress-check-answer-ms`.
 
+#### Qualify hosted worker placements
+
+Include `:kubernetes/worker-egress` and the dedicated runtime in `:cluster/settings`.
+The gate adds `:egress/hosted-worker` to the ordinary isolation scopes.
+It acquires four synthetic dedicated placements through the provider.
+The probe tries TCP to every gateway and DNS endpoint before and after
+the denied attempts. Its positive controls come from the provider settings.
+Keep `:cluster/allowed` for the ordinary probes and supply `:cluster/refused`
+for both. Check the hosted scope in `:check/status-by-scope` for confinement,
+receipts and cleanup. An absent or unrun scope gives no hosted evidence.
+
+For a disposable test cluster, `bb test:native` runs the same hosted probe.
+Use the native installer context, kubeconfig and exact API server.
+Set `MINIFORGE_NATIVE_SETTINGS` to the provider settings file with the dedicated
+runtime and worker egress. Set `MINIFORGE_NATIVE_REFUSED` to a private EDN file
+containing the rejected receiver map, for example
+`{"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}`.
+Supplying either the worker settings or the receiver file requires both.
+The suite installs access and impersonates the provider for the probe.
+
+Run an independent capture at each receiver. Expect two control connections
+from the owner process per scope. Distinguish those from any worker connection.
+Retain proof of zero worker deliveries, actual DNS resolution over both
+protocols and startup enforcement. TCP connection results alone cannot
+establish these properties.
+
+#### Read the report
+
 The gate id is `:hosting-target/cluster-confinement-egress`. A passing
 report qualifies these cluster checks. Missing receivers or a missing
 RuntimeClass probe produce unrun rows, and no unrun row counts as passed.

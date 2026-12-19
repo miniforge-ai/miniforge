@@ -42,7 +42,7 @@
         results (cond-> [configured]
                   runner (into (criteria/suite-rows :cluster-refusal [:cluster/all]
                                                     {:cluster/all (cluster/refusal-results settings runner config)} about))
-                  runner (into (criteria/suite-rows :cluster-egress (keys (:kubernetes/runtimes settings))
+                  runner (into (criteria/suite-rows :cluster-egress (cluster/egress-scopes settings)
                                                     (cluster/egress-results settings runner config) about)))]
     {:scenario/fixtures criteria/suites
      :scenario/config (if settings (assoc config :cluster/settings settings) {:target/invalid-configuration? true})

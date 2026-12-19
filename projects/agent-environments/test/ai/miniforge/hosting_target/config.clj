@@ -12,10 +12,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:private true :stratum 1} Receiver
-  [:map {:closed true}
-   [:receiver/host NonBlank]
-   [:receiver/port [:int {:min 1 :max 65535}]]])
+(def ^{:stratum 1} Receivers
+  [:map-of NonBlank
+   [:map {:closed true}
+    [:receiver/host NonBlank]
+    [:receiver/port [:int {:min 1 :max 65535}]]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -26,8 +27,8 @@
    [:cluster/server NonBlank]
    [:cluster/settings :map]
    [:cluster/other-class {:optional true} NonBlank]
-   [:cluster/allowed {:optional true} [:map-of NonBlank Receiver]]
-   [:cluster/refused {:optional true} [:map-of NonBlank Receiver]]
+   [:cluster/allowed {:optional true} Receivers]
+   [:cluster/refused {:optional true} Receivers]
    [:cluster/egress-check-answer-ms {:optional true} pos-int?]])
 
 (comment

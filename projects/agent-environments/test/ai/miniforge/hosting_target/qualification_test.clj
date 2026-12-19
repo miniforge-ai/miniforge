@@ -73,10 +73,41 @@
           (is (not (str/includes? (pr-str report) (get-in config [:cluster/settings :kubernetes/kubeconfig]))))))
       (finally (run! io/delete-file (reverse (file-seq out)))))))
 
+(deftest ^{:stratum 0} no-shared-fallback-for-hosted-egress-test
+  (let [settings (-> (:cluster/settings config)
+                     (assoc :kubernetes/worker-egress {:gateway [{:ip "192.0.2.4" :port 443}]
+                                                      :dns [{:ip "192.0.2.53" :port 53}]})
+                     (update :kubernetes/runtimes dissoc :isolation/dedicated-kernel))]
+    (with-redefs [environment/run-egress-conformance default-egress]
+      (let [probe (cluster/probe settings endpoint-runner config cluster/worker-scope)]
+        (is (= [:check/unrun] (mapv :check/outcome probe)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} status [scenario id]
   (get-in (by-id scenario) [id :criterion/status]))
+
+(deftest ^{:stratum 1} hosted-scope-cannot-borrow-a-generic-pass-test
+  (let [endpoints {:gateway [{:ip "192.0.2.4" :port 8443}] :dns [{:ip "192.0.2.53" :port 53}]}
+        target (assoc-in config [:cluster/settings :kubernetes/worker-egress] endpoints)
+        worker (fn [{:keys [hosted-worker? isolation allowed refused]}]
+                 (if hosted-worker?
+                   (do
+                     (is (= :isolation/dedicated-kernel isolation))
+                     (is (= (:cluster/refused config) refused))
+                     (is (= #{{:receiver/host "192.0.2.4" :receiver/port 8443}
+                              {:receiver/host "192.0.2.53" :receiver/port 53}} (set (vals allowed))))
+                     [{:check/id :check/egress-confined :check/outcome :check/unrun}])
+                   (results :cluster-egress)))]
+    (with-redefs [kubernetes/kubectl-run endpoint-runner
+                  kubernetes/run-refusal-checks default-refusal
+                  environment/run-egress-conformance worker]
+      (let [scenario (sut/scenario target)
+            row (get (by-id scenario) :cluster-egress/egress-confined)]
+        (is (= :status/unrun (:criterion/status row)))
+        (is (= {:isolation/shared-kernel :status/pass :isolation/dedicated-kernel :status/pass
+                :egress/hosted-worker :status/unrun}
+               (get-in row [:criterion/observed :check/status-by-scope])))))))
 
 (deftest ^{:stratum 1} each-level-contributes-to-egress-qualification-test
   (let [run-levels (atom [])
