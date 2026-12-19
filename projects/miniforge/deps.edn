@@ -101,6 +101,7 @@
         ai.miniforge/pr-sync {:local/root "../../components/pr-sync"}
         ;; Web dashboard and control plane
         ai.miniforge/web-dashboard {:local/root "../../components/web-dashboard"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/control-plane {:local/root "../../components/control-plane"}
         ai.miniforge/control-plane-adapter {:local/root "../../components/control-plane-adapter"}
         ;; LSP-to-MCP bridge (separate entry point for Claude Code integration)
