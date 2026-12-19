@@ -37,6 +37,9 @@
                       (is (= 0 (:event/sequence-number event)))
                       (is (= (redaction/marker) (:password event)))
                       (is (= event (append! draft)))
+                      (is (= event (append! (assoc draft :event/timestamp (java.util.Date. 0)))))
+                      (is (anomaly/any-anomaly?
+                           (append! (assoc draft :event/timestamp (java.util.Date. 0) :message "changed"))))
                       (is (journal/verified? controller first-owner event))
                       (is (not (journal/verified? controller second-owner event)))
                       (doseq [bad [(assoc event :message "changed") (assoc event :event/sequence-number 1)
@@ -55,6 +58,9 @@
         (let [reopened (open! 1 (constantly first-owner))]
           (try
             (is (= [event] (:attested/history reopened)))
+            (let [retry (assoc draft :event/timestamp (java.util.Date. 0))]
+              (is (= event (journal/append! reopened controller first-owner retry)))
+              (is (anomaly/any-anomaly? (journal/append! reopened controller second-owner retry))))
             (let [resume (-> draft
                              (dissoc :workflow/spec :workflow/intent)
                              (assoc :event/id (random-uuid) :event/type :workflow/resumed

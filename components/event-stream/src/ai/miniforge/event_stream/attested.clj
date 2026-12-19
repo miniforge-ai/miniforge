@@ -37,10 +37,10 @@
         prior (model/recorded state id)
         event (merge draft owner)]
     (if prior
-      (let [original (:event prior)]
+      (let [original (:event prior)
+            receipt-fields (select-keys original [:record/binding :event/timestamp :event/sequence-number])]
         (when (and (= scope (:scope prior))
-                   (verified? controller owner (merge event (select-keys original
-                                                                        [:record/binding :event/sequence-number])))
+                   (verified? controller owner (merge event receipt-fields))
                    (verified? controller owner original))
           original))
       (let [allocated (model/candidate state scope event)]
