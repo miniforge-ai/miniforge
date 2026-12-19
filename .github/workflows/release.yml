@@ -42,8 +42,8 @@ permissions:
 jobs:
   # Refuses to release a commit that is not on main, or whose newest
   # ci.yml push run on main did not pass. Tag pushes and manual
-  # dispatches release github.sha; a CI run releases main's tip (the
-  # commit it tested, or a newer green one; see the last step). Every
+  # dispatches release github.sha; a CI run releases the commit it
+  # tested or main's newer green tip (see the last step). Every
   # later job builds and tags the `sha`
   # output. `bb release` (tasks/release.clj) applies the same CI rule
   # before it tags. No checkout or toolchain: `gh` is preinstalled on
@@ -111,12 +111,14 @@ jobs:
       # A tag push or dispatch is someone's decision to release, so it
       # always proceeds. A continuous release skips, without failing,
       # while an open issue carries the release-blocker label (or the
-      # label lookup fails). It releases main's newest commit, never an
-      # older one: when main has moved past the commit this CI run
-      # tested, it releases the newer tip instead if the tip's own CI
-      # push run has passed, and otherwise leaves the release to the
-      # tip's run. It also skips when a v* tag already names the commit
-      # it would release.
+      # label lookup fails). It releases main's tip when the tip's own CI
+      # push run has already passed, and otherwise the commit this CI run
+      # tested. Either way the commit must be newer than the newest
+      # release (that release's commit is its ancestor), so a green
+      # commit ships even while newer merges are still in CI, and older
+      # code never ships after newer code. A commit a v* tag already
+      # names is skipped. If the tags or the comparison cannot be read,
+      # the run fails rather than guess.
       - name: Decide whether to release
         id: release
         run: |
@@ -132,35 +134,41 @@ jobs:
             blockers=${blockers//[[:space:]]/}
             tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1) || tip=""
             if [[ -n "$tip" && "$tip" != "$SHA" ]]; then
-              # CI runs finish out of order, and a waiting release can be
-              # displaced by an older commit's run, so look at the tip.
               tip_ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$tip&event=push&branch=main&per_page=100" \
                 --jq '.workflow_runs | sort_by(.id) | last | "\(.status) \(.conclusion)"') || tip_ci=unknown
               echo "main is at $tip, past $SHA; tip's newest ci.yml push run: $tip_ci"
+              [[ "$tip_ci" == "completed success" ]] && release_sha=$tip
             fi
             if [[ "$blockers" != "0" ]]; then
               echo "::warning::Release blockers open (${blockers}); not releasing."
               proceed=false
-            elif [[ -z "$tip" ]]; then
-              echo "::warning::Could not read main's tip; not releasing."
-              proceed=false
-            elif [[ "$tip" != "$SHA" ]]; then
-              if [[ "$tip_ci" == "completed success" ]]; then
-                release_sha=$tip
-              else
-                echo "Leaving the release to $tip's own CI run."
-                proceed=false
-              fi
             fi
             if [[ "$proceed" == true ]]; then
-              tagged=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*' |
-                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }') || {
-                echo "::error::Could not check existing tags for $release_sha; refusing to release."
+              tags=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*') || {
+                echo "::error::Could not read existing tags; refusing to release."
                 exit 1
               }
+              tagged=$(printf '%s\n' "$tags" |
+                awk -v sha="$release_sha" '$1 == sha && !found { sub(/\^\{\}$/, "", $2); print $2; found = 1 }')
+              latest_tag=$(printf '%s\n' "$tags" |
+                sed -nE 's#^[0-9a-f]+\trefs/tags/(v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+)(\^\{\})?$#\1#p' |
+                sort -uV | tail -n1)
               if [[ -n "$tagged" ]]; then
                 echo "$release_sha is already released as ${tagged#refs/tags/}; nothing to do."
                 proceed=false
+              elif [[ -n "$latest_tag" ]]; then
+                # An annotated tag's ^{} line names its commit.
+                latest_sha=$(printf '%s\n' "$tags" | awk -v t="refs/tags/$latest_tag" \
+                  '$2 == t "^{}" { peeled = $1 } $2 == t { plain = $1 } END { print (peeled != "" ? peeled : plain) }')
+                order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$latest_sha...$release_sha" --jq .status) || {
+                  echo "::error::Could not compare $release_sha with $latest_tag; refusing to release."
+                  exit 1
+                }
+                echo "$release_sha against $latest_tag ($latest_sha): $order"
+                if [[ "$order" != "ahead" ]]; then
+                  echo "$latest_tag already ships this code or newer; nothing to do."
+                  proceed=false
+                fi
               fi
             fi
           fi
