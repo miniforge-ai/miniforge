@@ -21,9 +21,12 @@
 (defn- ^{:stratum 0} source! [placement-ledger id]
   (anomaly/let-ok [row (ledger/read-entry placement-ledger [placement/prefix id :intent])]
     (when (= 1 (:ledger/revision row))
-      (let [source (index/read-placement placement-ledger (:ledger/entry row))]
+      (let [intent (:ledger/entry row)
+            query (if (true? (:placement/no-acquisition? intent))
+                    (assoc-in intent [:placement/request :environment/placement-id] id) intent)
+            source (index/read-placement placement-ledger query)]
         (when (and (= id (:placement/id source)) (= :settled (:placement/state source))
-                   (= :failed (:placement/outcome source)) (empty? (:placement/unresolved source)))
+                   (= :failed (:placement/outcome source)) (empty? (disj (:placement/unresolved source) :restored)))
           source)))))
 
 (defn- ^{:stratum 0} resolve! [placement-ledger entry]
@@ -36,11 +39,13 @@
 
 (defn- ^{:stratum 1} eligible! [{:keys [authority-ledger]} root-ledger environment id]
   (anomaly/let-ok [source (source! authority-ledger id)
-                   checkpoint (when source (accepted/read! root-ledger (:placement/binding source)))
-                   pinned (leases/environment-for {:environment environment :authority-ledger root-ledger}
-                                                  {:credential/placement-id id})
+                   checkpoint (when (m/validate worker/Binding (:placement/binding source))
+                                (accepted/read! root-ledger (:placement/binding source)))
+                   pinned (when checkpoint (leases/environment-for {:environment environment :authority-ledger root-ledger}
+                                                                   {:credential/placement-id id}))
                    deleted (when checkpoint (env/placement-deleted? pinned (:placement/acting source) (:placement/lease source)))]
-    (if (and checkpoint (true? deleted)) [source checkpoint] (credential/denied))))
+    (if (and source (or (nil? checkpoint) (and (empty? (:placement/unresolved source)) (true? deleted))))
+      [source checkpoint] (credential/denied))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -52,7 +57,7 @@
       #(anomaly/let-ok [[source checkpoint] (eligible! options root-ledger environment id)]
          (let [intent (assoc (index/plan-intent acting request attempt config spend-id launch)
                              :placement/provision-grant-id provision-id)]
-           (if (record/matches? source intent)
+           (if (and checkpoint (record/matches? source intent))
              (let [entry (record/link source checkpoint intent)]
                (anomaly/let-ok [_ (index/ensure-entry! authority-ledger (record/key-for id) entry)]
                  (resolve! authority-ledger entry)))
@@ -65,5 +70,9 @@
        (if (= ledger/absent row)
          {:placement/absent? true}
          (anomaly/let-ok [[source checkpoint] (eligible! options root-ledger environment id)
-                          entry (record/checked-link source checkpoint row)]
+                          entry (if checkpoint (record/checked-link source checkpoint row) (credential/denied))]
            (resolve! authority-ledger entry))))))
+
+(defn ^{:stratum 2} continuation-source! [options root-ledger environment id]
+  (placement/with-placement! options id
+    #(anomaly/let-ok [[_ checkpoint] (eligible! options root-ledger environment id)] checkpoint)))

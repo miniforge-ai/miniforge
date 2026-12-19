@@ -36,11 +36,12 @@ clojure -Sdeps '{:paths ["../../components/job-runner-environment/test"]}' -M -e
 
 ## Deployment plan
 
-The supervisor invokes the successor start under its existing run ownership lock. It must retain a pending job while
-it follows a successor link, reconstruct the exact admitted successor plan, supply the trusted checkpoint and effect
-readers, and restore verified accepted material to approved destinations. Either continuation or terminal failure must
-be decided before finishing the original job. Application-specific checkpoint restoration and job-service composition
-are follow-up work. This change provides the reservation, placement and pre-launch restoration boundary.
+The hosted runner opts in using `:continuation-plan!` and `:continuation-ports!` with its existing recovery plan port.
+The supervisor retains a pending job while it follows the exact successor link under the original run ownership lock.
+It reconstructs the admitted successor plan, supplies the trusted checkpoint and effect readers, and restores verified
+accepted material to approved destinations. It recovers a terminal successor outcome through the original job attempt.
+Job-service composition supplies the application-specific workflow checkpoint inspection, accepted artifact reads and
+trusted restore destinations. Live target qualification remains separate.
 
 ## Related issues and PRs
 

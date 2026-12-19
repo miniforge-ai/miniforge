@@ -42,7 +42,9 @@
    [:load-workflow fn?]
    [:placement! fn?]
    [:run-placed! fn?]
-   [:recover-plan! {:optional true} fn?]])
+   [:recover-plan! {:optional true} fn?]
+   [:continuation-plan! {:optional true} fn?]
+   [:continuation-ports! {:optional true} fn?]])
 
 (def ^{:stratum 0} ^:private t
   (messages/create-translator "config/job-runner-environment/messages/system.edn" :job-runner-environment/messages))
@@ -108,14 +110,24 @@
    runner renews the active credential while the workflow runs. A trusted
    :recover-plan! receives workflow, run ID, inputs, resources, attempt and
    retained handoff (nil if no placement was ever acknowledged); it
-   reconstructs the original admitted plan and enables running-job recovery. Reentered run-placed! must reconcile its business
+   reconstructs the original admitted plan and enables running-job recovery. Optional
+   :continuation-plan! and :continuation-ports! together enable accepted checkpoint
+   continuation. The plan port receives workflow, run ID, inputs, resources, settled
+   source, retained acceptance and existing successor (or nil); nil declines a new
+   successor, and an anomaly keeps recovery pending. The ports callback receives
+   the retained acceptance and admitted successor plan; it returns :ports for the
+   checkpoint continuation gate and :restore! for verified destination restoration.
+   Reentered run-placed! must reconcile its business
    effects and acceptance using the original run/attempt. It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires
    a durable lease ledger. Pass the JobRunner settings EDN as the second arg."
   ([options] (environment-runner options nil))
-  ([{:keys [environment model-profile gateway-url credential-ttl-seconds generate!] :as options} settings]
-   (if (and (m/validate Options options) (env/durable-lease-store? environment) (= :native-codex-responses (:model/profile model-profile)))
+  ([{:keys [environment model-profile gateway-url credential-ttl-seconds generate! continuation-plan! continuation-ports! recover-plan!] :as options} settings]
+   (if (and (m/validate Options options)
+            (or (and (nil? continuation-plan!) (nil? continuation-ports!))
+                (and recover-plan! continuation-plan! continuation-ports!))
+            (env/durable-lease-store? environment) (= :native-codex-responses (:model/profile model-profile)))
      (anomaly/let-ok [_ (worker/governed-codex-worker gateway-url)
                       authority (model/hosted-authority {:environment environment :generate! generate!
                                                         :credential-ttl-seconds credential-ttl-seconds})]

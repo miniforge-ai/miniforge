@@ -3,8 +3,10 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.worker-model.hosted-successor-record
   "Exact predecessor and admitted successor intent binding."
-  (:require [ai.miniforge.agent-worker.interface :as worker]
+  (:require [ai.miniforge.agent-environment.interface :as env]
+            [ai.miniforge.agent-worker.interface :as worker]
             [ai.miniforge.ledger-store.interface.protocol :as ledger]
+            [ai.miniforge.tenancy.interface :as tenancy]
             [ai.miniforge.worker-model.workload-credential :as credential]
             [malli.core :as m]))
 
@@ -28,6 +30,12 @@
 (defn ^{:stratum 1} matches? [source intent]
   (let [binding (:placement/binding source)]
     (and (m/validate worker/Binding binding)
+         (m/validate env/Request (:placement/request intent))
+         (m/validate tenancy/ActingContext (:placement/acting intent))
+         (uuid? (:placement/provision-grant-id intent)) (uuid? (:placement/grant-id intent))
+         (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %))
+                 [(get-in intent [:placement/request :environment/placement-id])
+                  (:placement/prompt-digest intent) (:placement/launch-digest intent)])
          (= ((juxt :acting/tenant-id :acting/principal-id) (:placement/acting intent))
             ((juxt :worker/tenant-id :worker/principal-id) binding))
          (= (source-scope binding) (destination-scope (:placement/request intent)))

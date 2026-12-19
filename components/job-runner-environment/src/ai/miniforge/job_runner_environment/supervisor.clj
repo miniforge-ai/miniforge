@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
+   [ai.miniforge.job-runner-environment.continuation-recovery :as continuation]
    [ai.miniforge.job-runner-environment.placement :as placement]
    [ai.miniforge.job-runner-environment.session :as session])
   (:import [java.nio.charset StandardCharsets]
@@ -99,13 +100,21 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} recover! [{:keys [authority] :as runtime} resume! cleanup!
+(defn ^{:stratum 2} recover! [{:keys [authority continuation-plan!] :as runtime} resume! cleanup!
                               load! run-id inputs resources attempt]
-  (let [handoff ((:supervised-placement! authority) run-id attempt)]
+  (let [follow! (fn [load! handoff]
+                  (let [outcome (reconcile! runtime resume! cleanup! load! run-id inputs resources attempt handoff)]
+                    (if (and continuation-plan! (= :failed outcome))
+                      (let [source ((:supervised-placement! authority) run-id attempt)]
+                        (if (:placement/id source)
+                          (continuation/follow! runtime (partial cleanup-retained! runtime cleanup!) load! run-id inputs resources source)
+                          :pending))
+                      outcome)))
+        handoff ((:supervised-placement! authority) run-id attempt)]
     (cond
       (anomaly/anomaly? handoff) :pending
       (:placement/id handoff)
-      (reconcile! runtime resume! cleanup! load! run-id inputs resources attempt handoff)
+      (follow! load! handoff)
       (or (:placement/absent? handoff) (:placement/lookup-required? handoff))
       (let [workflow (load!)]
         (if-let [plan (when (and workflow (not (anomaly/anomaly? workflow)))
@@ -113,7 +122,7 @@
           (let [intent (confirm-plan! runtime plan)
                 resolved (when (:placement/id intent) ((:supervised-placement! authority) run-id attempt))]
             (if (and (:placement/id resolved) (= (:placement/id intent) (:placement/id resolved)))
-              (reconcile! runtime resume! cleanup! (constantly workflow) run-id inputs resources attempt resolved)
+              (follow! (constantly workflow) resolved)
               :pending))
           :pending))
       :else :pending)))
