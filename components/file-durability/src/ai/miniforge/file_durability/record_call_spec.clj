@@ -15,10 +15,14 @@
    [:record/timeout-ms lock/Milliseconds]
    [:record/exit-timeout-ms lock/Milliseconds]])
 
+(def ^{:stratum 0} LaunchStopFlag
+  [:fn #(and (instance? clojure.lang.Ref %) (boolean? @%))])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Arguments [:tuple spec/QualifiedRoot record/Request Budget])
 
-(def ^{:stratum 1} GuardArguments [:tuple spec/QualifiedRoot record/RecordId Budget fn?])
+(def ^{:stratum 1} GuardArguments
+  [:tuple spec/QualifiedRoot record/RecordId Budget LaunchStopFlag fn?])
 
 (comment Arguments)

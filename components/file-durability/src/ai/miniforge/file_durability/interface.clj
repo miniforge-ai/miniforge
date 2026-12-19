@@ -33,14 +33,14 @@
     (boundary/invalid-input :record-operation)))
 
 (defn ^{:stratum 0} with-current-record!
-  "Read an existing record under a caller-held publication fence. Invoke a
-   trusted synchronous accept! once with the observed reply, or refuse. Only
-   one local launch may hold the guard across all record IDs. Never await
-   provider completion inside accept!. A failure after callback entry
-   does not prove non-submission. Keep the qualified root live throughout."
-  [root id budget accept!]
-  (if (m/validate record-call/GuardArguments [root id budget accept!])
-    (core/with-current-record! root id budget accept!)
+  "Queue a guarded read with the host's shared per-run stop ref. The trusted
+   prepare! checks current authority and returns a zero-argument synchronous
+   handoff or an anomaly. Never wait for a provider response in this turn.
+   Call outside transactions and agent actions. Keep the root live until cleanup;
+   an uncertain result does not establish non-submission."
+  [root id budget stopped? prepare!]
+  (if (m/validate record-call/GuardArguments [root id budget stopped? prepare!])
+    (core/with-current-record! root id budget stopped? prepare!)
     (boundary/invalid-input :guard-record)))
 
 (defn ^{:stratum 0} prepare-protected-directory!

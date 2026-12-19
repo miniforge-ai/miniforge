@@ -11,6 +11,7 @@
             [ai.miniforge.file-durability.record-call-fixtures :as fixture]
             [ai.miniforge.file-durability.record-fixtures :as record]
             [ai.miniforge.file-durability.record-storage-fixtures :as storage]
+            [ai.miniforge.file-durability.record-worker-client :as client]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is use-fixtures]]))
 
@@ -19,7 +20,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} guard! [handle accept!]
-  (durability/with-current-record! handle record/id fixture/budget accept!))
+  (durability/with-current-record! handle record/id fixture/budget (ref false) (fn [reply] (partial accept! reply))))
 
 (defn- ^{:stratum 0} reserve! [handle]
   (durability/operate-record! handle (record/request :reserve) fixture/budget))
@@ -29,9 +30,9 @@
                   {:record/expected (:record/checksum observed)
                    :record/content (record/content record/replacement)}))
 
-(defn- ^{:stratum 0} race-workers! [operate! write-request statuses handle read-request budget]
-  (let [observed (operate! handle read-request budget)
-        written (operate! handle write-request budget)]
+(defn- ^{:stratum 0} race-workers! [snapshot! write-request statuses handle exchange! id]
+  (let [observed (snapshot! exchange! id)
+        written (call/operate! handle write-request fixture/budget)]
     (reset! statuses (mapv :record/status [observed written]))
     observed))
 
@@ -46,6 +47,30 @@
       (finally (fs/move saved path {:replace-existing true})))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-private-snapshot! [root]
+  (let [handle (qualification/qualify! root)
+        request (assoc (record/request :read) :record/operation :snapshot)
+        original (reserve! handle)
+        write (assoc (replacement original) :record/operation :snapshot)]
+    (is (= :created (:record/status original)))
+    (is (= :invalid-input (:anomaly/type (durability/operate-record! handle request fixture/budget))))
+    (is (= :refused (get-in (client/call! root write) [:worker/reply :record/status])))
+    (is (= (:record/checksum original) (:record/checksum (guard! handle identity))))))
+
+(defn- ^{:stratum 1} check-lost-owner! [root]
+  (let [handle (qualification/qualify! root)
+        entered (promise)
+        sent (promise)
+        prepare! (fn [_]
+                   (with-open [_channel (lock/open-launch! (storage/lock-file root))]
+                     (deliver entered true))
+                   (partial deliver sent true))]
+    (is (= :created (:record/status (reserve! handle))))
+    (is (anomaly/anomaly? (durability/with-current-record! handle record/id fixture/budget (ref false) prepare!)))
+    (is (realized? entered))
+    (is (not (realized? sent)))
+    (is (= :observed (:record/status (guard! handle identity))))))
 
 (defn- ^{:stratum 1} attempt-overlap! [_root handle observed]
   (is (= :observed (:record/status observed)))
@@ -64,7 +89,7 @@
     (fs/move original alias)
     (try
       (with-redefs [lock/open-launch! (fn [path] (deliver opened true) (open! path))]
-        (is (anomaly/anomaly? (durability/with-current-record! handle other fixture/budget unexpected!))))
+        (is (anomaly/anomaly? (durability/with-current-record! handle other fixture/budget (ref false) unexpected!))))
       (finally (fs/move alias original)))
     (is (not (realized? opened)))
     (is (= :busy (:record/status (durability/operate-record! handle (replacement observed) fixture/budget))))
@@ -109,10 +134,10 @@
       (let [handle (qualification/qualify! root)
             original (reserve! handle)
             outcomes (atom nil)
-            run! (partial race-workers! call/operate! (replacement original) outcomes)]
+            run! (partial race-workers! call/snapshot! (replacement original) outcomes handle)]
         (is (= :created (:record/status original)))
-        (with-redefs [call/operate! (fn [h request budget]
-                                     (with-substitute! (storage/lock-file root) (partial run! h request budget)))]
+        (with-redefs [call/snapshot! (fn [exchange! id]
+                                     (with-substitute! (storage/lock-file root) (partial run! exchange! id)))]
           (is (anomaly/anomaly? (guard! handle unexpected!))))
         (is (= [:refused :refused] @outcomes))
         (is (= (:record/checksum original) (:record/checksum (guard! handle identity))))))))
@@ -127,6 +152,12 @@
     (is (= (record/content record/replacement) (:record/content (guard! handle identity))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-snapshot-is-private-and-cannot-be-used-to-publish
+  (support/with-root check-private-snapshot!))
+
+(deftest ^{:stratum 2 :integration true} test-recheck-ownership-after-preparation
+  (support/with-root check-lost-owner!))
 
 (deftest ^{:stratum 2 :integration true} test-launch-owner-excludes-independent-publication-workers
   (support/with-root (partial check-exclusion! attempt-overlap!)))
