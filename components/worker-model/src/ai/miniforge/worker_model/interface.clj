@@ -29,6 +29,8 @@
    [ai.miniforge.worker-model.hosted-workload :as workload]
    [ai.miniforge.worker-model.hosted-placement :as placement]
    [ai.miniforge.worker-model.hosted-placement-index :as placement-index]
+   [ai.miniforge.worker-model.hosted-successor :as successor]
+   [ai.miniforge.worker-model.hosted-successor-restore :as successor-restore]
    [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
    [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
@@ -108,7 +110,10 @@
    which calls :finish-placement! after verified withdrawal and release.
    :begin-supervised-placement! retains a run/attempt index before creating
    its placement intent. :supervised-placement! looks up that exact index,
-   including retained settled outcomes. :reconcile-placement-outcome!
+   including retained settled outcomes. :continuation-source! reads independent
+   acceptance for a failed, settled, deleted source. :reserve-successor! retains
+   the same-source successor intent and :successor-placement! resolves that link.
+   :restore-successor! acknowledges exact material restoration before launch. :reconcile-placement-outcome!
    confirms an interrupted matching outcome publication."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
@@ -168,6 +173,18 @@
        :pending-placements (placement-port owner placements open-placement! placement/pending)
        :begin-supervised-placement! (placement-port owner placements open-placement! placement-index/begin!)
        :supervised-placement! (placement-port owner placements open-placement! placement-index/lookup!)
+       :continuation-source! (placement-port owner placements open-placement!
+                                              (fn [placement-options id]
+                                                (successor/continuation-source! placement-options authority-ledger environment id)))
+       :reserve-successor! (placement-port owner placements open-placement!
+                                           (fn [placement-options & args]
+                                             (apply successor/reserve! placement-options authority-ledger environment args)))
+       :successor-placement! (placement-port owner placements open-placement!
+                                             (fn [placement-options id]
+                                               (successor/lookup! placement-options authority-ledger environment id)))
+       :restore-successor! (placement-port owner placements open-placement!
+                                           (fn [placement-options & args]
+                                             (apply successor-restore/ensure! placement-options authority-ledger args)))
        :reconcile-placement-outcome! (placement-port owner placements open-placement! placement/reconcile-outcome!)
        :record-placement-outcome! (placement-port owner placements open-placement! placement/record-outcome!)
        :revoke-credential! (partial credential/revoke! bound)
