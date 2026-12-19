@@ -72,6 +72,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           OSS_FRESH_AFTER_ID: ${{ inputs.fresh_after_id }}
           OSS_RETRY_ID: ${{ inputs.retry_id }}
         run: >-
@@ -199,6 +200,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog publish --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -308,6 +310,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog complete --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -316,6 +319,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
       - uses: actions/upload-pages-artifact@v3
         with:

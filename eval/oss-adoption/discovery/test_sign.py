@@ -12,7 +12,7 @@ from unittest.mock import patch
 import sign
 
 BASE, HEAD, TREE, SIGNED = (c * 40 for c in "abcd")
-TOKEN = {"GH_TOKEN": "fixture", "GITHUB_REPOSITORY": sign.REPOSITORY}
+TOKEN = {"GH_TOKEN": "fixture", "GITHUB_REPOSITORY": sign.REPOSITORY, "OSS_CATALOG_APP_SLUG": "catalog"}
 DIFF = [("site/a", "100644", HEAD), ("cache/old", "100644", "0" * 40)]
 
 
@@ -29,21 +29,32 @@ class SigningTests(unittest.TestCase):
             self.assertEqual({"additions": [{"path": "site/a", "contents": "/w=="}],
                               "deletions": [{"path": "cache/old"}]}, data["fileChanges"])
 
+    @patch.dict(os.environ, TOKEN)
     def test_signature_parent_and_fetch_are_bound(self) -> None:
-        valid = {"sha": SIGNED, "verification": {"verified": True, "reason": "valid"},
-                 "tree": {"sha": TREE}, "parents": [{"sha": BASE}]}
+        body = {"verification": {"verified": True, "reason": "valid"}, "tree": {"sha": TREE}}
+        valid = {"sha": SIGNED, "commit": body, "author": {"type": "Bot", "login": "catalog[bot]"},
+                 "parents": [{"sha": BASE}]}
+        proof = {"data": {"repository": {"object": {"signature": {"wasSignedByGitHub": True}}}}}
         mismatches: list[dict[str, object]] = [
             {"sha": HEAD}, {"parents": []},
             {"parents": [{"sha": BASE}, {"sha": HEAD}]},
-            {"verification": {"verified": False, "reason": "unsigned"}},
-            {"verification": {"verified": True, "reason": "unknown"}}]
+            {"author": None}, {"author": {"type": "User", "login": "human"}},
+            {"author": {"type": "Bot", "login": "other[bot]"}},
+            {"commit": {"verification": {"verified": False, "reason": "unsigned"}}},
+            {"commit": {"verification": {"verified": True, "reason": "unknown"}}}]
         for mismatch in mismatches:
             with self.subTest(mismatch=mismatch), self.assertRaises(ValueError), \
-                    patch.object(sign, "api", return_value={**valid, **mismatch}):
+                    patch.object(sign, "api", side_effect=[{**valid, **mismatch}, proof]):
                 sign.verified_tree(BASE, SIGNED)
-        with patch.object(sign, "api", return_value=valid), patch.object(sign, "git", return_value=b"moved"):
+        with patch.object(sign, "api", side_effect=[valid, proof]), patch.object(sign, "git", return_value=b"moved"):
             with self.assertRaises(ValueError):
                 sign.verified_tree(BASE, SIGNED)
+        with patch.object(sign, "api", side_effect=[valid, proof]), \
+                patch.object(sign, "git", return_value=f"{SIGNED} {TREE} {BASE}".encode()):
+            self.assertEqual(TREE, sign.verified_tree(BASE, SIGNED))
+        proof["data"]["repository"]["object"]["signature"]["wasSignedByGitHub"] = False
+        with patch.object(sign, "api", side_effect=[valid, proof]), self.assertRaisesRegex(ValueError, "not made"):
+            sign.verified_tree(BASE, SIGNED)
 
     def test_staged_state_uses_the_index_and_checks_each_batch(self) -> None:
         with patch.dict(os.environ, TOKEN), patch.object(sign, "git", return_value=b"1") as git, \
@@ -56,7 +67,7 @@ class SigningTests(unittest.TestCase):
             self.assertEqual([call(BASE, HEAD), call(HEAD, SIGNED)], verify.call_args_list)
             git.assert_called_with("update-ref", "HEAD", SIGNED, BASE)
             self.assertIn(call("write-tree"), value.call_args_list)
-            api.assert_called_with(api.call_args_list[0].kwargs["ref"], delete=True)
+            api.assert_called_with("git/" + api.call_args_list[0].kwargs["ref"], delete=True)
 
     def test_candidate_uses_reviewed_tree_and_replaces_only_the_worker_head(self) -> None:
         values = [HEAD, f"{HEAD} {BASE}", TREE, "candidate"]
@@ -91,7 +102,7 @@ class SigningTests(unittest.TestCase):
             for error in ["Signed changes differ", "Remote tree differs"]:
                 with self.assertRaisesRegex(ValueError, error):
                     sign.sign_changes(BASE, TREE, "message", True)
-                api.assert_called_with(api.call_args_list[-2].kwargs["ref"], delete=True)
+                api.assert_called_with("git/" + api.call_args_list[-2].kwargs["ref"], delete=True)
             self.assertNotIn("update-ref", [c.args[0] for c in git.call_args_list])
 
     def test_wrong_branch_moved_head_extra_parent_and_missing_token_fail_before_upload(self) -> None:

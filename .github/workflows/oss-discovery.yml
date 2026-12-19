@@ -106,6 +106,7 @@ jobs:
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
         working-directory: .oss-state
         run: |

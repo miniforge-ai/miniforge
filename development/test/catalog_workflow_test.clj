@@ -69,8 +69,18 @@
     (is (= "${{ github.token }}" (get-in (step "refresh") [:env :GH_TOKEN])))
     (is (= "write" (get-in (step "app") [:with :permission-contents])))
     (is (= "${{ steps.app.outputs.token }}" (get-in persist [:env :GH_TOKEN])))
+    (is (= "${{ steps.app.outputs.app-slug }}" (get-in persist [:env :OSS_CATALOG_APP_SLUG])))
     (is (re-find #"(?s)python3 -I .*sign\.py.*git push" (:run persist)))
     (is (not (str/includes? (:run persist) "git commit")))))
+
+(deftest ^{:stratum 0} all-checkpoints-and-pr-publication-use-the-token-issuing-app
+  (let [jobs (:jobs (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml")))
+        steps (mapcat #(get-in jobs [% :steps]) [:cycle :open-pr :publish])
+        writers (filter #(re-find #"catalog (turn|publish|complete)|catalog:publish" (get % :run "")) steps)]
+    (is (= 4 (count writers)))
+    (doseq [step writers]
+      (is (= "${{ steps.app.outputs.app-slug }}" (get-in step [:env :OSS_CATALOG_APP_SLUG])))
+      (is (= "${{ steps.app.outputs.token }}" (get-in step [:env :GH_TOKEN]))))))
 
 (deftest ^{:stratum 0} independent-receipt-artifacts-are-extracted-into-separate-directories
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))

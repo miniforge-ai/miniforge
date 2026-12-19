@@ -21,7 +21,8 @@ Use GitHub's `createCommitOnBranch` mutation on a temporary branch and remove it
 Check each signature, parent and batch of file changes and the final tree before publishing to the target.
 Split large state updates across signed commits. Keep the worker read-only and use a disposable SSH identity
 for its local commits. The trusted job signs the reviewed tree separately. On retry, reuse an existing
-implementation head only after verifying its signature, parent and tree.
+implementation head only after verifying its signature, parent and tree. Require GitHub's own signature
+and the bot account of the App that issued the job token for every new or reused commit.
 
 ## Testing plan
 

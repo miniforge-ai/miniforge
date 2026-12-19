@@ -25,6 +25,13 @@ mutation($input: CreateCommitOnBranchInput!) {
   createCommitOnBranch(input: $input) { commit { oid } }
 }
 """
+SIGNATURE = """
+query($oid: GitObjectID!) {
+  repository(owner: "miniforge-ai", name: "miniforge") {
+    object(oid: $oid) { ... on Commit { signature { wasSignedByGitHub } } }
+  }
+}
+"""
 
 
 # Layer 0
@@ -39,7 +46,7 @@ def oid(raw: object) -> str:
 
 
 def api(resource: str, *, delete: bool = False, **body: object) -> dict[str, Any]:
-    endpoint = "graphql" if resource == "graphql" else f"repos/{REPOSITORY}/git/{resource}"
+    endpoint = "graphql" if resource == "graphql" else f"repos/{REPOSITORY}/{resource}"
     args = ["gh", "api", "--hostname", "github.com", endpoint]
     if delete:
         args.extend(["--method", "DELETE"])
@@ -90,11 +97,11 @@ def batches(diff: list[Change], state: bool) -> Iterator[list[Change]]:
 @contextmanager
 def staging(parent: str) -> Iterator[str]:
     branch = f"mf/catalog-signing-{uuid4()}"
-    api("refs", ref="refs/heads/" + branch, sha=parent)
+    api("git/refs", ref="refs/heads/" + branch, sha=parent)
     try:
         yield branch
     finally:
-        api("refs/heads/" + branch, delete=True)
+        api("git/refs/heads/" + branch, delete=True)
 
 
 def create(branch: str, parent: str, message: str, batch: list[Change]) -> str:
@@ -113,13 +120,21 @@ def create(branch: str, parent: str, message: str, batch: list[Change]) -> str:
 
 
 def verified_tree(parent: str, sha: str) -> str:
-    commit = api("commits/" + sha)
-    verification = commit["verification"]
+    commit = api("commits/" + sha + "?per_page=1")
+    verification = commit["commit"]["verification"]
     if verification["verified"] is not True or verification["reason"] != "valid":
         raise ValueError("GitHub did not verify the catalog signature")
+    author = commit.get("author") or {}
+    expected = os.environ["OSS_CATALOG_APP_SLUG"] + "[bot]"
+    if author.get("type") != "Bot" or author.get("login") != expected:
+        raise ValueError("Unexpected catalog App author")
+    # A valid personal signature can also carry the bot's author metadata.
+    result = api("graphql", query=SIGNATURE, variables={"oid": sha})
+    if result["data"]["repository"]["object"]["signature"]["wasSignedByGitHub"] is not True:
+        raise ValueError("Catalog signature was not made by GitHub")
     if commit["sha"] != sha or [p["sha"] for p in commit["parents"]] != [parent]:
         raise ValueError("Unexpected signed catalog commit")
-    tree = oid(commit["tree"]["sha"])
+    tree = oid(commit["commit"]["tree"]["sha"])
     git("fetch", "--no-tags", "origin", sha)
     if git("show", "-s", "--format=%H %T %P", "FETCH_HEAD").decode().strip() != f"{sha} {tree} {parent}":
         raise ValueError("Fetched commit differs from verified commit")
@@ -161,7 +176,8 @@ def sign_changes(parent: str, tree: str, message: str, state: bool) -> str:
 
 # Command interface
 def prepare(message: str | None, candidate: tuple[str, str] | None) -> str:
-    if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or not os.environ.get("GH_TOKEN"):
+    if (os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or not os.environ.get("GH_TOKEN")
+            or not os.environ.get("OSS_CATALOG_APP_SLUG")):
         raise ValueError("Catalog signing requires a hosted App token")
     head = oid(value("rev-parse", "HEAD"))
     if candidate:
