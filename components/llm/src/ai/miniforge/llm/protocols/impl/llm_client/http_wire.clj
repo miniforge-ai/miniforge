@@ -109,17 +109,19 @@
 
 ;------------------------------------------------------------------------------ HTTP Backend Support
 (defn ^{:stratum 0} ollama-request-body
-  "Build Ollama API request body. `:num-ctx` sets Ollama's context-window
-   option — without it Ollama applies its own small default and silently
-   truncates long prompts."
-  [{:keys [prompt messages model streaming? num-ctx]}]
-  (let [model (or model "codellama")
-        msg-content (or prompt
-                        (prompts/build-messages-prompt messages))]
-    (cond-> {:model model
-             :messages [{:role "user" :content msg-content}]
+  "Preserve the system role and explicit sampling temperature. Omit
+   unspecified options so the server keeps its configured defaults."
+  [{:keys [prompt messages model streaming? num-ctx system temperature]}]
+  (let [content (or prompt (prompts/build-messages-prompt messages))
+        options (cond-> {}
+                  num-ctx (assoc :num_ctx (long num-ctx))
+                  (some? temperature) (assoc :temperature temperature))]
+    (cond-> {:model (or model "codellama")
+             :messages (cond-> []
+                         (not (str/blank? system)) (conj {:role "system" :content system})
+                         true (conj {:role "user" :content content}))
              :stream (boolean streaming?)}
-      num-ctx (assoc :options {:num_ctx (long num-ctx)}))))
+      (seq options) (assoc :options options))))
 
 (defn- ^{:stratum 0} default-anthropic-max-tokens
   []
