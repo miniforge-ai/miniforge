@@ -31,7 +31,11 @@
       (is (= :anomalies.job-service/invalid-ports
              (anomaly/subtype (service/service (f/ports (select-keys callbacks [key])))))))
     (is (not (anomaly/anomaly? (service/service (f/ports callbacks)))))
-    (is (not (anomaly/anomaly? (service/service (f/ports {})))))))
+    (is (not (anomaly/anomaly? (service/service (f/ports {})))))
+    (is (= :anomalies.job-service/invalid-ports
+           (anomaly/subtype (service/service (f/ports {:provider-control-kinds #{:cancel}})))))
+    (is (= :anomalies.job-service/invalid-ports
+           (anomaly/subtype (service/service (f/ports (assoc callbacks :provider-control-kinds #{:acceptance-decision}))))))))
 
 (deftest ^{:stratum 0} accepted-provider-effects-can-be-reconciled-after-lost-replies
   (doseq [kind [:input :cancel :approval-decision]]
@@ -99,6 +103,10 @@
     (is (= 3 (get-in (store/append-event! ledger run-id 2 (nth f/walk 2)) [:job-store/run :run/revision])))
     (is (anomaly/anomaly? (reconcile!)))
     (reset! cleanup-ready? true)
+    (is (= :not-write-ready
+           (f/error-code (service/reconcile-provider-control! (assoc svc :write-fence! (fn [_ refused] refused))
+                                                              scope run-id control-id))))
+    (is (nil? @published))
     (is (= :applied (:state (reconcile!))))
     (is (= :verified (:state (reconcile!))))
     (is (= @retained @published))
@@ -155,6 +163,41 @@
     (is (= 3 (:control/observed-job-revision (first @calls))))
     (is (= :stale (f/error-code (service/reconcile-provider-control! svc scope id second-id))))
     (is (= 1 (count @calls)))))
+
+(deftest ^{:stratum 0} explicit-provider-kinds-preserve-legacy-queue-semantics
+  (let [ledger (store/memory-store)
+        svc (service/service (f/ports {:store ledger :authorizer f/allowing :confirm-control-target! (constantly true)
+                                       :provider-control-kinds #{:cancel}
+                                       :read-control-proof! (constantly nil) :apply-provider-control! f/provider-proof}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "selected-kinds" (f/body "fixture")) [:job-service/job :run-id])
+        input-id (random-uuid) cancel-id (random-uuid)]
+    (f/walked ledger run-id 0 1)
+    (is (= :queued (:state (service/queue-control! svc owner run-id (f/provider-control-request :input input-id)))))
+    (is (= :queued (:state (service/queue-control! svc owner run-id (f/provider-control-request :cancel cancel-id 2)))))
+    (let [controls (get-in (store/read-run ledger run-id) [:job-store/run :run/controls])]
+      (is (not (contains? (get controls input-id) :provider-attempt)))
+      (is (= 1 (get-in controls [cancel-id :provider-attempt]))))))
+
+(deftest ^{:stratum 0} confirmed-non-dispatch-refuses-only-a-terminal-cancellation
+  (doseq [terminal? [false true]]
+    (let [ledger (store/memory-store) proof (atom nil) effects (atom [])
+          absent (anomaly/sub-anomaly :not-found :anomalies.job-control/not-dispatched "fixture" {})
+          svc (service/service (f/ports {:store ledger :authorizer f/allowing :confirm-control-target! (constantly true)
+                                         :read-control-proof! (fn [_] (or @proof absent))
+                                         :apply-provider-control! (fn [binding]
+                                                                    (swap! effects conj binding)
+                                                                    (reset! proof (f/provider-proof binding)))}))
+          owner (f/as "alice")
+          run-id (get-in (service/submit! svc owner "confirmed-non-dispatch" (f/body "fixture")) [:job-service/job :run-id])
+          scope (:job-store/scope (store/read-run ledger run-id)) id (random-uuid)
+          reconcile! #(service/reconcile-provider-control! svc scope run-id id)]
+      (f/walked ledger run-id 0 1)
+      (is (= :queued (:state (service/queue-control! svc owner run-id (f/provider-control-request :cancel id)))))
+      (when terminal? (store/append-event! ledger run-id 2 (nth f/walk 2)))
+      (is (= (if terminal? :refused :applied) (:state (reconcile!))))
+      (is (= (if terminal? 0 1) (count @effects)))
+      (is (= (if terminal? :completed :cancelled) (get-in (service/inspect svc owner run-id) [:execution :state]))))))
 
 (comment
   (accepted-provider-effects-can-be-reconciled-after-lost-replies))
