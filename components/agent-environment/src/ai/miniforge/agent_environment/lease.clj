@@ -263,7 +263,20 @@
              :entry/environment nil}
       (seq artifacts) (assoc :entry/artifacts artifacts)
       (seq released) (assoc :entry/released-placements released)
-      (seq no-workload) (assoc :entry/no-workload-placements no-workload))))
+      (seq no-workload) (assoc :entry/no-workload-placements no-workload)
+      (seq (:entry/abandoned-placements entry)) (assoc :entry/abandoned-placements (:entry/abandoned-placements entry)))))
+
+(defn ^{:stratum 2} abandon-expired
+  "Fence a particular expired, never-reserved placement by the same key used
+   for acquisition. A nonempty entry requires ordinary lease reconciliation."
+  [request now entry]
+  (if (and (nil? entry) (:environment/placement-id request) (expired? request now))
+    (let [digest (request-digest request)]
+      {:entry/state :state/released :entry/generation 0
+       :entry/request request :entry/request-digest digest
+       :entry/environment nil :entry/claim nil :entry/no-workload? true
+       :entry/abandoned-placements #{digest}})
+    entry))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request
@@ -274,6 +287,9 @@
   [entry request now]
   (let [state (:entry/state entry)]
     (cond
+      (and (seq (:entry/abandoned-placements entry))
+           (contains? (:entry/abandoned-placements entry) (request-digest request)))
+      (decision :refuse :anomalies.agent-environment/environment-released)
       (or (nil? entry) (= :state/released state)) (decision :new)
       (not (same-request? entry request)) (decision :refuse :anomalies.agent-environment/conflicting-request)
       (= :state/provisioned state) (decision :duplicate)
