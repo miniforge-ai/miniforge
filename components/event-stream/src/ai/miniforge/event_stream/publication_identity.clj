@@ -17,6 +17,7 @@
    :heartbeat/observed-at :heartbeat/interval-ms :heartbeat/elapsed-ms
    :phase/progress-status :phase/progress-count :phase/last-progress-at :phase/progress-gap-ms
    :failure/class :workflow/failure-phase :cancel/requested-by :cancel/source :action/id
+   :action/type :action/timestamp :action/target :action/requester :action/justification :action/approval
    :phase/name :machine/state :checkpoint/path :checkpoint/size-bytes :checkpoint/root
    :checkpoint/location
    :snapshot/path :snapshot/size-bytes :from-state :from-phase :skipping :expected-hash :actual-hash
