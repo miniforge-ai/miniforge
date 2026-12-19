@@ -1,0 +1,42 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(catalog): verify signed state and implementation commits before publication
+
+## Overview
+
+Require a verified GitHub App signature before publishing catalog checkpoints or a reviewed implementation.
+
+## Motivation
+
+Hosted discovery used ordinary Git commits. The improvement workflow explicitly disabled signing on both
+checkouts. Giving the implementation job a long-lived signing credential would expose it to generated code.
+
+## Changes in detail
+
+Use the GitHub Git database API to reconstruct a staged catalog tree or an approved worker tree from Git
+objects. Let GitHub sign as the App. Check the verification result, parent, tree and fetched commit before
+moving the local branch and using the existing push paths. Keep the worker read-only and use a disposable
+SSH identity for its local commits. The trusted job publishes a new signed commit for the reviewed tree.
+
+## Testing plan
+
+Exercise staged files, deletions, modes, payload sizes, signature rejection and mismatched commit data.
+Check workflow permissions, the worker handoff and the published head in the catalog suites.
+
+## Deployment plan
+
+Run discovery from `main` and verify the state signature and public receipt. Check eligibility before
+starting a manual improvement. Keep recurring implementation disabled during the pilot.
+
+## Related work
+
+Follow-up to #2604 and #3100. Base branch is `main`.
+
+## Checklist
+
+- [ ] Exercise the signing and publication contracts locally.
+- [ ] Confirm CI and review on the current commit.
