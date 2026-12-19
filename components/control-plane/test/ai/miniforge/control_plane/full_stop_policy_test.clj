@@ -32,6 +32,19 @@
     (is (not (permits? (assoc-in valid [:session :mfa?] false))))
     (is (not (permits? (assoc-in valid [:session :expires-at] end))))))
 
+(deftest ^{:stratum 1} test-requester-vote-is-explicit-and-counts-at-most-once
+  (let [requester (fixture/vote fixture/operator)
+        other (fixture/vote (first fixture/approvers))
+        votes [:decision :approval/approvers]
+        distinct? [:access :approval/require-different-principal?]
+        enabled (assoc-in (scenario) distinct? false)
+        approved (assoc-in enabled votes [requester other])]
+    (is (permits? approved))
+    (is (not (permits? (assoc-in approved distinct? true))))
+    (is (not (permits? (update-in approved [:access :approval/eligible] disj fixture/operator))))
+    (doseq [insufficient [[other] [requester] [requester requester] [requester other requester]]]
+      (is (not (permits? (assoc-in enabled votes insufficient)))))))
+
 (deftest ^{:stratum 1} test-approval-requires-distinct-timely-eligible-humans
   (let [{:keys [action session access decision] :as valid} (scenario)
         [alice bob] (:approval/approvers decision)
