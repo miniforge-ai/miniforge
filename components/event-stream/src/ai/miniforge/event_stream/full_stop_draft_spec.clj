@@ -42,7 +42,7 @@
    [:status [:= :failure]] [:executed-at inst?]
    [:error [:map {:closed true} [:reason [:enum :audit-unavailable :containment-incomplete]]]]
    [:stop/local-admission observation] [:stop/durable-fence observation]
-   [:stop/egress observation] [:stop/credentials observation] [:stop/termination observation]
+   [:stop/egress observation] [:stop/access-revocation observation] [:stop/termination observation]
    [:stop/unresolved-effects [:or [:= :unknown] [:vector :uuid]]]])
 
 (def ^{:stratum 1 :private true} request

@@ -18,6 +18,6 @@
        (= scope prior [:workflow (:workflow/id event)])
        (= (:workflow/id event) (get-in event [:action/target :target-id]))
        (uuid? (:action/id event))
-       (= (select-keys parent request-keys) (select-keys event request-keys))))
+       (every? #(= (get parent %) (get event %)) request-keys)))
 
 (comment ::request-before-outcome)

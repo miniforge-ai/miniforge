@@ -36,12 +36,22 @@
         expected (assoc outcome :event/sequence-number 1)]
     (is (anomaly/anomaly? (model/candidate empty-journal scope outcome)))
     (is (anomaly/anomaly? (model/candidate state [:workflow (random-uuid)] outcome)))
-    (doseq [path [[:event/parent-id] [:action/id] [:workflow/id] [:org/id]
+    (doseq [path [[:event/parent-id] [:action/id] [:workflow/id] [:org/id] [:workspace/id] [:repo/id]
                   [:action/target :target-context :workflow/identity-digest]]]
       (let [foreign (assoc-in outcome path (if (= :action/target (first path)) (format "%064x" 2) (random-uuid)))]
         (is (anomaly/anomaly? (model/candidate state scope foreign)))
         (is (anomaly/anomaly? (reopen scope request foreign)))))
     (is (= expected (model/candidate state scope outcome)))
     (is (= expected (model/candidate (reopen scope request outcome) scope outcome)))))
+
+(deftest ^{:stratum 1} test-optional-context-compares-values-on-append-and-reopen
+  (let [[scope parent child] (pair)]
+    (doseq [k [:org/id :workspace/id :repo/id]
+            [request outcome] [[(dissoc parent k) (assoc child k nil)]
+                               [(assoc parent k nil) (dissoc child k)]]]
+      (let [state (model/accept (model/empty-state) scope request)
+            expected (assoc outcome :event/sequence-number 1)]
+        (is (= expected (model/candidate state scope outcome)))
+        (is (= expected (model/candidate (reopen scope request outcome) scope outcome)))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.event-stream.full-stop-link-test))

@@ -25,7 +25,7 @@
         observations {:status :failure :executed-at (:event/timestamp draft)
                       :error {:reason :audit-unavailable}
                       :stop/local-admission :confirmed :stop/durable-fence :unavailable
-                      :stop/egress :not-attempted :stop/credentials :unconfirmed
+                      :stop/egress :not-attempted :stop/access-revocation :unconfirmed
                       :stop/termination :confirmed :stop/unresolved-effects :unknown}]
     (merge draft (select-keys parent [:scope/type :action/id :action/type :action/target])
            {:event/parent-id (:event/id parent) :action/result observations})))
