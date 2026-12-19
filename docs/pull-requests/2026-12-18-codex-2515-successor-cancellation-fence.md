@@ -23,7 +23,11 @@ replacement placement.
 - Add a nested worker-model cancellation-fence interface that resolves and
   retains the root scope, root job attempt, exact leaf ID, worker attempt and
   attachment digest. Read confirms existing matching evidence.
-- Refuse reservations after a leaf fence, including unresolved fence publication.
+- Claim an active leaf's cancelled placement outcome under the same lock as terminal outcome publication.
+  A completed placement cannot be newly fenced; an already failed and deleted source with an accepted
+  checkpoint can be fenced against continuation.
+- Refuse reservations after a leaf fence, including unresolved fence publication. A durable cancelled
+  outcome also permits recovery of an interrupted marker publication.
 - Follow acknowledged successor links only. Traversal is bounded to 256 placements;
   an unattached, unconfirmed or deeper chain remains unresolved.
 

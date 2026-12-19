@@ -24,7 +24,8 @@
 (defn ^{:stratum 0} fence!
   "Resolve the exact root job scope/run/attempt and follow its immutable
    successors. Acknowledge a stop fence at its currently attached leaf,
-   serialized against any further successor reservation. Return the exact
+   serialized against any further successor reservation and terminal outcome
+   publication. Return the exact
    leaf with :placement/stop-fence or an anomaly. Traversal is bounded;
    unattached or unresolved targets are refused."
   [environment root]

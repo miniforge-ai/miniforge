@@ -146,7 +146,9 @@
             (is (= fenced (fence/read-fence! environment job)))
             (is (= marker (:placement/stop-fence (fence/fence! environment job))))
             (is (anomaly/anomaly? (fence/fence! environment (assoc-in job [:stop/scope 0] (str (random-uuid))))))
-            (approve-and-settle! environment authority target)
+            (is (= :cancelled ((:reconcile-placement-outcome! authority) (:placement/id target))))
+            (is (anomaly/anomaly? ((:record-placement-outcome! authority) (:placement/id target) :completed)))
+            (is (true? (hosted/recover-placement! environment authority target)))
             (is (anomaly/anomaly? (reserve! (authority-for options) target (next-plan! root next-plan) options)))
             (let [reopened (fence/read-fence! environment job)]
               (is (= :settled (:placement/state reopened)))

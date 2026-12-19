@@ -23,7 +23,6 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.tenancy.interface :as tenancy]
-   [ai.miniforge.worker-model.control-ledger :as control]
    [ai.miniforge.worker-model.hosted-cancellation-record :as record]
    [ai.miniforge.worker-model.hosted-placement :as placement]
    [ai.miniforge.worker-model.hosted-placement-index :as index]
@@ -65,40 +64,27 @@
   (and (string? (:placement/id candidate)) (= (:placement/id handoff) (:placement/predecessor-id candidate))
        (= (inc (:placement/attempt handoff)) (:placement/attempt candidate))))
 
-(defn- ^{:stratum 0} leaf-marker! [ledger root root-id handoff mode stored]
-  (let [key (record/key-for (:placement/id handoff))
-        marker (record/marker root root-id handoff)
-        fenced (assoc handoff :placement/stop-fence marker)]
-    (cond
-      (and (= 1 (:ledger/revision stored)) (= marker (:ledger/entry stored))) fenced
-      (anomaly/anomaly? stored)
-      (anomaly/let-ok [resumed (control/resume-pending! ledger key marker)]
-        (if (:ledger/revision resumed) fenced stored))
-      (= ledger/absent stored)
-      (when (= :fence mode)
-        (anomaly/let-ok [_ (index/ensure-entry! ledger key marker)]
-          fenced))
-      :else (credential/denied))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode]
+(defn- ^{:stratum 1} leaf! [{:keys [authority-ledger] :as options} root root-id expected mode continuation?]
   (let [id (:placement/id expected)]
     (placement/with-placement! options id
       #(anomaly/let-ok [linked (ledger/read-entry authority-ledger (link/key-for id))]
          (let [marker (ledger/read-entry authority-ledger (record/key-for id))]
            (cond
              (not= ledger/absent linked) (if (= ledger/absent marker) :follow (credential/denied))
-             (and (= :read mode) (= ledger/absent marker)) nil
              :else
              (anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
                               _ (when-not (= id (get-in intent [:ledger/entry :placement/request :environment/placement-id]))
                                   (credential/denied))
                               handoff (index/read-placement authority-ledger (:ledger/entry intent))]
-               (if (and (attached? root expected handoff)
-                        (or (not= ledger/absent marker) (empty? (:placement/unresolved handoff))))
-                 (leaf-marker! authority-ledger root root-id handoff mode marker)
-                 (credential/denied)))))))))
+               (cond
+                 (and (= :read mode) (= ledger/absent marker) (not= :cancelled (:placement/outcome handoff))) nil
+                 (and (attached? root expected handoff)
+                      (or (not= ledger/absent marker) (= :cancelled (:placement/outcome handoff))
+                          (empty? (:placement/unresolved handoff))))
+                 (record/claim-outcome! authority-ledger root root-id handoff mode marker continuation?)
+                 :else (credential/denied)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -110,7 +96,12 @@
         nil
         (loop [handoff initial remaining max-chain-depth]
           (if (and (pos? remaining) (string? (:placement/id handoff)))
-            (anomaly/let-ok [result (leaf! options root (:placement/id initial) handoff mode)]
+            (anomaly/let-ok [_ (when (contains? (:placement/unresolved handoff) :outcome)
+                                   (placement/reconcile-outcome! options (:placement/id handoff)))
+                             continuation (when (and (= :fence mode) (= :settled (:placement/state handoff))
+                                                    (= :failed (:placement/outcome handoff)))
+                                             (successor/continuation-source! options root-ledger environment (:placement/id handoff)))
+                             result (leaf! options root (:placement/id initial) handoff mode (some? continuation))]
               (if (= :follow result)
                 (anomaly/let-ok [next (successor/lookup! options root-ledger environment (:placement/id handoff))]
                   (if (next? handoff next) (recur next (dec remaining)) (credential/denied)))
