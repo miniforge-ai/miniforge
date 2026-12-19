@@ -25,6 +25,7 @@
    [ai.miniforge.job-runner-environment.placement :as placement]
    [ai.miniforge.job-runner-environment.cleanup :as cleanup]
    [ai.miniforge.job-runner-environment.launch :as launch]
+   [ai.miniforge.job-runner-environment.supervisor :as supervisor]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.worker-model.interface :as model]
    [malli.core :as m]))
@@ -40,16 +41,11 @@
    [:generate! fn?]
    [:load-workflow fn?]
    [:placement! fn?]
-   [:run-placed! fn?]])
+   [:run-placed! fn?]
+   [:recover-plan! {:optional true} fn?]])
 
 (def ^{:stratum 0} ^:private t
   (messages/create-translator "config/job-runner-environment/messages/system.edn" :job-runner-environment/messages))
-
-(defn- ^{:stratum 0} driver [runtime]
-  {:write-ready? (get-in runtime [:authority :placement-ready?])
-   :load-workflow (:load-workflow runtime)
-   :run-workflow! (fn [workflow id inputs] (placement/run-workflow! runtime workflow id inputs {}))
-   :run-limited-workflow! (partial placement/run-workflow! runtime)})
 
 (defn ^{:stratum 0} recover-placement!
   "Recover a pending placement against its original pinned lease store."
@@ -65,6 +61,15 @@
               (cond
                 (m/validate env/Lease recovered) (cleanup/finish! pinned authority acting recovered credential-id id)
                 (true? (env/placement-absent? pinned acting request)) (cleanup/settle-without-lease! authority id true)))))))))
+
+(defn- ^{:stratum 0} driver [{:keys [environment authority recover-plan!] :as runtime} resume! cleanup!]
+  (cond-> {:write-ready? (:placement-ready? authority)
+           :load-workflow (:load-workflow runtime)
+           :run-workflow! (fn [workflow id inputs] (placement/run-workflow! runtime workflow id inputs {}))
+           :run-limited-workflow! (partial placement/run-workflow! runtime)}
+    recover-plan! (assoc :with-run! (partial supervisor/with-run! environment)
+                         :recover-workflow!
+                         (partial supervisor/recover! runtime resume! cleanup!))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -89,14 +94,19 @@
             (launch/start-worker! (assoc options :environment pinned :authority hosted)
                                   plan lease id binding (volatile! nil))))))))
 
-(defn ^{:stratum 1} environment-runner
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} environment-runner
   "Queue a claimed workflow before acquiring resources. The trusted placement
    port takes workflow, run ID, inputs and requested resources, and returns
    the admitted acting context, request, grants, config, attempt and prompt.
    run-placed! receives the workflow, run ID, inputs and admitted worker
-   controller/session/lease and a renewal callback (zero arguments for the
-   credential on the reconciled active turn, or an explicit retained digest).
-   It is responsible for independent business
+   controller/session/lease and an optional manual renewal callback. The
+   runner renews the active credential while the workflow runs. A trusted
+   :recover-plan! receives workflow, run ID, inputs, resources, attempt and
+   retained handoff; it reconstructs the original admitted plan, and enables
+   running-job recovery. Reentered run-placed! must reconcile its business
+   effects and acceptance using the original run/attempt. It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires
    a durable lease ledger. Pass the JobRunner settings EDN as the second arg."
@@ -113,7 +123,10 @@
                                                              :credential-ttl-seconds credential-ttl-seconds})
                                      (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
                                                           (t :anomalies.job-runner-environment/authority-unavailable) {}))]
-           (runner/in-process-runner (driver (assoc options :authority hosted :environment pinned)) settings))
+           (runner/in-process-runner
+            (driver (assoc options :authority hosted :environment pinned)
+                    (partial resume-placement! (assoc options :environment pinned))
+                    (partial recover-placement! pinned hosted)) settings))
          (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
                               (t :anomalies.job-runner-environment/authority-unavailable) {})))
      (anomaly/sub-anomaly :invalid-input :anomalies.job-runner-environment/invalid-options
