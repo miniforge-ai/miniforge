@@ -47,7 +47,7 @@ Application: a test fixture, and a one-function fix in the file lookup. The
       not answer within a minute are stopped, and the check fails.
    6. `:check/writes-survive-a-restart`: a reopened store reads and lists the
       entry at its revision. It takes the next write and gives it a later revision. That write is there
-      too, in that store and in one opened after it.
+      too, in the original, restarted and newly opened stores.
    7. `:check/cut-off-store-is-unavailable`: a store that cannot reach its
       storage says so for a read, a write and a listing.
    8. `:check/write-refused-to-others`: another identity can neither change
@@ -72,7 +72,8 @@ where the new check failed.
    `projects/agent-environments`. The memory ledger passes five, and the
    three that need a hook are unrun.
 2. Broken stores each fail the checks that cover their fault, and no others.
-   The two tables in `broken_ledgers_test.clj` list them.
+   The two tables in `broken_ledgers_test.clj` list them. A regression also
+   checks that stale reads or listings on the original store fail the restart check.
 3. 54 deliberate changes to the new code, one at a time, were each caught by
    a test. One other was not tried: without the latch that lets the writers
    go together, the race only becomes less likely.

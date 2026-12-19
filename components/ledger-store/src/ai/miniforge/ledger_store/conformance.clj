@@ -88,7 +88,7 @@
 (defn ^{:stratum 0} survives-restart
   "What was acknowledged is there, at its revision, in a store opened after
    a restart, which takes the next write and gives it a later revision. That
-   write is there in turn, in this store and in one opened after it. Nil
+   write is there in turn, in the original, restarted and newly opened stores. Nil
    when the target has no `reopen`."
   [{:keys [store reopen]}]
   (when reopen
@@ -105,7 +105,7 @@
           detail {:read? (= kept read) :listed? (= {k kept} listed)
                   :stale stale
                   :later? (and (= :written (t/outcome answer)) (< two (:ledger/revision answer)))
-                  :kept? (every? #(= newest (ledger/read-entry % k) (get (t/rows % [k]) k)) [restarted (reopen)])}]
+                  :kept? (every? #(= newest (ledger/read-entry % k) (get (t/rows % [k]) k)) [store restarted (reopen)])}]
       [(= {:read? true :listed? true :stale :conflict :later? true :kept? true} detail) detail])))
 
 (defn ^{:stratum 0} cut-off-unavailable
