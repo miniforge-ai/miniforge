@@ -227,6 +227,70 @@
           (is (= :cancelled ((:reconcile-placement-outcome! authority) (:placement/id source))))
           (is (anomaly/anomaly? ((:record-placement-outcome! authority) (:placement/id source) :completed))))))))
 
+(deftest ^{:stratum 2} durable-stop-refuses-live-worker-authority-before-cleanup
+  (doseq [interruption [:outcome :marker :model-claim]]
+    (fixture/with-root
+      (fn [root]
+        (let [{:keys [environment options commands]} (fixture/runtime root)
+              generated (atom 0)
+              options (assoc options :load-workflow identity :run-placed! (constantly :completed)
+                             :generate! (fn [_] (swap! generated inc)))
+              authority (authority-for options)
+              _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+              plan (fixture/plan root (random-uuid) {})
+              job (root-for plan)
+              {:placement/keys [id binding lease] :as source} (attach! environment authority plan (root-placement! authority plan options))
+              acting (:acting plan)
+              _ (is (:ledger/revision ((:record-launch! authority) binding fixture/profile (:gateway-url options))))
+              started (hosted/resume-placement! options plan source)
+              digest (get-in started [:session :session/credential-id])
+              token (some->> @commands (keep :exec/stdin) first str/trim)
+              input "fixture context"
+              effect-id (fixture/approve! root authority acting binding input)
+              request {:model/effect-id effect-id :model/input input}
+              publish! durability/publish-bytes!
+              interrupted? (atom false)
+              outage (anomaly/anomaly :unavailable "fixture cancellation publication interrupted" {})]
+          (is (string? digest))
+          (is (= digest (:credential/id ((:renew-placement-credential! authority) id acting binding fixture/profile digest))))
+          (is (= digest (:credential/id ((:renew-active-placement-credential! authority) id acting binding fixture/profile))))
+          (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+          (if (= :model-claim interruption)
+            (let [dispatch! env/model-dispatch!]
+              (with-redefs [env/model-dispatch! (fn [& args]
+                                                 (is (= :cancelled (:placement/outcome (fence/fence! environment job))))
+                                                 (apply dispatch! args))]
+                (is (anomaly/anomaly? (model/invoke! (:ports authority) fixture/profile token request)))))
+            (do
+              (with-redefs [durability/publish-bytes!
+                            (fn [tmp bytes place!]
+                              (let [body (String. ^bytes bytes "UTF-8")
+                                    outcome? (str/includes? body ":placement/outcome :cancelled")]
+                                (if (or @interrupted?
+                                        (case interruption
+                                          :outcome outcome?
+                                          :marker (and (not outcome?) (str/includes? body ":stop/target-digest"))))
+                                  (do (reset! interrupted? true) outage)
+                                  (publish! tmp bytes place!))))]
+                (is (anomaly/anomaly? (fence/fence! environment job))))
+              (is @interrupted?)))
+          (let [peer (authority-for options)
+                refuse! (fn []
+                          (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting binding fixture/profile digest)))
+                          (is (anomaly/anomaly? ((:renew-active-placement-credential! peer) id acting binding fixture/profile)))
+                          (is (anomaly/anomaly? ((:issue-turn-credential! peer) id acting binding fixture/profile)))
+                          (is (anomaly/anomaly? ((:with-worker-record! peer) id binding (fn [& _] (is false "Unexpected worker operation")))))
+                          (is (nil? (:model/effect-id ((:prepare! peer) token fixture/profile input))))
+                          (is (anomaly/anomaly? (model/invoke! (:ports peer) fixture/profile token request)))
+                          (is (zero? @generated)))]
+            (is (= lease (:environment/lease (env/active-lease environment acting lease))))
+            (when (= :marker interruption)
+              (is (= :cancelled ((:reconcile-placement-outcome! peer) id))))
+            (refuse!)
+            (is (= :cancelled (:placement/outcome (fence/read-fence! environment job))))
+            (refuse!)
+            (is (true? (hosted/recover-placement! environment peer source)))))))))
+
 (deftest ^{:stratum 2} completed-placement-wins-before-a-fresh-cancellation
   (fixture/with-root
     (fn [root]
