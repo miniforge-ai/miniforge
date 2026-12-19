@@ -10,7 +10,7 @@
 (defn- ^{:stratum 0} capture! [start! pending marker messages]
   (if-some [handle (start!)]
     (do (vreset! pending handle) marker)
-    (report/unconfirmed messages false)))
+    (report/not-submitted messages)))
 
 (defn- ^{:stratum 0} observe-with-exception-handling [observe! handle messages]
   (try

@@ -4,6 +4,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [clojure.test :refer [deftest is]]))
@@ -19,10 +20,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check-expiry! [{:keys [host/clock] :as fixture}]
+(defn- ^{:stratum 1} check-expiry! [boundary {:keys [host/clock] :as fixture}]
   (let [reads (atom 0)
-        elapsed (atom 0)]
-    (with-redefs [authority/call! (partial timing/delayed-admission! authority/call! reads elapsed @clock)]
+        elapsed (atom 0)
+        delay-at (fn [stage operation]
+                   (if (= stage boundary) (partial timing/delayed-admission! operation reads elapsed @clock) operation))]
+    (with-redefs [authority/call! (delay-at :admission authority/call!)
+                  dispatch/launch-blocked? (delay-at :launch dispatch/launch-blocked?)]
       (check-refusal! fixture))
     (is (= 2 @reads))
     (is (pos? @elapsed))))
@@ -37,7 +41,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-expiry-during-the-final-durable-read-refuses-the-patch
-  (trial/with-executable check-expiry!))
+  (doseq [boundary [:admission :launch]]
+    (trial/with-executable (partial check-expiry! boundary))))
 
 (deftest ^{:stratum 2} test-revocation-during-the-host-clock-read-refuses-the-patch
   (trial/with-executable check-revocation!))

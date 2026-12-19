@@ -91,6 +91,19 @@
     (is (= :failed (:effect/outcome (effect/call-with-provider-handoff! fixture/dispatch! (constantly nil) forbidden))))
     (is (= :unknown-outcome (:effect/outcome (effect/call-with-provider-handoff! fixture/dispatch! forbidden forbidden))))))
 
+(deftest ^{:stratum 1} test-known-no-submission-uses-a-distinct-provider-diagnostic
+  (let [{:dispatch/keys [unconfirmed-message invalid-message]} (fixture/provider-messages)
+        not-submitted (:dispatch/unconfirmed-message (fixture/messages))
+        diagnostic (effect/provider-dispatch-diagnostics unconfirmed-message invalid-message not-submitted)
+        declined (effect/call-with-provider-handoff! fixture/dispatch! (constantly nil) forbidden diagnostic)
+        lost (effect/call-with-provider-handoff! fixture/dispatch! forbidden forbidden diagnostic)]
+    (is (= :failed (:effect/outcome declined)))
+    (is (= not-submitted (:effect/failure declined)))
+    (is (= :unknown-outcome (:effect/outcome lost)))
+    (is (= unconfirmed-message (:effect/failure lost)))
+    (is (= :invalid-input (:anomaly/type (effect/provider-dispatch-diagnostics
+                                          unconfirmed-message invalid-message nil))))))
+
 (deftest ^{:stratum 1} test-admission-cannot-substitute-a-handle-or-observe-a-foreign-callback
   (let [calls (atom 0)
         start! (partial counted-launch! calls)]
