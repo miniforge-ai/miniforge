@@ -2,33 +2,98 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test
   (:require [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as recovery]
-            [clojure.test :refer [deftest is]]))
+            [ai.miniforge.phase-opsv.kubernetes-handoff-workers :as worker]
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
+            [clojure.test :refer [deftest is]])
+  (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} observe-during-stop! [observed observe! {:keys [host/supervisor host/runtime host/clock request]} & args]
+(def ^{:stratum 0 :private true} unsettled-commit
+  {:settled? false :state :committing})
+
+(def ^{:stratum 0 :private true} stop-while-pending-timeout-ms 3000)
+
+(defn- ^{:stratum 0} stop-status! [{:keys [host/supervisor host/runtime host/clock request]}]
   (let [report (phase/stop-supervised-runs! supervisor @clock)
         record (effect/read-record (:effects-directory runtime) (:effect/id request))]
-    (reset! observed {:settled? (:effects-settled? report) :state (:effect/state record)})
-    (apply observe! args)))
+    {:settled? (:effects-settled? report) :state (:effect/state record)}))
+
+(defn- ^{:stratum 0} confirm-admission-return! [returned dispatch! & args]
+  (let [result (apply dispatch! args)]
+    (deliver returned true)
+    result))
+
+(defn- ^{:stratum 0} signal-observer! [returned observing observe! & args]
+  (is (realized? returned) "trial admission has already returned at observation entry")
+  (deliver observing true)
+  (apply observe! args))
+
+(defn- ^{:stratum 0} run-trial-while-stopping! [stop! ^CompletableFuture pending observing invoke!]
+  (let [finished (promise)
+        trial-worker (future (worker/run-until-finished! finished invoke!))]
+    (try
+      (is (true? (deref observing worker/timeout-ms false)))
+      (stop! pending)
+      (deref trial-worker worker/timeout-ms nil)
+      (finally
+        (.cancel pending true)
+        (worker/join! finished trial-worker)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-restoration! [scenario]
   (let [stopped (->> scenario (recovery/stop! :cancelled) recovery/safe-mode!)
-        observed (atom nil)]
-    (with-redefs [http/observe! (partial observe-during-stop! observed http/observe! stopped)]
+        observed (atom nil)
+        observe! http/observe!]
+    (with-redefs [http/observe! (fn [& args]
+                                 (reset! observed (stop-status! stopped))
+                                 (apply observe! args))]
       (let [[result calls] (recovery/execute stopped)]
         (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (recovery/mutations calls))))
-        (is (= {:settled? false :state :committing} @observed))))))
+        (is (= unsettled-commit @observed))))))
+
+(defn- ^{:stratum 1} stop-and-release! [scenario ^CompletableFuture pending]
+  (let [finished (promise)
+        stop-worker (future (worker/run-until-finished! finished (partial stop-status! scenario)))]
+    (try
+      ;; Keep the reply incomplete until a different thread has returned from stop.
+      (let [report (deref stop-worker stop-while-pending-timeout-ms ::timeout)]
+        (is (= unsettled-commit report))
+        (is (not (.isDone pending)))
+        (when (= unsettled-commit report)
+          (is (some? (:grant/revoked-at (trial/current-grant scenario))))))
+      (finally
+        (.complete pending (trial/response scenario))
+        (worker/join! finished stop-worker)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} safe-mode-does-not-report-in-flight-restoration-as-settled
   (recovery/with-input check-restoration!))
+
+(deftest ^{:stratum 2} stop-does-not-report-a-handed-off-replica-effect-as-settled
+  (trial/with-executable
+    (fn [scenario]
+      (let [returned (promise)
+            observing (promise)
+            pending (CompletableFuture.)]
+        (with-redefs [dispatch/dispatch! (partial confirm-admission-return! returned dispatch/dispatch!)
+                      http/observe! (partial signal-observer! returned observing http/observe!)]
+          (let [stop! (partial stop-and-release! scenario)
+                [result calls] (trial/with-pending-response scenario pending
+                                  (partial run-trial-while-stopping! stop! pending observing))]
+            (is (= :succeeded (:effect/state result)))
+            (is (= 1 (count (trial/mutations calls))))
+            ;; Reading the closed forward fence does not issue another stop.
+            (is (= {:stopped? true :in-flight 0}
+                   (select-keys (actuation/mutation-status (get-in scenario [:host/runtime :fence]))
+                                [:stopped? :in-flight])))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-recovery-accounting-integration-test))

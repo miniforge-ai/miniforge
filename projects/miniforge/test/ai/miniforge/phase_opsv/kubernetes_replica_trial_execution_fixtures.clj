@@ -37,6 +37,9 @@
 (defn ^{:stratum 0} execute-response [fixture pending on-read!]
   (wire/execute-response phase/execute-kubernetes-replica-trial! fixture pending on-read!))
 
+(defn ^{:stratum 0} with-pending-response [fixture pending run!]
+  (wire/with-response phase/execute-kubernetes-replica-trial! fixture pending (constantly nil) run!))
+
 (defn- ^{:stratum 0} configured [f fixture]
   (let [request (:trial/request fixture)
         [proposal _] (trial/prepare fixture (:trial/routes fixture))]
