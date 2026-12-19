@@ -104,7 +104,11 @@
    :begin-placement! retains a cleanup intent before acquisition; the
    placement lease and credential ports attach immutable observations.
    :pending-placements lists outstanding handoffs for a trusted supervisor,
-   which calls :finish-placement! after verified withdrawal and release."
+   which calls :finish-placement! after verified withdrawal and release.
+   :placements-for-run includes retained settled outcomes; an unidentified
+   intent may require exact lookup from the original trusted plan before a
+   new placement. :reconcile-placement-intent! and
+   :reconcile-placement-outcome! confirm interrupted matching publications."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)

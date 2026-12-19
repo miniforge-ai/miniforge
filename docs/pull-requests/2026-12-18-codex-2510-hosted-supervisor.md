@@ -27,8 +27,10 @@ ports from #3090 and #3098.
 - The optional hosted `:recover-plan!` port must load the original admitted
   plan from trusted deployment state. It receives the loaded workflow, run
   ID, submitted inputs, requested resources, attempt and retained placement.
-  A nil placement identifies a verified pre-placement interruption. An
-  attached lease with a positively absent launch reservation is cleaned
+  Recovery resolves the exact deterministic intent from that plan before
+  submitting any previously unplaced workload. Acknowledged jobs can
+  reconcile even while an unrelated publication remains unresolved.
+  An attached lease with a positively absent launch reservation is cleaned
   before the attempt fails. Placement records retain the existing credential
   and prompt digests.
 - The same host-owned run lock covers normal execution and replay. A
@@ -37,8 +39,9 @@ ports from #3090 and #3098.
   acceptance and effect state by original job and attempt.
 - A definitive outcome is retained before cleanup. The runner retries
   withdrawal/release from that record and can finish the job after losing the
-  previous final-state acknowledgment. Uncertain recovery remains running
-  for another supervised pass.
+  previous final-state acknowledgment. If an outcome publication was
+  interrupted, recovery confirms its original fenced value before evaluating
+  expiry or cleanup. Uncertain recovery remains running for another pass.
 - A dedicated per-active-workflow renewal task runs at one third of the
   configured credential lifetime. Renewal of the active session uses the
   existing lease, grant and credential fences. Expired or revoked bearers
@@ -52,8 +55,11 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, job-service execution and JobRunner port suites
-  passed 31 tests and 294 assertions.
+  passed 33 tests and 326 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
+- Review regressions exercise unrelated interrupted intents and both completed
+  and cancelled outcome publication faults across expiry, plus pre-placement
+  reentry. The focused review rerun passed 3 tests and 36 assertions.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions.
 - CI and current-head review cover the final PR.
