@@ -108,20 +108,7 @@ jobs:
           path: request
       - name: Configure disposable signing for worker commits without catalog access
         working-directory: source
-        run: |
-          key="$RUNNER_TEMP/catalog-worker"
-          agent="$(ssh-agent -a "$key.sock" -s)"
-          eval "$agent"
-          trap 'rm -f "$key"' EXIT
-          ssh-keygen -q -t ed25519 -N '' -f "$key"
-          ssh-add "$key"
-          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-          echo "factory@miniforge.ai $(cat "$key.pub")" > "$key.allowed"
-          git config --global gpg.format ssh
-          git config --global gpg.ssh.allowedSignersFile "$key.allowed"
-          git config --global user.signingkey "$key.pub"
-          git config --global commit.gpgsign true
-          bb catalog:configure --source "$GITHUB_WORKSPACE/source"
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --worker
       - name: Prepare a reviewed commit with read-only repository access
         working-directory: source
         env:
@@ -130,15 +117,12 @@ jobs:
           MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
           GH_TOKEN: ${{ github.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
-        run: |
-          bb miniforge catalog execute --source "$GITHUB_WORKSPACE/source" \
-            --request "$GITHUB_WORKSPACE/request/request.json" --output "$GITHUB_WORKSPACE/implementation"
-          result="$GITHUB_WORKSPACE/implementation/result.json"
-          status="$(jq -er '.status' "$result")"
-          if [ "$status" = prepared ]; then
-            reviewed="$(jq -er '.prepared["commit-sha"]' "$result")"
-            git verify-commit -- "$reviewed"
-          fi
+        run: >-
+          bb miniforge catalog execute --source "$GITHUB_WORKSPACE/source"
+          --request "$GITHUB_WORKSPACE/request/request.json" --output "$GITHUB_WORKSPACE/implementation"
+      - name: Verify the worker signature without model credentials
+        working-directory: source
+        run: bb catalog:verify-worker "$GITHUB_WORKSPACE/implementation/result.json"
       - uses: actions/upload-artifact@v4
         if: always() && !cancelled()
         with:

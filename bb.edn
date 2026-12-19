@@ -845,6 +845,11 @@
    :requires ([oss-operations])
    :task (oss-operations/configure! *command-line-args*)}
 
+  catalog:verify-worker
+  {:doc "Verify the disposable signature before handing off a prepared catalog commit"
+   :requires ([oss-operations])
+   :task (oss-operations/verify-worker! *command-line-args*)}
+
   catalog:check-outcome
   {:doc "Check the persisted result of the current implementation turn"
    :requires ([oss-operations])

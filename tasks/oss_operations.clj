@@ -70,6 +70,29 @@
   (command! directory "git" "config" "user.name" name)
   (command! directory "git" "config" "user.email" email))
 
+(defn ^{:stratum 1} worker-signing! [source temp environment]
+  (let [key (str (fs/path temp "catalog-worker"))
+        socket (str key ".sock")
+        public (str key ".pub")
+        allowed (str key ".allowed")]
+    (process/shell {:out :string} "ssh-agent" "-a" socket "-t" "3600" "-s")
+    (try
+      (command! source "ssh-keygen" "-q" "-t" "ed25519" "-N" "" "-f" key)
+      (process/shell {:extra-env {"SSH_AUTH_SOCK" socket}} "ssh-add" key)
+      (finally (fs/delete-if-exists key)))
+    (spit allowed (str "factory@miniforge.ai " (slurp public)))
+    (doseq [[setting value] [["gpg.format" "ssh"] ["gpg.ssh.allowedSignersFile" allowed]
+                             ["user.signingkey" public] ["commit.gpgsign" "true"]]]
+      (command! source "git" "config" "--local" setting value))
+    (spit environment (str "SSH_AUTH_SOCK=" socket "\n") :append true)))
+
+(defn ^{:stratum 1} verify-worker! [[result]]
+  (let [record (json/parse-string (slurp result) true)]
+    (checked [:enum "prepared" "failed" "tabled"] (:status record))
+    (when (= "prepared" (:status record))
+      (command! "." "git" "verify-commit" "--"
+                (checked [:re #"[a-f0-9]{40}"] (get-in record [:prepared :commit-sha]))))))
+
 (defn ^{:stratum 1} setup-factory! []
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
@@ -97,5 +120,7 @@
 (defn ^{:stratum 2} configure! [args]
   (let [opts (cli/parse-opts args)]
     (configure-repository! (:source opts) "Miniforge improvement factory" "factory@miniforge.ai")
+    (when (:worker opts)
+      (worker-signing! (:source opts) (System/getenv "RUNNER_TEMP") (System/getenv "GITHUB_ENV")))
     (when (:state opts) (configure-repository! (:state opts) "Miniforge catalog" "catalog@miniforge.ai"))
     (when (:authenticate opts) (command! (:source opts) "gh" "auth" "setup-git"))))

@@ -51,14 +51,25 @@
     (is (every? #{"OSS_DISCOVERY_OPENROUTER_API_KEY" "OPENROUTER_API_KEY"}
                 (map second (re-seq #"secrets\.([A-Z_]+)" worker-text))))
     (is (not (str/includes? worker-text "oss-catalog-state")))
-    (is (str/includes? worker-text "commit.gpgsign true"))
-    (is (str/includes? worker-text "git verify-commit"))
+    (is (str/includes? worker-text "--worker"))
+    (is (str/includes? worker-text "bb catalog:verify-worker"))
     (is (= "cycle" (:needs worker)))
     (is (= #{"cycle" "implementation"} (set (get-in jobs [:open-pr :needs]))))
     (doseq [job [:cycle :open-pr :publish]
             step (get-in jobs [job :steps])]
       (is (not= "true" (get-in step [:with :factory])))
       (is (not (re-find #"catalog\s+execute|catalog:experiment" (get step :run "")))))))
+
+(deftest ^{:stratum 0} only-a-prepared-worker-result-can-supply-a-commit-for-verification
+  (let [sha (apply str (repeat 40 "a"))
+        calls (atom [])]
+    (with-redefs [operations/command! (fn [& args] (swap! calls conj args))]
+      (doseq [status ["failed" "tabled"]]
+        (operations/verify-worker! [(java.io.StringReader. (str "{\"status\":\"" status "\"}"))]))
+      (is (thrown? Exception (operations/verify-worker! [(java.io.StringReader. "{\"status\":\"prepared\"}")])))
+      (operations/verify-worker! [(java.io.StringReader.
+                                   (str "{\"status\":\"prepared\",\"prepared\":{\"commit-sha\":\"" sha "\"}}"))])
+      (is (= [["." "git" "verify-commit" "--" sha]] @calls)))))
 
 (deftest ^{:stratum 0} discovery-only-grants-write-access-for-verified-publication
   (let [job (get-in (yaml/parse-string (slurp ".github/workflows/oss-discovery.yml")) [:jobs :catalog])
