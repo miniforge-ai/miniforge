@@ -80,9 +80,12 @@
 (defn ^{:stratum 2} recover! [runner launch]
   (call :recover! [:tuple [:and schema/Launch [:fn :launch/recovery-attempt]]] queued?
         (fn [adapter request]
-          (if (satisfies? protocol/RunningRecovery adapter)
-            (protocol/recover! adapter request)
-            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-recovery {})))
+          (cond
+            (not (satisfies? protocol/RunningRecovery adapter))
+            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-recovery {})
+            (and (seq (:launch/resources request)) (not (resource-limits? adapter)))
+            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
+            :else (protocol/recover! adapter request)))
         runner [launch]))
 
 (defn ^{:stratum 2} shutdown! [runner]

@@ -94,7 +94,9 @@
    resources, enforces them for that execution, and returns the same outcome.
    An optional bounded :write-ready? probe confirms the driver's required stores.
    :recover-workflow! receives the loaded workflow, run ID, inputs,
-   resources and exact attempt. It can return :pending for uncertain recovery.
+   resources and exact attempt. With this port configured both initial and
+   recovery execution can return :pending to leave a running attempt for
+   reconciliation without a terminal outcome.
    :with-run! receives the run ID, optional recovery attempt and a thunk containing claim, execution
    and outcome; a driver may refuse ownership without calling the thunk."
   ([driver]

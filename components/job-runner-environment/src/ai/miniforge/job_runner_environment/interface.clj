@@ -104,8 +104,8 @@
    controller/session/lease and an optional manual renewal callback. The
    runner renews the active credential while the workflow runs. A trusted
    :recover-plan! receives workflow, run ID, inputs, resources, attempt and
-   retained handoff; it reconstructs the original admitted plan, and enables
-   running-job recovery. Reentered run-placed! must reconcile its business
+   retained handoff (nil if no placement was ever acknowledged); it
+   reconstructs the original admitted plan and enables running-job recovery. Reentered run-placed! must reconcile its business
    effects and acceptance using the original run/attempt. It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires

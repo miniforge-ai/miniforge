@@ -90,11 +90,13 @@
 
 (defn ^{:stratum 2} for-run [{:keys [authority-ledger]} run-id attempt]
   (anomaly/let-ok [rows (control/entries-for authority-ledger prefix)]
-    (let [placements (map placement-row (group-by #(second (:ledger/key %)) rows))]
-      (if (some #(contains? (:placement/unresolved %) :intent) placements)
+    (let [placements (map placement-row (group-by #(second (:ledger/key %)) rows))
+          current (filter #(= run-id (get-in % [:placement/request :environment/run-id])) placements)]
+      (if (or (some #(contains? (:placement/unresolved %) :intent) placements)
+              (some #(and (not= :settled (:placement/state %))
+                          (not= attempt (:placement/attempt %))) current))
         (credential/denied)
-        (filterv #(and (= run-id (get-in % [:placement/request :environment/run-id]))
-                       (= attempt (:placement/attempt %))) placements)))))
+        (filterv #(= attempt (:placement/attempt %)) current)))))
 
 (defn ^{:stratum 2} record-outcome! [{:keys [authority-ledger] :as options} id outcome]
   (when (#{:completed :failed :cancelled} outcome)

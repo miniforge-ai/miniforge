@@ -62,6 +62,12 @@
              (dissoc (:launch/profile entry) :model/policy-revision))
           (or (nil? gateway-url) (= (hash/content-hash gateway-url) (:launch/gateway-digest entry)))))))
 
+(defn ^{:stratum 1} launch-recorded?
+  "An acknowledged launch record exists, or an anomaly if its presence is uncertain."
+  [{:keys [authority-ledger]} binding]
+  (anomaly/let-ok [stored (ledger/read-entry authority-ledger (launch-key binding))]
+    (boolean (:ledger/revision stored))))
+
 (defn ^{:stratum 1} record-launch!
   "Retain a trusted launch reservation once. The hosted runner also retains
    its gateway identity so a recovered controller cannot redirect a bearer."

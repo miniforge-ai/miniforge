@@ -120,6 +120,7 @@
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
        :launch-matches? (partial workload/launch-matches? bound)
+       :launch-recorded? (partial workload/launch-recorded? bound)
        :issue-credential! (partial workload/issue! bound)
        :placement-ready? (placement-ledger/bounded-probe
                           (fn []

@@ -42,6 +42,13 @@
   (let [expiry (get-in handoff [:placement/request :environment/expires-at])]
     (and (inst? expiry) (<= (inst-ms expiry) (inst-ms ((env/model-clock environment)))))))
 
+(defn- ^{:stratum 0} recover-before-placement! [{:keys [recover-plan!] :as runtime} workflow run-id inputs resources attempt]
+  (let [plan (recover-plan! workflow run-id inputs resources attempt nil)]
+    (if (and (= attempt (:attempt plan))
+             (placement/matches? plan (:model-profile runtime) run-id resources))
+      (placement/run-workflow! (assoc runtime :placement! (constantly plan)) workflow run-id inputs resources)
+      :pending)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reconcile! [{:keys [environment authority recover-plan!] :as runtime}
@@ -56,12 +63,15 @@
       (let [plan (recover-plan! workflow run-id inputs resources attempt handoff)]
         (if (matches? runtime plan handoff run-id resources attempt)
           (let [started (resume! plan handoff)]
-            (if (:session started)
+            (cond
+              (:session started)
               (placement/finish-outcome! authority id
                                          (session/execute! runtime plan (assoc started :recovered? true)
                                                            workflow run-id inputs)
                                          #(cleanup! handoff))
-              :pending))
+              (false? ((:launch-recorded? authority) (:placement/binding handoff)))
+              (placement/finish-outcome! authority id :failed #(cleanup! handoff))
+              :else :pending))
           :pending)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -72,7 +82,7 @@
     (cond
       (anomaly/anomaly? rows) :pending
       (= 1 (count rows)) (reconcile! runtime resume! cleanup! workflow run-id inputs resources attempt (first rows))
-      (and (vector? rows) (empty? rows)) :failed
+      (and (vector? rows) (empty? rows)) (recover-before-placement! runtime workflow run-id inputs resources attempt)
       :else :pending)))
 
 (comment (expired? {} {}))
