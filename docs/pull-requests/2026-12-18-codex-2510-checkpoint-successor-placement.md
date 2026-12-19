@@ -51,5 +51,6 @@ Live target qualification remains separate.
 ## Related issues and PRs
 
 - Ref #2510.
-- Depends on #3110; prepared against its reviewed working branch pending merge.
+- Depends on merged #3110 for the supervised placement index and recovery.
 - Uses merged #3109 and #3115 continuation and independent acceptance contracts.
+- Accepted material retrieval is provided by merged #3116 and #3120.
