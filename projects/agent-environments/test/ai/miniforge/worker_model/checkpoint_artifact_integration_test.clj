@@ -40,6 +40,16 @@
           (let [proof! (:read-artifact-acceptance! ports)]
             (is (anomaly/anomaly? (read! (assoc ports :read-artifact-acceptance!
                                              (fn [c b] (assoc-in (proof! c b) [:acceptance/proof :proof/receipt-id] (random-uuid)))))))))
+        (testing "artifact access can be withdrawn during the second checkpoint proof lookup"
+          (let [lookups (atom 0) allowed? (atom true)
+                read-checkpoint! (:read-accepted-checkpoint! ports) authorize! (:authorize! ports)
+                revoked (assoc ports :authorize! (fn [request] (when @allowed? (authorize! request)))
+                                     :read-accepted-checkpoint! (fn [source]
+                                                                  (let [record (read-checkpoint! source)]
+                                                                    (when (= 2 (swap! lookups inc)) (reset! allowed? false))
+                                                                    record)))]
+            (is (anomaly/anomaly? (read! revoked)))
+            (is (= 2 @lookups))))
         (env/release! environment acting source)
         (let [destination (:environment/lease (env/acquire! environment acting provision
                                                            (assoc request :environment/placement-id (hash/content-hash :artifact-successor))))

@@ -22,22 +22,25 @@ agent-authored success cannot establish that proof.
 - Verify the committed workflow reference and exact source provenance before retrieving each immutable artifact through
   `artifact.interface/inspect-candidate` under current tenant, run, reader, label and policy authority.
   The full record digest must equal the checkpoint's expected artifact digest. Reconfirm create-only publication
-  against the same record before evaluating or retaining approval.
+  against the same record and recheck current reader authority after confirmation, before evaluating or retaining approval.
 - Give the trusted application assertion the verified material. Recheck material and application acceptance authority
   before retaining either approval or rejection with its evidence digest and policy revision.
 - Use the pinned authority ledger's create-only publication, including exact pending-write recovery.
   Resolve the checkpoint proof for #3115 and the scoped per-artifact proof for #3116 from the same durable decision.
 - Compose the accepted-artifact boundary with the retained exact checkpoint receipt and independent application proof.
+  Recheck the exact checkpoint inside the proof reader before the accepted-artifact boundary performs its final
+  access check.
   Return the accepted immutable record and source-bound digest under current reader authority.
 
 ## Testing plan
 
 Synthetic tests read actual immutable labeled candidate records retained outside the fake worker environment. They
 exercise approved and rejected assertions, scope and provenance denial, digest substitution, authority changes during
-verification, immutable decision reopening, readable but unconfirmed artifacts, and interrupted durable publication.
-The accepted artifact read suite denies missing retention, foreign scope, revoked access and unrelated receipt evidence,
-then restores the accepted payload to a trusted path under a fresh fake worker lease. The earlier acceptance and continuation
-suites run with the new application proof reader.
+verification and publication confirmation, immutable decision reopening, readable but unconfirmed artifacts, and
+interrupted durable publication.
+The accepted artifact read suite denies missing retention, foreign scope, access revoked during receipt lookup and
+unrelated receipt evidence, then restores the accepted payload to a trusted path under a fresh fake worker lease. The
+earlier acceptance and continuation suites run with the new application proof reader.
 
 From `projects/agent-environments`, run:
 

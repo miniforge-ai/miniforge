@@ -44,13 +44,17 @@
 (defn- ^{:stratum 1} ports [ledger {:keys [policy-revision] :as options}]
   (let [read! (fn [candidate]
                 (if (permitted? options candidate)
-                  (anomaly/let-ok [_ (material/authorize-checkpoint! options candidate)]
-                    (app/read! ledger policy-revision candidate))
+                  (anomaly/let-ok [_ (material/authorize-checkpoint! options candidate)
+                                   receipt (app/read! ledger policy-revision candidate)
+                                   _ (material/authorize-checkpoint! options candidate)]
+                    receipt)
                   (refused)))]
     {:decide! (fn [candidate]
                 (if (permitted? options candidate)
-                  (anomaly/let-ok [_ (material/authorize-checkpoint! options candidate)]
-                    (app/decide! ledger options candidate))
+                  (anomaly/let-ok [_ (material/authorize-checkpoint! options candidate)
+                                   receipt (app/decide! ledger options candidate)
+                                   _ (material/authorize-checkpoint! options candidate)]
+                    receipt)
                   (refused)))
      :read-checkpoint-proof! (fn [candidate]
                                (anomaly/let-ok [receipt (read! candidate)] (proof/checkpoint-proof receipt)))

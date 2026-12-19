@@ -32,9 +32,12 @@
 
 (defn- ^{:stratum 1} evaluate! [{:keys [assert! policy-revision] :as options} candidate]
   (anomaly/let-ok [records (material/read! options candidate)
+                   _ (material/authorize-checkpoint! options candidate)
+                   _ (material/reauthorize! options (:checkpoint/source candidate) records)
                    verdict (assert! {:checkpoint/candidate candidate :checkpoint/artifact-records records})
                    current (material/read! options candidate)
-                   _ (material/authorize-checkpoint! options candidate)]
+                   _ (material/authorize-checkpoint! options candidate)
+                   _ (material/reauthorize! options (:checkpoint/source candidate) current)]
     (if (= records current)
       (or (proof/record candidate policy-revision verdict) (refused))
       (refused))))

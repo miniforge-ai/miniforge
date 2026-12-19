@@ -5,7 +5,9 @@
   "Inspect authorized immutable candidate material for the independent assertion."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.artifact.interface :as artifact]
-            [ai.miniforge.worker-model.binding :as binding]))
+            [ai.miniforge.worker-model.binding :as binding]
+            [clojure.set :as set])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -18,6 +20,16 @@
    :access/reader-id (:acting/principal-id acting)
    :access/reader-tenant-id (:acting/tenant-id acting)})
 
+(defn- ^{:stratum 0} valid-permit? [request revision permit]
+  (and (= request (:access/request permit)) (= revision (:access/policy-revision permit))
+       (instance? Instant (:access/at permit)) (set? (:access/allowed-labels permit))
+       (every? keyword? (:access/allowed-labels permit))))
+
+(defn- ^{:stratum 0} permitted-material? [permit record]
+  (let [{:candidate/keys [labels retain-until]} (:artifact/content record)]
+    (and (set/subset? labels (:access/allowed-labels permit))
+         (.isBefore ^Instant (:access/at permit) ^Instant retain-until))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} authorize-checkpoint! [{:keys [authorize-checkpoint! acting policy-revision]} candidate]
@@ -29,16 +41,29 @@
     (anomaly/let-ok [owned? (source-owned? source id digest)
                      _ (when-not (true? owned?) (refused))
                      permit (authorize! request)
-                     _ (when-not (and (= request (:access/request permit))
-                                      (= policy-revision (:access/policy-revision permit))) (refused))
+                     _ (when-not (valid-permit? request policy-revision permit) (refused))
                      record (artifact/inspect-candidate artifact-target
                                                        (merge (select-keys request [:artifact/id :candidate/scope])
                                                               (select-keys permit [:access/at :access/allowed-labels])))
                      actual (artifact/content-digest record)]
       (if (= digest actual)
-        (anomaly/let-ok [confirmed (artifact/publish! artifact-target record)]
-          (if (= record confirmed) confirmed (refused)))
+        (anomaly/let-ok [confirmed (artifact/publish! artifact-target record)
+                         current (authorize! request)]
+          (if (and (= record confirmed) (valid-permit? request policy-revision current)
+                   (not (.isBefore ^Instant (:access/at current) ^Instant (:access/at permit)))
+                   (permitted-material? current confirmed))
+            confirmed (refused)))
         (refused)))))
+
+(defn ^{:stratum 1} reauthorize! [{:keys [authorize! acting policy-revision]} source records]
+  (reduce-kv (fn [_ id record]
+               (let [request (request acting source id)
+                     permit (authorize! request)]
+                 (cond
+                   (anomaly/anomaly? permit) (reduced permit)
+                   (and (valid-permit? request policy-revision permit) (permitted-material? permit record)) nil
+                   :else (reduced (refused)))))
+             nil records))
 
 ;------------------------------------------------------------------------------ Layer 2
 

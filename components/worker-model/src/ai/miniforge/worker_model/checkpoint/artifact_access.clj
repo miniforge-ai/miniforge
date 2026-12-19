@@ -51,11 +51,13 @@
              (m/validate checkpoint/Checkpoint candidate) (uuid? id) digest
              (= (:acting/tenant-id acting) (:worker/tenant-id source)))
       (anomaly/let-ok [retained (require-accepted! read-accepted-checkpoint! candidate)
-                       read (artifact/read! target {:authorize! authorize!
-                                                    :read-acceptance! (partial read-artifact-acceptance! candidate)}
-                                            (request acting source id))
-                       current (require-accepted! read-accepted-checkpoint! candidate)]
-        (if (and (= retained current) (= digest (:accepted/candidate-hash read))
-                 (same-receipt? (:checkpoint/acceptance retained) (:accepted/proof read)))
-          read (refused)))
+                       read-proof! (fn [artifact-binding]
+                                     (anomaly/let-ok [current (require-accepted! read-accepted-checkpoint! candidate)
+                                                      answer (read-artifact-acceptance! candidate artifact-binding)]
+                                       (if (and (= retained current)
+                                                (same-receipt? (:checkpoint/acceptance retained) (:acceptance/proof answer)))
+                                         answer (refused))))
+                       read (artifact/read! target {:authorize! authorize! :read-acceptance! read-proof!}
+                                            (request acting source id))]
+        (if (= digest (:accepted/candidate-hash read)) read (refused)))
       (refused))))

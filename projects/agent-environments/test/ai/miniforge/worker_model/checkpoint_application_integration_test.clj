@@ -117,3 +117,22 @@
         (is (= :approve (get-in ((:decide! application) correct) [:application/verdict :assertion/decision])))
         (is (= 1 @assertions))
         (env/release! (:environment world) (:acting world) (:source world))))))
+
+(deftest ^{:stratum 0} artifact-authorization-is-rechecked-after-publication-confirmation
+  (fixture/with-directory
+    (fn [root]
+      (let [{:keys [world options correct]} (fx/prepared root)
+            environment (fx/environment root)
+            publish! artifact/publish! authorize! (:authorize! options)
+            publications (atom 0) allowed? (atom true)
+            application (app/open! environment (assoc options :authorize! (fn [request] (when @allowed? (authorize! request)))))]
+        (with-redefs [artifact/publish! (fn [target record]
+                                         (let [answer (publish! target record)]
+                                           (when (= 2 (swap! publications inc)) (reset! allowed? false))
+                                           answer))]
+          (is (anomaly/anomaly? ((:decide! application) correct))))
+        (is (= 2 @publications))
+        (is (nil? ((:read-checkpoint-proof! application) correct)))
+        (reset! allowed? true)
+        (is (= :approve (get-in ((:decide! application) correct) [:application/verdict :assertion/decision])))
+        (env/release! (:environment world) (:acting world) (:source world))))))
