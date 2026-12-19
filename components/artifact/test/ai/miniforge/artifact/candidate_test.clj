@@ -113,3 +113,13 @@
       (let [store (artifact/memory-publication-storage)]
         (is (= changed (artifact/publish! store changed)))
         (is (= expected (:anomaly/type (artifact/inspect-candidate store (access context)))))))))
+
+(deftest ^{:stratum 2} candidate-content-identity-survives-printer-settings-test
+  (let [store (artifact/memory-publication-storage) context (context)
+        payload (array-map :z #{:restricted :public} :a ["first" "second"])
+        retained (binding [*print-level* 0 *print-length* 1]
+                   (artifact/publish-candidate! store context payload))]
+    (is (= "8dbdb5a5502cc193bb929e1a51805496213f661a8f880542134192874ffd5132"
+           (artifact/content-digest payload)
+           (get-in retained [:artifact/content :candidate/sha256])))
+    (is (= retained (artifact/inspect-candidate store (access context))))))

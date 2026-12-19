@@ -21,6 +21,8 @@ primitive and cannot establish these properties on its own.
 - Use trusted runtime scope and released input labels to publish a candidate.
 - Bind candidate inspection to the current scope, label allowance and retention.
 - Exercise the boundary against synthetic payloads and local publication storage.
+- Use the existing canonical EDN printer for publication identity ordering so
+  candidate verification remains stable under caller printer bindings.
 
 Layer: application (API surface class 1, trusted in-process EDN). Base: `main`.
 Depends on the existing immutable publication port (#3027).
