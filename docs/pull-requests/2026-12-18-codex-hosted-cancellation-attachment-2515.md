@@ -29,7 +29,8 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 ## Testing plan
 
 - Focused job-service tests cover missing and mismatched attachments, stale policy, revision changes
-  inside the write fence, separate applied/verified transitions, acceptance recovery and other-control delegation.
+  inside the write fence, separate applied/verified transitions, acceptance recovery, custom non-provider
+  control delegation, and explicit refusal when a terminal cancellation was never admitted.
 - The agent-environments project integration test uses a file-backed job ledger, real supervised
   placement index, pinned receipt store, fake environment provider and issued credential. It loses
   the final receipt, reopens the authority and reconciles without a second cancellation.
@@ -63,8 +64,8 @@ fault recovery, access lease expiry, or cross-controller cleanup timing.
 ## Related issues and PRs
 
 - Refs #2515.
-- Depends on merged #3110 and #3111.
-- Base branch: `main`.
+- Depends on merged #3110 and #3111 and the generic provider-routing prerequisite #3126.
+- Base branch: `main` before merge; stacked on #3126 during review.
 
 ## Checklist
 
