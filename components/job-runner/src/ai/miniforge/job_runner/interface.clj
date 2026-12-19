@@ -37,12 +37,18 @@
   [:map {:closed true}
    [:load-workflow fn?]
    [:run-workflow! fn?]
-   [:run-limited-workflow! {:optional true} fn?]])
+   [:run-limited-workflow! {:optional true} fn?]
+   [:write-ready? {:optional true} fn?]])
 
 (defn ^{:stratum 0} resource-limits?
   "True when the runner can enforce explicitly requested resource limits."
   [runner]
   (port/resource-limits? runner))
+
+(defn ^{:stratum 0} write-ready?
+  "True when the runner confirms any required write stores."
+  [runner]
+  (port/write-ready? runner))
 
 (defn ^{:stratum 0} start!
   "Queue `launch` on `runner`: `{:job-runner/run-id id}`, or an anomaly. An
@@ -78,7 +84,8 @@
    `run-workflow!` receives the loaded workflow, run ID, and inputs, and
    returns :completed, :failed, or :cancelled. The optional
    `:run-limited-workflow!` receives the same arguments plus the requested
-   resources, enforces them for that execution, and returns the same outcome."
+   resources, enforces them for that execution, and returns the same outcome.
+   An optional bounded :write-ready? probe confirms the driver's required stores."
   ([driver]
    (in-process-runner driver nil))
   ([driver source]

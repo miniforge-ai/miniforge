@@ -1,0 +1,86 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.workload
+  "Bind the workload to the object returned by its own create, never a
+   subsequent lookup under a reusable name."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.readiness :as readiness]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
+   [ai.miniforge.agent-environment-kubernetes.room-setup :as room-setup]
+   [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} matches-placement?
+  [expected observed]
+  (let [placement [:namespace :name :ownerReferences]
+        labels (:labels observed)]
+    (and (= (select-keys expected placement) (select-keys observed placement))
+         (map? labels)
+         (every? (fn [[k value]] (= value (get labels (keyword k)))) (:labels expected)))))
+
+(defn- ^{:stratum 0} ready-steps
+  "Use the observation after the wait, never the wait's exit or identity."
+  [settings run runtime isolation {namespace :namespace pod :name} uid]
+  (cluster/await-ready! run namespace pod (:kubernetes/ready-timeout-seconds settings))
+  (let [seen (cluster/pod-state run namespace pod)
+        original (when (or (nil? uid) (= uid (:pod/uid seen))) seen)]
+    (readiness/steps settings runtime (name isolation) original)))
+
+(defn- ^{:stratum 0} pod-access
+  "Establish pod access and, when requested, bootstrap the room before create."
+  [settings run placed request]
+  (let [access (cluster/create! run (manifests/pod-access-manifest placed request))
+        setup (when (and (cluster/ok? access) (room/requested? request)) (room-setup/bootstrap! settings run placed))]
+    (into [(step/named :step/pod-access (cluster/created-outcome access))] setup)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} created-uid
+  "Only the provider's workload manifest and its matching create response
+   establish this UID. A missing or foreign response supplies no proof."
+  [manifest result]
+  (let [created (cluster/parsed result)
+        metadata (:metadata created)
+        uid (:uid metadata)]
+    (when (and (string? uid) (not (str/blank? uid)) (not (str/includes? uid "/"))
+               (nil? (:deletionTimestamp metadata))
+               (= (:apiVersion manifest) (:apiVersion created))
+               (= (:kind manifest) (:kind created))
+               (matches-placement? (:metadata manifest) metadata))
+      uid)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} provision!
+  "Attach only the identity from create, independent of the later readiness check."
+  [settings run isolation placed request]
+  (let [runtime (get-in settings [:kubernetes/runtimes isolation])
+        access (pod-access settings run placed request)
+        manifest (when (every? #(= :outcome/applied (:step/outcome %)) access)
+                   (manifests/pod-manifest settings runtime placed request))
+        pod (when manifest (cluster/create! run manifest))
+        uid (when pod (created-uid manifest pod))
+        steps (cond-> access
+                pod (conj (step/named :step/workload (cluster/created-outcome pod)))
+                (and pod (cluster/ok? pod)) (into (ready-steps settings run runtime isolation (:metadata manifest) uid)))]
+    (cond-> {:provision/steps steps}
+      uid (assoc :provision/workload-uid uid))))

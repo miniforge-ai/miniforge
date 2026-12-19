@@ -1,0 +1,4 @@
+;; Miniforge.ai — Apache 2.0
+{:job-runner-environment/messages
+ {:anomalies.job-runner-environment/authority-unavailable "Hosted model authority is unavailable"
+  :anomalies.job-runner-environment/invalid-options "Invalid environment runner options"}}

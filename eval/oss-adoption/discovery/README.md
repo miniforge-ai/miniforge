@@ -60,6 +60,9 @@ Use a dedicated OpenRouter key with a credit cap. Request limits are not a
 provider-enforced dollar cap. At most 20 new model calls, 1.5 MB of request input,
 and 16,000 output tokens per call are allowed per refresh. Source requests are
 serial, spaced by a second, with a 100-request and 32 MB response budget.
+If a pinned repository tree exceeds 8 MB, discovery discards the partial
+download, counts the received bytes and defers that tree for 24 hours.
+Other repositories remain eligible subject to the same batch budget.
 Metadata checks are reused for 24 hours. Pinned captures and model outputs are
 reused when their inputs match.
 

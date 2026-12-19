@@ -21,6 +21,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} await-signal [signal]
+  (let [{:record/keys [timeout-ms exit-timeout-ms]} budget]
+    (deref signal (+ timeout-ms exit-timeout-ms) ::timeout)))
+
 (defn ^{:stratum 1} response-input [overrides]
   (input (str (wire/encode (merge (reply/snapshot :observed record/original) overrides)) "\n")))
 

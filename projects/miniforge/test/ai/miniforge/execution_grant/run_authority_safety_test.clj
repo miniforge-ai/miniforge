@@ -72,7 +72,7 @@
     (is (= (fixture/stopped competing) (grant/full-stop-run-authority! root request)))
     (is (= :unauthorized (:anomaly/type (grant/register-run-authority! root id fixture/now))))))
 
-(deftest ^{:stratum 1} legacy-authority-can-stop-without-rebinding (native/call-with-root verify-legacy-stop))
+(deftest ^{:stratum 1} test-legacy-authority-can-stop-without-rebinding (native/call-with-root verify-legacy-stop))
 
 ;------------------------------------------------------------------------------ Layer 2
 

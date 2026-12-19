@@ -84,6 +84,7 @@
    `:runner-settings` and `:listener-settings` are optional EDN sources.
    The service ports supply identity, policy, readiness, and the published
    catalog. The runner ports supply the trusted workflow implementation.
+   The optional :runner-factory builds an opt-in runner from runner-settings.
    The required :recovery settings supply a bounded candidate page source,
    reauthorization, polling interval and shutdown deadline. A trusted
    :reconcile-control! callback may also receive the service, exact stored
@@ -93,10 +94,11 @@
    Shutdown closes the fence to new writes and interrupts the dispatcher
    without waiting for an in-flight mutation to release its gate.
    A successful handle includes the bound address and a repeatable stop."
-  [{:keys [ledger service-ports runner-ports runner-settings listener-settings recovery]}]
+  [{:keys [ledger service-ports runner-ports runner-factory runner-settings listener-settings recovery]}]
   (anomaly/let-ok [_ (recovery/invalid recovery)
                    store (job-store/ledger-backed-store ledger)
-                   job-runner (runner/in-process-runner runner-ports runner-settings)]
+                   job-runner (if runner-factory (runner-factory runner-settings)
+                                (runner/in-process-runner runner-ports runner-settings))]
     (let [started? (volatile! false)]
       (try
         (anomaly/let-ok [running (open-listener! store job-runner listener-settings service-ports recovery)]

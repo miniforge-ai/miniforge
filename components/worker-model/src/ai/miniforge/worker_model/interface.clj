@@ -19,6 +19,7 @@
   "API surface class 1. A trusted service dispatches a prepared native Codex model call."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.control-ledger :as control-ledger]
@@ -26,9 +27,13 @@
    [ai.miniforge.worker-model.hosted :as hosted]
    [ai.miniforge.worker-model.hosted-context :as context]
    [ai.miniforge.worker-model.hosted-workload :as workload]
+   [ai.miniforge.worker-model.hosted-placement :as placement]
+   [ai.miniforge.worker-model.placement-ledger :as placement-ledger]
+   [ai.miniforge.worker-model.lease-authority :as lease-authority]
    [ai.miniforge.worker-model.workload-credential :as credential]
    [ai.miniforge.worker-model.schema :as schema]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -76,14 +81,30 @@
    :launch/binding and :launch/profile."
   workload/launch-key)
 
-(defn ^{:stratum 0} hosted-authority
+(defn- ^{:stratum 0} placement-port [owner storage open! f]
+  (fn [& args]
+    (anomaly/let-ok [ledger (or @storage
+                                (locking storage
+                                  (or @storage
+                                      (anomaly/let-ok [opened (open!)]
+                                        (reset! storage opened)))))]
+      (when ledger
+        (apply f {:authority-ledger ledger :authority-store owner} args)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} hosted-authority
   "Compose the hosted gateway with its environment controller and provider.
    The controller supplies the clock and verified shared storage for grants,
    effects, hosted credentials, launches and tenant policy.
    Each tenant policy names the current revision and allowed labels keyed by
    [destination model]. Each approval record carries a scope, label set,
    retained grant ID and runtime-signed envelope. Publish policy and approval
-   updates through :write-controls! with the tenant and expected revision."
+   updates through :write-controls! with the tenant and expected revision.
+   :begin-placement! retains a cleanup intent before acquisition; the
+   placement lease and credential ports attach immutable observations.
+   :pending-placements lists outstanding handoffs for a trusted supervisor,
+   which calls :finish-placement! after verified withdrawal and release."
   [{:keys [environment effect-directory generate!] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)
@@ -91,12 +112,45 @@
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
         authority-ledger (when owner (grant/with-model-store! owner (fn [_] (control-ledger/open owner))))
         bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
-                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger)]
+                     :authority-store owner :current-grant! current! :authority-ledger authority-ledger)
+        placements (atom nil)
+        open-placement! #(placement-ledger/open owner authority-ledger)]
     (when (and (some? (:store/backend owner))
                (or (nil? effect-directory) (= effect-directory spend-dir))
                (m/validate hosted/Options bound))
       {:record-launch! (partial workload/record-launch! bound)
+       :launch-matches? (partial workload/launch-matches? bound)
        :issue-credential! (partial workload/issue! bound)
+       :placement-ready? (placement-ledger/bounded-probe
+                          (fn []
+                            (grant/with-model-store! owner
+                              (fn [_]
+                                (anomaly/let-ok [root (store/probe-write! authority-ledger [:worker-model/root-write-probe])]
+                                  (if (true? root)
+                                    (let [lease (lease-authority/ready! owner authority-ledger environment)]
+                                      (if (true? lease)
+                                        ((placement-port owner placements open-placement!
+                                                         (fn [{:keys [authority-ledger]}]
+                                                           (store/probe-write! authority-ledger [:worker-model/placement-probe]))))
+                                        lease))
+                                    root))))))
+       :lease-store-pin! (partial lease-authority/pin authority-ledger)
+       :begin-placement! (placement-port owner placements open-placement! placement/begin!)
+       :record-placement-lease! (placement-port owner placements open-placement! placement/record-lease!)
+       :issue-placement-credential! (fn [id acting binding profile]
+                                      (workload/issue! (assoc bound :placement-id id) acting binding profile
+                                                       (fn [digest] ((placement-port owner placements open-placement! placement/reserve-credential!) id acting binding digest false))))
+       :issue-turn-credential! (fn [id acting binding profile]
+                                 (anomaly/let-ok [pinned (lease-authority/environment-for bound {:credential/placement-id id})]
+                                   (workload/issue! (assoc bound :environment pinned :placement-id id) acting binding profile
+                                                    (fn [digest] ((placement-port owner placements open-placement! placement/reserve-credential!) id acting binding digest true)))))
+       :renew-placement-credential! (fn [id acting binding profile digest]
+                                      (workload/renew! bound id acting binding profile digest
+                                                       (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)))
+       :with-worker-record! (placement-port owner placements open-placement! placement/with-worker-record!)
+       :close-placement! (placement-port owner placements open-placement! placement/close!)
+       :finish-placement! (placement-port owner placements open-placement! placement/finish!)
+       :pending-placements (placement-port owner placements open-placement! placement/pending)
        :revoke-credential! (partial credential/revoke! bound)
        :prepare! (partial hosted/prepare! bound)
        :reconcile! (partial effect/reconcile-owned! owner)

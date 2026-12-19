@@ -2,26 +2,112 @@
 """Offline collection contracts; no upstream code is executed."""
 from __future__ import annotations
 
-import hashlib
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
 import runpy
 import sys
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import collect
 import intake
-from verify import verify
 from verify import unique_anchor
+from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_oversized_tree_defers_only_its_revision_and_preserves_the_byte_budget(self) -> None:
+        revision = "a" * 40
+        repo, neighbor = "sample/large", "sample/other"
+        url = f"https://api.github.com/repos/{repo}/git/trees/{revision}?recursive=1"
+        key = hashlib.sha256(url.encode()).hexdigest()
+        for code, partial in [(63, b""), (63, b"incomplete"), (56, b"")]:
+            with self.subTest(code=code, partial=partial), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / (key + ".pending")).write_bytes(b"previous transfer")
+                selection, pins = root / "selection.json", root / "pins.json"
+                collect.write_json(selection, [{"repo": repo}, {"repo": neighbor}])
+                collect.write_json(pins, {"sources": [{"repo": name, "commit": revision} for name in (repo, neighbor)]})
+                collect.write_json(root / "sample_other.pin.json",
+                                   {"repo": neighbor, "commit": revision, "license": "MIT", "description": "other",
+                                    "paths": ["README.md"], "readme_path": "README.md", "readme": "ok", "tree_truncated": False})
+
+                def download(command, *, partial=partial, code=code, **kwargs):
+                    Path(command[command.index("--dump-header") + 1]).write_text("HTTP/2 200\r\n")
+                    pending = Path(command[command.index("--output") + 1])
+                    if command[-1] == url:
+                        self.assertEqual("8000000", command[command.index("--max-filesize") + 1])
+                        if partial:
+                            pending.write_bytes(partial)
+                        return collect.subprocess.CompletedProcess(command, code, stderr="Maximum file size exceeded")
+                    self.assertEqual(f"https://api.github.com/repos/{repo}", command[-1])
+                    pending.write_text(json.dumps({"full_name": repo, "default_branch": "main", "license": {"spdx_id": "MIT"}}))
+                    return collect.subprocess.CompletedProcess(command, 0)
+
+                with patch.object(collect.subprocess, "run", side_effect=download) as request, \
+                        patch.object(collect.time, "sleep"), patch.object(collect.time, "time", return_value=10000):
+                    for _ in range(2):
+                        collect.prepare(root, pins, selection)
+                    self.assertEqual(2, request.call_count)
+                inputs = json.loads((root / "public-inputs.json").read_text())
+                self.assertEqual([neighbor], [entry["repo"] for entry in inputs])
+                for name in (key, key + ".pending", "deferred-until.json", "sample_large.pin.json"):
+                    self.assertFalse((root / name).exists())
+                rows = [json.loads(line) for line in (root / "requests.jsonl").read_text().splitlines()]
+                self.assertEqual([(url, len(partial), "oversized")],
+                                 [(r["url"], r["bytes"], r["status"]) for r in rows if r["url"] == url])
+                deferred = json.loads((root / "unavailable.json").read_text())[key]
+                self.assertEqual(86400, deferred["until"] - rows[-1]["at"])
+
+    def test_streamed_tree_limit_requires_a_size_diagnostic_and_expires_per_revision(self) -> None:
+        tree = "https://api.github.com/repos/sample/large/git/trees/" + "a" * 40 + "?recursive=1"
+        other = tree.replace("a" * 40, "b" * 40)
+        with tempfile.TemporaryDirectory() as directory, patch.object(collect.time, "sleep"), \
+                patch.object(collect.time, "time", return_value=10000) as now:
+            root = Path(directory)
+
+            def download(command, **kwargs):
+                Path(command[command.index("--dump-header") + 1]).write_text("HTTP/2 200\r\n")
+                pending = Path(command[command.index("--output") + 1])
+                if command[-1] == tree and now.return_value == 10000:
+                    pending.write_bytes(b"1234")
+                    message = "curl: (56) Exceeded the maximum allowed file size (4) with 4 bytes"
+                    return collect.subprocess.CompletedProcess(command, 56, stderr=message)
+                pending.write_bytes(b"ok")
+                return collect.subprocess.CompletedProcess(command, 0)
+
+            with patch.object(collect.subprocess, "run", side_effect=download) as request:
+                with self.assertRaises(collect.SourceUnavailable):
+                    collect.fetch(tree, root, limit=4)
+                self.assertEqual(b"ok", collect.fetch(other, root, limit=4))
+                now.return_value += 86400
+                self.assertEqual(b"ok", collect.fetch(tree, root, limit=4))
+                self.assertEqual(3, request.call_count)
+
+    def test_size_exception_does_not_hide_rate_limits_timeouts_or_other_download_failures(self) -> None:
+        tree = "https://api.github.com/repos/sample/large/git/trees/" + "a" * 40 + "?recursive=1"
+        for url, status, code in [(tree, 429, 63), (tree, 200, 28), (tree, 200, 56),
+                                  ("https://api.github.com/repos/r/s", 200, 63)]:
+            with self.subTest(url=url, status=status, code=code), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+
+                def fail(command, *, status=status, code=code, **kwargs):
+                    Path(command[command.index("--dump-header") + 1]).write_text(f"HTTP/2 {status}\r\n")
+                    Path(command[command.index("--output") + 1]).write_bytes(b"1234")
+                    return collect.subprocess.CompletedProcess(command, code, stderr="failure")
+
+                with patch.object(collect.subprocess, "run", side_effect=fail), patch.object(collect.time, "sleep"), \
+                        self.assertRaisesRegex(RuntimeError, "Pause before retrying"):
+                    collect.fetch(url, root, limit=4)
+                self.assertTrue((root / "deferred-until.json").exists())
+                self.assertFalse((root / "unavailable.json").exists())
+
     def test_overlapping_anchor_matches_are_ambiguous(self):
         self.assertFalse(unique_anchor("a" * 21, "a" * 20))
         self.assertTrue(unique_anchor("b" + "a" * 20 + "c", "a" * 20))

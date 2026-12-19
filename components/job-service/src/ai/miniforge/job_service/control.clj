@@ -113,14 +113,16 @@
     (status (:job-store/run stored) control-id)))
 
 (defn- ^{:stratum 1} record! [svc acting run intent]
-  (let [{:keys [control-id expected kind] :as request} (:intent/request intent)]
-    (anomaly/let-ok [_ (write/require-ready svc)
+  (let [{:keys [control-id expected kind] :as request} (:intent/request intent)
+        ready! (if (and (= :cancel kind) (= :admitted (get-in run [:run/dimensions :execution :state])))
+                 write/require-store-ready write/require-ready)]
+    (anomaly/let-ok [_ (ready! svc)
                      _ (require-input-attempt svc run kind)
                      at (injected/now svc)
                      queued (queued-event svc run intent at)
                      _ (write-refusal (job-run/transition run queued))
                      _ (confirm-target svc acting run request)
-                     _ (write/require-ready svc)
+                     _ (ready! svc)
                      saved (write-refusal
                             (write/commit! svc #(injected/called :store store/append-event! (:store svc)
                                                                (:run/id run) (:job-revision expected) queued)))]
