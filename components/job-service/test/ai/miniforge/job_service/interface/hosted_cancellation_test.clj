@@ -175,4 +175,11 @@
       (is (= :applied (:state (reconcile! id))))
       (is (= :verified (:state (reconcile! id)))))))
 
+(deftest ^{:stratum 2} old-unsupported-control-does-not-block-recovery
+  (let [{:keys [opts acting run-id reconcile!]} (fixture {})
+        original (service/service (:service-ports opts))
+        id (random-uuid)]
+    (is (= :queued (:state (service/queue-control! original acting run-id (f/provider-control-request :input id)))))
+    (is (= :anomalies.job-service/hosted-control-recovery-unsupported (anomaly/subtype (reconcile! id))))))
+
 (comment (fixture {}))

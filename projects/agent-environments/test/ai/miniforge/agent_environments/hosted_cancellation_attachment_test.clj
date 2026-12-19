@@ -106,24 +106,24 @@
             options (service-options job-ledger)
             owner (fixture-owner)
             {:keys [svc reconcile!]} (attached-service options authority environment (fixture/->ReceiptWriteFault receipt-store) receipt-pin)
-            {:keys [run-id scope control-id request]} (admit! svc owner job-store)]
-        (let [{:keys [handoff]} (fixture/placed! root environment authority {:scope scope :run-id run-id})
-              {:placement/keys [id lease acting binding]} handoff
-              credential ((:issue-turn-credential! authority) id acting binding fixture/profile)]
-          (is (= id (:placement/id ((:supervised-placement! authority) run-id 1))))
-          (is (string? (:credential/token credential)))
-          (is (= :queued (:state (service/queue-control! svc owner run-id request))))
-          (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
-          (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
-          (is (true? (env/placement-deleted? environment acting lease)))
-          (let [peer (model/hosted-authority authority-options)
-                {:keys [svc reconcile!]} (attached-service options peer environment (ledger/file-ledger receipt-path) receipt-pin)]
-            (is (= :settled (:placement/state ((:supervised-placement! peer) run-id 1))))
-            (with-redefs [env/cancel! fixture/no-reapply!]
-              (is (= :applied (:state (reconcile! scope run-id control-id))))
-              (is (= :verified (:state (reconcile! scope run-id control-id)))))
-            (is (= :cancelled (get-in (service/inspect svc owner run-id) [:execution :state])))
-            (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting binding fixture/profile (:credential/id credential))))))))))
+            {:keys [run-id scope control-id request]} (admit! svc owner job-store)
+            {:keys [handoff]} (fixture/placed! root environment authority {:scope scope :run-id run-id})
+            {:placement/keys [id lease acting binding]} handoff
+            credential ((:issue-turn-credential! authority) id acting binding fixture/profile)]
+        (is (= id (:placement/id ((:supervised-placement! authority) run-id 1))))
+        (is (string? (:credential/token credential)))
+        (is (= :queued (:state (service/queue-control! svc owner run-id request))))
+        (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
+        (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
+        (is (true? (env/placement-deleted? environment acting lease)))
+        (let [peer (model/hosted-authority authority-options)
+              {:keys [svc reconcile!]} (attached-service options peer environment (ledger/file-ledger receipt-path) receipt-pin)]
+          (is (= :settled (:placement/state ((:supervised-placement! peer) run-id 1))))
+          (with-redefs [env/cancel! fixture/no-reapply!]
+            (is (= :applied (:state (reconcile! scope run-id control-id))))
+            (is (= :verified (:state (reconcile! scope run-id control-id)))))
+          (is (= :cancelled (get-in (service/inspect svc owner run-id) [:execution :state])))
+          (is (anomaly/anomaly? ((:renew-placement-credential! peer) id acting binding fixture/profile (:credential/id credential)))))))))
 
 (deftest ^{:stratum 1} terminal-outcome-racing-confirmed-cancellation-cannot-dispatch-a-native-stop
   (fixture/with-root

@@ -46,7 +46,7 @@
         (contains? entry :provider-attempt) (service/reconcile-provider-control! svc scope run-id control-id)
         (= :cancel (:kind entry)) (service/reconcile-prestart-cancel! svc scope run-id control-id)
         (= :acceptance-decision (:kind entry)) (service/reconcile-acceptance! svc scope run-id control-id)
-        :else (authority/unavailable)))))
+        :else (refusal/refusal :unsupported :anomalies.job-service/hosted-control-recovery-unsupported {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
