@@ -96,7 +96,10 @@
               (is (zero? (:exit (shell opts "git" "verify-commit" "HEAD"))))))
           (finally
             (is (some? @pid))
-            (when @pid (shell {:extra-env {"SSH_AGENT_PID" @pid} :out :string} "ssh-agent" "-k"))))))))
+            (when @pid
+              (shell {:extra-env {"SSH_AGENT_PID" @pid} :out :string} "ssh-agent" "-k")
+              ;; The agent unlinks asynchronously. Finish that unlink before with-temp-dir walks the tree.
+              (fs/delete-if-exists (str key ".sock")))))))))
 
 (deftest ^{:stratum 0} only-a-prepared-worker-result-can-supply-a-commit-for-verification
   (let [sha (apply str (repeat 40 "a"))
