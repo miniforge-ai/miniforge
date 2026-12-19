@@ -25,17 +25,27 @@
   "Resolve the exact root job scope/run/attempt and follow its immutable
    successors. Acknowledge a stop fence at its currently attached leaf,
    serialized against any further successor reservation and terminal outcome
-   publication. Return the exact
-   leaf with :placement/stop-fence or an anomaly. Traversal is bounded;
+   publication. Root includes the control ID and intent hash. Return the
+   exact leaf, stop fence and new/replay admission, or an anomaly. Traversal is bounded;
    unattached or unresolved targets are refused."
   [environment root]
-  (fence/resolve! environment root :fence))
+  (fence/resolve! environment root :fence true))
 
 (defn ^{:stratum 0} read-fence!
   "Read an already acknowledged fence without creating one. Return its exact
    attachment (including retained settlement), nil for confirmed absence,
    or an anomaly for uncertainty."
   [environment root]
-  (fence/resolve! environment root :read))
+  (fence/resolve! environment root :read true))
+
+(defn ^{:stratum 0} fence-root!
+  "Admit cancellation for a single supervised root. Refuse any successor."
+  [environment root]
+  (fence/resolve! environment root :fence false))
+
+(defn ^{:stratum 0} read-root-fence!
+  "Read or recover the exact single-root cancellation admission."
+  [environment root]
+  (fence/resolve! environment root :read false))
 
 (comment (read-fence! nil {}))

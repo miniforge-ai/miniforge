@@ -36,11 +36,12 @@
 
 (def ^{:stratum 0} max-chain-depth 256)
 
-(defn- ^{:stratum 0} valid-root? [{:stop/keys [scope run-id job-attempt] :as root}]
-  (and (= #{:stop/scope :stop/run-id :stop/job-attempt} (set (keys root)))
+(defn- ^{:stratum 0} valid-root? [{:stop/keys [scope run-id job-attempt control-id intent-hash] :as root}]
+  (and (= #{:stop/scope :stop/run-id :stop/job-attempt :stop/control-id :stop/intent-hash} (set (keys root)))
        (vector? scope) (= 2 (count scope))
        (every? #(and (string? %) (uuid? (parse-uuid %))) scope)
-       (uuid? run-id) (pos-int? job-attempt)))
+       (uuid? run-id) (pos-int? job-attempt) (uuid? control-id)
+       (string? intent-hash) (re-matches #"[0-9a-f]{64}" intent-hash)))
 
 (defn- ^{:stratum 0} attached? [{:stop/keys [scope run-id]} expected handoff]
   (let [{:placement/keys [acting request lease binding attempt unresolved]} handoff]
@@ -77,19 +78,22 @@
              (anomaly/let-ok [intent (ledger/read-entry authority-ledger [placement/prefix id :intent])
                               _ (when-not (= id (get-in intent [:ledger/entry :placement/request :environment/placement-id]))
                                   (credential/denied))
-                              handoff (index/read-placement authority-ledger (:ledger/entry intent))]
+                              observed (index/read-placement authority-ledger (:ledger/entry intent))
+                              handoff (if (and (attached? root expected observed) (contains? (:placement/unresolved observed) :outcome))
+                                        (record/recover-outcome! authority-ledger root root-id observed)
+                                        observed)]
                (cond
                  (contains? (:placement/unresolved handoff) :outcome) (credential/denied)
                  (and (= :read mode) (= ledger/absent marker) (not= :cancelled (:placement/outcome handoff))) nil
                  (and (attached? root expected handoff)
-                      (or (not= ledger/absent marker) (= :cancelled (:placement/outcome handoff))
+                      (or (not= ledger/absent marker) (:placement/outcome handoff)
                           (empty? (:placement/unresolved handoff))))
                  (record/claim-outcome! authority-ledger root root-id handoff mode marker continuation?)
                  :else (credential/denied)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} resolve! [environment root mode]
+(defn ^{:stratum 2} resolve! [environment root mode successor?]
   (if (and (valid-root? root) (env/model-authority-store environment))
     (anomaly/let-ok [{:keys [root-ledger] :as options} (evidence/open-existing (env/model-authority-store environment))
                      initial (index/lookup! options (:stop/run-id root) (:stop/job-attempt root))]
@@ -99,15 +103,16 @@
           (if (and (pos? remaining) (string? (:placement/id handoff)))
             (anomaly/let-ok [_ (when (contains? (:placement/unresolved handoff) :outcome)
                                    (placement/reconcile-outcome! options (:placement/id handoff)))
-                             continuation (when (and (= :fence mode) (= :settled (:placement/state handoff))
+                             continuation (when (and successor? (= :fence mode) (= :settled (:placement/state handoff))
                                                     (= :failed (:placement/outcome handoff)))
                                              (successor/continuation-source! options root-ledger environment (:placement/id handoff)))
                              result (leaf! options root (:placement/id initial) handoff mode (some? continuation))]
-              (if (= :follow result)
-                (anomaly/let-ok [next (successor/lookup! options root-ledger environment (:placement/id handoff))]
-                  (if (next? handoff next) (recur next (dec remaining)) (credential/denied)))
-                result))
+              (cond
+                (not= :follow result) result
+                (not successor?) (credential/denied)
+                :else (anomaly/let-ok [next (successor/lookup! options root-ledger environment (:placement/id handoff))]
+                        (if (next? handoff next) (recur next (dec remaining)) (credential/denied)))))
             (credential/denied)))))
     (credential/denied)))
 
-(comment (resolve! nil {} :read))
+(comment (resolve! nil {} :read true))

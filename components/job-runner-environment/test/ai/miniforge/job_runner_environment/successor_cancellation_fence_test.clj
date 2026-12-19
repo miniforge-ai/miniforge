@@ -39,7 +39,8 @@
 
 (defn- ^{:stratum 0} root-for [plan]
   {:stop/scope (mapv str ((juxt :acting/tenant-id :acting/principal-id) (:acting plan)))
-   :stop/run-id (get-in plan [:request :environment/run-id]) :stop/job-attempt (:attempt plan)})
+   :stop/run-id (get-in plan [:request :environment/run-id]) :stop/job-attempt (:attempt plan)
+   :stop/control-id (random-uuid) :stop/intent-hash (hash/content-hash :fixture-control)})
 
 (defn- ^{:stratum 0} attach! [environment authority plan placement]
   (let [{:keys [acting provision-grant spend-grant config attempt]} plan
@@ -134,6 +135,7 @@
         (approve-and-settle! environment authority source)
         (let [intent (reserve! authority source next-plan options)]
           (is (= 2 (:placement/attempt intent)))
+          (is (anomaly/anomaly? (fence/fence-root! environment job)))
           (is (nil? (fence/read-fence! environment job)))
           (is (anomaly/anomaly? (fence/fence! environment job)))
           (let [target (attach! environment authority next-plan intent)
@@ -143,8 +145,11 @@
             (is (= 1 (get-in marker [:stop/root :stop/job-attempt])))
             (is (= 2 (:stop/worker-attempt marker)))
             (is (= (:placement/lease target) (:placement/lease fenced)))
-            (is (= fenced (fence/read-fence! environment job)))
+            (is (= :new (:placement/stop-admission fenced)))
+            (is (= :replay (:placement/stop-admission (fence/read-fence! environment job))))
             (is (= marker (:placement/stop-fence (fence/fence! environment job))))
+            (is (= :anomalies.job-control/not-dispatched
+                   (anomaly/subtype (fence/fence! environment (assoc job :stop/control-id (random-uuid))))))
             (is (anomaly/anomaly? (fence/fence! environment (assoc-in job [:stop/scope 0] (str (random-uuid))))))
             (is (= :cancelled ((:reconcile-placement-outcome! authority) (:placement/id target))))
             (is (anomaly/anomaly? ((:record-placement-outcome! authority) (:placement/id target) :completed)))

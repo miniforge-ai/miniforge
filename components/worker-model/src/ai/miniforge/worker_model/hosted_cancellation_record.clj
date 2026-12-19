@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.control-ledger :as control]
    [ai.miniforge.worker-model.hosted-placement :as placement]
    [ai.miniforge.worker-model.hosted-placement-index :as index]
@@ -39,38 +40,54 @@
                        (select-keys handoff [:placement/id :placement/acting :placement/request
                                              :placement/lease :placement/binding]))})
 
+(defn ^{:stratum 0} not-dispatched []
+  (binding/refused :not-found :anomalies.job-control/not-dispatched))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} leaf-marker! [ledger root root-id handoff publish? stored]
+(defn- ^{:stratum 1} leaf-marker! [ledger marker handoff publish? stored new?]
   (let [key (key-for (:placement/id handoff))
-        marker (marker root root-id handoff)
-        fenced (assoc handoff :placement/stop-fence marker)]
+        replay (assoc handoff :placement/stop-fence marker :placement/stop-admission :replay)]
     (cond
-      (and (= 1 (:ledger/revision stored)) (= marker (:ledger/entry stored))) fenced
+      (and (= 1 (:ledger/revision stored)) (= marker (:ledger/entry stored))) replay
       (anomaly/anomaly? stored)
       (anomaly/let-ok [resumed (control/resume-pending! ledger key marker)]
-        (if (:ledger/revision resumed) fenced stored))
+        (if (:ledger/revision resumed) replay stored))
       (= ledger/absent stored)
       (when publish?
         (anomaly/let-ok [_ (index/ensure-entry! ledger key marker)]
-          fenced))
-      :else (credential/denied))))
+          (cond-> replay new? (assoc :placement/stop-admission :new))))
+      :else (not-dispatched))))
+
+(defn ^{:stratum 1} recover-outcome! [ledger root root-id handoff]
+  (let [claimed (assoc handoff :placement/outcome :cancelled)
+        admitted (marker root root-id claimed)
+        entry {:placement/outcome :cancelled :placement/cancellation admitted}]
+    (anomaly/let-ok [resumed (control/resume-pending! ledger [placement/prefix (:placement/id handoff) :outcome] entry)]
+      (if (:ledger/revision resumed)
+        (-> claimed (assoc :placement/cancellation admitted) (update :placement/unresolved disj :outcome))
+        (credential/denied)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} claim-outcome! [ledger root root-id handoff mode marker continuation?]
-  (let [{:placement/keys [id outcome state]} handoff]
+(defn ^{:stratum 2} claim-outcome! [ledger root root-id handoff mode stored continuation?]
+  (let [{:placement/keys [id outcome state cancellation]} handoff
+        admitted (marker root root-id handoff)]
     (cond
       (= :cancelled outcome)
-      (leaf-marker! ledger root root-id handoff true marker)
-      (and (= :failed outcome) (= :settled state))
-      (if (or (not= ledger/absent marker) continuation?)
-        (leaf-marker! ledger root root-id handoff (= :fence mode) marker)
-        (credential/denied))
-      (and (= :read mode) (= ledger/absent marker)) nil
-      (and (= :fence mode) (= :pending state) (nil? outcome) (= ledger/absent marker))
-      (anomaly/let-ok [_ (index/ensure-entry! ledger [placement/prefix id :outcome] {:placement/outcome :cancelled})]
-        (leaf-marker! ledger root root-id (assoc handoff :placement/outcome :cancelled) true marker))
+      (if (= admitted cancellation)
+        (leaf-marker! ledger admitted handoff true stored false)
+        (not-dispatched))
+      (and (= :failed outcome) (= :settled state) (or continuation? (not= ledger/absent stored)))
+      (leaf-marker! ledger admitted handoff (= :fence mode) stored true)
+      (#{:completed :failed} outcome) (not-dispatched)
+      (and (= :read mode) (= ledger/absent stored)) nil
+      (and (= :fence mode) (= :pending state) (nil? outcome) (= ledger/absent stored))
+      (anomaly/let-ok [claimed (assoc handoff :placement/outcome :cancelled)
+                       admitted (marker root root-id claimed)
+                       _ (index/ensure-entry! ledger [placement/prefix id :outcome]
+                                              {:placement/outcome :cancelled :placement/cancellation admitted})]
+        (leaf-marker! ledger admitted (assoc claimed :placement/cancellation admitted) true stored true))
       :else (credential/denied))))
 
 (comment (key-for "fixture"))
