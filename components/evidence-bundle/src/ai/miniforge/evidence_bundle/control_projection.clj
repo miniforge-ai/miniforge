@@ -12,9 +12,6 @@
    :action/justification :action/target :action/parameters
    :action/approval :action/result :action/pre-state :action/post-state])
 
-(def ^{:stratum 0} execution-fields
-  [:action/approval :action/pre-state :action/post-state])
-
 (defn- ^{:stratum 0} pairing-key [request-id-field event]
   ;; Legacy executions omit action type. Full stops must never join that index.
   (let [{:action/keys [id type target]} event
@@ -37,22 +34,27 @@
       (response/error? result) (assoc result :status :failure)
       :else result)))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn- ^{:stratum 0} observation-fields [requested executed]
+  (let [state (select-keys executed [:action/pre-state :action/post-state])]
+    (if (= :full-stop (:action/type requested))
+      (cond-> (assoc state :action/request-event-id (:event/id requested))
+        executed (assoc :action/execution-event-id (:event/id executed)))
+      (merge state (select-keys executed [:action/approval])))))
 
-(defn- ^{:stratum 1} action-record [requested executed]
-  (let [timestamp (get requested :action/timestamp (:event/timestamp requested))
-        result (recorded-result executed)]
-    (-> (merge (select-keys requested action-fields)
-               (select-keys executed (if (= :full-stop (:action/type requested))
-                                       [:action/pre-state :action/post-state]
-                                       execution-fields)))
-        (assoc :action/timestamp timestamp :action/result result))))
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} observations [by-request requested]
   (let [matches (some->> (pairing-key :event/id requested) (get by-request))]
     (if (and (= :full-stop (:action/type requested)) (seq matches))
       matches
       [(last matches)])))
+
+(defn- ^{:stratum 1} action-record [requested executed]
+  (let [timestamp (get requested :action/timestamp (:event/timestamp requested))
+        result (recorded-result executed)]
+    (-> (merge (select-keys requested action-fields)
+               (observation-fields requested executed))
+        (assoc :action/timestamp timestamp :action/result result))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

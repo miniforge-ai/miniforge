@@ -1,3 +1,9 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
 # Keep full-stop evidence bound to its request
 
 ## Overview
@@ -15,6 +21,8 @@ the action type. They must not answer a full-stop request.
 
 - Require the same workflow scope, UUID, identity digest and action ID.
 - Require the execution's event parent to identify the request.
+- Retain the request event ID on each record. Require a distinct execution
+  event ID for each observed outcome. Pending requests have no execution ID.
 - Preserve each linked observation. Keep the request's original approval.
 - Keep ordinary action matching compatible with existing executions.
 

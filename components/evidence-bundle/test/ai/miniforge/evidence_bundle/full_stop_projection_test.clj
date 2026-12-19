@@ -1,7 +1,8 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.evidence-bundle.full-stop-projection-test
-  (:require [ai.miniforge.evidence-bundle.control-fixtures :as fixtures]
+  (:require [clojure.edn :as edn]
+            [ai.miniforge.evidence-bundle.control-fixtures :as fixtures]
             [ai.miniforge.evidence-bundle.control-projection :as projection]
             [clojure.test :refer [deftest is]]))
 
@@ -52,5 +53,21 @@
     (is (= (:action/post-state failure) (:action/post-state (first evidence))))
     (is (not (contains? (second evidence) :action/post-state)))
     (is (every? fixtures/valid-action? evidence))))
+
+(deftest ^{:stratum 1} test-persisted-links-distinguish-retries-and-multiple-observations
+  (let [a (request)
+        b (assoc a :event/id (random-uuid))
+        c (assoc a :event/id (random-uuid))
+        first-result (completion a :failure)
+        second-result (completion a :failure)
+        retry-result (completion b :success)
+        observations [first-result second-result retry-result]
+        records (projection/from-events [a b c] observations)
+        saved (edn/read-string (pr-str records))]
+    (is (= (mapv :event/id [a a b c]) (mapv :action/request-event-id saved)))
+    (is (= (mapv :event/id observations) (mapv :action/execution-event-id (butlast saved))))
+    (is (not (contains? (last saved) :action/execution-event-id)))
+    (is (not= saved (projection/from-events [a b c]
+                      (assoc-in observations [1 :event/parent-id] (:event/id b)))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.full-stop-projection-test))
