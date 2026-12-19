@@ -74,8 +74,8 @@
                 :authorize! (constantly false)
                 :read-page! (fn [position _]
                               (when position (deliver cursor position))
-                              {:candidates (if position [] @candidates)
-                               :next-cursor (when (seq @candidates) "next")})
+                              (let [page (if position [] @candidates)]
+                                {:candidates page :next-cursor (when (seq page) "next")}))
                 :report! #(swap! reports conj %)}}))
 
 (defn- ^{:stratum 1} cancellation-ports [{:keys [with-current-placement!]}]
