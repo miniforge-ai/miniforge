@@ -3,10 +3,15 @@
 (ns ai.miniforge.phase-opsv.kubernetes-launch-authority-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
+            [ai.miniforge.phase-opsv.boundary.bounded-io :as io]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-grant-window :as window]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -17,22 +22,51 @@
     (is (= :failed (:effect/state record)))
     (is (empty? (trial/mutations calls)))))
 
+(defn- ^{:stratum 0} check-response! [{:keys [host/clock host/runtime request] :as fixture}]
+  (let [prepare http/prepare
+        observe! http/observe!
+        deadline (atom nil)
+        remaining-ms 100
+        prepare! (fn [settings record]
+                   (let [ready (prepare settings record)
+                         expires (:grant/expires-at (trial/current-grant fixture))]
+                     (reset! deadline (::http/until ready))
+                     (is (< remaining-ms (io/remaining-ms @deadline)))
+                     (reset! clock (.minusMillis expires remaining-ms))
+                     ready))
+        complete! (fn [settings handle statuses]
+                    (is (= @deadline (::http/until handle)))
+                    (trial/change! :expiry fixture)
+                    (observe! settings handle statuses))]
+    (with-redefs [http/prepare prepare! http/observe! complete! window/monotonic-nanos (constantly 0)]
+      (let [[result calls] (trial/execute fixture)]
+        (is (= 1 (count (trial/mutations calls))))
+        (is (.isAfter @clock (:grant/expires-at (trial/current-grant fixture))))
+        (is (= :succeeded (:effect/state result)))
+        (is (= result (effect/read-record (:effects-directory runtime) (:effect/id request))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check-expiry! [{:keys [host/clock] :as fixture}]
-  (let [reads (atom 0)
-        elapsed (atom 0)]
-    (with-redefs [authority/call! (partial timing/delayed-admission! authority/call! reads elapsed @clock)]
-      (check-refusal! fixture))
-    (is (= 2 @reads))
-    (is (pos? @elapsed))))
+(deftest ^{:stratum 1} test-response-retains-the-http-deadline-after-launch-authority-expires
+  (trial/with-executable check-response!))
 
-(defn- ^{:stratum 1} check-policy! [fixture]
+(deftest ^{:stratum 1} test-structured-final-check-failure-is-a-known-refusal
+  (with-redefs [dispatch/launch-if-current! (fn [& _] (throw+ (anomaly/anomaly :unavailable "offline" {})))]
+    (trial/with-executable check-refusal!)))
+
+(defn- ^{:stratum 1} check-stale! [change boundary {:keys [host/clock] :as fixture}]
   (let [reads (atom 0)
-        change! #(trial/change! :policy fixture)]
-    (with-redefs [authority/call! (partial timing/publishing-admission! authority/call! reads change!)]
-      (check-refusal! fixture))
-    (is (= 2 @reads))))
+        elapsed (atom 0)
+        instrument (fn [operation]
+                     (case change
+                       :expiry (partial timing/delayed-admission! operation reads elapsed @clock)
+                       :policy (partial timing/publishing-admission! operation reads #(trial/change! :policy fixture))))]
+    (case boundary
+      :admission (with-redefs [authority/call! (instrument authority/call!)] (check-refusal! fixture))
+      :launch (with-redefs [dispatch/launch-if-current! (instrument dispatch/launch-if-current!)]
+                (check-refusal! fixture)))
+    (is (= 2 @reads))
+    (when (= :expiry change) (is (pos? @elapsed)))))
 
 (defn- ^{:stratum 1} check-revocation! [{:keys [host/clock] :as fixture}]
   (let [trace (atom [])
@@ -44,10 +78,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-expiry-during-the-final-durable-read-refuses-the-patch
-  (trial/with-executable check-expiry!))
+  (doseq [boundary [:admission :launch]]
+    (trial/with-executable (partial check-stale! :expiry boundary))))
 
 (deftest ^{:stratum 2} test-policy-update-during-final-grant-read-refuses-the-patch
-  (trial/with-executable check-policy!))
+  (doseq [boundary [:admission :launch]]
+    (trial/with-executable (partial check-stale! :policy boundary))))
 
 (deftest ^{:stratum 2} test-revocation-during-the-host-clock-read-refuses-the-patch
   (trial/with-executable check-revocation!))
