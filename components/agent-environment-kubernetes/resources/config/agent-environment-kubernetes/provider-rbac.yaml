@@ -402,7 +402,7 @@ spec:
         (!has(object.metadata.annotations) ||
          !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
       message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes or the authorized key projection"
-    # A keyed workload must stop by the lease's end. The provider sets the
+    # A keyed workload must have a bounded runtime. The provider sets the
     # deadline to the seconds left in the lease; this policy cannot know the
     # lease, so it checks only that a deadline is set and within the longest
     # lease the parameter names. A missing or malformed entry refuses.
@@ -438,10 +438,14 @@ spec:
     # A pod runs on through its grace period once its namespace's deletion
     # begins: before Kubernetes 1.33, or with OrderedNamespaceDeletion off,
     # past the namespace's NetworkPolicies, and from 1.33 holding the deletion
-    # open. The provider sets none, so its pods take the default, 30.
+    # open. The provider's ordinary pods take the default, 30.
     - expression: >-
         !has(object.spec.terminationGracePeriodSeconds) || object.spec.terminationGracePeriodSeconds <= 30
       message: "the provider may create only pods that take at most 30 seconds to stop"
+    # An ignored SIGTERM must not add a 30-second grace to a keyed pod's deadline.
+    - expression: >-
+        !variables.keyed || (has(object.spec.terminationGracePeriodSeconds) && object.spec.terminationGracePeriodSeconds == 0)
+      message: "the provider may create only keyed workloads that request zero termination grace"
     - expression: >-
         !has(object.spec.initContainers) &&
         object.spec.containers.all(c,

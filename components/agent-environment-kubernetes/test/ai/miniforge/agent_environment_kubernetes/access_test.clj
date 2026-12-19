@@ -82,7 +82,9 @@
       (is (= 600 lifetime))
       (is (str/includes? policy (str "serviceAccountToken.expirationSeconds == " lifetime " &&"))))
     (testing "the policy reads the longest lease from the entry the parameter writes"
-      (is (= 2 (count (re-seq (re-pattern (str "'" access/max-lease-entry "'")) policy)))))))
+      (is (= 2 (count (re-seq (re-pattern (str "'" access/max-lease-entry "'")) policy)))))
+    (testing "keyed workloads must explicitly request zero termination grace"
+      (is (str/includes? policy "!variables.keyed || (has(object.spec.terminationGracePeriodSeconds) && object.spec.terminationGracePeriodSeconds == 0)")))))
 
 (defn- ^{:stratum 0} class-admitted
   "`run`, with a server-side dry run of a pod naming `fx/kata` refused as

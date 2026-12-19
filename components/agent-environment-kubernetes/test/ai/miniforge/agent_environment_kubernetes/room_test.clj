@@ -91,7 +91,8 @@
       (is (= ["Namespace" "RoleBinding" "Pod"] (mapv :kind objects)))
       (is (nil? (get-in (first objects) [:metadata :labels (keyword room/label)])))
       (is (not-any? :projected (get-in (peek objects) [:spec :volumes])))
-      (is (not (contains? (:spec (peek objects)) :activeDeadlineSeconds)))))
+      (is (not (contains? (:spec (peek objects)) :activeDeadlineSeconds)))
+      (is (not (contains? (:spec (peek objects)) :terminationGracePeriodSeconds)))))
   (testing "given a keyed request → quota and network precede binding and projection"
     (let [before (room/deadline-seconds keyed (Instant/now))
           objects (:objects (attempt offered keyed nil))
@@ -115,6 +116,7 @@
       (is (= [{:from [{:podSelector {}}]}] (get-in objects [3 :spec :ingress])))
       (is (= {(keyword room/label) "true"} (get-in objects [4 :spec :podSelector :matchLabels])))
       (is (false? (:automountServiceAccountToken spec)))
+      (is (= 0 (:terminationGracePeriodSeconds spec)))
       (is (= 600 (get-in (peek (:volumes spec)) [:projected :sources 0 :serviceAccountToken :expirationSeconds])))
       (is (<= after (:activeDeadlineSeconds spec) before) "the seconds left in the lease when the pod was made")))
   (testing "given any failed setup step → no workload or later creation"

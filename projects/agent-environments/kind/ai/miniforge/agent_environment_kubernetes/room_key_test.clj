@@ -29,7 +29,7 @@
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.time Instant]))
+   [java.time Duration Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -84,6 +84,40 @@
       (is (seq ports))
       (when (seq ports)
         (is (= 0 (:kubectl/exit (run ["create" "-f" "-"] (json/generate-string policy)))))))))
+
+(def ^{:stratum 0} stubborn-workload
+  "PID 1 ignores SIGTERM; the marker lets the test verify the handler is installed."
+  ["sh" "-c" "trap '' TERM; touch /tmp/term-ignored; while :; do sleep 1; done"])
+
+(defn- ^{:stratum 0} read-workload [admin settings space pod]
+  (let [answer (admin settings ["get" "pod" pod "-n" space "-o" "json"] nil)]
+    (when (zero? (:kubectl/exit answer)) (json/parse-string (:kubectl/out answer) true))))
+
+(defn- ^{:stratum 0} await-eviction [read-pod]
+  (let [poll-ms 2000
+        max-attempts 60]
+    (loop [n 0]
+      (let [pod (read-pod)
+            exited? (and (= "DeadlineExceeded" (get-in pod [:status :reason]))
+                         (get-in pod [:status :containerStatuses 0 :state :terminated :finishedAt]))]
+        (if (or exited? (= n max-attempts)) pod
+            (do (Thread/sleep poll-ms) (recur (inc n))))))))
+
+(defn- ^{:stratum 0} check-exit-time [pod]
+  (let [;; Allow reconciliation and minimum shutdown delay, but not 30 seconds of grace.
+        deadline-tolerance-seconds 15
+        sigkill-exit-code 137
+        started (get-in pod [:status :startTime])
+        deadline (get-in pod [:spec :activeDeadlineSeconds])
+        terminated (get-in pod [:status :containerStatuses 0 :state :terminated])
+        finished (:finishedAt terminated)]
+    (is (= "Failed" (get-in pod [:status :phase])))
+    (is (= "DeadlineExceeded" (get-in pod [:status :reason])))
+    (is (= sigkill-exit-code (:exitCode terminated)))
+    (when (and (is (string? started)) (is (pos-int? deadline)) (is (string? finished)))
+      (let [due (.plusSeconds (Instant/parse started) deadline)
+            delay (.getSeconds (Duration/between due (Instant/parse finished)))]
+        (is (<= 0 delay deadline-tolerance-seconds) (str "Container exit relative to deadline: " delay " seconds"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -151,32 +185,15 @@
     (testing "given its own shape again, or a deadline of exactly the longest lease → past admission, refused only as a duplicate"
       (is (str/includes? (submit live) "already exists"))
       (is (str/includes? (submit (assoc-in live [:spec :activeDeadlineSeconds] longest)) "already exists")))
-    (testing "given no deadline, one past the longest lease, or an hour token → refused by provider admission"
+    (testing "given no deadline, too long a deadline or token, or nonzero grace → refused by admission"
       (doseq [pod [(update live :spec dissoc :activeDeadlineSeconds)
                    (assoc-in live [:spec :activeDeadlineSeconds] (inc longest))
+                   (update live :spec dissoc :terminationGracePeriodSeconds)
+                   (assoc-in live [:spec :terminationGracePeriodSeconds] 1)
                    (update-in live [:spec :volumes] (fn [vs] (mapv #(cond-> % (:projected %)
                                                                      (assoc-in [:projected :sources 0 :serviceAccountToken :expirationSeconds] 3600))
                                                                    vs)))]]
         (is (str/includes? (submit pod) "miniforge-agent-environment-provider-pods"))))))
-
-(defn- ^{:stratum 1} check-eviction
-  "A keyed workload whose lease ends in 40 seconds is stopped by the kubelet
-   with DeadlineExceeded, without the controller."
-  [admin settings provider]
-  (let [target {:target/namespace (str "mf-env-key-" (random-uuid)) :target/generation 1}
-        provisioned (protocol/provision! provider target (request 40))
-        leased (assoc target :target/uid (:provision/uid provisioned))
-        pod (manifests/pod-name (last (str/split (str (:target/uid leased)) #"/")))
-        reason #(str/trim (str (:kubectl/out (admin settings ["get" "pod" pod "-n" (:target/namespace target)
-                                                               "-o" "jsonpath={.status.phase}/{.status.reason}"] nil))))]
-    (try+
-      (when (is (= :outcome/applied (:step/outcome (peek (:provision/steps provisioned)))))
-        (is (= "Failed/DeadlineExceeded"
-               (loop [n 0]
-                 (let [seen (reason)]
-                   (if (or (= seen "Failed/DeadlineExceeded") (= n 60)) seen (do (Thread/sleep 2000) (recur (inc n)))))))))
-      (finally
-        (protocol/deprovision! provider leased)))))
 
 (defn- ^{:stratum 1} verify-key [provider leased]
   (let [space (:target/namespace leased)
@@ -196,6 +213,25 @@
     (testing "given two withdrawals → idempotent and no more deployment authority"
       (dotimes [_ 2] (is (= :outcome/applied (protocol/revoke-key! provider leased))))
       (check-access nil false))))
+
+(defn- ^{:stratum 1} check-eviction
+  "The kubelet kills a SIGTERM-resistant keyed workload near its active deadline."
+  [admin settings]
+  (let [settings (assoc settings :kubernetes/keep-alive stubborn-workload)
+        provider (kube/create-provider settings (partial as-provider admin))
+        target {:target/namespace (str "mf-env-key-" (random-uuid)) :target/generation 1}
+        lease-seconds 40
+        provisioned (protocol/provision! provider target (request lease-seconds))
+        leased (assoc target :target/uid (:provision/uid provisioned))
+        pod (manifests/pod-name (last (str/split (str (:target/uid leased)) #"/")))
+        read-pod (partial read-workload admin settings (:target/namespace target) pod)
+        signal ["sh" "-c" "while [ ! -f /tmp/term-ignored ]; do sleep 1; done; kill -TERM 1 && sleep 1 && kill -0 1"]]
+    (try+
+      (when (is (= :outcome/applied (:step/outcome (peek (:provision/steps provisioned)))))
+        (is (= 0 (:exec/exit (in-room provider leased signal))))
+        (check-exit-time (await-eviction read-pod)))
+      (finally
+        (protocol/deprovision! provider leased)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -221,7 +257,7 @@
               (check-binding admin settings leased))
             (finally
               (is (= :outcome/applied (:step/outcome (peek (:deprovision/steps (protocol/deprovision! provider leased))))))))
-          (check-eviction admin settings provider))))))
+          (check-eviction admin settings))))))
 
 (comment
   (request 3600)

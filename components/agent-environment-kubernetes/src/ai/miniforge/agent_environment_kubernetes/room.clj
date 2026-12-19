@@ -18,7 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.room
   "Bootstrap a keyed namespace before its workload exists. Only the kubelet
    handles the projected token. Withdrawal removes its UID-specific binding.
-   The workload's deadline ends it at the lease's end, and each token
+   The workload's deadline bounds its runtime, and each token
    expires 600 seconds after issue, the shortest the API server grants."
   (:require
    [cheshire.core :as json]))
@@ -135,10 +135,10 @@
 
 (defn ^{:stratum 2} project
   "Mount the rotating credentials only on the workload, which the kubelet
-   stops `deadline` seconds after it starts the pod."
+   starts stopping at the deadline with no requested termination grace."
   [spec deadline]
   (-> spec
-      (assoc :serviceAccountName account :activeDeadlineSeconds deadline)
+      (assoc :serviceAccountName account :activeDeadlineSeconds deadline :terminationGracePeriodSeconds 0)
       (update :volumes conj projection)
       (assoc-in [:containers 0 :env] [{:name "KUBECONFIG" :value (str mount-path "/config")}])
       (update-in [:containers 0 :volumeMounts] conj {:name volume-name :mountPath mount-path :readOnly true})))
