@@ -44,6 +44,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} registration [handle]
+  {:control handle :fence (:fence (record handle))})
+
 (defn ^{:stratum 2} create []
   (handle-for {:kind :supervisor
                :state (atom {:fence (actuation/create-mutation-fence) :runs {} :blocked #{}})}))
@@ -56,10 +59,19 @@
                     (contains? (:runs @state) workflow-id))
         (let [run {:kind :run :parent state :workflow-id workflow-id :ownership ownership
                    :authority-directory directory :request-abort! request-abort!
-                   :cleanup (atom {}) :recoveries (atom 0)
+                   :cleanup (atom {}) :recoveries (atom 0) :recovery-grants (atom {})
                    :registration-fence (actuation/create-mutation-fence)
                    :fence (actuation/create-mutation-fence) :grants (atom #{})}]
           (swap! state assoc-in [:runs workflow-id] run)
+          (handle-for run))))))
+
+(defn ^{:stratum 2} retained [supervisor root owner directory]
+  (when-let [parent (:state (record supervisor))]
+    (locking parent
+      (let [run (get-in @parent [:runs (:workflow/id owner)])
+            binding (:ownership run)]
+        (when (and (map? binding) (identical? root (:root binding))
+                   (= owner (:owner binding)) (= directory (:authority-directory run)))
           (handle-for run))))))
 
 (defn ^{:stratum 2} stop-snapshot! [supervisor]
@@ -83,7 +95,7 @@
     (locking parent
       (cond
         (not (registered? run)) true
-        (pos? @(:recoveries run)) false
+        (or (pos? @(:recoveries run)) (seq @(:recovery-grants run))) false
         :else (do
                 (stop-signals! [run] [:full-stop])
                 (swap! parent update :runs dissoc (:workflow-id run))

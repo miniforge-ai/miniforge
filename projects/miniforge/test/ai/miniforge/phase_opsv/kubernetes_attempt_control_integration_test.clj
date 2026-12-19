@@ -32,6 +32,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} lost-reply! [late? fail-cleanup? {:keys [host/runtime] :as fixture}]
+  (let [claimed (atom unexpected!)
+        issued (atom nil)
+        register! grant/register!
+        capture! (fn [directory g] (reset! issued (:grant/id g)) (register! directory g))
+        lose! (fn [_ _ _ prepare!]
+                (reset! claimed (prepare!))
+                (when-not late? (@claimed))
+                (authority/io-failure))
+        retire! #(phase/retire-run-control! (:control runtime) ((:clock runtime)))]
+    (with-redefs [grant/with-run-attempt! lose!
+                  grant/register! capture!
+                  grant/revoke-stored! (if fail-cleanup? (constantly (authority/io-failure)) grant/revoke-stored!)]
+      (let [[result calls] (recovery/execute fixture)]
+        (is (anomaly/anomaly? result))
+        (is (empty? (recovery/mutations calls)))
+        (when late?
+          (is (nil? @issued))
+          (@claimed))
+        (is (uuid? @issued))
+        (if fail-cleanup?
+          (is (false? (:retired? (retire!))))
+          (is (some? (:grant/revoked-at (recovery/current-grant fixture @issued)))))))
+    (is (:retired? (retire!)))
+    (is (some? (:grant/revoked-at (recovery/current-grant fixture @issued))))))
+
 (deftest ^{:stratum 1} test-a-code-owned-operation-cannot-use-the-opposite-path
   (with-redefs [attempt/forward! unexpected! attempt/recovery! unexpected!]
     (doseq [[issue! operation] [[issuer/recovery! :trial-apply] [issuer/forward! :restore-baseline]]]
@@ -59,6 +85,10 @@
   (assert-no-issue! recovery/execute recovery/mutations fixture))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-lost-recovery-reply-revokes-even-after-return-and-retains-failed-cleanup
+  (doseq [late? [true false] fail-cleanup? [true false]]
+    (recovery/with-input (partial lost-reply! late? fail-cleanup?))))
 
 (deftest ^{:stratum 2} test-authority-change-while-queued-denies-issuance
   (trial/with-executable delayed!))

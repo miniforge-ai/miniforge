@@ -14,6 +14,11 @@
         register (partial control/register-control! supervisor (:workflow/id owner) directory request-abort! binding)]
     (grant/with-run-attempt! root owner (:forward-stop binding) (constantly register))))
 
+(defn ^{:stratum 0} retained [supervisor root owner directory]
+  (if-let [handle (state/retained supervisor root owner directory)]
+    (state/registration handle)
+    (boundary/failure :unauthorized :unbound-attempt)))
+
 (defn ^{:stratum 0} fence! [handle id digest]
   (let [{:keys [ownership workflow-id] :as run} (state/record handle)
         owner (:owner ownership)]
@@ -21,6 +26,10 @@
                    (= digest (:workflow/identity-digest owner)))
           (state/fence-attempt! run))
         (boundary/failure :unauthorized :unbound-attempt))))
+
+(defn- ^{:stratum 0} tracked [handle prepare!]
+  (let [start! (prepare!)]
+    (if (fn? start!) #(control/track-recovery! handle start!) start!)))
 
 (defn- ^{:stratum 0} invoke! [handle signal prepare!]
   (let [{:keys [ownership] :as run} (state/record handle)
@@ -36,6 +45,6 @@
 
 (defn ^{:stratum 1} recovery! [handle prepare!]
   ;; Independent, exact recovery authority is still required inside prepare!.
-  (invoke! handle :full-stop prepare!))
+  (invoke! handle :full-stop (partial tracked handle prepare!)))
 
 (comment ::a-local-fence-never-proves-durability-or-containment)

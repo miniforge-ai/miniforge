@@ -22,11 +22,15 @@ signal or choose a path in a request. Each code-owned path shares its signal acr
 
 - Child cancellation, failed forward work and recovery preparation close forward admission. A supervisor
   closes all forward signals in one transaction before starting any cleanup.
-- After the controller authorizes full stop, the local fence matches the registered UUID and identity digest,
-  closes both signals together and blocks re-registration in the same supervisor, even after retirement.
+- After authorization, the local fence checks the registered UUID and identity digest.
+  It closes both signals together. The supervisor rejects re-registration even after retirement.
   It performs no cleanup I/O. Retirement closes outstanding tickets without reopening an old handle.
 - Independent recovery still checks the active owner before issuing outside the forward grant bag.
   The issuer and registration rules for exact authority remain in force.
+- After a lost reply, the same supervisor can recover the registered control for
+  the authenticated owner, live root and directory. Recovery issuance counts as
+  active work until registration finishes. Unclaimed grants block retirement.
+  The supervisor retries cleanup if it cannot confirm revocation.
 
 This local fence does not authenticate the operator, persist full stop, terminate a runtime, or reconcile an
 external request. Other controllers and restarts need the durable stop. Issuance is not permission to submit:
@@ -50,4 +54,4 @@ Depends on #3094 and the coordinator in #3085. The native request handoff series
 
 ## Checklist
 
-- [ ] Require CI and both current-head reviews before merge.
+Require CI and both current-head reviews before merge.

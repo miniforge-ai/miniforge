@@ -511,6 +511,13 @@
   [supervisor root owner authority-directory request-abort!]
   (run-attempt/register! supervisor root owner authority-directory request-abort!))
 
+(defn ^{:stratum 0} retained-attempt-control
+  "Class 1: recover a missing registration reply from the same host supervisor.
+   Requires the already authenticated owner, original live root and directory.
+   This is a view of existing state, never a fresh registration or authority."
+  [supervisor root owner directory]
+  (run-attempt/retained supervisor root owner directory))
+
 (defn ^{:stratum 0} fence-attempt-control!
   "Class 1: after run-scoped full-stop authorization, close local forward and
    recovery admission for the verified UUID and digest. No cleanup I/O, durable

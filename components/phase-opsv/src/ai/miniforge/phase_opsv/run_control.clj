@@ -34,14 +34,16 @@
   (let [status (actuation/mutation-status (:fence run))
         registrations (actuation/mutation-status (:registration-fence run))
         abort (cleanup/abort! run)
-        revocations (mapv #(cleanup/revoke! run % now) @(:grants run))]
+        revocations (into (mapv #(cleanup/revoke! run % now) @(:grants run))
+                          (cleanup/retry-abandoned! run now))]
     {:workflow/id (:workflow-id run)
      :mutation-status status
      :recovery-in-flight @(:recoveries run)
      :abort-requested? (true? abort)
      :abort-failure (when (anomaly/any-anomaly? abort) abort)
      :grant-revocations revocations
-     :cleanup-confirmed? (and (zero? (:in-flight registrations))
+     :cleanup-confirmed? (and (empty? @(:recovery-grants run))
+                              (zero? (:in-flight registrations))
                               (true? abort) (every? #(or (:revoked? %) (:absent? %)) revocations))}))
 
 (defn ^{:stratum 0} register-control! [supervisor workflow-id directory request-abort! ownership]
@@ -50,7 +52,7 @@
                (fn? request-abort!))
     (boundary/failure :invalid-input :invalid-registration)
     (if-let [handle (state/register! supervisor workflow-id directory request-abort! ownership)]
-      {:control handle :fence (:fence (state/record handle))}
+      (state/registration handle)
       (boundary/failure :conflict :registration-refused))))
 
 (defn- ^{:stratum 0} locally-settled? [report]

@@ -9,6 +9,7 @@
             [ai.miniforge.phase-opsv.effect-authority :as authority]
             [ai.miniforge.phase-opsv.effect-registration :as registration]
             [ai.miniforge.phase-opsv.kubernetes-recovery-plan-schema :as plan]
+            [ai.miniforge.phase-opsv.recovery-delivery :as delivery]
             [ai.miniforge.phase-opsv.run-attempt :as attempt]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,23 +37,27 @@
 (defn- ^{:stratum 1} recovery? [prepared]
   (contains? recovery-operations (get-in prepared [:proposal :opsv/experiment :opsv/operation])))
 
-(defn- ^{:stratum 1} issue-current! [runtime prepared now]
+(defn- ^{:stratum 1} issue-current! [runtime prepared now receipt]
   (anomaly/let-ok [issued (grant/issue-for-effect (:breach-directory runtime) (request prepared) now)]
-    (authority/abandon! runtime issued now (registration/register! runtime issued now))))
+    (if receipt
+      (delivery/register! receipt issued #(registration/register! (dissoc runtime :control) issued now))
+      (authority/abandon! runtime issued now (registration/register! runtime issued now)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} forward! [runtime prepared now]
   (if (recovery? prepared)
     (admission/refused)
-    (let [issue! (partial issue-current! runtime prepared now)]
+    (let [issue! (partial issue-current! runtime prepared now nil)]
       (attempt/forward! (:control runtime) (partial prepare! admission/current-context! runtime prepared issue!)))))
 
 (defn ^{:stratum 2} recovery! [runtime prepared now]
   ;; Check the retained owner, but keep recovery outside the stopped forward grant bag.
   (if (recovery? prepared)
-    (let [issue! (partial issue-current! (dissoc runtime :control) prepared now)]
-      (attempt/recovery! (:control runtime) (partial prepare! recovery/current! runtime prepared issue!)))
+    (delivery/receive! (:control runtime) now
+      (fn [receipt]
+        (let [issue! (partial issue-current! runtime prepared now receipt)]
+          (attempt/recovery! (:control runtime) (partial prepare! recovery/current! runtime prepared issue!)))))
     (admission/refused)))
 
 (comment
