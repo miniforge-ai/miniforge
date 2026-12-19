@@ -35,7 +35,8 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 - The agent-environments project integration test uses a file-backed job ledger, real supervised
   placement index, pinned receipt store, fake environment provider and issued credential. It loses
   the final receipt, reopens the authority and reconciles without a second cancellation.
-  It interrupts dispatch after cancellation outcome admission and recovers cleanup from that admission.
+  It interrupts dispatch after cancellation outcome admission, checks that renewal and new worker
+  operations are denied while the lease remains present, and recovers cleanup from that admission.
   It also publishes a competing terminal outcome after the final job revision check and proves no native
   stop or cancellation receipt occurs and the completed outcome survives. The stacked successor
   composition carries the HTTP recovery cursor regression.
@@ -72,7 +73,8 @@ fault recovery, access lease expiry, or cross-controller cleanup timing.
 ## Related issues and PRs
 
 - Refs #2515.
-- Depends on merged #3110 and #3111 and prerequisites #3126 (generic routing) and #3127 (exact stop admission).
+- Depends on merged #3110 and #3111 and prerequisites #3126 (generic routing) and #3127 (exact stop admission), and
+  #3130 (durable worker authority stop guard).
 - Base branch: `main` before merge; stacked on #3126 during review.
 
 ## Checklist

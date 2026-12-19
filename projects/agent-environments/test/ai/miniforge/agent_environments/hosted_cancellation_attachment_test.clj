@@ -120,6 +120,9 @@
           (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
         (is (= :cancelled ((:reconcile-placement-outcome! authority) id)))
         (is (not (true? (env/placement-deleted? environment acting lease))))
+        (is (anomaly/anomaly? ((:renew-placement-credential! authority) id acting binding fixture/profile (:credential/id credential))))
+        (is (anomaly/anomaly? ((:with-worker-record! authority) id binding
+                               (fn [& _] (throw (AssertionError. "Worker operation admitted after cancellation"))))))
         (with-redefs [env/cancel! fixture/no-reapply!]
           (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
         (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
