@@ -68,6 +68,7 @@
   [:map {:closed true}
    [:limits/cpu-millicores pos-int?]
    [:limits/ephemeral-storage-mib pos-int?]
+   [:room/max-lease-seconds pos-int?]
    [:room/counts [:map {:closed true}
                   [:pods pos-int?] [:services pos-int?] [:configmaps pos-int?]
                   [:jobs.batch pos-int?] [:deployments.apps pos-int?] [:replicasets.apps pos-int?]]]])
@@ -132,7 +133,8 @@
    a pod of its own runs `:kubernetes/check-image` with
    `:kubernetes/check-limits`, has `:kubernetes/check-start-ms` to start before its timeout
    counts, and is read every `:kubernetes/check-poll-ms`. Set `:kubernetes/room-api` to the
-   exact IPv4 addresses and ports of the API Service and its backends to offer keys."
+   exact IPv4 addresses and ports of the API Service and its backends to offer keys; a keyed
+   lease lasts at most `:room/max-lease-seconds` of `:kubernetes/room-limits`."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]

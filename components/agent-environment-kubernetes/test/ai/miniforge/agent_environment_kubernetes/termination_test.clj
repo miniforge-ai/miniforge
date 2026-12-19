@@ -59,7 +59,7 @@
   (let [target (fx/target-with fx/uid)
         settings (fx/settings)
         runtime (get-in settings [:kubernetes/runtimes (:environment/isolation fx/request)])
-        pod (manifests/pod-manifest settings runtime target fx/request)
+        pod (manifests/pod-manifest settings runtime target fx/request (java.time.Instant/now))
         completed (-> (exited "init") (assoc :ready true) (assoc-in [:state :terminated :exitCode] 0))]
     (-> pod
         (update :metadata assoc :uid pod-uid :resourceVersion revision)

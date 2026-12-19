@@ -71,15 +71,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} provision!
-  "Attach only the identity from create, independent of the later readiness check."
-  [settings run isolation placed request]
+  "Attach only the identity from create, independent of the later readiness check.
+   Read the deadline clock after room setup and do not send an expired workload."
+  [settings run isolation placed request clock]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         access (pod-access settings run placed request)
-        manifest (when (every? #(= :outcome/applied (:step/outcome %)) access)
-                   (manifests/pod-manifest settings runtime placed request))
+        now (when (every? #(= :outcome/applied (:step/outcome %)) access) (clock))
+        ended? (and now (room/requested? request) (< (room/deadline-seconds request now) 1))
+        manifest (when (and now (not ended?)) (manifests/pod-manifest settings runtime placed request now))
         pod (when manifest (cluster/create! run manifest))
         uid (when pod (created-uid manifest pod))
         steps (cond-> access
+                ended? (conj (step/named :step/workload :outcome/failed))
                 pod (conj (step/named :step/workload (cluster/created-outcome pod)))
                 (and pod (cluster/ok? pod)) (into (ready-steps settings run runtime isolation (:metadata manifest) uid)))]
     (cond-> {:provision/steps steps}

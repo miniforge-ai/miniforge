@@ -42,7 +42,9 @@
    [ai.miniforge.agent-environment-kubernetes.workload :as workload]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -129,6 +131,11 @@
         deleted (run (into ["delete"] (conj args "--wait=false")) nil)
         after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
     (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
+
+(defn ^{:stratum 0} system-now
+  "The provider's clock: the current time."
+  []
+  (Instant/now))
 
 (defn- ^{:stratum 0} capabilities-of
   "What the settings offer: each isolation level they map, and the ceilings."
@@ -271,11 +278,11 @@
       (and (= :checks/profile checks) (not (handle/current-profile? settings known))) (profile-changed target known)
       :else (f run (on-namespace target bound known)))))
 
-(defn- ^{:stratum 1} preflight-failures [{:keys [settings] :as provider} request]
+(defn- ^{:stratum 1} preflight-failures [{:keys [settings clock] :as provider} request]
   (let [run (runner-for provider nil)
         {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
-      (room/unavailable? settings request) [:anomalies.agent-environment/namespace-key-unavailable]
+      (room/unavailable? settings request (clock)) [:anomalies.agent-environment/namespace-key-unavailable]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
@@ -287,7 +294,7 @@
    unreadable. Once the pod is created, wait up to the ready timeout and
    add the readiness steps, so a service that never passes its probe fails
    the acquire. Returns the joined UID."
-  [{:keys [settings] :as provider} target request]
+  [{:keys [settings clock] :as provider} target request]
   (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
@@ -296,7 +303,7 @@
         uid (some-> created cluster/parsed :metadata :uid)
         placed (when uid (assoc target :target/uid uid))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
-        pod (when placed (workload/provision! settings run isolation placed request))
+        pod (when placed (workload/provision! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
     (assoc pod
            :provision/uid environment-uid
@@ -332,12 +339,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defrecord ^{:stratum 2} KubernetesProvider [settings runner]
+(defrecord ^{:stratum 2} KubernetesProvider [settings runner clock]
   protocol/EnvironmentProvider
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
   (provision! [this target request]
-    (if (room/unavailable? settings request)
+    (if (room/unavailable? settings request (clock))
       {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
       (provision this target request)))
   (observe [this target] (observe settings target (runner-for this nil)))
