@@ -35,7 +35,10 @@
                                                        (merge (select-keys request [:artifact/id :candidate/scope])
                                                               (select-keys permit [:access/at :access/allowed-labels])))
                      actual (artifact/content-digest record)]
-      (if (= digest actual) record (refused)))))
+      (if (= digest actual)
+        (anomaly/let-ok [confirmed (artifact/publish! artifact-target record)]
+          (if (= record confirmed) confirmed (refused)))
+        (refused)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

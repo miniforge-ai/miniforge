@@ -4,6 +4,8 @@
 (ns ai.miniforge.worker-model.checkpoint-application-integration-test
   (:require [ai.miniforge.agent-environment.interface :as env]
             [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
             [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.worker-model.checkpoint-continuation-fixture :as fixture]
@@ -87,4 +89,31 @@
           (is (anomaly/anomaly? ((:read-checkpoint-proof! peer) correct)))
           (is (= :approve (get-in ((:decide! peer) correct) [:application/verdict :assertion/decision])))
           (is (= :approve (:proof/decision ((:read-checkpoint-proof! peer) correct)))))
+        (env/release! (:environment world) (:acting world) (:source world))))))
+
+(deftest ^{:stratum 0} readable-but-unconfirmed-artifact-cannot-be-approved
+  (fixture/with-directory
+    (fn [root]
+      (let [{:keys [world options correct]} (fx/prepared root)
+            id (ffirst (:checkpoint/artifacts correct))
+            value (artifact/read-published (:artifact-target options) id)
+            confirmed? (atom false) records (atom {}) assertions (atom 0)
+            outage (anomaly/anomaly :unavailable "fixture artifact durability barrier unavailable" {})
+            target (reify storage/PublicationStorage
+                     (create-record! [_ id data]
+                       (let [[previous _] (swap-vals! records #(if (contains? % id) % (assoc % id data)))]
+                         (if @confirmed? (if (contains? previous id) :exists :created) outage)))
+                     (read-record [_ id] (get @records id))
+                     (record-ids [_] (vec (keys @records))))
+            application (app/open! (fx/environment root)
+                                   (assoc options :artifact-target target
+                                          :assert! (fn [material] (swap! assertions inc) (fx/assert-material! material))))]
+        (is (anomaly/anomaly? (artifact/publish! target value)))
+        (is (= value (artifact/read-published target id)))
+        (is (anomaly/anomaly? ((:decide! application) correct)))
+        (is (nil? ((:read-checkpoint-proof! application) correct)))
+        (is (zero? @assertions))
+        (reset! confirmed? true)
+        (is (= :approve (get-in ((:decide! application) correct) [:application/verdict :assertion/decision])))
+        (is (= 1 @assertions))
         (env/release! (:environment world) (:acting world) (:source world))))))
