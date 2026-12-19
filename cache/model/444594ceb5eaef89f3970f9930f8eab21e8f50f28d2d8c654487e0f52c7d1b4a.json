@@ -1,0 +1,30 @@
+{
+  "result": {
+    "files": [],
+    "why": "The README describes workflow capabilities including lease maintenance, cooperative cancellation, and replay testing, but supplies no implementation paths for them. The sampled script paths have no accompanying source content, so their behavior and reusability cannot be verified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797722580-aEgHqhCzsUSGbKyB8aX7",
+  "usage": {
+    "input_tokens": 3913,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 3910
+    },
+    "output_tokens": 176,
+    "output_tokens_details": {
+      "reasoning_tokens": 113
+    },
+    "total_tokens": 4089,
+    "cost": 0.0057705,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0057705,
+      "upstream_inference_input_cost": 0.0048905,
+      "upstream_inference_output_cost": 0.00088
+    }
+  },
+  "request_sha256": "444594ceb5eaef89f3970f9930f8eab21e8f50f28d2d8c654487e0f52c7d1b4a"
+}

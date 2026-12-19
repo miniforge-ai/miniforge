@@ -71,7 +71,7 @@
         "aider-ai-aider-repomap-symbol-pagerank"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "897825f791b8dfc8b71fdc6c",
@@ -143,7 +143,7 @@
         "aider-ai-aider-linter-contextual-diagnostics"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "22c33b9a504f91aca92fb8da",
@@ -214,7 +214,7 @@
         "microsoft-magentic-ui-quicksand-session-mount-rollback"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "58bac860822ec3b330f65683",
@@ -285,7 +285,7 @@
         "microsoft-magentic-ui-fara-session-state-checkpoint"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "bac9fed77abff9e4ce4ef1bf",
@@ -825,7 +825,7 @@
         "josedab-agenttrace-python-checkpoint-metadata"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "b4b02d247360cfd6272b494e",
@@ -897,7 +897,7 @@
         "josedab-agenttrace-typescript-bounded-batch-queue"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "cf8ac220f1fcd0605f9c4d02",
@@ -969,7 +969,7 @@
         "riponcm-projectmem-edit-hook-lessons"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "071108e10faf9641d8012b48",
@@ -1041,7 +1041,7 @@
         "riponcm-projectmem-stale-memory-review"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-08T21:29:00+00:00"
+      "last_seen": "2026-12-19T23:22:19+00:00"
     },
     {
       "id": "ce0c4626f333098592dad98b",
@@ -1820,6 +1820,149 @@
       ],
       "first_seen": "2026-12-19T20:23:13+00:00",
       "last_seen": "2026-12-19T20:23:13+00:00"
+    },
+    {
+      "id": "151ae6df5f32be1fffa02457",
+      "repo": "dexadata/dexaflow",
+      "commit": "3de9b6109b8fb67b88acd4bd85fa3b647439950b",
+      "title": "Cluster-aware batched workflow value storage",
+      "mechanism": "Store task values in Redis with a TTL. FetchMany preserves key order, using MGET for a non-cluster client and pipelined individual GETs for a Redis Cluster. Missing values are represented by the found flags.",
+      "benefit": "Provides a reusable bulk-read pattern for workflow fan-in without issuing a cross-slot MGET on a Redis Cluster.",
+      "conditions": [
+        "Requires a Redis client and a running Redis deployment.",
+        "Cluster-specific handling is selected when the supplied client is a *redis.ClusterClient.",
+        "Callers must handle missing or expired entries and choose appropriate TTLs."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0.",
+        "Depends on github.com/redis/go-redis/v9.",
+        "The optional binary envelope has a stated rollback compatibility constraint with older releases."
+      ],
+      "uncertainties": [
+        "The envelope encoder and decoder implementations were not supplied, so format compatibility is not independently verified.",
+        "Batching performance and deployment behavior were not measured."
+      ],
+      "evidence": [
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "if err := b.client.Set(ctx, key, data, ttl).Err(); err != nil {",
+          "claim": "Push writes through Redis SET with the supplied TTL.",
+          "kind": "implementation",
+          "start_line": 64,
+          "end_line": 64,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L64-L64"
+        },
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "return b.client.MGet(ctx, keys...).Result()",
+          "claim": "The non-cluster bulk-read path uses MGET.",
+          "kind": "implementation",
+          "start_line": 120,
+          "end_line": 120,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L120-L120"
+        },
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "cmds[i] = p.Get(ctx, k)",
+          "claim": "The cluster bulk-read path pipelines individual GET commands.",
+          "kind": "implementation",
+          "start_line": 125,
+          "end_line": 125,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L125-L125"
+        },
+        {
+          "path": "internal/xcom/redis_backend.go",
+          "anchor": "return nil, nil, fmt.Errorf(\"decoding xcom entry: %w: %w\", ErrCorruptEntry, derr)",
+          "claim": "A decoding failure fails the batch with a corrupt-entry error.",
+          "kind": "implementation",
+          "start_line": 106,
+          "end_line": 106,
+          "source_sha256": "2554025db937d683269b9597ff61d5cadde98fabf82d9deaff1d2ade85e7816a",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/xcom/redis_backend.go#L106-L106"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dexadata-dexaflow-redis-xcom-cluster-batching",
+      "key": "151ae6df5f32be1fffa02457",
+      "source_ids": [
+        "dexadata-dexaflow-redis-xcom-cluster-batching"
+      ],
+      "first_seen": "2026-12-19T23:22:19+00:00",
+      "last_seen": "2026-12-19T23:22:19+00:00"
+    },
+    {
+      "id": "c06d62239321db6a2742c2ff",
+      "repo": "dexadata/dexaflow",
+      "commit": "3de9b6109b8fb67b88acd4bd85fa3b647439950b",
+      "title": "Compile a dbt manifest into a configured DAG spec",
+      "mechanism": "Compile checks for a DAG ID, passes manifest bytes and rendering options to Render, then assembles a DAG spec with the resulting tasks, copied connection and variable declarations, and an optional schedule.",
+      "benefit": "Provides an integration boundary for turning dbt project metadata into workflow tasks while retaining DAG-level configuration and secret declarations.",
+      "conditions": [
+        "A nonempty DAG ID is required; Render errors are returned to the caller.",
+        "The caller must supply manifest bytes and relevant metadata and rendering options.",
+        "An empty schedule produces a spec without a schedule."
+      ],
+      "baggage": [
+        "Repository license supplied as Apache-2.0.",
+        "Uses the repository's internal domain package and dbt rendering implementation."
+      ],
+      "uncertainties": [
+        "Render and the runtime secret-scoping implementation were not supplied; task generation and enforcement cannot be independently verified.",
+        "Manifest validation and downstream execution behavior are not established by this file."
+      ],
+      "evidence": [
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "return domain.DAGSpec{}, fmt.Errorf(\"dbt compile: dag_id is required\")",
+          "claim": "Compile rejects an empty DAG ID.",
+          "kind": "implementation",
+          "start_line": 70,
+          "end_line": 70,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L70-L70"
+        },
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "tasks, err := Render(manifestJSON, Options{",
+          "claim": "Compile delegates manifest rendering to Render.",
+          "kind": "implementation",
+          "start_line": 72,
+          "end_line": 72,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L72-L72"
+        },
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "Connections: append([]string(nil), meta.Connections...),",
+          "claim": "The generated spec receives a copy of the connection declarations.",
+          "kind": "implementation",
+          "start_line": 103,
+          "end_line": 103,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L103-L103"
+        },
+        {
+          "path": "internal/dbt/compile.go",
+          "anchor": "Variables:   append([]string(nil), meta.Variables...),",
+          "claim": "The generated spec receives a copy of the variable declarations.",
+          "kind": "implementation",
+          "start_line": 104,
+          "end_line": 104,
+          "source_sha256": "417dabf9c4b5a46e9c54a0eba3f5280498e30ec5a867c13b66b8500e587c0786",
+          "url": "https://github.com/dexadata/dexaflow/blob/3de9b6109b8fb67b88acd4bd85fa3b647439950b/internal/dbt/compile.go#L104-L104"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "dexadata-dexaflow-dbt-manifest-dag-compile",
+      "key": "c06d62239321db6a2742c2ff",
+      "source_ids": [
+        "dexadata-dexaflow-dbt-manifest-dag-compile"
+      ],
+      "first_seen": "2026-12-19T23:22:19+00:00",
+      "last_seen": "2026-12-19T23:22:19+00:00"
     }
   ]
 }

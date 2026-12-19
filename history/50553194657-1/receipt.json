@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "started_at": "2026-12-19T23:22:19+00:00",
+  "completed_at": "2026-12-19T23:24:04+00:00",
+  "model": "openai/gpt-6.1-terra",
+  "new_model_requests": 5,
+  "input_bytes": 175532,
+  "cards": 28,
+  "assessed": 16,
+  "rejected_cards": 0,
+  "reconciled_cards": 0,
+  "target_commit": "d2cf1cd04efce1279a8d1323187b43c15b4d7460",
+  "citation_validation": "passed",
+  "run_url": "https://github.com/miniforge-ai/miniforge/actions/runs/50553194657",
+  "scope": "Public OSS catalog and separate public Miniforge adapter; no local/private input"
+}

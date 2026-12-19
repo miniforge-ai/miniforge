@@ -6,7 +6,7 @@
 
 # Miniforge improvement catalog
 
-Updated 2026-12-19T20:24:16+00:00
+Updated 2026-12-19T23:24:04+00:00
 
-26 mechanism cards; 0 suggestions for direct review.
+28 mechanism cards; 0 suggestions for direct review.
 

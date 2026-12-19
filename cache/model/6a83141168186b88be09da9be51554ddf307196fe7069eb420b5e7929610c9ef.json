@@ -1,0 +1,30 @@
+{
+  "result": {
+    "files": [],
+    "why": "The README describes potentially reusable agent-session coordination, decision logging, pull-request triage, and cost reporting, but these are unverified claims. The supplied paths do not identify the implementations of those mechanisms, and no source contents were provided."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797722583-ZGOcM9XsuyUhnAAYsvF1",
+  "usage": {
+    "input_tokens": 5129,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 5126
+    },
+    "output_tokens": 120,
+    "output_tokens_details": {
+      "reasoning_tokens": 55
+    },
+    "total_tokens": 5249,
+    "cost": 0.0070105,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0070105,
+      "upstream_inference_input_cost": 0.0064105,
+      "upstream_inference_output_cost": 0.0006
+    }
+  },
+  "request_sha256": "6a83141168186b88be09da9be51554ddf307196fe7069eb420b5e7929610c9ef"
+}
