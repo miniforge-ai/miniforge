@@ -228,7 +228,7 @@
     :environment/template-hash template-hash
     :environment/policy-hash policy-hash
     :environment/isolation (:isolation w)
-    :environment/limits limits
+    :environment/limits (get w :request-limits limits)
     :environment/expires-at (:expires-at w)}))
 
 (defn ^{:stratum 1} acquire

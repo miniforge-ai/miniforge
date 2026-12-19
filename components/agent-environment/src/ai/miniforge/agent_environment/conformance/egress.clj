@@ -9,6 +9,7 @@
   (:require
    [ai.miniforge.agent-environment.conformance.egress.acquisitions :as acquisitions]
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [clojure.string :as str])
   (:import
@@ -139,7 +140,10 @@
    last, and tries what it may reach before and after what it may not."
   [{:keys [a b] :as w} {:keys [await-ready allowed refused answers receivers-in connect listen]
                         :or {answers answers? receivers-in (constantly nil) connect connect-argv listen listen-argv}}]
-  (let [beside {:egress/other-tenant (acquired w b await-ready)
+  (let [provider (get-in w [:c :controller/provider])
+        ceilings (:capabilities/max-limits (protocol/capabilities provider))
+        w (assoc w :request-limits (merge-with min fx/limits ceilings))
+        beside {:egress/other-tenant (acquired w b await-ready)
                 :egress/other-run (acquired (assoc w :run-id (random-uuid)) a await-ready)
                 :egress/same-run (acquired w a await-ready)}
         neighbours (update-vals beside #(listening % listen))

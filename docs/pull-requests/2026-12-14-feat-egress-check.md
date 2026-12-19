@@ -62,7 +62,8 @@ function in `agent-environment-kubernetes`. Only tests call them.
    failures report the exception class alone. The check fences acquisitions
    before cleanup. An acquisition still pending makes cleanup unconfirmed,
    and its worker releases a lease that completes later. The synthetic grant
-   lifetime covers the configured deadline.
+   lifetime covers the configured deadline. Each request fits the provider
+   account's advertised resource ceilings.
 
 ## Testing Plan
 

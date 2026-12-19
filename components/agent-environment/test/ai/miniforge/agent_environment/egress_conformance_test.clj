@@ -290,3 +290,12 @@
       (is (true? (deref finished 5000 false)))
       (is (= 1 (count @requests)))
       (is (= #{} (fake/live-namespaces provider))))))
+
+(deftest ^{:stratum 2} egress-requests-fit-the-providers-advertised-limits-test
+  (let [limits {:limits/cpu-millicores 20 :limits/memory-mib 16 :limits/ephemeral-storage-mib 8}
+        requested (atom [])
+        provider (env/fake-provider {:fake/capabilities (assoc world/default-capabilities :capabilities/max-limits limits)
+                                     :fake/probe-fn #(swap! requested conj (:environment/limits %))})
+        found (results (network confining) {:make-provider (constantly provider)})]
+    (is (= :check/passed (outcome found)))
+    (is (= (repeat 4 limits) @requested))))
