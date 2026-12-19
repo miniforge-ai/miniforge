@@ -59,6 +59,14 @@ The runner must use supervised placement. Its existing deployment write fence mu
 against replacement claims and policy-revision publication across deployment owners. The deployment also supplies target
 confirmation,
 the recovery candidate source and authorization. Pass the resulting options to the usual HTTP composition.
+
+The existing deployment fence covers provider execution and proof recovery, including cleanup waits.
+The HTTP lifecycle serializes durable writes through its shared lock, so slow Kubernetes provider calls
+can delay unrelated submissions, claims and controls (the configured namespace deletion wait is 120
+seconds, with the provider command deadline and retries also relevant). Before live multi-tenant
+qualification, exercise unrelated job progress during provider outages, and introduce a separate
+durable provider-work claim if necessary. The claim must preserve exact lease/control identity and
+current deployment ownership around dispatch and proof publication. This redesign remains under #2515.
 Before switching from a different cancellation adapter or receipt store, finish reconciling all
 previous cancellations, including applied controls awaiting verification. Keep the original pinned
 receipt store for the hosted adapter across restarts.

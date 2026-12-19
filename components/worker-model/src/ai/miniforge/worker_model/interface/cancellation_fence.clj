@@ -34,10 +34,10 @@
    (fence/resolve! environment root :fence true attachment)))
 
 (defn ^{:stratum 0} read-fence!
-  "Read an already acknowledged fence without creating one. Return its exact
-   attachment (including retained settlement), nil before active admission,
-   a typed non-dispatch result for confirmed absence of the index or a
-   competing outcome, or an anomaly for uncertainty."
+  "Read or recover an existing cancellation admission. A durable winning
+   outcome may publish its missing stop marker; no fresh stop is admitted.
+   Return the exact attachment, nil before active admission, typed non-dispatch
+   for confirmed missing index or competing outcome, or an anomaly for uncertainty."
   [environment root]
   (fence/resolve! environment root :read true nil))
 
@@ -49,8 +49,9 @@
    (fence/resolve! environment root :fence false attachment)))
 
 (defn ^{:stratum 0} read-root-fence!
-  "Read or recover the exact single-root cancellation admission. Confirmed
-   missing index or competing outcome returns typed non-dispatch."
+  "Read or recover the exact single-root cancellation admission. A durable
+   winning outcome may publish its missing stop marker without new dispatch.
+   Confirmed missing index or competing outcome returns typed non-dispatch."
   [environment root]
   (fence/resolve! environment root :read false nil))
 
