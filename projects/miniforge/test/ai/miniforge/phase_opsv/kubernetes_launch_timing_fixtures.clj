@@ -13,7 +13,23 @@
       (reset! elapsed (.toNanos (Duration/between now (:grant/expires-at stored)))))
     stored))
 
+(defn- ^{:stratum 0} trace-current! [current! trace directory id]
+  (let [stored (current! directory id)]
+    (swap! trace conj [:read (:grant/revoked-at stored)])
+    stored))
+
+(defn- ^{:stratum 0} revoke-on-clock! [trace {:keys [clock authority-directory]} id]
+  (let [now (clock)
+        revoked (grant/revoke-stored! authority-directory id :revocation/operator now)]
+    (swap! trace conj [:revoke (:grant/revoked-at revoked)])
+    now))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} revoking-admission! [call! trace current-context! runtime issued & args]
+  (let [clock (partial revoke-on-clock! trace runtime (:grant/id issued))]
+    (with-redefs [grant/current (partial trace-current! grant/current trace)]
+      (apply call! current-context! (assoc runtime :clock clock) issued args))))
 
 (defn ^{:stratum 1} delayed-admission! [call! reads elapsed now & args]
   (with-redefs [grant/current (partial read-and-advance! grant/current reads elapsed now)
