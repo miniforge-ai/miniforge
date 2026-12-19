@@ -95,8 +95,9 @@
         record (state/checked [:map [:id :string]] (first (filter #(= (:id opts) (:id %)) (:attempts ledger))))
         signed (volatile! (:signed_head record))
         checkpoint! (fn [sha]
-                      (state/persist! root config (attempt/record-attempt ledger (assoc record :signed_head sha)))
-                      (vreset! signed sha))
+                      ;; The remote can accept a checkpoint even if its response never arrives.
+                      (vreset! signed sha)
+                      (state/persist! root config (attempt/record-attempt ledger (assoc record :signed_head sha))))
         observed (if (= "running" (:status record))
                    (publisher/publish! config source record (state/json-file (:result opts) nil) (:bundle opts) checkpoint!)
                    record)

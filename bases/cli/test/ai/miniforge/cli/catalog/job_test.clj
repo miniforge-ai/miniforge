@@ -94,12 +94,14 @@
     ["git" "push"] (let [saved (first (:attempts (state/json-file path nil)))]
                      (when (and (= fault :checkpoint) (= "running" (:status saved)))
                        (throw (ex-info "Checkpoint unavailable" {})))
-                     (swap! events conj [(:status saved) (:signed_head saved)]))))
+                     (swap! events conj [(:status saved) (:signed_head saved)])
+                     (when (and (= fault :checkpoint-response) (= "running" (:status saved)))
+                       (throw (ex-info "Checkpoint response lost" {}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} command-durably-binds-publication-to-the-attempt-before-push
-  (doseq [fault [nil :checkpoint :publication]]
+  (doseq [fault [nil :checkpoint :checkpoint-response :publication]]
     (let [root (fs/create-temp-dir {:prefix "catalog-checkpoint-"})
           config (state/configuration)
           path #(state/state-path root config %)
@@ -126,11 +128,13 @@
                       command/write-outputs! (constantly nil)]
           (with-out-str (command/publish! {:opts {:id (:id record) :state root :source "source" :result result}})))
         (let [saved (first (get-in (state/snapshot root config) [:ledger :attempts]))]
-          (if (= fault :checkpoint)
-            (is (= [["failed" nil]] @events))
-            (do (is (= f/merged-sha (:signed_head saved)))
-                (is (= [["running" f/merged-sha] [:publish f/merged-sha]
-                        [(if fault "running" "pr_open") f/merged-sha]] @events)))))
+          (is (= f/merged-sha (:signed_head saved)))
+          (is (= (case fault
+                   :checkpoint [["failed" f/merged-sha]]
+                   :checkpoint-response [["running" f/merged-sha] ["failed" f/merged-sha]]
+                   [["running" f/merged-sha] [:publish f/merged-sha]
+                    [(if fault "running" "pr_open") f/merged-sha]])
+                 @events)))
         (finally (fs/delete-tree root))))))
 
 (defn ^{:stratum 1} bundle-fixture! []
