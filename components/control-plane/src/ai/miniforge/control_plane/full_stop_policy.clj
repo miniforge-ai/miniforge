@@ -12,6 +12,12 @@
 (defn- ^{:stratum 0} within? [^Instant start ^Instant end ^Instant at]
   (and (not (.isBefore at start)) (.isBefore at end)))
 
+(defn ^{:stratum 0} current-session? [action session ^Instant now]
+  (and (instance? Instant now)
+       (schema/valid-session? session)
+       (= (:action/requester action) (:requester session))
+       (.isBefore now (:expires-at session))))
+
 (defn- ^{:stratum 0} quorum? [access requester votes]
   (let [principals (mapv :principal votes)
         unique (set principals)]
@@ -44,16 +50,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} permits? [action session access receipt ^Instant now]
-  (and (instance? Instant now)
-       (schema/valid-session? session)
+  (and (current-session? action session now)
        (schema/valid-access? access)
-       (= (:action/requester action) (:requester session) (:requester access))
+       (= (:action/requester action) (:requester access))
        (= (:action/target action) (:target access))
        (= (:mfa? receipt) (:mfa? session))
        (= (:action receipt) action)
        (= (:access receipt) access)
        (= :approved (:approval/status receipt))
-       (.isBefore now (:expires-at session))
        (allowed-now? access session now)
        (approved? access action (:approval/approvers receipt) now)))
 

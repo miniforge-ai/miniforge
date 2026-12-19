@@ -58,7 +58,7 @@
 (defn ^{:stratum 2} authorize! [host action]
   (try+
     (let [session (when (schema/valid-action? action) ((:authenticate! host)))]
-      (if (and (schema/valid-session? session) (= (:requester session) (:action/requester action)))
+      (if (and session (policy/current-session? action session ((:clock host))))
         (decide! host action session)
         (refused)))
     (catch InterruptedException _

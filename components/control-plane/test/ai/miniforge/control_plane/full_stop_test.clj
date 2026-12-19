@@ -76,12 +76,24 @@
       (is (anomaly/anomaly? ((stop/authorizer changed) action))))))
 
 (deftest ^{:stratum 2} test-unauthenticated-input-cannot-probe-host-records
-  (let [{:keys [host action]} (setup)
+  (let [{:keys [host action session]} (setup)
         reads (atom [])
         observe! #(swap! reads conj %)
-        check! (stop/authorizer (assoc host :authenticate! (constantly nil)
-                                      :read-run! observe! :read-approval! observe!))]
-    (is (anomaly/anomaly? (check! action)))
-    (is (empty? @reads))))
+        guarded (assoc host :read-run! observe! :read-approval! observe! :current-access! observe!)]
+    (doseq [invalid [nil (assoc session :expires-at fixture/now)
+                     (assoc session :expires-at (.minusNanos fixture/now 1))]]
+      (let [check! (stop/authorizer (assoc guarded :authenticate! (constantly invalid)))]
+        (is (= :unauthorized (:anomaly/type (check! action))))
+        (is (empty? @reads))))))
+
+(deftest ^{:stratum 2} test-session-expiring-during-authorization-is-refused
+  (let [{:keys [host action session]} (setup)
+        now (atom fixture/now)
+        access! (fn [owner requester]
+                  (reset! now (:expires-at session))
+                  ((:current-access! host) owner requester))
+        check! (stop/authorizer (assoc host :clock #(deref now) :current-access! access!))]
+    (is (= :unauthorized (:anomaly/type (check! action))))
+    (is (= (:expires-at session) @now))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.full-stop-test))
