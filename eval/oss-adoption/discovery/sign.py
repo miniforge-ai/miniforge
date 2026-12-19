@@ -82,11 +82,15 @@ def changes(parent: str, tree: str, state: bool) -> list[Change]:
 
 
 def batches(diff: list[Change], state: bool) -> Iterator[list[Change]]:
+    """Only group state files. Send a large blob alone and keep the reviewed candidate atomic."""
+    if not state:
+        yield diff
+        return
     batch: list[Change] = []
     size = 0
     for item in diff:
         length = 0 if item[2] == "0" * 40 else int(git("cat-file", "-s", item[2]))
-        if state and batch and (size + length > BATCH_BYTES or len(batch) >= BATCH_FILES):
+        if batch and (size + length > BATCH_BYTES or len(batch) >= BATCH_FILES):
             yield batch
             batch, size = [], 0
         batch.append(item)

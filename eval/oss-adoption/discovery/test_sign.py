@@ -57,6 +57,20 @@ class SigningTests(unittest.TestCase):
         with patch.object(sign, "api", side_effect=[valid, proof]), self.assertRaisesRegex(ValueError, "not made"):
             sign.verified_tree(BASE, SIGNED)
 
+    def test_state_byte_boundary_deletions_and_oversized_singleton(self) -> None:
+        additions = [(f"cache/{i}", "100644", HEAD) for i in range(5)]
+        diff = [*additions[:2], DIFF[1], *additions[2:]]
+        with patch.object(sign, "BATCH_BYTES", 7), \
+                patch.object(sign, "git", side_effect=[b"3", b"4", b"1", b"8", b"2"]) as git:
+            self.assertEqual([diff[:3], diff[3:4], diff[4:5], diff[5:]], list(sign.batches(diff, True)))
+            self.assertEqual([call("cat-file", "-s", HEAD)] * 5, git.call_args_list)
+
+    def test_candidate_is_one_commit_even_above_both_state_thresholds(self) -> None:
+        with patch.object(sign, "BATCH_BYTES", 1), patch.object(sign, "BATCH_FILES", 1), \
+                patch.object(sign, "git", return_value=b"8") as git:
+            self.assertEqual([DIFF], list(sign.batches(DIFF, False)))
+            git.assert_not_called()
+
     def test_staged_state_uses_the_index_and_checks_each_batch(self) -> None:
         with patch.dict(os.environ, TOKEN), patch.object(sign, "git", return_value=b"1") as git, \
                 patch.object(sign, "api") as api, patch.object(sign, "BATCH_FILES", 1), \
