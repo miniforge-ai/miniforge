@@ -2,15 +2,24 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures
-  (:require [ai.miniforge.evidence-bundle.interface :as evidence]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
+            [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.phase-opsv.interface :as phase]
             [babashka.fs :as fs]
             [clojure.test :refer [is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} stop-record! [{:keys [host/record]}]
+  (let [request (authority/stop-request (:workflow-run/id @record))]
+    (reset! record (assoc (authority/stopped request)
+                          :workflow/identity-digest authority/identity-digest
+                          :authority/fenced-attempt (:authority/attempt @record)))))
 
 (defn ^{:stratum 0} dispositions [{:keys [ctx]}]
   (filterv #(= :opsv.actuation/disposition (:event/type %)) (events/get-events (:event-stream ctx))))
@@ -46,17 +55,34 @@
                        :clock read-clock
                        :current-context read-context})))
 
+(defn- ^{:stratum 0} guarded-read! [record root id _budget stopped? prepare!]
+  (is (identical? authority/root root))
+  (is (= id (str (:workflow-run/id @record))))
+  (anomaly/let-ok [start! (prepare! (authority/observed @record))]
+    (if @stopped? (authority/io-failure) (start!))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} with-runtime [f {:keys [directory ctx] :as fixture}]
+(defn- ^{:stratum 1} registered-runtime [f {:keys [directory] :as fixture} owner]
   (let [current (atom (context fixture))
         time (atom clock/now)
         supervisor (phase/create-run-supervisor)
         authority-directory (str (fs/path directory "native-forward-authority"))
-        registered (phase/register-run-control! supervisor (:execution/id ctx) authority-directory (constantly true))
+        registered (phase/register-attempt-control! supervisor authority/root owner authority-directory (constantly true))
         runtime (host-runtime directory authority-directory registered time current)]
     (is (some? (:control registered)))
     (f (assoc fixture :host/runtime runtime :host/context current :host/clock time :host/supervisor supervisor))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} with-runtime [f {:keys [ctx] :as fixture}]
+  (let [id (:execution/id ctx)
+        attempt {:workflow/attempt-id (random-uuid) :authority/fence-generation 1}
+        owner (assoc attempt :workflow/id id :workflow/identity-digest authority/identity-digest)
+        record (atom (assoc (authority/active id) :workflow/identity-digest authority/identity-digest
+                                                :authority/attempt attempt))]
+    (with-redefs [durability/with-current-record! (partial guarded-read! record)]
+      (registered-runtime f (assoc fixture :host/record record) owner))))
 
 (comment
   (fn? with-runtime))

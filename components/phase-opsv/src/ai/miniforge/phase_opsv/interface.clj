@@ -77,6 +77,7 @@
    [ai.miniforge.phase-opsv.boundary.measurement :as measurement]
    [ai.miniforge.phase-opsv.boundary.prometheus-client :as prometheus]
    [ai.miniforge.phase-opsv.boundary.prometheus-criteria :as prometheus-criteria]
+   [ai.miniforge.phase-opsv.run-attempt :as run-attempt]
    [ai.miniforge.phase-opsv.run-control :as run-control]
    [ai.miniforge.phase-opsv.run-control-boundary :as control-boundary]
    [ai.miniforge.phase-opsv.run-control-state :as control-state]
@@ -502,6 +503,20 @@
    request-abort! must acknowledge scheduling a safe-boundary load abort with true."
   [supervisor workflow-id authority-directory request-abort!]
   (run-control/register! supervisor workflow-id authority-directory request-abort!))
+
+(defn ^{:stratum 0} register-attempt-control!
+  "Class 1: retain an already authenticated owner and qualified root in the
+   host supervisor. Keep the root live until all work and cleanup settle.
+   Registration checks current ownership, not caller identity or grant scope."
+  [supervisor root owner authority-directory request-abort!]
+  (run-attempt/register! supervisor root owner authority-directory request-abort!))
+
+(defn ^{:stratum 0} fence-attempt-control!
+  "Class 1: after run-scoped full-stop authorization, close local forward and
+   recovery admission for the verified UUID and digest. No cleanup I/O, durable
+   stop, external termination or authority to perform any of those actions."
+  [handle id digest]
+  (run-attempt/fence! handle id digest))
 
 (defn ^{:stratum 0} stop-supervised-runs!
   "Close shared mutation admission first, then request aborts and revoke tracked grants.
