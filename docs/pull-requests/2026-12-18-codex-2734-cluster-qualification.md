@@ -46,6 +46,11 @@ with the qualification interface. All remain directed dependencies on existing b
 - Verify missing and unknown results cannot qualify the target.
 - Write an EDN/JSON qualification report using injected build evidence and synthetic results.
 - Run the command with invalid configuration to verify its failure report and exit code.
+- The targeted harness suite passes 10 tests and 39 assertions. The full opt-in
+  agent-environments integration suite passes 49 tests and 333 assertions on
+  the landed prerequisites. Polylith structure passes.
+- A live owner cluster is required to qualify a real target; this PR supplies
+  the command and scripted regression evidence.
 
 ## Deployment Plan
 
