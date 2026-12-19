@@ -49,9 +49,12 @@
          (= attempt (:run/attempt run) (:provider-attempt entry))
          (= intent (:intent entry)) (= intent-hash (hash/content-hash intent)))))
 
-(defn- ^{:stratum 0} attached? [{:control/keys [scope run-id attempt]}
+(defn- ^{:stratum 0} attached? [successor-fencing? {:control/keys [scope run-id attempt]}
                                {:placement/keys [acting request lease binding state unresolved outcome] :as handoff}]
-  (and (= :pending state) (contains? #{nil :cancelled} outcome) (empty? unresolved) lease binding
+  (and (if (true? successor-fencing?)
+         (#{:pending :settled} state)
+         (and (= :pending state) (contains? #{nil :cancelled} outcome)))
+       (empty? unresolved) lease binding
        (= scope (access/scope acting))
        (= run-id (:environment/run-id request))
        (= attempt (:placement/attempt handoff))))
@@ -73,13 +76,13 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} with-current-placement! [svc lookup! binding effect!]
+(defn ^{:stratum 2} with-current-placement! [svc lookup! successor-fencing? binding effect!]
   ;; The service invokes apply under its deployment write fence. The index is
   ;; immutable for the attempt; no run-execution lock is acquired here.
   (anomaly/let-ok [handoff (injected/called :supervised-placement lookup! (:control/run-id binding) (:control/attempt binding))
-                   _ (when-not (attached? binding handoff) (placement-unavailable))
+                   _ (when-not (attached? successor-fencing? binding handoff) (placement-unavailable))
                    stored (control/supervisor-run svc (:control/run-id binding))
                    _ (confirm-current! svc binding stored)]
     (effect! handoff)))
 
-(comment (with-current-placement! {} identity {} identity))
+(comment (with-current-placement! {} identity false {} identity))

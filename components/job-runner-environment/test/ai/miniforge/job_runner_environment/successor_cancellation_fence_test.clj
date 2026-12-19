@@ -37,22 +37,22 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} authority-for [options]
+(defn ^{:stratum 0} authority-for [options]
   (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds])))
 
-(defn- ^{:stratum 0} root-for [plan]
+(defn ^{:stratum 0} root-for [plan]
   {:stop/scope (mapv str ((juxt :acting/tenant-id :acting/principal-id) (:acting plan)))
    :stop/run-id (get-in plan [:request :environment/run-id]) :stop/job-attempt (:attempt plan)
    :stop/control-id (random-uuid) :stop/intent-hash (hash/content-hash :fixture-control)})
 
-(defn- ^{:stratum 0} attach! [environment authority plan placement]
+(defn ^{:stratum 0} attach! [environment authority plan placement]
   (let [{:keys [acting provision-grant spend-grant config attempt]} plan
         lease (:environment/lease (env/acquire! environment acting provision-grant (:placement/request placement)))
         binding (worker/bind acting lease spend-grant config attempt)]
     (is (:ledger/revision ((:record-placement-lease! authority) (:placement/id placement) lease binding)))
     (assoc placement :placement/acting acting :placement/lease lease :placement/binding binding)))
 
-(defn- ^{:stratum 0} approve-and-settle! [environment authority handoff]
+(defn ^{:stratum 0} approve-and-settle! [environment authority handoff]
   (let [binding (:placement/binding handoff)
         checkpoint {:checkpoint/source binding
                     :checkpoint/workflow {:workflow/id (:worker/run-id binding) :checkpoint/generation "fixture"
@@ -88,17 +88,17 @@
     {:control/scope scope :control/run-id run-id :control/attempt job-attempt
      :control/intent intent :control/intent-hash (hash/content-hash intent) :control/observed-job-revision 2}))
 
-(defn- ^{:stratum 1} root-placement! [authority plan options]
+(defn ^{:stratum 1} root-placement! [authority plan options]
   (let [{:keys [acting request attempt config spend-grant]} plan]
     ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant) (launch-for plan options))))
 
-(defn- ^{:stratum 1} next-plan! [root plan]
+(defn ^{:stratum 1} next-plan! [root plan]
   (-> plan
       (update :attempt inc)
       (update :provision-grant #(replacement! root (:acting plan) %))
       (update :spend-grant #(replacement! root (:acting plan) %))))
 
-(defn- ^{:stratum 1} reserve! [authority predecessor plan options]
+(defn ^{:stratum 1} reserve! [authority predecessor plan options]
   (let [{:keys [acting request attempt config provision-grant spend-grant]} plan]
     ((:reserve-successor! authority) (:placement/id predecessor) acting request attempt config
      (:grant/id provision-grant) (:grant/id spend-grant) (launch-for plan options))))
@@ -118,7 +118,8 @@
             entered (promise) release (promise)
             publish! durability/publish-bytes!]
         (approve-and-settle! environment authority source)
-        (is (nil? (fence/read-fence! environment job)))
+        (is (= :anomalies.job-control/not-dispatched
+               (anomaly/subtype (fence/read-fence! environment job))))
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
                                                  (when (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
                                                    (deliver entered true)
@@ -398,3 +399,35 @@
             (is (true? (:placement/no-acquisition? indexed))))
           (is (= :anomalies.job-control/not-dispatched
                  (anomaly/subtype (fence/read-root-fence! environment job)))))))))
+
+(deftest ^{:stratum 2} terminal-settlement-refuses-cancellation-with-an-unresolved-lease-write
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            {:keys [acting provision-grant spend-grant config attempt] :as plan} (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            {:placement/keys [id request]} (root-placement! authority plan options)
+            lease (:environment/lease (env/acquire! environment acting provision-grant request))
+            binding (worker/bind acting lease spend-grant config attempt)
+            lost? (atom false) publish! durability/publish-bytes!
+            outage (anomaly/anomaly :unavailable "fixture lease publication interrupted" {})]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (cond
+                                                   @lost? outage
+                                                   (str/includes? (String. ^bytes bytes "UTF-8") ":placement/lease")
+                                                   (do (reset! lost? true) outage)
+                                                   :else (publish! tmp bytes place!)))]
+          (is (anomaly/anomaly? ((:record-placement-lease! authority) id lease binding))))
+        (is @lost?)
+        (let [handoff ((:supervised-placement! authority) (:stop/run-id job) 1)]
+          (is (contains? (:placement/unresolved handoff) :lease))
+          (is (not= :anomalies.job-control/not-dispatched (anomaly/subtype (fence/read-fence! environment job))))
+          (is (true? ((:record-placement-outcome! authority) id :failed)))
+          (is (true? (hosted/recover-placement! environment authority handoff))))
+        (let [settled ((:supervised-placement! authority) (:stop/run-id job) 1)]
+          (is (= :settled (:placement/state settled)))
+          (is (contains? (:placement/unresolved settled) :lease)))
+        (is (true? (env/placement-deleted? environment acting lease)))
+        (is (= :anomalies.job-control/not-dispatched (anomaly/subtype (fence/read-fence! environment job))))))))

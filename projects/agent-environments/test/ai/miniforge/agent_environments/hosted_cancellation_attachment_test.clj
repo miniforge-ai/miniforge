@@ -18,9 +18,11 @@
 (ns ai.miniforge.agent-environments.hosted-cancellation-attachment-test
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.agent-environments.hosted-cancellation-test :as fixture]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-runner-environment.interface :as hosted-runner]
@@ -32,6 +34,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model.interface :as model]
+   [ai.miniforge.worker-model.interface.checkpoint-acceptance :as acceptance]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is]])
   (:import [java.time Instant]))
@@ -59,9 +62,10 @@
                     members)]
     {:material/caller-id "app-a" :material/principal-id owner}))
 
-(defn- ^{:stratum 0} attached-service [options authority environment receipt-store receipt-pin & [factory]]
+(defn- ^{:stratum 0} attached-service [options authority environment receipt-store receipt-pin & [factory successor-fencing?]]
   (anomaly/let-ok [composed (composition/attach options {:cancellation-ports! (or factory cancellation/ports)
                                                         :authority authority :environment environment
+                                                        :successor-fencing? successor-fencing?
                                                         :receipt-store receipt-store :receipt-store-pin receipt-pin})
                    store (job-store/ledger-backed-store (:ledger composed))
                    svc (service/service (assoc (:service-ports composed) :store store))]
@@ -92,6 +96,32 @@
     (is (= 1 (get-in (job-store/append-event! job-store run-id 0 {:event/dimension :execution :event/to :running :event/at (Instant/now)})
                      [:job-store/run :run/revision])))
     {:run-id run-id :scope scope :control-id control-id :request request}))
+
+(defn- ^{:stratum 0} successor! [root environment authority source]
+  (let [{:placement/keys [id acting request binding]} source
+        now (Instant/now)
+        checkpoint {:checkpoint/source binding
+                    :checkpoint/workflow {:workflow/id (:worker/run-id binding) :checkpoint/generation "fixture"
+                                          :checkpoint/content-hash (hash/content-hash :fixture) :checkpoint/recorded-at now}
+                    :checkpoint/artifacts {}}
+        proof {:proof/receipt-id (random-uuid) :proof/run-id (:worker/run-id binding)
+               :proof/sha256 (hash/content-hash :receipt) :proof/candidate-hash (hash/content-hash checkpoint)
+               :proof/decision :approve}
+        accepted (acceptance/open! environment (fn [requested] (when (= requested checkpoint) proof)))
+        _ (is (= checkpoint (:checkpoint/candidate ((:record-accepted! accepted) checkpoint))))
+        _ (is (true? ((:record-placement-outcome! authority) id :failed)))
+        _ (is (true? (hosted-runner/recover-placement! environment authority source)))
+        provision (fixture/issue! root acting :effect/provision (select-keys request [:environment/tenant-id :environment/run-id :environment/task-id]) now)
+        spend (fixture/issue! root acting :effect/spend (select-keys binding [:worker/tenant-id :worker/run-id :worker/task-id]) now)
+        config {:config/worker :worker/codex :config/workdir "/work" :config/model (:model/id fixture/profile)}
+        intent ((:reserve-successor! authority) id acting (dissoc request :environment/placement-id) 2 config
+                 (:grant/id provision) (:grant/id spend) {:prompt "fixture" :profile fixture/profile :gateway-url "https://fixture.invalid/v1"})
+        lease (:environment/lease (env/acquire! environment acting provision (:placement/request intent)))
+        worker (worker/bind acting lease spend config 2)]
+    (is (:ledger/revision ((:record-placement-lease! authority) (:placement/id intent) lease worker)))
+    (is (:ledger/revision ((:record-launch! authority) worker fixture/profile "https://fixture.invalid/v1")))
+    {:id (:placement/id intent) :lease lease :acting acting :binding worker
+     :credential ((:issue-turn-credential! authority) (:placement/id intent) acting worker fixture/profile)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -170,6 +200,65 @@
         (is (= :refused (:state (service/inspect-control svc owner run-id control-id))))
         (is (= :completed (get-in (service/inspect svc owner run-id) [:execution :state])))
         (is (true? (env/placement-deleted? environment (:placement/acting handoff) (:placement/lease handoff))))))))
+
+(deftest ^{:stratum 1} composed-control-fences-the-successor-and-verifies-the-root-cancellation
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment authority]} (runtime root)
+            job-ledger (ledger/file-ledger (str root "/jobs"))
+            job-store (job-store/ledger-backed-store job-ledger)
+            receipt-store (ledger/file-ledger (str root "/receipts"))
+            receipt-pin (store/store-identity! receipt-store true)
+            owner (fixture-owner)
+            {:keys [svc reconcile!]} (attached-service (service-options job-ledger) authority environment receipt-store receipt-pin nil true)
+            {:keys [run-id scope control-id request]} (admit! svc owner job-store)
+            {:keys [handoff]} (fixture/placed! root environment authority {:scope scope :run-id run-id})
+            {:keys [id lease acting binding credential]} (successor! root environment authority handoff)
+            stops (atom []) cancel! env/cancel!]
+        (is (string? (:credential/token credential)))
+        (is (= :queued (:state (service/queue-control! svc owner run-id request))))
+        (with-redefs [env/cancel! (fn [controller acting target]
+                                   (swap! stops conj target)
+                                   (cancel! controller acting target))]
+          (is (= :applied (:state (reconcile! scope run-id control-id))))
+          (is (= :verified (:state (reconcile! scope run-id control-id)))))
+        (is (= [lease] @stops))
+        (is (= :cancelled (get-in (service/inspect svc owner run-id) [:execution :state])))
+        (let [{:cancel/keys [proof target]} (:ledger/entry (first (store/entries receipt-store)))]
+          (is (= 1 (:proof/attempt proof)))
+          (is (= id (:placement/id target)))
+          (is (= 2 (get-in target [:placement/binding :worker/attempt])))
+          (is (= control-id (get-in target [:placement/stop-fence :stop/root :stop/control-id])))
+          (is (= (:proof/intent-hash proof) (get-in target [:placement/stop-fence :stop/root :stop/intent-hash]))))
+        (is (= :failed ((:reconcile-placement-outcome! authority) (:placement/id handoff))))
+        (is (= :cancelled ((:reconcile-placement-outcome! authority) id)))
+        (is (true? (env/placement-deleted? environment acting lease)))
+        (is (anomaly/anomaly? ((:renew-placement-credential! authority) id acting binding fixture/profile (:credential/id credential))))))))
+
+(deftest ^{:stratum 1} terminal-successor-failure-refuses-unadmitted-cancellation
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment authority]} (runtime root)
+            job-ledger (ledger/file-ledger (str root "/jobs"))
+            job-store (job-store/ledger-backed-store job-ledger)
+            receipts (ledger/file-ledger (str root "/receipts"))
+            pin (store/store-identity! receipts true)
+            owner (fixture-owner)
+            {:keys [svc reconcile!]} (attached-service (service-options job-ledger) authority environment receipts pin nil true)
+            {:keys [run-id scope control-id request]} (admit! svc owner job-store)
+            {:keys [handoff]} (fixture/placed! root environment authority {:scope scope :run-id run-id})
+            {:keys [id acting lease]} (successor! root environment authority handoff)
+            leaf ((:successor-placement! authority) (:placement/id handoff))]
+        (is (= :queued (:state (service/queue-control! svc owner run-id request))))
+        (is (true? ((:record-placement-outcome! authority) id :failed)))
+        (is (true? (hosted-runner/recover-placement! environment authority leaf)))
+        (is (= 3 (get-in (job-store/append-event! job-store run-id 2 {:event/dimension :execution :event/to :failed
+                                                                    :event/at (Instant/now)}) [:job-store/run :run/revision])))
+        (with-redefs [env/cancel! fixture/no-reapply!]
+          (is (= :refused (:state (reconcile! scope run-id control-id)))))
+        (is (= :failed (get-in (service/inspect svc owner run-id) [:execution :state])))
+        (is (empty? (store/entries receipts)))
+        (is (true? (env/placement-deleted? environment acting lease)))))))
 
 (deftest ^{:stratum 1} terminal-cancellation-with-no-placement-confirms-non-dispatch
   (fixture/with-root
