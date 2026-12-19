@@ -26,6 +26,7 @@
 (defn ^{:stratum 1} controller [claims]
   (merge (select-keys claims [:tenant/id :authority/root-id])
          {:issuer "test" :store (stores/file-ledger *directory*) :custody (signing/memory-custody)
+          :ledger {:durable? stores/durable? :read-entry ledger/read-entry :write-entry! ledger/write-entry!}
           :qualified-target? (constantly true)
           :authorize? (fn [action _ _ actor] (= action actor))}))
 
@@ -56,6 +57,14 @@
     (is (nil? (registration/register! (assoc c :custody :unavailable) claims)))
     (is (nil? (registration/lookup c (:workflow/id claims))))
     (is (nil? (registration/register! c claims)))))
+
+(deftest ^{:stratum 2} registration-requires-a-complete-trusted-store-port
+  (let [claims (sample/example)
+        c (controller claims)]
+    (doseq [field [:durable? :read-entry :write-entry!]]
+      (is (nil? (registration/register! (update c :ledger dissoc field) claims))))
+    (is (nil? (registration/register! (assoc-in c [:ledger :durable?] (constantly {:error :unavailable})) claims)))
+    (is (some? (registration/register! c claims)))))
 
 (use-fixtures :each isolated)
 

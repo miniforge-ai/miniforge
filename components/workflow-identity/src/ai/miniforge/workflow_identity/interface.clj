@@ -31,7 +31,10 @@
   binding/record-valid?)
 
 (def ^{:stratum 0} admit!
-  "Reserve and publish an immutable identity from resolved inputs. No execution authority."
+  "Reserve and publish an immutable identity from resolved inputs. No execution authority.
+   The trusted controller supplies :store and :ledger functions. :durable? takes the store,
+   :read-entry takes store and key, :write-entry! takes store, key, expected revision and entry.
+   Writes must atomically compare revisions, with nil meaning create only. See LedgerStore."
   admission/admit!)
 
 (def ^{:stratum 0} load-admission

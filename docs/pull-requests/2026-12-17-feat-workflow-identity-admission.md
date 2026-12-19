@@ -32,7 +32,9 @@ Change each retained input, deny policy and request invalid versions. Verify tha
 ## Deployment Plan
 
 The host must isolate custody and storage from same-user workloads and prevent rollback.
-The file ledger demonstrates restart behavior only. This change does not qualify a deployment.
+The controller supplies durable reads and conditional writes through its ledger port. Only the tests depend on
+the optional ledger component. The file ledger demonstrates restart behavior only.
+This change does not qualify a deployment.
 Execution-grant retains exclusive control of live ownership and stop decisions.
 
 ## Related Issues/PRs
