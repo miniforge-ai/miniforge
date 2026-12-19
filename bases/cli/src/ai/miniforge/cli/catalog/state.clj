@@ -130,5 +130,5 @@
     (atomic-json! path ledger)
     (execute! root "git" "add" "--" (get-in config [:paths :ledger]))
     (when (seq (execute! root "git" "diff" "--cached" "--name-only"))
-      (execute! root "git" "commit" "-m" (messages/t :catalog/checkpoint-message)))
+      (execute! "." "bb" "catalog:sign" (str root) "state" (messages/t :catalog/checkpoint-message)))
     (execute! root "git" "push" "origin" (str "HEAD:" (:state-branch config)))))
