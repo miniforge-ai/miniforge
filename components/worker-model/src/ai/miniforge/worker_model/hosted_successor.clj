@@ -9,6 +9,7 @@
             [ai.miniforge.ledger-store.interface.protocol :as ledger]
             [ai.miniforge.tenancy.interface :as tenancy]
             [ai.miniforge.worker-model.checkpoint.acceptance-store :as accepted]
+            [ai.miniforge.worker-model.hosted-cancellation-record :as stop]
             [ai.miniforge.worker-model.hosted-placement :as placement]
             [ai.miniforge.worker-model.hosted-placement-index :as index]
             [ai.miniforge.worker-model.hosted-successor-record :as record]
@@ -54,7 +55,9 @@
            (nil? (:environment/placement-id request)) (pos-int? attempt) (uuid? provision-id) (uuid? spend-id)
            (m/validate worker/Config config))
     (placement/with-placement! options id
-      #(anomaly/let-ok [[source checkpoint] (eligible! options root-ledger environment id)]
+      #(anomaly/let-ok [marker (ledger/read-entry authority-ledger (stop/key-for id))
+                        _ (when-not (= ledger/absent marker) (credential/denied))
+                        [source checkpoint] (eligible! options root-ledger environment id)]
          (let [intent (assoc (index/plan-intent acting request attempt config spend-id launch)
                              :placement/provision-grant-id provision-id)]
            (if (and checkpoint (record/matches? source intent))

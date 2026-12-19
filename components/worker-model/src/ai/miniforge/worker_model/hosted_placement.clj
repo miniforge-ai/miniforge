@@ -125,7 +125,7 @@
                           state (phase-entry authority-ledger id :settled)]
            (let [existing (phase-entry authority-ledger id :outcome)
                  written (cond
-                           (= existing entry) true
+                           (= outcome (:placement/outcome existing)) true
                            (or (nil? intent) state) (credential/denied)
                            (anomaly/anomaly? existing) (control/resume-pending! authority-ledger (phase-key prefix id :outcome) entry)
                            existing (credential/denied)
