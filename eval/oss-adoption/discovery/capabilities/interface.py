@@ -25,7 +25,7 @@ SYMBOLS_PER_MATCH = 4
 TITLE_WEIGHT = 3
 PHRASE_WEIGHT = 5
 VOCABULARY_SMOOTHING = 10
-SYMBOLS = re.compile(r"\((?:defn-?|defmacro|defmulti|defmethod|defprotocol|defrecord|def)\s+(?:\^\{[^}]*\}\s+|\^\S+\s+)*([\w?!*.-]+)")
+SYMBOLS = re.compile(r"\((?:defn-?|defmacro|defmulti|defmethod|defprotocol|defrecord|def)\s+(?:\^\{[^}]*\}\s+|\^\S+\s+)*([\w?!*.<>-]+)")
 REFERENCES = re.compile(r"\bai\.miniforge\.[\w.-]+")
 KEYWORDS = re.compile(r"(?<!:):{1,2}([a-z][\w.-]*(?:/[\w.-]+)?)")
 WORDS = re.compile(r"[a-z]{3,}")
@@ -36,6 +36,18 @@ STOP = frozenset("the and with for using from into that this without when only a
 class Match(TypedDict):
     path: str
     symbols: list[str]
+
+
+class Trace(TypedDict):
+    terms: list[list[str]]
+    definitions: dict[str, str]
+
+
+def defined(text: str, name: str) -> bool:
+    """Require a unique line-leading definition, not just a keyword or reference."""
+    return sum(1 for match in SYMBOLS.finditer(text)
+               if match[1] == name and (match.start() == 0 or text[match.start() - 1] == "\n")
+               and text[match.end():match.end() + 1].isspace()) == 1
 
 
 def indexable(path: str) -> bool:
@@ -83,6 +95,22 @@ def _terms(text: str) -> set[str]:
 
 
 # Layer 1
+def connected_definitions(files: Mapping[str, str], cards: Mapping[str, tuple[str, str]],
+                          traces: list[Trace]) -> dict[str, list[Match]]:
+    """Match product terms to implementation paths without consulting card identities or ratings."""
+    results: dict[str, list[Match]] = {}
+    for key, (title, mechanism) in cards.items():
+        words = _terms(title + " " + mechanism)
+        matches: list[Match] = []
+        for trace in traces:
+            if all(words.intersection(group) for group in trace["terms"]):
+                for path, symbol in trace["definitions"].items():
+                    present = indexable(path) and defined(files.get(path, ""), symbol)
+                    matches.append({"path": path, "symbols": [symbol] if present else []})
+        results[key] = matches
+    return results
+
+
 def _index(files: Mapping[str, str]) -> dict[str, dict[str, set[str]]]:
     index = {}
     for path, text in sorted(files.items()):

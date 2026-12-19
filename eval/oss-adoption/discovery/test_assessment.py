@@ -37,6 +37,64 @@ def public_archive(commit: str, files: dict[str, str]) -> bytes:
 
 
 class AssessmentTest(unittest.TestCase):
+    def test_focused_inspection_keeps_all_alternatives_under_the_shared_file_limit(self) -> None:
+        paths = [f"components/app/src/file{n}.clj" for n in range(7)]
+        matches = [{"path": path, "symbols": ["example"]} for path in paths]
+        client = Mock()
+        brief = {"symbol_matches": {"card": matches[:3]}, "connected_definitions": {"card": matches[3:6]}}
+        self.assertEqual(paths[:6], assessment.inspect_paths(client, brief, paths, "card"))
+        client.ask.assert_not_called()
+        brief["connected_definitions"]["card"] = matches[3:5]
+        client.ask.return_value = {"files": [paths[5]], "why": "One more file"}
+        self.assertEqual(paths[:6], assessment.inspect_paths(client, brief, paths, "card"))
+        self.assertEqual(1, client.ask.call_args.args[2]["properties"]["files"]["maxItems"])
+        for illegal in ([paths[5], paths[6]], ["outside.clj"]):
+            client.ask.return_value = {"files": illegal, "why": "Invalid selection"}
+            with self.assertRaises(ValueError):
+                assessment.inspect_paths(client, brief, paths, "card")
+
+    def test_focus_inspects_connected_definitions_without_granting_a_rank(self) -> None:
+        producer = "components/gate/src/ai/miniforge/gate/lint/finding.clj"
+        bridge = "components/agent/src/ai/miniforge/agent/implementer/prompt.clj"
+        renderer = "components/agent/src/ai/miniforge/agent/gate_findings.clj"
+        source = "(defn run-error [paths] {:files paths})"
+        render = "(defn results->text [hits] (map :text hits))"
+        lead = "components/example/src/repair.clj"
+        files = {producer: source, bridge: "(defn- format-gate-results-section [x] (results->text x))",
+                 renderer: "; padding\n" * 1000 + render, lead: "(defn lint-repair [errors] errors)"}
+        card = {"id": "independent", "repo": "example/tool", "title": "Lint repair", "mechanism": "Render diagnostics",
+                "commit": "b" * 40, "benefit": "example", "conditions": [], "baggage": [], "uncertainties": [], "evidence": []}
+        metadata = json.dumps({"full_name": assessment.TARGET, "private": False, "default_branch": "main"}).encode()
+        for case in ("review", "defer", "missing", "renamed", "unfocused"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                inputs = dict(files)
+                if case == "missing":
+                    del inputs[bridge]
+                if case == "renamed":
+                    inputs[bridge] = "; " + inputs[bridge] + "\n(defn different-symbol [x] x)"
+                model_row = dict(rating(), id=card["id"], evidence=[{"path": producer, "anchor": source}])
+                if case == "defer":
+                    model_row.update(priority=0, disposition="defer")
+                client = Mock()
+                client.ask.side_effect = lambda task, data, schema, row=model_row: (
+                    {"assessments": [row]} if "assessments" in schema["properties"]
+                    else {"files": [producer, lead, renderer], "why": "Inspect selected files"})
+                archive = public_archive("a" * 40, inputs)
+                with patch.object(assessment, "fetch", side_effect=[metadata, archive]) as fetch:
+                    packet = assessment.assess(Path(directory), Path(directory), [card], client,
+                                               focus="" if case == "unfocused" else card["id"], target_sha="a" * 40)
+                self.assertEqual(2, fetch.call_count)
+                self.assertTrue(fetch.call_args.args[0].endswith("/tar.gz/" + "a" * 40))
+                supplied = client.ask.call_args.args[1]["files"]
+                self.assertLessEqual(len(supplied), 6)
+                self.assertIn(render, supplied[renderer])
+                self.assertIn(lead, supplied)
+                self.assertIn(source, supplied[producer])
+                row = packet["assessments"][0]
+                self.assertEqual("review" if case == "review" else "defer", row["disposition"])
+                self.assertEqual(1 if case == "review" else 0, row["priority"])
+                self.assertEqual(case in {"missing", "renamed", "unfocused"}, bool(row["unresolved_definitions"]))
+
     def test_review_ranks_and_coverage_are_bounded(self):
         rows = [dict(rating(), id=str(i), priority=i + 1) for i in range(6)]
         cards = [{"id": str(i)} for i in range(6)]
