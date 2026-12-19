@@ -17,6 +17,9 @@ checkouts. Giving the implementation job a long-lived signing credential would e
 
 ## Changes in detail
 
+Babashka tasks own worker key setup, signature verification, discovery checkpoints and publication.
+The CLI invokes `bb catalog:sign` from trusted source and passes the reviewed checkout as data.
+
 Use GitHub's `createCommitOnBranch` mutation on a temporary branch and remove it after verification.
 Check each signature, parent and batch of file changes and the final tree before publishing to the target.
 Split large state updates across signed commits. Keep the worker read-only and use a disposable SSH identity
@@ -30,6 +33,7 @@ that exact ID, even if another GitHub-signed commit has the same author, committ
 ## Testing plan
 
 Exercise staged files, deletions, modes, payload sizes, signature rejection and mismatched commit data.
+Run `catalog-signing-test` in both Babashka and the JVM test suite.
 Check workflow permissions, the worker handoff and the published head in the catalog suites.
 
 ## Deployment plan
