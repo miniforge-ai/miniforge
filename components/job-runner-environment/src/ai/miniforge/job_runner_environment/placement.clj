@@ -52,10 +52,13 @@
     (if @cleaned? outcome :failed)))
 
 (defn ^{:stratum 0} finish-outcome! [authority id outcome cleanup!]
-  (if (and (#{:completed :failed :cancelled} outcome)
-           (true? ((:record-placement-outcome! authority) id outcome))
-           (true? (cleanup!)))
-    outcome
+  (if (#{:completed :failed :cancelled} outcome)
+    (env/finish-cleanup!
+     (fn []
+       (if (and (true? ((:record-placement-outcome! authority) id outcome))
+                (true? (cleanup!)))
+         outcome
+         :pending)))
     :pending))
 
 ;------------------------------------------------------------------------------ Layer 1

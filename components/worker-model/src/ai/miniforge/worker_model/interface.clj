@@ -154,6 +154,14 @@
        :renew-placement-credential! (fn [id acting binding profile digest]
                                       (workload/renew! bound id acting binding profile digest
                                                        (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)))
+       :renew-active-placement-credential! (fn [id acting binding profile]
+                                             (let [active! (partial (placement-port owner placements open-placement! placement/active-worker-credential) id binding)
+                                                   retained? (partial (placement-port owner placements open-placement! placement/retained-credential?) id binding)]
+                                               (anomaly/let-ok [digest (active!)]
+                                                 (workload/renew! bound id acting binding profile digest
+                                                                  (fn [candidate]
+                                                                    (anomaly/let-ok [active (active!)]
+                                                                      (when (= candidate active) (retained? candidate))))))))
        :with-worker-record! (placement-port owner placements open-placement! placement/with-worker-record!)
        :close-placement! (placement-port owner placements open-placement! placement/close!)
        :finish-placement! (placement-port owner placements open-placement! placement/finish!)

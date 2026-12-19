@@ -52,6 +52,16 @@
         (recur (inc slot) (cond-> ids (:placement/credential-id entry) (conj (:placement/credential-id entry))))
         {:next-slot slot :ids ids}))))
 
+(defn ^{:stratum 0} active-worker-credential
+  "Choose the acknowledged, unambiguous session without its operation lock.
+   Actual renewal must also verify the retained credential, placement and
+   current authority under the existing admission fences."
+  [{:keys [authority-ledger]} id binding]
+  (anomaly/let-ok [row (ledger/read-entry authority-ledger [control/worker-record-prefix id])]
+    (let [record (:ledger/entry row) session (:record/result record)]
+      (when (and (= binding (:session/binding session)) (nil? (:record/uncertain-turn record)))
+        (:session/credential-id session)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} placement-row [[id rows]]

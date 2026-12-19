@@ -754,7 +754,15 @@
 (deftest ^{:stratum 2} test-supervised-workflow-renews-the-actual-active-bearer
   (fixture/with-root
     (fn [root]
-      (let [{:keys [options commands environment]} (fixture/runtime root)
+      (let [block-inspection? (atom false)
+            inspecting (promise)
+            release-inspection (promise)
+            answer! (fn [command answer]
+                      (when (and @block-inspection? (str/includes? (last (:exec/argv command)) "'status'"))
+                        (deliver inspecting true)
+                        (deref release-inspection 15000 nil))
+                      answer)
+            {:keys [options commands environment]} (fixture/runtime root answer!)
             now (atom (Instant/now))
             initial @now
             options (assoc options :environment (assoc environment :controller/clock #(deref now))
@@ -771,15 +779,22 @@
             renewed? #(when-let [at (expiry)] (.isAfter ^Instant at (.plusSeconds ^Instant initial 11)))
             workflow! (fn [& _]
                         (is (= (.plusSeconds ^Instant initial 11) (expiry)))
-                        (swap! now #(.plusSeconds ^Instant % 3))
-                        (let [deadline (+ (System/nanoTime) 12000000000)]
-                          (loop []
-                            (when (and (not (renewed?)) (< (System/nanoTime) deadline))
-                              (Thread/sleep 50)
-                              (recur))))
-                        (is (true? (renewed?)))
-                        (swap! now #(.plusSeconds ^Instant % 4))
-                        (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+                        (reset! block-inspection? true)
+                        (let [inspection (future (worker/inspect (:worker-controller started) (:acting plan) (:session started)))]
+                          (try
+                            (is (true? (deref inspecting 5000 false)))
+                            (swap! now #(.plusSeconds ^Instant % 3))
+                            (let [deadline (+ (System/nanoTime) 12000000000)]
+                              (loop []
+                                (when (and (not (renewed?)) (< (System/nanoTime) deadline))
+                                  (Thread/sleep 50)
+                                  (recur))))
+                            (is (true? (renewed?)))
+                            (is (not (realized? inspection)))
+                            (swap! now #(.plusSeconds ^Instant % 4))
+                            (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
+                            (finally (reset! block-inspection? false) (deliver release-inspection true)))
+                          (is (= :state/completed (:status/state (deref inspection 5000 nil)))))
                         :failed)]
         (try
           (is (:session started))
@@ -788,6 +803,42 @@
                                            (get-in plan [:request :environment/run-id]) {})))
           (is (= 1 (count (launches commands))))
           (finally (is (hosted/recover-placement! (:environment options) authority handoff))))))))
+
+(deftest ^{:stratum 2} test-interrupted-exit-records-cancellation-with-blocked-renewal
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options environment]} (fixture/runtime root)
+            options (assoc options :load-workflow identity :run-placed! (constantly :completed))
+            {:keys [authority plan handoff]} (attach! root options true)
+            run-id (get-in plan [:request :environment/run-id])
+            original (hosted/resume-placement! options plan handoff)
+            renewing (promise)
+            release-renewal (promise)
+            renewal-exited (promise)
+            calls (atom 0)
+            started (assoc original :renew-credential!
+                           (fn []
+                             (when (> (swap! calls inc) 1)
+                               (deliver renewing true)
+                               (try (deref release-renewal 15000 nil)
+                                    (finally (deliver renewal-exited true))))))
+            runtime (assoc options :authority authority :credential-ttl-seconds 1
+                           :recover-plan! (fn [& _] plan)
+                           :run-placed! (fn [& _]
+                                          (is (true? (deref renewing 5000 false)))
+                                          (.interrupt (Thread/currentThread))
+                                          :cancelled))
+            cleanup! (partial hosted/recover-placement! environment authority)
+            result (try
+                     (let [outcome (supervisor/recover! runtime (constantly started) cleanup!
+                                                        (constantly :fixture) run-id {} {} 1)]
+                       [outcome (.isInterrupted (Thread/currentThread))])
+                     (finally (Thread/interrupted) (deliver release-renewal true)))]
+        (is (:session original))
+        (is (= [:cancelled true] result))
+        (is (true? (deref renewal-exited 5000 false)))
+        (is (= {:placement/state :settled :placement/outcome :cancelled}
+               (select-keys ((:supervised-placement! authority) run-id 1) [:placement/state :placement/outcome])))))))
 
 (deftest ^{:stratum 2} test-unknown-native-outcome-remains-pending
   (fixture/with-root

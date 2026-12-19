@@ -36,6 +36,15 @@
     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
     (catch Exception _ nil)))
 
+(defn- ^{:stratum 0} stop-renewals! [pool]
+  (.shutdown ^ScheduledThreadPoolExecutor pool)
+  (try
+    (when-not (.awaitTermination ^ScheduledThreadPoolExecutor pool 1000 TimeUnit/MILLISECONDS)
+      (.shutdownNow ^ScheduledThreadPoolExecutor pool))
+    (catch InterruptedException _
+      (.shutdownNow ^ScheduledThreadPoolExecutor pool)
+      (.interrupt (Thread/currentThread)))))
+
 (defn- ^{:stratum 0} native-status [{:keys [acting spend-grant config prompt]} started]
   (let [wc (:worker-controller started)
         initial (:session started)
@@ -58,10 +67,7 @@
       (.scheduleWithFixedDelay pool ^Runnable #(renew! (:renew-credential! started))
                                interval interval TimeUnit/MILLISECONDS)
       (let [answer (try (run-placed! workflow run-id inputs started)
-                        (finally
-                          (.shutdown pool)
-                          (when-not (.awaitTermination pool 1000 TimeUnit/MILLISECONDS)
-                            (.shutdownNow pool))))]
+                        (finally (stop-renewals! pool)))]
         (if (= :completed answer)
           (let [status (native-status plan started)]
             (cond

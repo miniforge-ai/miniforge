@@ -61,7 +61,10 @@ ports from #3090 and #3098.
   sessions. A renewal task then runs at one third of the configured
   credential lifetime. Renewal of the active session uses the
   existing lease, grant and credential fences. Expired or revoked bearers
-  remain refused. The task stops when the workflow exits.
+  remain refused. Active renewal reads the acknowledged session without
+  taking its operation lock and rechecks the selected digest at authorization.
+  The renewal task stops on workflow exit, preserving interrupt status and
+  terminal publication and cleanup.
 
 ## Testing Plan
 
@@ -70,8 +73,8 @@ recovery, exclusive ownership, a real retained bearer across its original
 expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
-- Final focused recovery, placement, job-service execution and JobRunner
-  port suites passed 56 tests and 570 assertions after the review fixes.
+- Final focused recovery, placement, job-service execution, JobRunner port
+  and worker model suites passed 68 tests and 676 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
   suites passed 51 tests and 189 assertions.
@@ -85,9 +88,13 @@ pass and exact-attempt reauthorization.
   workflow loader is unavailable. The fourth review adds retry before expiry,
   unresolved native status and delayed fresh-session handoff. The fifth review
   covers a failed abandonment publication with prior absence evidence and
-  an unavailable provider reconciliation.
+  an unavailable provider reconciliation. The sixth review covers renewal
+  during blocked native inspection and cancellation during blocked renewal.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
-  of the affected readiness tests passed 2 tests and 21 assertions.
+  of the affected readiness tests passed 2 tests and 21 assertions. The
+  sixth-review broad rerun hit conformance timing/readiness failures. An
+  isolated conformance rerun passed all 15 assertions, followed by the
+  clean full focused run.
 - CI and current-head review cover the final PR.
 
 ## Deployment Plan
