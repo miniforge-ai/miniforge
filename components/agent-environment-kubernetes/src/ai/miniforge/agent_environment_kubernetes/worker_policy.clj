@@ -1,0 +1,69 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.agent-environment-kubernetes.worker-policy
+  "A hosted placement owns one namespace. Reject any second policy, since
+   NetworkPolicy allows are additive, including across different selectors."
+  (:require [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+            [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+            [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} api "networking.k8s.io/v1")
+
+(def ^{:stratum 0} policy-name "miniforge-worker")
+
+(defn ^{:stratum 0} destinations [{:keys [gateway dns]}]
+  (concat (for [{:keys [ip port]} gateway] [ip port "TCP"])
+          (for [{:keys [ip port]} dns protocol ["TCP" "UDP"]] [ip port protocol])))
+
+(defn- ^{:stratum 0} rule [[ip port protocol]]
+  (let [cidr (str ip "/32")]
+    {:to [{:ipBlock {:cidr cidr}}]
+     :ports [{:protocol protocol :port port}]}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} sole-policy [run namespace]
+  (let [path (str "/apis/" api "/namespaces/" namespace "/networkpolicies")
+        {:keys [apiVersion kind metadata items]} (cluster/parsed (run ["get" "--raw" path] nil))
+        version (:resourceVersion metadata)]
+    (when (and (= api apiVersion) (= "NetworkPolicyList" kind)
+               (string? version) (not (str/blank? version))
+               (nil? (:continue metadata)) (nil? (:remainingItemCount metadata))
+               (vector? items) (= 1 (count items)))
+      (first items))))
+
+(defn ^{:stratum 1} manifest [settings {:target/keys [namespace uid generation placement-id]}]
+  (let [owner (manifests/namespace-owner namespace uid)
+        rules (mapv rule (destinations (:kubernetes/worker-egress settings)))]
+    {:apiVersion api
+     :kind "NetworkPolicy"
+     :metadata {:name policy-name
+                :namespace namespace
+                :ownerReferences [owner]
+                :labels {:miniforge.ai/lease-generation (str generation)}
+                :annotations {:miniforge.ai/placement-id placement-id}}
+     :spec {:podSelector {}
+            :policyTypes ["Egress"]
+            :egress rules}}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} verified?
+  "Compare the complete spec. Typed Kubernetes lists can omit item TypeMeta."
+  [run expected]
+  (let [metadata (:metadata expected)
+        live (sole-policy run (:namespace metadata))
+        seen (:metadata live)]
+    (and (seq (get-in expected [:spec :egress]))
+         (= (:spec expected) (:spec live))
+         (= api (get live :apiVersion api))
+         (= "NetworkPolicy" (get live :kind "NetworkPolicy"))
+         (string? (:uid seen)) (not (str/blank? (:uid seen)))
+         (nil? (:deletionTimestamp seen))
+         (= metadata (select-keys seen (keys metadata))))))
+
+(comment
+  (destinations {:gateway [{:ip "192.0.2.4" :port 443}] :dns [{:ip "192.0.2.53" :port 53}]}))

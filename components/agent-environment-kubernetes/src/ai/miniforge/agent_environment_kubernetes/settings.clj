@@ -56,6 +56,12 @@
      [:ip [:re (re-pattern (str "\\A(?:" octet "[.]){3}" octet "\\z"))]]
      [:port [:int {:min 1 :max 65535}]]]))
 
+(defn- ^{:stratum 0} unicast?
+  "Exclude unspecified, loopback, link-local (including instance metadata),
+   multicast and reserved addresses."
+  [{:keys [ip]}]
+  (and (string? ip) (not (re-find #"^(?:0|127|169[.]254|22[4-9]|2[3-5][0-9])[.]" ip))))
+
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
 (def ^{:stratum 0} Limits
@@ -140,6 +146,9 @@
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
+    [:kubernetes/worker-egress {:optional true}
+     (let [endpoints [:vector {:min 1} [:and ApiEndpoint [:fn unicast?]]]]
+       [:map {:closed true} [:gateway endpoints] [:dns endpoints]])]
     [:kubernetes/room-limits {:optional true} RoomLimits]
     [:kubernetes/room-api {:optional true} [:vector {:min 1} ApiEndpoint]]
     [:kubernetes/image PinnedImage]
