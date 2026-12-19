@@ -44,7 +44,9 @@ against replacement claims across deployment owners. The deployment also supplie
 the recovery candidate source and authorization. Pass the resulting options to the usual HTTP composition.
 
 The opt-in applies to deployments whose active provider-backed cancellations use supervised hosted
-placements. Pre-attachment cancellation and resource qualification outside that attached placement
+placements with checkpoint successor continuation disabled. Successor cancellation requires a separate
+authority fence that prevents later reservations, and distinct root-job and worker-attempt identities.
+Pre-attachment cancellation and resource qualification outside the attached placement
 remain under #2515. The synthetic test does not establish process-tree termination, live EKS/cluster
 fault recovery, access lease expiry, or cross-controller cleanup timing.
 
