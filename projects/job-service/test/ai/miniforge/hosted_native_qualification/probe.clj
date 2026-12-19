@@ -24,7 +24,8 @@
    [slingshot.slingshot :refer [try+]])
   (:import [java.nio.charset StandardCharsets]
            [java.security MessageDigest]
-           [java.util HexFormat]))
+           [java.util HexFormat]
+           [java.util.concurrent TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,7 +57,9 @@
 (defn- ^{:stratum 0} read-job [svc material! id]
   (service/inspect svc (material! {:operation :inspect :run-id id}) id))
 
-(def ^{:stratum 0} ^:private poll-ms 250)
+(def ^{:stratum 0} ^:private poll-ms
+  "Short local service polling interval to observe completion promptly."
+  250)
 
 (defn- ^{:stratum 0} artifact-match [svc material! id expected]
   (let [answer (service/artifacts svc (material! {:operation :artifacts :run-id id}) id)]
@@ -86,7 +89,7 @@
         (cond
           (not (m/validate contract/Job job)) nil
           (#{:completed :failed :cancelled} (get-in job [:execution :state])) job
-          (>= (quot (- (System/nanoTime) start) 1000000) timeout-ms) nil
+          (>= (.toMillis TimeUnit/NANOSECONDS (- (System/nanoTime) start)) timeout-ms) nil
           :else (do (Thread/sleep poll-ms) (recur)))))))
 
 (defn- ^{:stratum 1} native-proof [svc material! observe! id]

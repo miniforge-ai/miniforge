@@ -24,7 +24,8 @@
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.qualification.interface :as qualification]
-   [malli.core :as m]))
+   [malli.core :as m]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,7 +69,7 @@
         target (probe/attempt #(factory f))
         run-id (atom nil)
         results (atom [])]
-    (try
+    (try+
       (reset! results (or (probe/attempt #(service-rows target f (:timeout-ms config) run-id)) []))
       (finally (swap! results conj (probe/release-row target @run-id (:idempotency-key f)))))
     {:scenario/fixtures f :scenario/config config :scenario/results @results}))
