@@ -46,6 +46,9 @@
   (let [calls (atom [])
         report (run-report (partial fake/factory calls {}) fake/config)]
     (is (= :hosted-native/synthetic (:report/gate-id report)))
+    (is (= "Synthetic hosted worker happy path" (:report/gate-title report)))
+    (is (= "Authenticated submission and same-key replay name one run"
+           (get-in report [:report/criteria 0 :criterion/description])))
     (is (= #{:status/pass} (set (vals (statuses report)))))
     (is (= 2 (count @calls)))
     (is (= :released (last @calls)))

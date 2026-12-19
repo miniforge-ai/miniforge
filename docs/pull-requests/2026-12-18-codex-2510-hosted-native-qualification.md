@@ -15,6 +15,7 @@ harness based on main and has no prerequisite PRs.
 ## Changes in detail
 
 See [the operator guide](../architecture/hosted-native-qualification.md).
+Gate titles and criterion descriptions come from a local message catalog.
 
 ## Testing plan
 

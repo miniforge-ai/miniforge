@@ -20,6 +20,7 @@
   (:refer-clojure :exclude [run!])
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.hosted-native-qualification.messages :as msg]
    [ai.miniforge.hosted-native-qualification.probe :as probe]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.interface :as service]
@@ -30,11 +31,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} criteria
-  [{:criterion/id :submission :criterion/description "Authenticated submission and same-key replay name one run"}
-   {:criterion/id :execution :criterion/description "The service records one completed execution attempt"}
-   {:criterion/id :fixture :criterion/description "The independently observed fixture and service artifact match the expected bytes"}
-   {:criterion/id :native :criterion/description "Correlated native session, guest, governed tool and usage receipts"}
-   {:criterion/id :cleanup :criterion/description "Target verifies release and placement credential withdrawal"}])
+  [{:criterion/id :submission :criterion/description (msg/t :criterion/submission)}
+   {:criterion/id :execution :criterion/description (msg/t :criterion/execution)}
+   {:criterion/id :fixture :criterion/description (msg/t :criterion/fixture)}
+   {:criterion/id :native :criterion/description (msg/t :criterion/native)}
+   {:criterion/id :cleanup :criterion/description (msg/t :criterion/cleanup)}])
 
 (def ^{:stratum 0} config-schema
   [:map {:closed true}
@@ -84,7 +85,7 @@
   [factory config opts]
   (let [synthetic? (= :synthetic (:mode config))
         gate {:gate/id (if synthetic? :hosted-native/synthetic :hosted-native/happy-path)
-              :gate/title (if synthetic? "Synthetic hosted worker happy path" "Hosted native worker happy path") :gate/issue 2510 :gate/criteria criteria}]
+              :gate/title (msg/t (if synthetic? :gate/synthetic-title :gate/live-title)) :gate/issue 2510 :gate/criteria criteria}]
     (qualification/run-gate! gate #(if (m/validate config-schema config)
                                     (scenario factory config)
                                     {:scenario/fixtures nil :scenario/config nil :scenario/results []}) (select-keys opts [:root :command :out-dir]))))
