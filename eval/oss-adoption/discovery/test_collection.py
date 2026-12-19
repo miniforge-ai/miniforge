@@ -17,11 +17,82 @@ from unittest.mock import patch
 
 import collect
 import intake
-from verify import unique_anchor
-from verify import verify
+from verify import unique_anchor, verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_pinned_archive_uses_the_smaller_of_source_and_remaining_limits(self) -> None:
+        url = "https://codeload.github.com/sample/project/tar.gz/" + "a" * 40
+        for spent, cap in [(0, 18_000_000), (15_598_759, 16_401_241), (31_999_996, 4)]:
+            with self.subTest(spent=spent), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                log = root / "requests.jsonl"
+                log.write_text(json.dumps({"run": "test", "bytes": spent}) + "\n")
+
+                def download(command: list[str], **kwargs: object) -> collect.subprocess.CompletedProcess[str]:
+                    Path(command[command.index("--output") + 1]).write_bytes(b"data")
+                    return collect.subprocess.CompletedProcess(command, 0)
+
+                with patch.dict(os.environ, OSS_DISCOVERY_RUN="test"), patch.object(collect.time, "sleep"), \
+                        patch.object(collect.subprocess, "run", side_effect=download) as request:
+                    self.assertEqual(b"data", collect.fetch(url, root, 18_000_000, retain=False))
+                    command = request.call_args.args[0]
+                    self.assertEqual(str(cap), command[command.index("--max-filesize") + 1])
+                self.assertEqual(4, json.loads(log.read_text().splitlines()[-1])["bytes"])
+                self.assertEqual([log], list(root.iterdir()))
+
+    def test_budget_refusal_discards_the_archive_without_pausing_the_host(self) -> None:
+        url = "https://codeload.github.com/sample/project/tar.gz/" + "a" * 40
+        for code, content in [(63, b""), (56, b"data"), (0, b"overshoot")]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                log = root / "requests.jsonl"
+                log.write_text(json.dumps({"run": "test", "bytes": 31_999_996}) + "\n")
+
+                def refuse(command: list[str], *, data: bytes = content, status: int = code,
+                           **kwargs: object) -> collect.subprocess.CompletedProcess[str]:
+                    Path(command[command.index("--dump-header") + 1]).write_text("HTTP/2 200\r\n")
+                    Path(command[command.index("--output") + 1]).write_bytes(data)
+                    message = "Exceeded the maximum allowed file size"
+                    return collect.subprocess.CompletedProcess(command, status, stderr=message)
+
+                with patch.dict(os.environ, OSS_DISCOVERY_RUN="test"), patch.object(collect.time, "sleep"), \
+                        patch.object(collect.subprocess, "run", side_effect=refuse) as request, \
+                        self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+                    collect.fetch(url, root, 8, retain=False)
+                request.assert_called_once()
+                last = json.loads(log.read_text().splitlines()[-1])
+                self.assertEqual(("budget", len(content)), (last["status"], last["bytes"]))
+                self.assertEqual([log], list(root.iterdir()))
+
+    def test_only_uncached_pinned_archives_can_use_the_remaining_allowance(self) -> None:
+        url = "https://codeload.github.com/sample/project/tar.gz/" + "a" * 40
+        for count, spent, retain, source in [(100, 0, False, url), (1, 32_000_000, False, url),
+                                             (1, 31_999_999, True, url), (1, 31_999_999, False, url[:-1])]:
+            with self.subTest(count=count, source=source), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "requests.jsonl").write_text((json.dumps({"run": "test", "bytes": spent}) + "\n") * count)
+                with patch.dict(os.environ, OSS_DISCOVERY_RUN="test"), patch.object(collect.subprocess, "run") as request, \
+                        self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+                    collect.fetch(source, root, 8, retain=retain)
+                request.assert_not_called()
+
+    def test_tight_archive_budget_does_not_hide_a_rate_limit(self) -> None:
+        url = "https://codeload.github.com/sample/project/tar.gz/" + "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "requests.jsonl").write_text(json.dumps({"run": "test", "bytes": 31_999_996}) + "\n")
+
+            def limited(command: list[str], **kwargs: object) -> collect.subprocess.CompletedProcess[str]:
+                Path(command[command.index("--dump-header") + 1]).write_text("HTTP/2 429\r\n")
+                return collect.subprocess.CompletedProcess(command, 63, stderr="rate limited")
+
+            with patch.dict(os.environ, OSS_DISCOVERY_RUN="test"), patch.object(collect.time, "sleep"), \
+                    patch.object(collect.subprocess, "run", side_effect=limited), \
+                    self.assertRaisesRegex(RuntimeError, "Pause before retrying"):
+                collect.fetch(url, root, 8, retain=False)
+            self.assertTrue((root / "deferred-until.json").exists())
+
     def test_oversized_tree_defers_only_its_revision_and_preserves_the_byte_budget(self) -> None:
         revision = "a" * 40
         repo, neighbor = "sample/large", "sample/other"

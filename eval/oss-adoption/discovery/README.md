@@ -76,6 +76,9 @@ prove anchor integrity. They do not prove benefit, global novelty, or complete
 knowledge of the target. Product review searches a commit-pinned public archive for Clojure definitions,
 keywords and namespace references in component and base source files. The compressed
 archive counts against the shared collection budget and is discarded after reading.
+Its download limit is the smaller of 18 MB and the bytes left in this run. If the
+remaining allowance cuts the transfer short, discovery records the received bytes
+and stops the run without pausing the host. The next run can reuse cached sources.
 The assessment records the three strongest lexical matches per idea when available.
 Matches guide inspection. They cannot establish a missing capability.
 Each assessment records which matches were inspected, ruled out or unresolved.

@@ -21,10 +21,14 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parent
 LIMIT = 2_000_000
 TREE_BYTES = 8_000_000
+BATCH_BYTES = 32_000_000
+BATCH_REQUESTS = 100
+BUDGET_EXHAUSTED = "Source request or byte budget exhausted"
 SOURCE_DEFERRAL_SECONDS = 24 * 60 * 60
 CURL_RECEIVE_ERROR = 56
 CURL_FILESIZE_EXCEEDED = 63
 PINNED_TREE = re.compile(r"https://api\.github\.com/repos/[^/]+/[^/]+/git/trees/[0-9a-f]{40}\?recursive=1")
+PINNED_ARCHIVE = re.compile(r"https://codeload\.github\.com/[^/]+/[^/]+/tar\.gz/[0-9a-f]{40}")
 
 
 class SourceUnavailable(RuntimeError):
@@ -43,10 +47,7 @@ def write_json(path: Path, value: object) -> None:
     pending.replace(path)
 
 
-def _oversized_tree(url: str, status: int | None, result: subprocess.CompletedProcess[str],
-                    received: int, limit: int) -> bool:
-    if status != 200 or not PINNED_TREE.fullmatch(url):
-        return False
+def _size_refusal(result: subprocess.CompletedProcess[str], received: int, limit: int) -> bool:
     if result.returncode != CURL_RECEIVE_ERROR:
         return result.returncode == CURL_FILESIZE_EXCEEDED
     # curl 8.7.1 reports both header and mid-stream size refusals as receive errors.
@@ -84,8 +85,15 @@ def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Pat
         raise RuntimeError("Source host is paused after a failed request; see deferred-until.json")
     run = os.environ.setdefault("OSS_DISCOVERY_RUN", os.urandom(8).hex())
     current = [row for row in requests if row.get("run") == run]
-    if len(current) >= 100 or sum(row["bytes"] for row in current) + limit > 32_000_000:
-        raise RuntimeError("Source request or byte budget exhausted")
+    remaining = BATCH_BYTES - sum(row["bytes"] for row in current)
+    if len(current) >= BATCH_REQUESTS or remaining <= 0 or limit <= 0:
+        raise RuntimeError(BUDGET_EXHAUSTED)
+    constrained = limit > remaining
+    if constrained:
+        # Only the disposable product archive may use a smaller transfer window.
+        if payloads == cache or not PINNED_ARCHIVE.fullmatch(url):
+            raise RuntimeError(BUDGET_EXHAUSTED)
+        limit = remaining
     pending = saved.with_suffix(".pending")
     headers = saved.with_suffix(".headers")
     # A refusal based on Content-Length can leave an earlier partial file untouched.
@@ -101,12 +109,19 @@ def _fetch(url: str, cache: Path, limit: int, max_age: int | None, payloads: Pat
         input=configuration, capture_output=True, text=True, check=False,
     )
     time.sleep(1)
-    if result.returncode:
+    received = pending.stat().st_size if pending.is_file() else 0
+    overrun = constrained and not result.returncode and received > limit
+    if result.returncode or overrun:
         statuses = [int(line.split()[1]) for line in headers.read_text().splitlines()
                     if line.startswith("HTTP/")] if headers.is_file() else []
         status = statuses[-1] if statuses else None
-        received = pending.stat().st_size if pending.is_file() else 0
-        oversized_tree = _oversized_tree(url, status, result, received, limit)
+        size_refused = status == 200 and _size_refusal(result, received, limit)
+        if overrun or (constrained and size_refused):
+            with log_path.open("a") as log:
+                log.write(json.dumps({"url": url, "bytes": received, "run": run, "at": time.time(),
+                                      "status": "budget"}) + "\n")
+            raise RuntimeError(BUDGET_EXHAUSTED)
+        oversized_tree = size_refused and PINNED_TREE.fullmatch(url) is not None
         if status in (404, 410) or oversized_tree:
             pending.unlink(missing_ok=True)
             unavailable[key] = {"url": url, "until": time.time() + SOURCE_DEFERRAL_SECONDS}
