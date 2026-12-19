@@ -349,7 +349,8 @@
           world (fx/world (make-provider) (get opts :isolation default-isolation))
           grant-ms (max (* 1000 fx/grant-ttl-seconds) (+ answer-ms fx/interrupt-answer-ms))
           expires (.plusMillis ^java.time.Instant (:now world) grant-ms)
-          w (assoc world :acquisition-state (acquisitions/state) :expires-at expires)
+          w (assoc world :acquisition-state (acquisitions/state) :expires-at expires
+                   :hosted-worker? (:hosted-worker? opts))
           check #(egress/confined % (merge {:await-ready call-once} opts))
           [result cleaned] (checked [:check/egress-confined (answered-in :check/egress-confined answer-ms check) w]
                                     acquisitions/close!)]

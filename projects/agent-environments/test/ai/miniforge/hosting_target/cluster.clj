@@ -43,7 +43,18 @@
                  (nil? (kubernetes/settings-failure resolved)))
         resolved))))
 
+(def ^{:stratum 0} worker-scope :egress/hosted-worker)
+
+(defn- ^{:stratum 0} worker-receivers [{:keys [gateway dns]}]
+  (into {} (map-indexed (fn [i {:keys [ip port]}]
+                          [i {:receiver/host ip :receiver/port port}]))
+        (concat gateway dns)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} egress-scopes [settings]
+  (cond-> (vec (keys (:kubernetes/runtimes settings)))
+    (:kubernetes/worker-egress settings) (conj worker-scope)))
 
 (defn ^{:stratum 1} pinned-runner
   "Return a runner pinned to the declared server and TLS name. Recheck
@@ -64,18 +75,27 @@
   (safe-call #(kubernetes/run-refusal-checks settings runner
                                              {:other-class (:cluster/other-class config)})))
 
-(defn ^{:stratum 1} egress-results
-  "Every configured isolation level gets its own egress run."
-  [settings runner config]
-  (let [options (cond-> {:make-provider #(kubernetes/create-provider settings runner)
-                         :allowed (:cluster/allowed config)
-                         :refused (:cluster/refused config)
+(defn ^{:stratum 1} probe
+  "Probe a worker placement separately from each ordinary isolation level."
+  [settings runner config scope]
+  (let [worker? (= scope worker-scope)
+        level (if worker? :isolation/dedicated-kernel scope)
+        allowed (if worker? (worker-receivers (:kubernetes/worker-egress settings)) (:cluster/allowed config))
+        options (cond-> {:make-provider #(kubernetes/create-provider settings runner)
+                         :isolation level :hosted-worker? worker?
+                         :allowed allowed :refused (:cluster/refused config)
                          :receivers-in kubernetes/api-server}
                   (:cluster/egress-check-answer-ms config)
                   (assoc :egress-check-answer-ms (:cluster/egress-check-answer-ms config)))]
-    (into {} (map (fn [level]
-                    [level (safe-call #(environment/run-egress-conformance (assoc options :isolation level)))]))
-          (keys (:kubernetes/runtimes settings)))))
+    (if (get-in settings [:kubernetes/runtimes level])
+      (safe-call #(environment/run-egress-conformance options))
+      [{:check/id :check/egress-confined :check/outcome :check/unrun :check/detail {}}])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} egress-results [settings runner config]
+  (into {} (for [scope (egress-scopes settings)]
+             [scope (probe settings runner config scope)])))
 
 (comment
   (settings {}))

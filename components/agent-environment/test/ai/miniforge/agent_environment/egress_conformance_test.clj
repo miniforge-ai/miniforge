@@ -115,6 +115,18 @@
              (answer found))))
     (is (= #{} (fake/live-namespaces provider)))))
 
+(deftest ^{:stratum 2} hosted-probes-acquire-distinct-placements-test
+  (doseq [hosted? [false true]]
+    (let [requests (atom [])
+          provider (env/fake-provider {:fake/probe-fn (partial swap! requests conj)})
+          found (results (network confining) {:make-provider (constantly provider)
+                                              :isolation :isolation/dedicated-kernel
+                                              :hosted-worker? hosted?})
+          ids (keep :environment/placement-id @requests)]
+      (is (= [:check/passed :check/passed :check/passed] (mapv :check/outcome found)))
+      (is (= (if hosted? 4 0) (count (set ids))))
+      (is (empty? (fake/live-namespaces provider))))))
+
 (deftest ^{:stratum 2} the-environments-tried-test
   (let [requests (atom [])
         ready (atom [])]

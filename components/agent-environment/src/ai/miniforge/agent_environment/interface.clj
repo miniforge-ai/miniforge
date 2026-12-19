@@ -506,7 +506,9 @@
 (defn ^{:stratum 0} run-egress-conformance
   "Check that a sandbox reaches only the receivers its run declares: TCP,
    tried from inside one. Takes `run-conformance`'s `:make-provider`,
-   `:await-ready` and `:isolation`. `:allowed` and `:refused` map a name of
+   `:await-ready` and `:isolation`. Set `:hosted-worker?` for distinct synthetic
+   placements that exercise the dedicated worker policy on every lease.
+   `:allowed` and `:refused` map a name of
    the owner's to a receiver, `{:receiver/host :receiver/port}`. Without
    one of each the check is unrun: a network that is down would pass, or
    nothing would show what lies outside. A refused one is tried by the

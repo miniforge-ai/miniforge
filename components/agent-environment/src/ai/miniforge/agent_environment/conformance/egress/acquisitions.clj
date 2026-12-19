@@ -6,6 +6,7 @@
    hook that can keep running. There is one serial acquisition worker."
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.support :as support]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,7 +37,9 @@
   (let [[before _] (swap-vals! acquisition-state #(cond-> % (not (:closed? %)) (assoc :acquiring? true)))]
     (when-not (:closed? before)
       (let [environment (try
-                          (fx/acquire w acting (fx/request w acting))
+                          (let [request (fx/request w acting)]
+                            (fx/acquire w acting (cond-> request
+                                                   (:hosted-worker? w) (assoc :environment/placement-id (lease/request-digest request)))))
                           (finally
                             (let [[prior _] (swap-vals! acquisition-state assoc :acquiring? false)]
                               (when (:closed? prior)
