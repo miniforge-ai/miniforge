@@ -8,6 +8,7 @@ import math
 import re
 import tarfile
 from collections import Counter
+from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import TypedDict
@@ -43,11 +44,41 @@ class Trace(TypedDict):
     definitions: dict[str, str]
 
 
-def defined(text: str, name: str) -> bool:
-    """Require a unique line-leading definition, not just a keyword or reference."""
-    return sum(1 for match in SYMBOLS.finditer(text)
-               if match[1] == name and (match.start() == 0 or text[match.start() - 1] == "\n")
-               and text[match.end():match.end() + 1].isspace()) == 1
+def _top_level_lists(text: str) -> Iterator[tuple[int, int]]:
+    """Recognize plain list forms only. Stop at unsupported top-level reader syntax."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack: list[str] = []
+    start = 0
+    for token in re.finditer(r'(?:;|#!)[^\r\n]*|"(?:\\.|[^"\\])*"|\\.|[^\s,]', text, re.DOTALL):
+        value = token[0]
+        if value.startswith((";", "#!")):
+            continue
+        if not stack:
+            # A prefix such as #_, quote or reader conditional can change the next form.
+            if value != "(":
+                return
+            start = token.start()
+        if value in pairs:
+            stack.append(pairs[value])
+        elif value in (")", "]", "}"):
+            if value != stack.pop():
+                return
+            if not stack:
+                yield start, token.end()
+        elif value in ('"', "\\"):
+            return
+
+
+def defined(text: str, name: str, excerpt: str | None = None) -> bool:
+    """Require an unambiguous top-level function and its complete body in the excerpt."""
+    matches = [m for m in SYMBOLS.finditer(text) if m[1] == name]
+    if len(matches) != 1:
+        return False
+    header = matches[0]
+    if not text[header.end():header.end() + 1].isspace() or not header[0].startswith("(defn"):
+        return False
+    return any(start == header.start() and (excerpt is None or text[start:end] in excerpt)
+               for start, end in _top_level_lists(text))
 
 
 def indexable(path: str) -> bool:

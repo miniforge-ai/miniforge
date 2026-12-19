@@ -191,7 +191,8 @@ def assess(cache: Path, output: Path, cards: list[dict[str, Any]], client: Model
     rows = resolve(result["assessments"], source_cards, files, commit, leads)
     for row in rows:
         missing = [hit["path"] for hit in connected[row["id"]]
-                   if not hit["symbols"] or not defined(shown.get(hit["path"], ""), hit["symbols"][0])]
+                   if not hit["symbols"] or not defined(files.get(hit["path"], ""), hit["symbols"][0],
+                                                        shown.get(hit["path"], ""))]
         row["unresolved_definitions"] = missing
         if missing and row["disposition"] == "review":
             row.update(disposition="defer", priority=0)

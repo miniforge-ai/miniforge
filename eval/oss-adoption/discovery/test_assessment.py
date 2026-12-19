@@ -37,6 +37,20 @@ def public_archive(commit: str, files: dict[str, str]) -> bytes:
 
 
 class AssessmentTest(unittest.TestCase):
+    def test_trace_requires_the_complete_active_top_level_function(self) -> None:
+        name = "format-gate-results-section"
+        form = f"(defn- ^{{:stratum 0}} {name} [x] x)"
+        for disabled in ("#_\n" + form, "(comment\n" + form + ")", '"example\n' + form + '\n"',
+                         "(def doc \"example\n" + form + "\")", "'\n" + form, "(do\n" + form + ")",
+                         "#?(:cljs\n" + form + ")", ";" + form, form + "\n" + form, form[:-1]):
+            with self.subTest(disabled=disabled):
+                self.assertFalse(assessment.defined(disabled, name, form))
+        live = '(ns demo)\n(defn other [] [\\) ";" "x\\\"("]) ; )\n' + form
+        self.assertTrue(assessment.defined(live, name, form))
+        self.assertFalse(assessment.defined(live, name, form[:-2]))
+        similar = form.replace(name, name + "-old") + "\n#_\n" + form
+        self.assertFalse(assessment.defined(similar, name))
+
     def test_focused_inspection_keeps_all_alternatives_under_the_shared_file_limit(self) -> None:
         paths = [f"components/app/src/file{n}.clj" for n in range(7)]
         matches = [{"path": path, "symbols": ["example"]} for path in paths]

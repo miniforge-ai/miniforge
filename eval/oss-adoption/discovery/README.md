@@ -93,7 +93,9 @@ that idea and path. Any unresolved match keeps the idea out of the review queue.
 The product adapter also uses `capability-traces.json` to locate related code.
 Each trace requires a term from every group in the title or mechanism and
 names the definitions to inspect together. A missing, renamed or uninspected
-definition blocks a recommendation. Check `unresolved_definitions` and update
+definition blocks a recommendation. Only complete, unique top-level functions
+in the excerpt count. An unsupported reader prefix at the top level stops the
+scan conservatively. Check `unresolved_definitions` and update
 the paths and names when moving those definitions.
 Selected Clojure files share a per-file character budget across matching
 definitions and references. Other supported files, including EDN registries,
