@@ -27,7 +27,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} track-commit! [runtime operation]
+(defn ^{:stratum 1} track-transaction! [runtime operation]
   ;; Relay failures after the counter unwinds so transaction cleanup sees the original cause.
   (let [result (control/at-boundary! (:control runtime) (partial capture-exit operation))]
     (if (instance? Throwable result) (throw+ result) result)))

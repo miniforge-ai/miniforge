@@ -27,7 +27,7 @@
     :native create-pod!
     :issue authority/issue!
     :invoke dispatch/invoke!
-    :track-commit dispatch/track-commit!
+    :track-transaction dispatch/track-transaction!
     :material [:native-load-creation-readiness :opsv-verification-report :opsv/native-load-creation-readiness]
     :observation-key :target/observation))
 
