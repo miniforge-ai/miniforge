@@ -53,7 +53,7 @@
 
 (defn ^{:stratum 0} exec? [{:keys [args]}] (and (= "--raw" (second args)) (some? (re-find #"/exec\?" (nth args 2)))))
 
-(defn ^{:stratum 0} permission? [{:keys [args]}] (= ["auth" "can-i"] (take 2 args)))
+(defn ^{:stratum 0} access-review? [{:keys [manifest]}] (= "SelfSubjectAccessReview" (:kind manifest)))
 
 (defn ^{:stratum 0} dry-run? [{:keys [args manifest]}]
   (or (= ["All"] (:dryRun manifest)) (boolean (some #{"--dry-run=server"} args))))
@@ -67,6 +67,15 @@
 (defn- ^{:stratum 0} spec-of [pod] (update-in (:spec pod) [:containers 0] dissoc :resources))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} permission? [{:keys [args] :as call}]
+  (or (access-review? call) (= ["auth" "can-i"] (take 2 args))))
+
+(defn- ^{:stratum 1} review-answer [answer]
+  (cond
+    (= permitted answer) (fx/result 0 (json/generate-string {:status {:allowed true}}))
+    (= not-permitted answer) (fx/result 0 (json/generate-string {:status {:allowed false}}))
+    :else answer))
 
 (defn- ^{:stratum 1} providers-own?
   "True for an object just as the provider makes it, by `settings`, in
@@ -106,6 +115,7 @@
             own-verb? (set (for [verb ["create" "get" "list" "watch"]] [verb "pods" "-n" namespace]))]
         (swap! calls conj call)
         (cond
+          (access-review? call) (review-answer (change call not-permitted))
           (permission? call) (change call (if (own-verb? (drop 2 args)) permitted not-permitted))
           (and (dry-run? call) (= "RoleBinding" kind) (= namespace (:namespace metadata)) (= (:name metadata) (:bound @made))) (fx/refusal "AlreadyExists")
           (listing? call) (change call (granting (cond->> own-grants

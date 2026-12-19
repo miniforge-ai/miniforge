@@ -177,9 +177,14 @@ the opt-in `agent-environments` project uses it.
     the suite before any binding or cleanup attempt. The anomaly records
     the generated fixture name and the creation outcome.
 
+28. Core user and group impersonation use explicit SelfSubjectAccessReviews,
+    including named grants, to avoid discovery of other API groups masking
+    the permission. Projected Secret, ConfigMap and DownwardAPI volumes are
+    tested independently of projected service-account tokens.
+
 ## Testing Plan
 
-1. Thirty-five unit tests run the checks against a scripted API server that
+1. Thirty-eight unit tests run the checks against a scripted API server that
    takes only what the provider makes. One with any of 27 gaps fails that
    check alone. So does one that takes a forbidden port, user or hook in a
    service container only. The list of installed objects is compared with

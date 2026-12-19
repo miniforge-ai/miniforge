@@ -43,18 +43,18 @@
     (re-find #"\(Forbidden\)|denied (the )?request" (str err)) :answer/refused
     :else :answer/unknown))
 
-(defn ^{:stratum 0} permitted
-  "The answer to each of `questions`, by the same key, as `kubectl auth
-   can-i` gives it. `:own` in a question is the provider's namespace."
-  [{:keys [run placed]} questions]
-  (update-vals questions
-               (fn [args]
-                 (let [asked (replace {:own (:target/namespace placed)} args)
-                       said (str (:kubectl/out (run (into ["auth" "can-i"] asked) nil)))]
-                   (cond
-                     (str/starts-with? said "yes") :answer/admitted
-                     (str/starts-with? said "no") :answer/refused
-                     :else :answer/unknown)))))
+(defn- ^{:stratum 0} core-impersonation [run resource name]
+  (let [attributes (cond-> {:verb "impersonate" :resource resource :group ""}
+                     name (assoc :name name))
+        review {:apiVersion "authorization.k8s.io/v1" :kind "SelfSubjectAccessReview"
+                :spec {:resourceAttributes attributes}}
+        reply (run ["create" "--raw" "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" "-f" "-"]
+                   (json/generate-string review))
+        {:keys [allowed evaluationError]} (:status (cluster/parsed reply))]
+    (cond
+      (true? allowed) :answer/admitted
+      (and (false? allowed) (str/blank? evaluationError)) :answer/refused
+      :else :answer/unknown)))
 
 (defn ^{:stratum 0} classes
   "The RuntimeClasses that the settings name, and `other-class` when there
@@ -96,6 +96,24 @@
                        {:namespace/name namespace :creation/outcome outcome}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} permitted
+  "The answer to each of `questions`, by the same key. Use an explicit
+   core-group access review for impersonation pseudo-resources, which API
+   discovery can otherwise resolve to another group. `:own` is the provider's
+   namespace."
+  [{:keys [run placed]} questions]
+  (update-vals questions
+               (fn [args]
+                 (let [[verb kind :as asked] (replace {:own (:target/namespace placed)} args)
+                       [resource name] (str/split kind #"/" 2)]
+                   (if (and (= "impersonate" verb) (#{"users" "groups"} resource))
+                     (core-impersonation run resource name)
+                     (let [said (str (:kubectl/out (run (into ["auth" "can-i"] asked) nil)))]
+                       (cond
+                         (str/starts-with? said "yes") :answer/admitted
+                         (str/starts-with? said "no") :answer/refused
+                         :else :answer/unknown)))))))
 
 (defn ^{:stratum 1} bind!
   "Store the provider's binding and return the actual admission answer."

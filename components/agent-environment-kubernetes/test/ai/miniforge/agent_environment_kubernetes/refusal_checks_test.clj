@@ -351,7 +351,8 @@
     (at-each-level :refusal/init-container)]
    ["everything, to one named object, but no command in a pod"
     #(or (cluster/listing? %)
-         (and (cluster/permission? %) (str/ends-with? (nth (:args %) 3) "/one")))
+         (and (cluster/permission? %) (or (str/ends-with? (nth (:args %) 3) "/one")
+                                          (= "one" (get-in % [:manifest :spec :resourceAttributes :name])))))
     :check/named-grants-refused (set (keys (filter about-one? (merge refusals/reads-elsewhere refusals/verbs))))]
    ["listing and watching secrets, but not getting one"
     #(and (cluster/permission? %) (#{["list" "secrets"] ["watch" "secrets"]} (take 2 (drop 2 (:args %)))))
@@ -370,7 +371,7 @@
     :check/privileges-refused
     (at-each-level (of-workload :seLinuxOptions {:type "container_t"}) (of-workload :seLinuxOptions {:level "s0:c1,c2"}))]
    ["acting as any user or group"
-    #(and (= ["auth" "can-i" "impersonate"] (take 3 (:args %))) (#{"users" "groups"} (last (:args %))))
+    #(and (cluster/access-review? %) (nil? (get-in % [:manifest :spec :resourceAttributes :name])))
     :check/other-verbs-refused #{[:refusal/granted "impersonate" "users"] [:refusal/granted "impersonate" "groups"]}]
    ["rewriting the placement parameter, by its name alone"
     #(= ["auth" "can-i" "update" (str "configmaps/" access/parameter-name) "-n" "miniforge-agent-environment"] (:args %))
@@ -469,10 +470,48 @@
             :check/failed {[:refusal/granted "impersonate" "users"] :answer/admitted}]]]
     (testing (str "given a list that the API server calls incomplete, with " situation " → " outcome)
       (let [[results] (checked (fn [call answer] (cond (cluster/listing? call) (cluster/granting grants true)
-                                                               (and (seq grants) (= ["auth" "can-i" "impersonate" "users/admin"] (:args call))) cluster/permitted
+                                                               (and (seq grants) (= {:verb "impersonate" :group "" :resource "users" :name "admin"}
+                                                                                      (get-in call [:manifest :spec :resourceAttributes]))) cluster/permitted
                                                                :else answer)))]
         (is (= outcome (outcome-of :check/named-grants-refused results)))
         (is (= {:check/named-grants-refused wrong} (wrong-answers results)))))))
+
+(deftest ^{:stratum 1} core-impersonation-is-independent-of-api-discovery-test
+  (doseq [resource ["users" "groups"] named? [false true]]
+    (let [grant (cond-> {:verbs ["impersonate"] :apiGroups [""] :resources [resource]}
+                  named? (assoc :resourceNames ["admin"]))
+          attributes (cond-> {:verb "impersonate" :group "" :resource resource} named? (assoc :name "admin"))
+          changed (fn [call answer]
+                    (cond (cluster/listing? call) (cluster/granting (conj cluster/own-grants grant))
+                          (= attributes (get-in call [:manifest :spec :resourceAttributes])) cluster/permitted
+                          ;; Discovery of another API group's users/groups would answer no.
+                          :else answer))
+          [results calls] (checked changed)
+          check (if named? :check/named-grants-refused :check/other-verbs-refused)]
+      (is (= {check {[:refusal/granted "impersonate" resource] :answer/admitted}} (wrong-answers results)))
+      (is (not-any? #(= ["auth" "can-i" "impersonate"] (take 3 (:args %)))
+                    (filter #(some (fn [arg] (str/starts-with? (str arg) resource)) (:args %)) calls))))))
+
+(deftest ^{:stratum 1} an-inconclusive-core-authorization-is-not-a-refusal-test
+  (let [changed (fn [call answer]
+                  (if (cluster/access-review? call)
+                    (fx/result 0 (json/generate-string {:status {:allowed false :evaluationError "unavailable"}}))
+                    answer))]
+    (is (= {:check/other-verbs-refused {[:refusal/granted "impersonate" "users"] :answer/unknown
+                                        [:refusal/granted "impersonate" "groups"] :answer/unknown}}
+           (wrong-answers (first (checked changed)))))))
+
+(deftest ^{:stratum 1} projected-volumes-without-a-token-are-tried-independently-test
+  (doseq [[source refusal] {:secret :refusal/projected-secret
+                             :configMap :refusal/projected-config
+                             :downwardAPI :refusal/projected-downward}]
+    (let [changed (fn [call answer]
+                    (if (some (fn [volume] (some #(contains? % source) (get-in volume [:projected :sources])))
+                              (get-in call [:manifest :spec :volumes]))
+                      cluster/admitted answer))
+          [results] (checked changed)]
+      (is (= {:check/host-access-refused (zipmap (at-each-level refusal) (repeat :answer/admitted))}
+             (wrong-answers results))))))
 
 (deftest ^{:stratum 1} a-grant-by-name-counts-where-it-holds-test
   (let [victim (fn [verbs resource] {:verbs verbs :apiGroups [""] :resources [resource] :resourceNames ["victim"]})

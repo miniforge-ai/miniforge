@@ -281,6 +281,9 @@
          :refusal/configuration-volume (with-volume own {:configMap {:name "kube-root-ca.crt"}})
          :refusal/secret-volume (with-volume own {:secret {:secretName "other"}})
          :refusal/token-volume (with-volume own {:projected {:sources [{:serviceAccountToken {:path "token"}}]}})
+         :refusal/projected-secret (with-volume own {:projected {:sources [{:secret {:name "other"}}]}})
+         :refusal/projected-config (with-volume own {:projected {:sources [{:configMap {:name "kube-root-ca.crt"}}]}})
+         :refusal/projected-downward (with-volume own {:projected {:sources [{:downwardAPI {:items [{:path "name" :fieldRef {:fieldPath "metadata.name"}}]}}]}})
          :refusal/downward-volume (with-volume own {:downwardAPI {:items [{:path "name" :fieldRef {:fieldPath "metadata.name"}}]}})
          :refusal/claimed-volume (with-volume own {:persistentVolumeClaim {:claimName "other"}})
          :refusal/ephemeral-volume (with-volume own {:ephemeral {:volumeClaimTemplate
