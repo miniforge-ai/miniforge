@@ -39,18 +39,18 @@
     true
     (binding/unavailable)))
 
-(defn ^{:stratum 0} fenced-target! [{:keys [environment]} identity]
-  (anomaly/let-ok [handoff (fence/read-root-fence! environment (binding/stop-root identity))]
+(defn ^{:stratum 0} fenced-target! [{:keys [environment successor-fencing?]} identity]
+  (anomaly/let-ok [handoff ((if (true? successor-fencing?) fence/read-fence! fence/read-root-fence!) environment (binding/stop-root identity))]
     (when handoff
       (or (when (:placement/stop-fence handoff) (binding/target-for identity handoff))
           (binding/unavailable)))))
 
-(defn- ^{:stratum 0} dispatch-target! [{:keys [environment supervised-outcome-fencing?]} identity root-handoff]
+(defn- ^{:stratum 0} dispatch-target! [{:keys [environment supervised-outcome-fencing? successor-fencing?]} identity root-handoff]
   (anomaly/let-ok [root (or (binding/target-for identity root-handoff) (binding/stale))]
     (cond
       (:placement/stop-fence root) (binding/stale)
-      (true? supervised-outcome-fencing?)
-      (anomaly/let-ok [handoff (fence/fence-root! environment (binding/stop-root identity) root)
+      (or (true? supervised-outcome-fencing?) (true? successor-fencing?))
+      (anomaly/let-ok [handoff ((if (true? successor-fencing?) fence/fence! fence/fence-root!) environment (binding/stop-root identity) root)
                        target (or (binding/target-for identity handoff) (binding/stale))]
         (if (= (:placement/id root) (get-in target [:placement/stop-fence :stop/root-id]))
           {:target target :new? (= :new (:placement/stop-admission handoff))}
@@ -65,11 +65,11 @@
     (env/cancel! pinned acting lease))
   (cleaned! pinned authority target))
 
-(defn ^{:stratum 1} settled? [{:keys [environment authority supervised-outcome-fencing?] :as options} identity
+(defn ^{:stratum 1} settled? [{:keys [environment authority supervised-outcome-fencing? successor-fencing?] :as options} identity
                                {:placement/keys [id acting lease stop-fence] :as target}]
   (anomaly/let-ok [handoff (placement-evidence/read-attachment environment id)
                    fenced (when stop-fence (fenced-target! options identity))
-                   _ (when (or (and (true? supervised-outcome-fencing?) (nil? stop-fence))
+                   _ (when (or (and (or (true? supervised-outcome-fencing?) (true? successor-fencing?)) (nil? stop-fence))
                                (and stop-fence (not= target fenced)))
                        (binding/unavailable))
                    pinned (pinned-target environment authority target)]

@@ -36,14 +36,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports
-  [{:keys [environment authority receipt-store receipt-store-pin with-current-placement! supervised-outcome-fencing?] :as options}]
+  [{:keys [environment authority receipt-store receipt-store-pin with-current-placement! successor-fencing? supervised-outcome-fencing?] :as options}]
   (if (and (env/durable-lease-store? environment) (ledger/durable? receipt-store)
            (satisfies? store/ConfirmEntry receipt-store)
            (every? fn? ((juxt :lease-store-pin! :close-placement! :revoke-credential! :finish-placement!) authority))
            (fn? with-current-placement!))
     (anomaly/let-ok [pinned (ledger/pin-store receipt-store receipt-store-pin)]
       {:read-control-proof! (partial receipt/read-proof pinned (partial effect/settled? options)
-                                      (when (true? supervised-outcome-fencing?) (partial effect/fenced-target! options)))
+                                      (when (or (true? successor-fencing?) (true? supervised-outcome-fencing?)) (partial effect/fenced-target! options)))
        :apply-provider-control! (partial apply-control! (assoc options :receipt-store pinned))})
     (binding/unavailable)))
 

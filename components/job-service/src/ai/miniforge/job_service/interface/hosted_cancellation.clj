@@ -77,8 +77,9 @@
    Require the deployment's target confirmation and write fence, which must
    serialize against replacement claims and policy-revision publication across deployment owners. The HTTP
    composition also fences its lifecycle. Existing provider callbacks and
-   recovery handlers continue to handle other controls. Only enable on
-   supervised deployments with checkpoint successor continuation disabled.
+   recovery handlers continue to handle other controls. For a supervised
+   deployment with checkpoint continuation, set :successor-fencing? true
+   in cancellation-options so the adapter fences the current attached leaf.
    Finish reconciling cancellations from a different adapter or receipt store
    before switching, including any applied controls still awaiting verification."
   [{:keys [ledger service-ports recovery] :as options}
@@ -100,7 +101,8 @@
                               (assoc (dissoc cancellation-options :cancellation-ports!)
                                      :supervised-outcome-fencing? true
                                      :with-current-placement!
-                                     (partial authority/with-current-placement! check-service (:supervised-placement! authority))))
+                                     (partial authority/with-current-placement! check-service (:supervised-placement! authority)
+                                              (:successor-fencing? cancellation-options))))
                    _ (when-not (control-pair? callbacks) (authority/unavailable))]
     (assoc options
            :service-ports (assoc service-ports

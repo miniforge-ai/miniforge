@@ -37,6 +37,9 @@
    control identity and placement cancellation outcome before stopping.
    Replays reconcile cleanup without a new native stop. Read can recover
    the original admission even if the target receipt was never persisted.
+   With :successor-fencing? true, with-current-placement! supplies the exact
+   root job attachment; the adapter fences and stops its current attached
+   successor, retaining the root job attempt in the proof.
    Other control kinds require their own adapter."
   cancellation/ports)
 

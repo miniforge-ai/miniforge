@@ -37,22 +37,22 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} authority-for [options]
+(defn ^{:stratum 0} authority-for [options]
   (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds])))
 
-(defn- ^{:stratum 0} root-for [plan]
+(defn ^{:stratum 0} root-for [plan]
   {:stop/scope (mapv str ((juxt :acting/tenant-id :acting/principal-id) (:acting plan)))
    :stop/run-id (get-in plan [:request :environment/run-id]) :stop/job-attempt (:attempt plan)
    :stop/control-id (random-uuid) :stop/intent-hash (hash/content-hash :fixture-control)})
 
-(defn- ^{:stratum 0} attach! [environment authority plan placement]
+(defn ^{:stratum 0} attach! [environment authority plan placement]
   (let [{:keys [acting provision-grant spend-grant config attempt]} plan
         lease (:environment/lease (env/acquire! environment acting provision-grant (:placement/request placement)))
         binding (worker/bind acting lease spend-grant config attempt)]
     (is (:ledger/revision ((:record-placement-lease! authority) (:placement/id placement) lease binding)))
     (assoc placement :placement/acting acting :placement/lease lease :placement/binding binding)))
 
-(defn- ^{:stratum 0} approve-and-settle! [environment authority handoff]
+(defn ^{:stratum 0} approve-and-settle! [environment authority handoff]
   (let [binding (:placement/binding handoff)
         checkpoint {:checkpoint/source binding
                     :checkpoint/workflow {:workflow/id (:worker/run-id binding) :checkpoint/generation "fixture"
@@ -88,17 +88,17 @@
     {:control/scope scope :control/run-id run-id :control/attempt job-attempt
      :control/intent intent :control/intent-hash (hash/content-hash intent) :control/observed-job-revision 2}))
 
-(defn- ^{:stratum 1} root-placement! [authority plan options]
+(defn ^{:stratum 1} root-placement! [authority plan options]
   (let [{:keys [acting request attempt config spend-grant]} plan]
     ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant) (launch-for plan options))))
 
-(defn- ^{:stratum 1} next-plan! [root plan]
+(defn ^{:stratum 1} next-plan! [root plan]
   (-> plan
       (update :attempt inc)
       (update :provision-grant #(replacement! root (:acting plan) %))
       (update :spend-grant #(replacement! root (:acting plan) %))))
 
-(defn- ^{:stratum 1} reserve! [authority predecessor plan options]
+(defn ^{:stratum 1} reserve! [authority predecessor plan options]
   (let [{:keys [acting request attempt config provision-grant spend-grant]} plan]
     ((:reserve-successor! authority) (:placement/id predecessor) acting request attempt config
      (:grant/id provision-grant) (:grant/id spend-grant) (launch-for plan options))))
