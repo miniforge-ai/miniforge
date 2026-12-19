@@ -5,6 +5,7 @@ use warnings;
 use Config;
 use Fcntl qw(F_GETLK F_WRLCK O_RDONLY O_NOFOLLOW O_NONBLOCK SEEK_SET S_ISREG);
 use constant REFUSED => 64;
+use constant JAVA_WHOLE_FILE => 9223372036854775807;
 
 # Ask the kernel from a different process. Opening and closing a second
 # descriptor in the parent would drop that process's POSIX record locks.
@@ -33,7 +34,7 @@ $fields[$^O eq 'darwin' ? 2 : 4] = getppid();
 my @observed = unpack($format, $query);
 # FileChannel.tryLock() covers [0, Long.MAX_VALUE); some runtimes encode it as through EOF.
 my $length = $^O eq 'darwin' ? 1 : 3;
-$observed[$length] == 0 || $observed[$length] == 9223372036854775807 or exit REFUSED;
+$observed[$length] == 0 || $observed[$length] == JAVA_WHOLE_FILE or exit REFUSED;
 for my $i (0 .. $#fields) {
     next if $i == $length;
     $observed[$i] == $fields[$i] or exit REFUSED;
