@@ -5,6 +5,7 @@
             [ai.miniforge.file-durability.boundary.record-call :as call]
             [ai.miniforge.file-durability.boundary.record-lock :as lock]
             [ai.miniforge.file-durability.boundary.record-lock-binding :as binding]
+            [ai.miniforge.file-durability.core :as core]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.publication-support :as support]
             [ai.miniforge.file-durability.qualification-fixtures :as qualification]
@@ -18,6 +19,20 @@
 (use-fixtures :each qualification/with-lifetimes!)
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0 :integration true} test-invalid-guards-never-enter-record-operations
+  (support/with-root
+    (fn [root]
+      (let [valid [(qualification/qualify! root) record/id fixture/budget (ref false) identity]
+            entered (atom 0)
+            invoke! #(apply durability/with-current-record! %)]
+        (with-redefs [core/with-current-record! (fn [& _] (swap! entered inc))]
+          (doseq [[index value] [[0 root] [1 nil] [2 {}] [3 false] [3 (atom false)]
+                                 [3 (ref nil)] [3 (ref :stopped)] [4 nil] [4 :not-a-function]]]
+            (is (= :invalid-input (:anomaly/type (invoke! (assoc valid index value))))))
+          (is (zero? @entered))
+          (is (= 1 (invoke! valid)))
+          (is (= 2 (invoke! (assoc valid 3 (ref true))))))))))
 
 (defn- ^{:stratum 0} guard! [handle accept!]
   (durability/with-current-record! handle record/id fixture/budget (ref false) (fn [reply] (partial accept! reply))))
