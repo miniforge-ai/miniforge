@@ -240,6 +240,29 @@
         (is (= {:placement/absent? true} ((:supervised-placement! authority) id 2)))
         (is (empty? (launches commands)))))))
 
+(deftest ^{:stratum 1} test-initial-loader-failure-is-terminal-before-placement
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options commands]} (fixture/runtime root)
+            run-id (random-uuid)
+            loads (atom 0)
+            placement! (fn [& _] (throw (ex-info "Unexpected placement" {})))
+            options (assoc options :load-workflow (fn [_] (swap! loads inc) (throw (ex-info "Fixture workflow unavailable" {})))
+                           :placement! placement! :recover-plan! placement! :run-placed! placement!)
+            authority (authority-for options)
+            instance (ready-runner! options)
+            terminal (promise)]
+        (try
+          (is (= {:job-runner/run-id run-id}
+                 (runner/start! instance {:launch/run-id run-id :launch/workflow {:id "fixture" :version "1.0.0"}
+                                          :launch/inputs {} :launch/attempt 1 :launch/claim! (constantly true)
+                                          :launch/finish! #(deliver terminal %)})))
+          (is (= :failed (deref terminal 30000 :timeout)))
+          (finally (runner/shutdown! instance)))
+        (is (= 1 @loads))
+        (is (= {:placement/absent? true} ((:supervised-placement! authority) run-id 1)))
+        (is (empty? (launches commands)))))))
+
 (deftest ^{:stratum 1} test-expired-reservation-is-reconciled-before-cleanup
   (doseq [[provider-created? retry?] [[false false] [true false] [false true]]]
     (fixture/with-root

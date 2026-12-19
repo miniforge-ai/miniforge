@@ -55,8 +55,9 @@ ports from #3090 and #3098.
   expiry or cleanup. An interrupted launch publication is reconciled from
   its exact pinned payload before attempting session recovery. Terminal and
   expired placements can be cleaned even if the original workflow cannot
-  load. An unresolved or still-running native status remains pending for
-  another pass.
+  load. Initial-loader failure before placement ends the claimed attempt
+  with a failed outcome. An unresolved or still-running native status
+  remains pending for another pass.
 - The supervisor renews immediately on entry for both fresh and recovered
   sessions and on acknowledgment of each later turn. A renewal task then
   runs at one third of the configured
@@ -76,7 +77,7 @@ expiry under a controlled clock, and the service's repeated running-candidate
 pass and exact-attempt reauthorization.
 
 - Final focused recovery, placement, job-service execution, JobRunner port
-  and worker model suites passed 70 tests and 694 assertions after the review fixes.
+  and worker model suites passed 71 tests and 699 assertions after the review fixes.
 - Hosted service lifecycle integration passed 18 tests and 70 assertions.
 - Environment lease, controller, reconcile, lifecycle and ledger-lifecycle
   suites passed 51 tests and 189 assertions.
@@ -93,7 +94,8 @@ pass and exact-attempt reauthorization.
   an unavailable provider reconciliation. The sixth review covers renewal
   during blocked native inspection and cancellation during blocked renewal.
   The seventh review covers delayed second-turn acknowledgment and renewal
-  through the final native status read.
+  through the final native status read. The final review follow-up covers
+  nonfatal initial-loader errors before placement.
 - A broader local runner run hit cold readiness timeouts. Isolated reruns
   of the affected readiness tests passed 2 tests and 21 assertions. The
   sixth-review broad rerun hit conformance timing/readiness failures. An

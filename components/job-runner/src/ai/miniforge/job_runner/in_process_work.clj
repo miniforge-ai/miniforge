@@ -40,7 +40,9 @@
    {:launch/keys [workflow run-id inputs resources attempt recovery-attempt]}]
   (if recovery-attempt
     (get outcomes (recover-workflow! #(load-workflow workflow) run-id inputs resources recovery-attempt) :pending)
-    (let [loaded (load-workflow workflow)]
+    (let [loaded (try+ (load-workflow workflow)
+                       (catch Object _
+                         (refusal/on-throw &throw-context (constantly nil))))]
       (if (and loaded (not (anomaly/anomaly? loaded)))
         (let [answer (cond
                        run-claimed-workflow! (if attempt
