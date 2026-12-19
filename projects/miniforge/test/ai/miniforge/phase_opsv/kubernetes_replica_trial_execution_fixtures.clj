@@ -29,9 +29,7 @@
   (let [id (get-in (first (forward/dispositions fixture)) [:opsv/governed-effect :evidence/grant-id])]
     (grant/current (:authority-directory runtime) id)))
 
-(defn ^{:stratum 0} disabled [fixture]
-  (swap! (:host/context fixture) update :execution/opts dissoc :opsv/experiment-execution)
-  fixture)
+(def ^{:stratum 0} disabled forward/disabled)
 
 (defn- ^{:stratum 0} stop! [fixture]
   (phase/stop-supervised-runs! (:host/supervisor fixture) clock/now))
@@ -53,12 +51,14 @@
         values (map (partial artifact/read-published directory) ids)]
     (first (filter (partial material? kind) values))))
 
-(defn- ^{:stratum 1} native-response [fixture]
+(defn ^{:stratum 1} response [fixture]
   (let [deployment (get-in fixture [:host/routes inventory/deployment-path])
         count (get-in fixture [:request :replicas/count])]
     (-> deployment
         (assoc-in ["metadata" "resourceVersion"] committed-revision)
-        (assoc-in ["spec" "replicas"] count))))
+        (assoc-in ["spec" "replicas"] count)
+        json/generate-string
+        http/response)))
 
 (defn- ^{:stratum 1} revoke! [fixture]
   (let [id (:grant/id (current-grant fixture))
@@ -79,8 +79,7 @@
 (defn ^{:stratum 2} execute
   ([fixture] (execute fixture (constantly nil)))
   ([fixture on-read!]
-   (let [pending (-> (native-response fixture) json/generate-string http/response http/completed)]
-     (execute-response fixture pending on-read!))))
+   (execute-response fixture (http/completed (response fixture)) on-read!)))
 
 (defn ^{:stratum 2} change! [change fixture]
   (case change

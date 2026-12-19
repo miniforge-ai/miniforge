@@ -19,8 +19,15 @@
   (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
                              (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
 
+(defn ^{:stratum 0} current [{:keys [host/runtime]}]
+  ((:current-context runtime)))
+
+(defn ^{:stratum 0} disabled [fixture]
+  ((:host/update-context! fixture) update :execution/opts dissoc :opsv/experiment-execution)
+  fixture)
+
 (defn ^{:stratum 0} deny-policy! [fixture]
-  (swap! (:host/context fixture) assoc-in
+  ((:host/update-context! fixture) assoc-in
          [:execution/opts :opsv/governance :policy/context :opsv/allowed-environments] #{}))
 
 (defn ^{:stratum 0} on-claim! [change! armed {:keys [host/runtime request] :as fixture} _calls _options]
@@ -39,7 +46,7 @@
   (let [effects-directory (str (fs/path directory "native-forward-effects"))
         breach-directory (str (fs/path directory "native-forward-breaches"))
         read-clock (partial deref time)
-        read-context (partial deref current)]
+        read-context (:current-context current)]
     (merge registered {:effects-directory effects-directory
                        :authority-directory authority-directory
                        :breach-directory breach-directory
@@ -49,14 +56,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-runtime [f {:keys [directory ctx] :as fixture}]
-  (let [current (atom (context fixture))
+  (let [current (phase/create-experiment-context (context fixture))
         time (atom clock/now)
         supervisor (phase/create-run-supervisor)
         authority-directory (str (fs/path directory "native-forward-authority"))
         registered (phase/register-run-control! supervisor (:execution/id ctx) authority-directory (constantly true))
         runtime (host-runtime directory authority-directory registered time current)]
     (is (some? (:control registered)))
-    (f (assoc fixture :host/runtime runtime :host/context current :host/clock time :host/supervisor supervisor))))
+    (f (assoc fixture :host/runtime runtime :host/update-context! (:update-context! current)
+                      :host/clock time :host/supervisor supervisor))))
 
 (comment
   (fn? with-runtime))

@@ -66,6 +66,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} retry-stopped-grant!
+  "After releasing admission, finish any revocation that lost to that lock.
+   Only registered forward grants participate, never independent recovery."
+  [handle id clock]
+  (when-let [run (state/record handle)]
+    (when (and (:grants run) (contains? @(:grants run) id) (stopped? handle))
+      (boundary/call-with-exception-handling #(cleanup/revoke! run id (clock))))))
+
 (defn ^{:stratum 1} stop-child! [handle now]
   (stop-run! now (state/record handle)))
 

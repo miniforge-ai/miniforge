@@ -24,7 +24,16 @@
     (swap! trace conj [:revoke (:grant/revoked-at revoked)])
     now))
 
+(defn- ^{:stratum 0} read-and-publish! [current! reads publish! directory id]
+  (let [stored (current! directory id)]
+    (when (= 2 (swap! reads inc)) (publish!))
+    stored))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} publishing-admission! [call! reads publish! & args]
+  (with-redefs [grant/current (partial read-and-publish! grant/current reads publish!)]
+    (apply call! args)))
 
 (defn ^{:stratum 1} revoking-admission! [call! trace current-context! runtime issued & args]
   (let [clock (partial revoke-on-clock! trace runtime (:grant/id issued))]

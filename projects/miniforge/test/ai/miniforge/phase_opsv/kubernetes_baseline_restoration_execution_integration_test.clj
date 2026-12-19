@@ -31,7 +31,7 @@
     (is (= 1 (count (fixtures/mutations calls))))
     (is (= :patch (:method (last calls))))
     (is (= 1 (count requests)))
-    (is (= (:execution/status @(:host/context fixture)) (:workflow-run/status issuance)))
+    (is (= (:execution/status (forward/current fixture)) (:workflow-run/status issuance)))
     (is (= (:opsv/experiment (:effect/proposal result)) (:opsv/experiment issuance)))
     (is (= [:opsv/recovery-effect-gate] (get-in decision [:envelope/pins :pins/rule-ids])))
     (is (= (:effect/envelope-id result) (:envelope/id decision)))
@@ -154,8 +154,8 @@
     (is (some? (:grant/revoked-at (fixtures/current-grant fixture before))))
     (is (uuid? after))
     (is (not= before after))
-    (is (= :cancelled (:execution/status @(:host/context fixture))))
-    (is (true? (get-in @(:host/context fixture) [:execution/input :opsv/safe-mode?])))
+    (is (= :cancelled (:execution/status (forward/current fixture))))
+    (is (true? (get-in (forward/current fixture) [:execution/input :opsv/safe-mode?])))
     (is (= [:proposed :committing :succeeded :proposed :committing :succeeded]
            (mapv :opsv/effect-state (forward/dispositions fixture))))))
 
