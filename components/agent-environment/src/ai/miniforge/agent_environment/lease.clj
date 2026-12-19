@@ -123,10 +123,14 @@
   "The entry a reconcile leaves: `environment`, what the provider holds for
    the reservation's generation, adopted; or, when it holds none, the
    reservation released so the next acquire takes a fresh generation."
-  [entry environment]
-  (if environment
-    (assoc entry :entry/state :state/provisioned :entry/environment environment :entry/claim nil)
-    (assoc entry :entry/state :state/released :entry/claim nil)))
+  ([entry environment] (reconciled entry environment false false))
+  ([entry environment no-workload? expired?]
+   (if environment
+     (assoc entry :entry/state :state/provisioned :entry/environment environment :entry/claim nil)
+     (let [id (get-in entry [:entry/request :environment/placement-id])]
+       (cond-> (assoc entry :entry/state :state/released :entry/claim nil)
+         (and no-workload? id) (assoc :entry/no-workload? true)
+         (and no-workload? id expired?) (assoc-in [:entry/abandoned-placements id] (:entry/request-digest entry)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -267,16 +271,24 @@
       (seq (:entry/abandoned-placements entry)) (assoc :entry/abandoned-placements (:entry/abandoned-placements entry)))))
 
 (defn ^{:stratum 2} abandon-expired
-  "Fence a particular expired, never-reserved placement by the same key used
-   for acquisition. A nonempty entry requires ordinary lease reconciliation."
+  "Fence an expired placement with no reserved generation under the key
+   used for acquisition. Retain the evidence alongside older released work."
   [request now entry]
-  (if (and (nil? entry) (:environment/placement-id request) (expired? request now))
-    (let [digest (request-digest request)]
-      {:entry/state :state/released :entry/generation 0
-       :entry/request request :entry/request-digest digest
-       :entry/environment nil :entry/claim nil :entry/no-workload? true
-       :entry/abandoned-placements {(:environment/placement-id request) digest}})
-    entry))
+  (let [id (:environment/placement-id request)
+        digest (request-digest request)
+        old-id (get-in entry [:entry/request :environment/placement-id])]
+    (if (and id (expired? request now)
+             (or (nil? entry)
+                 (and (= :state/released (:entry/state entry))
+                      (not= id old-id)
+                      (not (contains? (:entry/abandoned-placements entry) id))
+                      (not-any? #(= digest (:request-digest %)) (vals (:entry/released-placements entry))))))
+      (-> (or entry {:entry/state :state/released :entry/generation 0
+                     :entry/request request :entry/request-digest digest
+                     :entry/environment nil :entry/claim nil :entry/no-workload? true})
+          (assoc-in [:entry/abandoned-placements id] digest)
+          (update :entry/no-workload-placements (fnil conj #{}) digest))
+      entry)))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request

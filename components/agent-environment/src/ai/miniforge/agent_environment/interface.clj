@@ -30,6 +30,7 @@
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
+   [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
    [ai.miniforge.agent-environment.lifecycle.revocation-publisher :as revocation]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
@@ -200,6 +201,20 @@
                                                         (partial lease/abandon-expired request ((:controller/clock c))))]
         (= (lease/request-digest request)
            (get-in changed [:ledger/after :entry/abandoned-placements (:environment/placement-id request)]))))))
+
+(defn ^{:stratum 0} reconcile-expired-placement!
+  "Settle an expired placement's exact stale reservation against its
+   provider without reserving or provisioning a new generation."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)]
+    (when (and (:environment/placement-id request)
+               (= (:acting/tenant-id acting) (:environment/tenant-id request))
+               (= (:acting/principal-id acting) (:environment/principal-id request)))
+      (anomaly/let-ok [entry (controller/entry c (lease/request-key request))]
+        (let [now ((:controller/clock c))]
+          (when (and (= request (:entry/request entry)) (lease/expired? request now)
+                     (= :reconcile (:decision/kind (lease/acquire-decision entry request now))))
+            (reconcile/settled! c acting request entry)))))))
 
 (defn ^{:stratum 0} placement-deleted?
   "True when the exact placement's provider deletion is verified in the lease ledger."
