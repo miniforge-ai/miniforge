@@ -22,6 +22,7 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 - Recheck the queued intent, owner scope, current attempt and policy before dispatch to the attached lease.
 - Refuse absent, unresolved or differently scoped placements without blocking unrelated recovery candidates.
 - Fence provider-proof reads that may complete cleanup against deployment ownership.
+- Claim the cancellation outcome atomically against other supervised terminal outcomes before native stop.
 - Route the durable cancellation proof and recovery to the cancellation adapter. Delegate other provider
   control kinds to their existing ports, or refuse unsupported kinds before queueing.
 
@@ -32,8 +33,10 @@ reconfirm its current stored intent, revision, policy and scope inside the deplo
 - The agent-environments project integration test uses a file-backed job ledger, real supervised
   placement index, pinned receipt store, fake environment provider and issued credential. It loses
   the final receipt, reopens the authority and reconciles without a second cancellation.
-  It also publishes a terminal job outcome after the cancellation's final revision check, following
-  verified supervised cleanup, and proves no native stop occurs and the completed outcome survives.
+  It interrupts dispatch after cancellation outcome admission and recovers cleanup from that admission.
+  It also publishes a competing terminal outcome after the final job revision check and proves no native
+  stop or cancellation receipt occurs and the completed outcome survives. The HTTP recovery test
+  verifies progress to a later candidate and cursor after an unavailable attachment.
 
 ## Deployment plan
 
@@ -43,7 +46,8 @@ Pass the hosted authority and environment used by the runner, the original recei
 the dedicated durable receipt store and
 `:cancellation-ports! ai.miniforge.job-runner-environment.interface.cancellation/ports`.
 The runner must use supervised placement. Its existing deployment write fence must serialize
-against replacement claims across deployment owners. The deployment also supplies target confirmation,
+against replacement claims and policy-revision publication across deployment owners. The deployment also supplies target
+confirmation,
 the recovery candidate source and authorization. Pass the resulting options to the usual HTTP composition.
 Before switching from a different cancellation adapter or receipt store, finish reconciling all
 previous cancellations, including applied controls awaiting verification. Keep the original pinned

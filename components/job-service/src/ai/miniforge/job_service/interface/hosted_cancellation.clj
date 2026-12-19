@@ -74,7 +74,7 @@
    hosted authority and its cancellation/ports factory as :cancellation-ports!,
    along with that adapter's environment, receipt-store and original pin.
    Require the deployment's target confirmation and write fence, which must
-   serialize against replacement claims across deployment owners. The HTTP
+   serialize against replacement claims and policy-revision publication across deployment owners. The HTTP
    composition also fences its lifecycle. Existing provider callbacks and
    recovery handlers continue to handle other controls. Only enable on
    supervised deployments with checkpoint successor continuation disabled.
@@ -92,6 +92,7 @@
                    check-service (assoc (merge {:now #(Instant/now)} service-ports) :store job-store)
                    callbacks (cancellation-ports!
                               (assoc (dissoc cancellation-options :cancellation-ports!)
+                                     :supervised-outcome-fencing? true
                                      :with-current-placement!
                                      (partial authority/with-current-placement! check-service (:supervised-placement! authority))))
                    _ (when-not (control-pair? callbacks) (authority/unavailable))]

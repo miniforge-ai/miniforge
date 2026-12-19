@@ -55,7 +55,7 @@
   (let [ledger (ledger/memory-ledger)
         store (store/ledger-backed-store ledger)
         proof (atom nil) effects (atom []) lookup (atom nil) looked-up (atom [])
-        on-fence (atom (constantly nil)) policy (atom "r1")
+        on-fence (atom (constantly nil)) on-probe (atom (constantly nil)) policy (atom "r1")
         acting (f/as "alice")
         ports (f/ports (merge {:store store
                                :authorizer (reify identity/Authorizer
@@ -63,6 +63,7 @@
                                                {:decision/allowed? true :decision/reason :granted/any
                                                 :decision/policy-revision @policy}))
                                :confirm-control-target! (constantly true)
+                               :store-write-ready? #(do (@on-probe) true)
                                :write-fence! (fn [commit! _] (@on-fence) (commit!))}
                               overrides))
         opts {:ledger ledger :service-ports ports}
@@ -78,7 +79,7 @@
     (f/walked store run-id 0 1)
     (reset! lookup (attached scope run-id 1))
     {:opts opts :cancellation cancellation :svc svc :store store :scope scope :run-id run-id :acting acting
-     :effects effects :lookup lookup :looked-up looked-up :on-fence on-fence :policy policy
+     :effects effects :lookup lookup :looked-up looked-up :on-fence on-fence :on-probe on-probe :policy policy
      :queue! #(service/queue-control! svc acting run-id (f/provider-control-request %1 %2))
      :reconcile! #(reconcile! svc scope run-id %)}))
 
@@ -193,5 +194,13 @@
           reconcile! (get-in attached [:recovery :reconcile-control!])]
       (is (= :anomalies.job-service/hosted-control-recovery-unsupported
              (anomaly/subtype (reconcile! reopened scope run-id id)))))))
+
+(deftest ^{:stratum 2} policy-revoked-during-final-readiness-is-refused
+  (let [{:keys [queue! reconcile! effects on-fence on-probe policy]} (fixture {})
+        id (random-uuid)]
+    (is (= :queued (:state (queue! :cancel id))))
+    (reset! on-fence (on-second-fence #(reset! on-probe (fn [] (reset! policy "r2")))))
+    (is (= :stale (f/error-code (reconcile! id))))
+    (is (empty? @effects))))
 
 (comment (fixture {}))

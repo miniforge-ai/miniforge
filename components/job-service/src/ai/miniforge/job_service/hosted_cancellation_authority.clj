@@ -50,8 +50,8 @@
          (= intent (:intent entry)) (= intent-hash (hash/content-hash intent)))))
 
 (defn- ^{:stratum 0} attached? [{:control/keys [scope run-id attempt]}
-                               {:placement/keys [acting request lease binding state unresolved] :as handoff}]
-  (and (= :pending state) (empty? unresolved) lease binding
+                               {:placement/keys [acting request lease binding state unresolved outcome] :as handoff}]
+  (and (= :pending state) (contains? #{nil :cancelled} outcome) (empty? unresolved) lease binding
        (= scope (access/scope acting))
        (= run-id (:environment/run-id request))
        (= attempt (:placement/attempt handoff))))
@@ -65,11 +65,11 @@
                      acting {:acting/tenant-id tenant-id :acting/principal-id principal-id
                              :acting/established-at (str at)}
                      _ (control/confirm-target svc acting (:job-store/run stored) request)
-                     decision (access/permitted svc acting (contract/control-action :cancel) (access/run-in stored))
-                     _ (when-not (= policy-revision (:decision/policy-revision decision)) (stale))
                      _ (write/require-store-ready svc)
-                     fresh (control/supervisor-run svc (:control/run-id binding))]
-      (when-not (current? binding fresh) (stale)))))
+                     fresh (control/supervisor-run svc (:control/run-id binding))
+                     _ (when-not (current? binding fresh) (stale))
+                     decision (access/permitted svc acting (contract/control-action :cancel) (access/run-in fresh))]
+      (when-not (= policy-revision (:decision/policy-revision decision)) (stale)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

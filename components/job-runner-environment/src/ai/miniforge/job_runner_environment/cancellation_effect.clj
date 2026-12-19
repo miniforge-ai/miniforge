@@ -38,6 +38,11 @@
     true
     (binding/unavailable)))
 
+(defn- ^{:stratum 0} admit! [{:keys [authority supervised-outcome-fencing?]} id]
+  (when (true? supervised-outcome-fencing?)
+    (anomaly/let-ok [admitted ((:record-placement-outcome! authority) id :cancelled)]
+      (when-not (true? admitted) (binding/stale)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} stopped! [pinned authority {:placement/keys [acting lease] :as target}]
@@ -46,13 +51,17 @@
     (env/cancel! pinned acting lease))
   (cleaned! pinned authority target))
 
-(defn ^{:stratum 1} settled? [{:keys [environment authority]} identity
+(defn ^{:stratum 1} settled? [{:keys [environment authority supervised-outcome-fencing?]} identity
                                {:placement/keys [id acting lease] :as target}]
   (anomaly/let-ok [handoff (placement-evidence/read-attachment environment id)
-                   pinned (pinned-target environment authority target)]
+                   pinned (pinned-target environment authority target)
+                   outcome (when (true? supervised-outcome-fencing?) ((:reconcile-placement-outcome! authority) id))]
     (cond
       (not= target (binding/target-for identity handoff)) (binding/unavailable)
-      (and (= :pending (:placement/state handoff)) (true? (:placement/closing? handoff)))
+      (and (true? supervised-outcome-fencing?) (not= :cancelled outcome))
+      (if (#{:completed :failed} outcome) (binding/stale) false)
+      (and (= :pending (:placement/state handoff))
+           (or (= :cancelled outcome) (true? (:placement/closing? handoff))))
       (cleaned! pinned authority target)
       (= :pending (:placement/state handoff)) false
       (and (= :settled (:placement/state handoff)) (true? (:placement/closing? handoff)))
@@ -62,13 +71,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} apply-placement! [{:keys [environment authority receipt-store]} identity handoff]
+(defn ^{:stratum 2} apply-placement! [{:keys [environment authority receipt-store] :as options} identity handoff]
   (anomaly/let-ok [target (or (binding/target-for identity handoff) (binding/stale))
                    pinned (pinned-target environment authority target)
                    {:ledger/keys [entry] :as row} (receipt/retain! receipt-store identity target)
                    existing (receipt/confirmed-receipt identity entry)]
     (or existing
-        (anomaly/let-ok [_ (stopped! pinned authority target)]
+        (anomaly/let-ok [_ (admit! options (:placement/id target))
+                         _ (stopped! pinned authority target)]
           (receipt/publish! receipt-store identity target row)))))
 
 (comment (apply-placement! {} {} {}))

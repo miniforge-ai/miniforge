@@ -113,7 +113,14 @@
         (is (= id (:placement/id ((:supervised-placement! authority) run-id 1))))
         (is (string? (:credential/token credential)))
         (is (= :queued (:state (service/queue-control! svc owner run-id request))))
-        (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
+        (with-redefs [env/cancel! (fn [& _]
+                                    (is (anomaly/anomaly? ((:record-placement-outcome! authority) id :completed)))
+                                    (throw (ex-info "Fixture lost cancellation dispatch" {})))]
+          (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
+        (is (= :cancelled ((:reconcile-placement-outcome! authority) id)))
+        (is (not (true? (env/placement-deleted? environment acting lease))))
+        (with-redefs [env/cancel! fixture/no-reapply!]
+          (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
         (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
         (is (true? (env/placement-deleted? environment acting lease)))
         (let [peer (model/hosted-authority authority-options)
@@ -154,7 +161,8 @@
         (is (= :queued (:state (service/queue-control! svc owner run-id request))))
         (with-redefs [env/cancel! fixture/no-reapply!]
           (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
-          (is (= :applied (:state (reconcile! scope run-id control-id))))
-          (is (= :verified (:state (reconcile! scope run-id control-id)))))
+          (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
+        (is (nil? (get-in (first (store/entries receipt-store)) [:ledger/entry :cancel/proof])))
+        (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
         (is (= :completed (get-in (service/inspect svc owner run-id) [:execution :state])))
         (is (true? (env/placement-deleted? environment (:placement/acting handoff) (:placement/lease handoff))))))))
