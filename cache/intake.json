@@ -1,5 +1,5 @@
 {
-  "round": 6,
+  "round": 7,
   "visits": {
     "Aider-AI/aider": 1797722541.2701151,
     "microsoft/magentic-ui": 1797722541.2701154,
@@ -7,17 +7,19 @@
     "shepherd-agents/shepherd": 1797723256.7141788,
     "pantsbuild/pants": 1797723256.714179,
     "dagster-io/dagster": 1797723256.714179,
-    "josedab/agenttrace": 1797722541.2701144,
-    "riponcm/projectmem": 1797722541.2701144,
+    "josedab/agenttrace": 1797723535.3623226,
+    "riponcm/projectmem": 1797723535.362323,
     "RingKoAI/ringko-harness": 1797722541.2701147,
     "Widal-Inc/aretuza": 1797722541.270115,
-    "apache/airflow": 1797711793.5249186,
-    "kestra-io/kestra": 1797711793.5249188,
+    "apache/airflow": 1797723535.3623219,
+    "kestra-io/kestra": 1797723535.3623219,
     "stablyai/orca": 1797723256.7141786,
     "SunnatbekYusupovTech/sunnatbeeCLI": 1797723256.7141786,
-    "dexadata/dexaflow": 1797722541.270113,
-    "durable-workflow/sdk-php": 1797722541.270114,
+    "dexadata/dexaflow": 1797723535.362322,
+    "durable-workflow/sdk-php": 1797723535.362322,
     "0sec-labs/0security": 1797723256.714178,
-    "otterolie/shipcard": 1797723256.7141786
+    "otterolie/shipcard": 1797723256.7141786,
+    "koralium/flowtide": 1797723535.3623207,
+    "KrishivAI/krishiv-engine": 1797723535.3623214
   }
 }

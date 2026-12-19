@@ -1,0 +1,123 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "KrishivAI-krishiv-engine-quickstart-wheel-check",
+        "repo": "KrishivAI/krishiv-engine",
+        "commit": "fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb",
+        "title": "Check documented quickstarts against a built wheel",
+        "mechanism": "Extract fenced blocks from a marked README section, create a temporary virtual environment, substitute the local wheel for krishiv installation while retaining extras, and execute Bash blocks and concatenated Python blocks. Python runs from a scratch directory in isolated mode.",
+        "benefit": "Provides a reusable SDLC check for drift between installation documentation and a distributable artifact.",
+        "conditions": [
+          "Requires exactly one matching wheel, uv, an available Python interpreter, the constraints file, and marked README blocks.",
+          "Only bash and python block languages are accepted; the script also requires an install command and an analyze=True example."
+        ],
+        "baggage": [
+          "Repository license supplied as Apache-2.0; the script depends on Bash, awk, grep, uv, and Python.",
+          "The installation wrapper requires binary distributions and applies repository-specific constraints."
+        ],
+        "uncertainties": [
+          "CI integration and actual execution results are not supplied.",
+          "README Bash blocks are sourced and can execute arbitrary shell commands; the temporary environment is not a security sandbox.",
+          "Bash blocks execute during extraction-loop processing, but Python blocks are concatenated and executed afterward; mixed-language blocks are not fully interleaved."
+        ],
+        "evidence": [
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "[ \"${#wheels[@]}\" -eq 1 ] || { echo \"::error::expected one krishiv wheel in $dist, found ${#wheels[@]}\"; exit 1; }",
+            "claim": "The script fails unless exactly one matching wheel is present.",
+            "kind": "implementation"
+          },
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "krishiv | krishiv\\[*) specs+=(\"$wheel${a#krishiv}\") ;;",
+            "claim": "The install wrapper replaces krishiv specifications with the local wheel while preserving the suffix.",
+            "kind": "implementation"
+          },
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "*.bash) echo \"+ README block $(basename \"$b\")\"; (cd \"$work\" && source \"$b\") ;;\n    *.python) cat \"$b\" >> \"$work/quickstart.py\"; echo >> \"$work/quickstart.py\" ;;",
+            "claim": "Bash blocks are sourced immediately, while Python blocks are collected for later execution.",
+            "kind": "implementation"
+          },
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "TMPDIR=\"$work\" \"$py\" -I quickstart.py",
+            "claim": "The collected Python script runs in isolated mode with its temporary directory under the scratch workspace.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "KrishivAI-krishiv-engine-arrow-major-bridge",
+        "repo": "KrishivAI/krishiv-engine",
+        "commit": "fe3aac2a808fde31c5037bec0ef147bcb6cc7dbb",
+        "title": "Bridge Arrow major versions through the C Data Interface",
+        "mechanism": "Export Arrow 58 schemas and record batches through the C Data Interface, move and import them as Arrow 60 values, validate imported batch data, restore map flags, and rebuild batches with the original row count.",
+        "benefit": "Offers an interoperability pattern for an ETL system whose components depend on different Arrow majors.",
+        "conditions": [
+          "Both Arrow versions and compatible C Data Interface representations are needed.",
+          "Schema or batch export, import, validation, flag restoration, or reconstruction can fail and propagate an internal error."
+        ],
+        "baggage": [
+          "Repository license supplied as Apache-2.0.",
+          "The bridge carries dependencies on both Arrow 58 and Arrow 60 and isolates unsafe movement in a separate module."
+        ],
+        "uncertainties": [
+          "The unsafe_move and sorted module implementations are not supplied, so their ownership and flag-restoration correctness cannot be independently assessed here.",
+          "The source documentation claims zero-copy buffer transfer and release-callback ownership; the supplied file alone does not verify those details."
+        ],
+        "evidence": [
+          {
+            "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+            "anchor": "let exported = arrow_schema_58::ffi::FFI_ArrowSchema::try_from(schema)",
+            "claim": "Schema conversion begins by exporting an Arrow 58 schema through its FFI representation.",
+            "kind": "implementation"
+          },
+          {
+            "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+            "anchor": "imported\n        .validate_full()\n        .map_err(|e| arrow_error(\"validate batch\", e))?;",
+            "claim": "The imported batch data is fully validated, with failures mapped to a step-specific error.",
+            "kind": "implementation"
+          },
+          {
+            "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+            "anchor": "sorted::retype(c.to_data(), f.data_type())",
+            "claim": "The batch reconstruction retypes columns using the restored schema's data types.",
+            "kind": "implementation"
+          },
+          {
+            "path": "crates/krishiv-arrow-bridge/src/lib.rs",
+            "anchor": "&RecordBatchOptions::new().with_row_count(Some(batch.num_rows()))",
+            "claim": "Reconstruction explicitly preserves the original row count.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723579-ctCdBKXXHXaIaXjlogLq",
+  "usage": {
+    "input_tokens": 8696,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 8693
+    },
+    "output_tokens": 1442,
+    "output_tokens_details": {
+      "reasoning_tokens": 142
+    },
+    "total_tokens": 10138,
+    "cost": 0.01807925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01807925,
+      "upstream_inference_input_cost": 0.01086925,
+      "upstream_inference_output_cost": 0.00721
+    }
+  },
+  "request_sha256": "41c13a94683bd38713b00d83339fab6954ddee25461e8f192b9eafc2d8a4f850"
+}

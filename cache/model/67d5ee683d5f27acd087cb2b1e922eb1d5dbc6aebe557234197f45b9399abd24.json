@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      ".github/scripts/quickstart-test.sh",
+      "crates/krishiv-arrow-bridge/src/lib.rs",
+      "crates/krishiv-python/src/dataframe.rs"
+    ],
+    "why": "The README claims CI runs quickstart blocks against a built wheel, a potentially reusable documentation-validation mechanism. It also describes Spark-style DataFrames and Arrow interoperability for ETL; the two Rust paths are candidates for examining those capabilities. Source contents were not supplied, so their behavior and reusability are unverified. Streaming and incremental views are described as planned."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723555-75lU8u3LnvjwH2LJrJcb",
+  "usage": {
+    "input_tokens": 12503,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 12500
+    },
+    "output_tokens": 280,
+    "output_tokens_details": {
+      "reasoning_tokens": 157
+    },
+    "total_tokens": 12783,
+    "cost": 0.017028,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.017028,
+      "upstream_inference_input_cost": 0.015628,
+      "upstream_inference_output_cost": 0.0014
+    }
+  },
+  "request_sha256": "67d5ee683d5f27acd087cb2b1e922eb1d5dbc6aebe557234197f45b9399abd24"
+}

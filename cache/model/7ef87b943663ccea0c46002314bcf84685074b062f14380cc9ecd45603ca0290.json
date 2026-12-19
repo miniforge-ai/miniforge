@@ -1,0 +1,105 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "koralium-flowtide-stream-graph-layout",
+        "repo": "koralium/flowtide",
+        "commit": "8460cf1022eb16be93b2bb587e79aaf1979b188b",
+        "title": "Automatically lay out a streaming topology",
+        "mechanism": "A React component builds a left-to-right Dagre graph from supplied nodes and edges, converts its coordinates into React Flow nodes, and renders animated straight edges. It recomputes the layout when the node or edge props change.",
+        "benefit": "Provides a reusable visual topology for inspecting a stream and passing node metrics to a custom renderer.",
+        "conditions": [
+          "Supply node IDs, display names and metric fields, plus source and target edge IDs.",
+          "Integrate React, Dagre, React Flow and the custom node renderer."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0; third-party dependency licenses are not established by the supplied files.",
+          "Layout assumes fixed 500-by-100 node dimensions, which may not match rendered node sizes.",
+          "Edge IDs are constructed from endpoint pairs, so parallel edges with the same endpoints receive the same ID."
+        ],
+        "uncertainties": [
+          "The supplied source does not show how the custom renderer displays metrics.",
+          "There is no visible validation or error handling for malformed topology data."
+        ],
+        "evidence": [
+          {
+            "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+            "anchor": "dagreGraph.setGraph({ rankdir: \"LR\" });",
+            "claim": "The layout is configured left to right.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+            "anchor": "x: nodeWithPosition.x - nodeWidth / 2,\n                    y: nodeWithPosition.y - nodeHeight / 2,",
+            "claim": "Dagre coordinates are adjusted by half the fixed node dimensions.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+            "anchor": "id: `${edge.source}-${edge.target}`,\n                source: edge.source,\n                target: edge.target,",
+            "claim": "Edge IDs are derived from source and target IDs.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "koralium-flowtide-events-processed-chart",
+        "repo": "koralium/flowtide",
+        "commit": "8460cf1022eb16be93b2bb587e79aaf1979b188b",
+        "title": "Chart the aggregate event-processing rate",
+        "mechanism": "A component obtains a selected timespan, requests a Prometheus range query summing the one-second rate of the events-processed counter at a five-second step, converts the result to chart data, and renders a time chart.",
+        "benefit": "Provides a reusable time-series view of aggregate event-processing throughput.",
+        "conditions": [
+          "A compatible query backend must expose the flowtide_events_processed_total metric.",
+          "The range-query, timespan, chart-data and time-chart components must be available."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0; dependency licensing is not established by the supplied files.",
+          "The query uses a fixed one-second rate window and five-second step rather than deriving them from the selected timespan."
+        ],
+        "uncertainties": [
+          "The supplied file does not establish query error handling, loading behavior or backend configuration.",
+          "Metric labels and the behavior of the imported hooks and chart are not shown."
+        ],
+        "evidence": [
+          {
+            "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx",
+            "anchor": "usePromRangeQuery(\"sum(rate(flowtide_events_processed_total[1s]))\", timespan.start, timespan.end, \"5s\")",
+            "claim": "The component requests an aggregate rate over the selected timespan with a five-second step.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx",
+            "anchor": "<TimeChart height={200} width={\"100%\"} datasets={chartJsDataResult.result as any} />",
+            "claim": "The converted result is passed to a time-chart component.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1797723565-fwlSZvs1w8cA8j0ccW9I",
+  "usage": {
+    "input_tokens": 1684,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1681
+    },
+    "output_tokens": 1162,
+    "output_tokens_details": {
+      "reasoning_tokens": 111
+    },
+    "total_tokens": 2846,
+    "cost": 0.00791425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00791425,
+      "upstream_inference_input_cost": 0.00210425,
+      "upstream_inference_output_cost": 0.00581
+    }
+  },
+  "request_sha256": "7ef87b943663ccea0c46002314bcf84685074b062f14380cc9ecd45603ca0290"
+}
