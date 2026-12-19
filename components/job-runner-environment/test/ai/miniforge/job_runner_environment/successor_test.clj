@@ -8,17 +8,19 @@
             [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.file-durability.interface :as durability]
-                        [ai.miniforge.job-runner-environment.launch :as launch]
+            [ai.miniforge.job-runner-environment.launch :as launch]
             [ai.miniforge.job-runner-environment.session :as session]
             [ai.miniforge.job-runner-environment.supervisor :as supervisor]
             [ai.miniforge.job-runner-environment.continuation-recovery :as recovery]
             [ai.miniforge.job-runner-environment.fixture :as fixture]
             [ai.miniforge.job-runner-environment.interface :as hosted]
+            [ai.miniforge.job-runner.interface :as runner]
             [ai.miniforge.worker-model.interface :as model]
             [ai.miniforge.worker-model.interface.checkpoint-acceptance :as acceptance]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
-  (:import [java.time Instant]))
+  (:import [java.io StringReader]
+           [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,7 +67,27 @@
     (is (= :pending (recovery/follow! runtime cleanup! (constantly {:fixture/workflow true}) (random-uuid) {} {} source)))
     (is (= @child @seen))))
 
+(defn- ^{:stratum 0} hosted-options [options original]
+  (assoc options :load-workflow identity :placement! (fn [& _] original) :run-placed! (constantly :failed)
+                 :recover-plan! (fn [& _] original) :continuation-plan! (constantly nil) :continuation-ports! (constantly nil)))
+
+(defn- ^{:stratum 0} drive! [options run-id recovery? entered outcomes]
+  (let [instance (hosted/environment-runner options (StringReader. "{:concurrency 1 :capacity 2 :shutdown-wait-ms 10000}"))
+        launch {:launch/run-id run-id :launch/workflow {:id "fixture" :version "1.0.0"}
+                :launch/inputs {} :launch/claim! (constantly true) :launch/finish! #(swap! outcomes conj %)
+                (if recovery? :launch/recovery-attempt :launch/attempt) 1}]
+    (try
+      (is (= {:job-runner/run-id run-id} ((if recovery? runner/recover! runner/start!) instance launch)))
+      (is (true? (deref entered 30000 false)))
+      (finally (is (empty? (:job-runner/unfinished (runner/shutdown! instance))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} initial! [options run-id observe! outcomes]
+  (let [entered (promise)]
+    (with-redefs [launch/start-worker! (fn [_ _ _ _ binding _] {:session binding})
+                  session/execute! (fn [_ _ started _ _ _] (observe! (:session started)) (deliver entered true) :failed)]
+      (drive! options run-id false entered outcomes))))
 
 (deftest ^{:stratum 1} only-deleted-accepted-source-can-reserve-one-recoverable-successor
   (fixture/with-root
@@ -116,26 +138,24 @@
           (is (= :settled (:placement/state ((:supervised-placement! peer) run-id 1))))
           (is (= {:placement/absent? true} ((:supervised-placement! peer) run-id 2))))))))
 
-(deftest ^{:stratum 1} successor-restore-precedes-launch-and-is-never-repeated-on-resume
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} successor-restore-precedes-launch-and-is-never-repeated-on-resume
   (fixture/with-root
     (fn [root]
       (let [{:keys [environment options]} (fixture/runtime root)
             run-id (random-uuid)
-            {:keys [acting request attempt config spend-grant provision-grant prompt] :as original} (fixture/plan root run-id {})
-            authority (authority-for options)
-            launch-identity {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)}
-            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
-            source ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant) launch-identity)
-            id (:placement/id source)
-            old-lease (:environment/lease (env/acquire! environment acting provision-grant (:placement/request source)))
-            old-binding (worker/bind acting old-lease spend-grant config attempt)
-            checkpoint (candidate old-binding)
-            receipt (proof checkpoint)
-            accepted (acceptance/open! environment (fn [requested] (when (= requested checkpoint) receipt)))
-            _ (is (:ledger/revision ((:record-placement-lease! authority) id old-lease old-binding)))
-            _ (is (= checkpoint (:checkpoint/candidate ((:record-accepted! accepted) checkpoint))))
-            _ (is (true? ((:record-placement-outcome! authority) id :failed)))
-            _ (is (true? (hosted/recover-placement! environment authority ((:supervised-placement! authority) run-id 1))))
+            {:keys [acting spend-grant provision-grant] :as original} (fixture/plan root run-id {})
+            authority (authority-for options) base (hosted-options options original)
+            evidence (atom nil) outcomes (atom []) final-entered (promise)
+            accepted (acceptance/open! environment (fn [requested] (when (= requested (first @evidence)) (second @evidence))))
+            _ (initial! base run-id (fn [binding]
+                                      (let [checkpoint (candidate binding)]
+                                        (reset! evidence [checkpoint (proof checkpoint)])
+                                        (is (= checkpoint (:checkpoint/candidate ((:record-accepted! accepted) checkpoint)))))) outcomes)
+            _ (is (empty? @outcomes))
+            source ((:supervised-placement! authority) run-id 1)
+            id (:placement/id source) old-binding (:placement/binding source) checkpoint (first @evidence)
             next-plan (assoc original :attempt 2 :prompt "Continue accepted fixture"
                                       :provision-grant (replacement-grant! root acting provision-grant)
                                       :spend-grant (replacement-grant! root acting spend-grant))
@@ -149,7 +169,7 @@
                        (env/write-file! controller actor lease "/work/checkpoint.txt" "accepted fixture")
                        (when (= 2 @restorations) (reset! observed nil))
                        (= "accepted fixture" (env/read-file controller actor lease "/work/checkpoint.txt")))
-            runtime (assoc options :authority authority :recover-plan! (fn [& _] original)
+            runtime (assoc base :authority authority
                                    :continuation-plan! (fn [_ id _ _ _ retained handoff]
                                                          (swap! handoffs conj handoff)
                                                          (is (= run-id id))
@@ -166,7 +186,7 @@
                                              (reset! started {:session binding :lease lease :id successor-id}))
                       session/execute! (fn [_ _ _ _ id _]
                                          (is (= run-id id))
-                                         (if (= 1 (swap! sessions inc)) :pending :completed))]
+                                         (if (= 1 (swap! sessions inc)) :pending (do (deliver final-entered true) :completed)))]
           (let [lost? (atom false)
                 outage (anomaly/anomaly :unavailable "fixture successor publication lost" {})]
             (with-redefs [durability/publish-bytes! (partial lose-publication! ":successor/source-id" lost? outage durability/publish-bytes!)]
@@ -190,30 +210,20 @@
             (is (= 2 (get-in @started [:session :worker/attempt])))
             (is (> (get-in @started [:session :worker/lease-generation]) (:worker/lease-generation old-binding)))
             (is (not= (:worker/environment-uid old-binding) (get-in @started [:session :worker/environment-uid])))
-            (is (= :completed (recover!)))
+            (drive! (dissoc runtime :authority) run-id true final-entered outcomes)
+            (is (= [:completed] @outcomes))
             (is (= :completed (recover!)))
             (is (= [2 2 2] [@restorations @launches @sessions]))
             (is (= :completed (:placement/outcome ((:successor-placement! authority) id))))
             (is (true? (env/placement-deleted? environment acting (:lease @started))))))))))
 
-(deftest ^{:stratum 1} failed-placement-without-accepted-checkpoint-finishes-original-job
+(deftest ^{:stratum 2} failed-placement-without-accepted-checkpoint-finishes-original-job
   (fixture/with-root
     (fn [root]
-      (let [{:keys [environment options]} (fixture/runtime root)
-            run-id (random-uuid)
-            {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
-            authority (authority-for options)
-            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
-            intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
-            id (:placement/id intent)
-            lease (:environment/lease (env/acquire! environment acting provision-grant (:placement/request intent)))
-            binding (worker/bind acting lease spend-grant config attempt)
-            _ (is (:ledger/revision ((:record-placement-lease! authority) id lease binding)))
-            _ (is (true? ((:record-placement-outcome! authority) id :failed)))
-            _ (is (true? (hosted/recover-placement! environment authority ((:supervised-placement! authority) run-id 1))))
-            runtime (assoc options :authority authority :continuation-plan! (fn [& _] (throw (ex-info "unexpected plan" {}))))]
-        (is (nil? ((:continuation-source! authority) id)))
-        (is (= :failed (supervisor/recover! runtime (constantly nil) (partial hosted/recover-placement! environment authority)
-                                            (constantly {:fixture/workflow true}) run-id {} {} 1)))
-        (is (= {:placement/absent? true} ((:successor-placement! authority) id)))))))
+      (let [{:keys [options]} (fixture/runtime root) run-id (random-uuid)
+            plan (fixture/plan root run-id {}) authority (authority-for options) outcomes (atom [])]
+        (initial! (hosted-options options plan) run-id (constantly nil) outcomes)
+        (let [source ((:supervised-placement! authority) run-id 1) id (:placement/id source)]
+          (is (= [:failed] @outcomes))
+          (is (nil? ((:continuation-source! authority) id)))
+          (is (= {:placement/absent? true} ((:successor-placement! authority) id))))))))
