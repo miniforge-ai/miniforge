@@ -5,6 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-readiness :as readiness]
             [ai.miniforge.phase-opsv.messages :as msg]
@@ -40,6 +41,11 @@
     (catch clojure.lang.ArityException _ (admission/refused))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} start-forward!
+  "Recheck current authority after preparation. Independent recovery has separate admission."
+  [runtime ctx record prepared]
+  (when-not (launch-blocked? runtime ctx record) (http/start! prepared)))
 
 (defn ^{:stratum 1} track-transaction! [runtime operation]
   ;; Relay failures after the counter unwinds so transaction cleanup sees the original cause.

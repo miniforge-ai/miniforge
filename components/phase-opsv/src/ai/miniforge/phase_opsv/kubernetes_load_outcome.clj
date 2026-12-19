@@ -48,8 +48,6 @@
 
 (defn ^{:stratum 1} unconfirmed [] (failure :unknown-outcome :load/unconfirmed))
 
-(defn ^{:stratum 1} refused [] (failure :failed :load/submission-refused))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} report [record pod]
