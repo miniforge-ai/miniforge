@@ -348,3 +348,53 @@
             (is (= proof (read! first-control)))
             (is (= 1 (count (store/entries receipt-store))))
             (is (true? (env/placement-deleted? environment (:placement/acting source) (:placement/lease source))))))))))
+
+(deftest ^{:stratum 2} settled-index-without-lease-confirms-non-dispatch
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            plan (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            {:placement/keys [id]} (root-placement! authority plan options)]
+        (is (nil? (fence/read-root-fence! environment job)))
+        (is (true? ((:record-placement-outcome! authority) id :failed)))
+        (is (map? ((:close-placement! authority) id)))
+        (is (:ledger/revision ((:finish-placement! authority) id)))
+        (is (= :anomalies.job-control/not-dispatched
+               (anomaly/subtype (fence/read-root-fence! environment job))))))))
+
+(deftest ^{:stratum 2} abandoned-indexed-intent-confirms-non-dispatch-only-after-settlement
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [environment options]} (fixture/runtime root)
+            authority (authority-for options)
+            _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
+            plan (fixture/plan root (random-uuid) {})
+            job (root-for plan)
+            lost? (atom false) publish! durability/publish-bytes!
+            outage (anomaly/anomaly :unavailable "fixture intent publication interrupted" {})]
+        (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
+                                                 (let [encoded (String. ^bytes bytes "UTF-8")]
+                                                   (cond
+                                                     @lost? outage
+                                                     (and (str/includes? encoded ":worker-model/placement ")
+                                                          (str/includes? encoded ":placement/acting"))
+                                                     (do (reset! lost? true) outage)
+                                                     :else (publish! tmp bytes place!))))]
+          (is (anomaly/anomaly? (root-placement! authority plan options)))
+          (is @lost?)
+          (let [result (fence/read-root-fence! environment job)]
+            (is (anomaly/anomaly? result))
+            (is (not= :anomalies.job-control/not-dispatched (anomaly/subtype result)))))
+        (let [id (:placement/id (first ((:pending-placements authority))))]
+          (is (string? id))
+          (is (= {:placement/no-acquisition? true} ((:close-placement! authority) id)))
+          (is (true? ((:record-placement-outcome! authority) id :failed)))
+          (is (:ledger/revision ((:finish-placement! authority) id)))
+          (let [indexed ((:supervised-placement! authority) (:stop/run-id job) 1)]
+            (is (= id (:placement/id indexed)))
+            (is (true? (:placement/no-acquisition? indexed))))
+          (is (= :anomalies.job-control/not-dispatched
+                 (anomaly/subtype (fence/read-root-fence! environment job)))))))))

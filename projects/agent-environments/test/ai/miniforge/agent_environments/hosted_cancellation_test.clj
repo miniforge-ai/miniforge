@@ -57,7 +57,7 @@
   store/ConfirmEntry
   (confirm-entry! [_ key row] (store/confirm-entry! delegate key row)))
 
-(defn- ^{:stratum 0} no-reapply! [& _]
+(defn ^{:stratum 0} no-reapply! [& _]
   (throw (AssertionError. "Proof read must not dispatch a new cancellation")))
 
 (defn- ^{:stratum 0} fail-publication-and-undo [receipt-path publish!]
@@ -92,15 +92,17 @@
     (grant/register! root issued)
     issued))
 
-(defn- ^{:stratum 0} with-root [f]
+(defn ^{:stratum 0} with-root [f]
   (let [root (.toFile (Files/createTempDirectory "hosted-cancellation" (make-array FileAttribute 0)))]
     (try (f (.getCanonicalPath root))
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} placed! [root environment authority]
-  (let [tenant (random-uuid) principal (random-uuid) run-id (random-uuid) task (random-uuid)
+(defn ^{:stratum 1} placed! [root environment authority & [{:keys [scope run-id]}]]
+  (let [tenant (or (some-> scope first parse-uuid) (random-uuid))
+        principal (or (some-> scope second parse-uuid) (random-uuid))
+        run-id (or run-id (random-uuid)) task (random-uuid)
         now (Instant/now) digest (hash/content-hash :fixture)
         acting {:acting/tenant-id tenant :acting/principal-id principal :acting/established-at (str now)}
         request {:environment/contract-version env/contract-version :environment/tenant-id tenant
@@ -111,7 +113,8 @@
         provision (issue! root acting :effect/provision (select-keys request [:environment/tenant-id :environment/run-id :environment/task-id]) now)
         spend (issue! root acting :effect/spend {:worker/tenant-id tenant :worker/run-id run-id :worker/task-id task} now)
         config {:config/worker :worker/codex :config/workdir "/work" :config/model (:model/id profile)}
-        {:placement/keys [id request]} ((:begin-placement! authority) acting request 1 config (:grant/id spend))
+        {:placement/keys [id request]} ((:begin-supervised-placement! authority) acting request 1 config (:grant/id spend)
+                                        {:prompt "fixture" :profile profile :gateway-url "https://fixture.invalid/v1"})
         lease (:environment/lease (env/acquire! environment acting provision request))
         binding (worker/bind acting lease spend config 1)
         intent {:intent/tenant-id tenant :intent/principal-id principal :intent/policy-revision "r1"
