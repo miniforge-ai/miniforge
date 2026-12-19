@@ -48,5 +48,6 @@ has been verified. Live provider qualification remains under #2515.
 
 ## Checklist
 
-- [ ] Tests and normal pre-commit checks pass.
-- [ ] Adversarial and rules reviews complete.
+- [x] Focused synthetic unit and integration tests pass.
+- [x] Normal pre-commit checks pass.
+- [x] Adversarial and rules reviews complete.

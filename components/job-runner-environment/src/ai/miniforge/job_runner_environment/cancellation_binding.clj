@@ -41,12 +41,14 @@
        :control/id (:control-id request) :control/intent-hash intent-hash})))
 
 (defn ^{:stratum 0} target-for [{:control/keys [scope run-id attempt]}
-                                {:placement/keys [id acting request lease binding] :as handoff}]
+                              {:placement/keys [id acting request lease binding] :as handoff}]
   (when (and (string? id) (= id (:environment/placement-id request))
              (m/validate tenancy/ActingContext acting) (m/validate env/Request request)
              (m/validate env/Lease lease) (m/validate worker/Binding binding)
              (= scope (mapv str [(:acting/tenant-id acting) (:acting/principal-id acting)]))
              (= attempt (:placement/attempt handoff) (:worker/attempt binding))
+             (= (:placement/grant-id handoff) (:worker/grant-id binding))
+             (= (:placement/config-digest handoff) (:worker/config-digest binding))
              (= run-id (:environment/run-id request) (:lease/run-id lease) (:worker/run-id binding))
              (= (:acting/tenant-id acting) (:environment/tenant-id request) (:lease/tenant-id lease) (:worker/tenant-id binding))
              (= (:acting/principal-id acting) (:environment/principal-id request) (:worker/principal-id binding))
