@@ -41,8 +41,8 @@ durable successor attachment, including credential withdrawal and the applied
 and verified control states. A terminal failed successor without admission
 refuses its queued cancellation and preserves the failed job outcome. A lost lease write
 remains unresolved after independently verified deletion and terminal settlement; the reader
-then confirms non-dispatch without implying the lease write was recovered. Focused component tests passed 21 tests /
-201 assertions, and project integration passed 6 tests / 125 assertions. The HTTP recovery
+then confirms non-dispatch without implying the lease write was recovered. Focused component tests passed 22 tests /
+280 assertions, and project integration passed 6 tests / 127 assertions. The HTTP recovery
 cursor regression retained from the attachment stack passed ten consecutive runs (1 test / 7 assertions each).
 
 ## Deployment plan
@@ -56,9 +56,9 @@ attachment before enabling checkpoint continuation.
 ## Related issues and PRs
 
 - Refs #2515.
-- Depends on #3123, #3124, #3126 and #3127.
-- Base: stacked during development, main before merge.
-- Live native/EKS, pre-attachment acquisition and broader resource qualification remain open.
+- Depends on merged #3123, #3124, #3126, #3127 and #3130.
+- Base: main; attachment #3124 merged as bbc79c8bc.
+- Live native/EKS, pre-attachment acquisition, provider wait availability and broader resource qualification remain open.
 
 ## Checklist
 
