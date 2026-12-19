@@ -302,6 +302,18 @@
       (run-authority/current root id digest)
       (invalid :run/invalid run-schema/BoundLookupArguments args))))
 
+(defn ^{:stratum 1} advance-run-attempt!
+  "Persist a fresh attempt for an already verified, authorized controller.
+   Supply :authority/unowned for first ownership or the exact current
+   :authority/attempt for transfer. Returns the committed active record or
+   an anomaly. An uncertain write requires reconciliation, not blind retry.
+   This storage transition alone never authorizes dispatch."
+  [root id digest expected]
+  (let [args [root id digest expected]]
+    (if (valid-input? run-schema/TransferArguments args)
+      (run-authority/transfer! root id digest expected)
+      (invalid :run/invalid run-schema/TransferArguments args))))
+
 (defn ^{:stratum 1} full-stop-identified-run-authority!
   "Durably fence the exact identity digest after controller authorization and audit.
    No signature verification, dispatch serialization or containment occurs here."
